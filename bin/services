@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Configure exact service targets and local credential references outside model tasks."""
+import argparse
+import getpass
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+os.environ['PYTHONPATH'] = str(ROOT)
+from integrations import common, config, services_mcp
+from lib import service_profiles
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='command', required=True)
+    status = sub.add_parser('status', help='Offline by default; --probe verifies current identity only')
+    status.add_argument('service', nargs='?', choices=config.SERVICES)
+    status.add_argument('--probe', action='store_true')
+    configure = sub.add_parser('configure', help='Merge one service object from a secrets-free JSON file')
+    configure.add_argument('service', choices=config.SERVICES)
+    configure.add_argument('--from-file', required=True, type=Path)
+    credential = sub.add_parser('credential', help='Select env reference or store a prompted secret in a dedicated Keychain item')
+    credential.add_argument('service', choices=['slack', 'confluence', 'terraform', 'telegram', 'irc'])
+    credential.add_argument('--env', metavar='VARIABLE_NAME')
+    credential.add_argument('--account', default='default', help='Dedicated Keychain alias; never a secret')
+    login = sub.add_parser('login', help='Run official provider login interactively for the configured exact host')
+    login.add_argument('service', choices=['github', 'gitlab', 'terraform'])
+    args = parser.parse_args()
+    value = config.load()
+    services = value['services']
+    if args.command == 'status' and args.probe and not args.service:
+        common.fail('SERVICE_REQUIRED', 'Select exactly one service for an identity probe: status SERVICE --probe.')
+    if args.command == 'configure':
+        # Import only the chosen service object; never copy CLI credential files.
+        if args.from_file.stat().st_size > 65536:
+            common.fail('INVALID_CONFIG', 'Service object exceeds 64 KiB.')
+        try:
+            cfg = json.loads(args.from_file.read_bytes())
+        except (ValueError, UnicodeError):
+            common.fail('INVALID_CONFIG', 'Service object is not valid JSON.')
+        services[args.service] = cfg
+        config.save(value)
+        return {'configured': args.service, 'config': str(config.location()), 'authenticated': None}
+    if args.command == 'credential':
+        if args.service not in services:
+            common.fail('NOT_CONFIGURED', 'Configure the service target first with configure --from-file.')
+        cfg = services[args.service]
+        ref = {'kind': 'env', 'name': args.env} if args.env else {'kind': 'keychain', 'service': 'claude-harness/' + args.service, 'account': args.account}
+        common.validate_reference(ref)
+        if not args.env:
+            if not sys.stdin.isatty():
+                common.fail('TERMINAL_REQUIRED', 'Run this command in iTerm2; secrets are accepted only by an unlogged terminal prompt.')
+            secret = getpass.getpass('Credential (hidden; stored in macOS Keychain): ')
+            if not secret or len(secret.encode()) > common.MAX_SECRET or any(ord(c) < 32 or ord(c) == 127 for c in secret):
+                common.fail('CREDENTIAL_INVALID', 'Credential must be nonempty, bounded, and contain no control characters.')
+            common.keychain_store(ref, secret)
+            del secret
+        cfg['credential'] = ref
+        config.save(value)
+        return {'service': args.service, 'credential_reference': ref, 'authenticated': None, 'next_step': 'Run status SERVICE --probe to verify identity.'}
+    if args.command == 'login':
+        if not sys.stdin.isatty() or not sys.stdout.isatty():
+            common.fail('TERMINAL_REQUIRED', 'Run official login directly in iTerm2 to complete browser, SSO, or Keychain interaction.')
+        cfg = services.get(args.service, {})
+        if args.service == 'terraform':
+            host = common.base_parts(cfg).hostname
+            argv = ['terraform', 'login', host]
+        else:
+            host = common.valid_host(cfg.get('host'))
+            argv = ['gh' if args.service == 'github' else 'glab', 'auth', 'login', '--hostname', host]
+        if not shutil.which(argv[0]):
+            common.fail('CLI_MISSING', 'Install the official provider CLI before login.')
+        result = subprocess.run(argv)
+        return {'service': args.service, 'login_exit_code': result.returncode, 'authenticated': None,
+                'next_step': 'Run status SERVICE --probe; environment credentials may override stored CLI login.'}
+    if args.service:
+        return service_profiles.check_service(args.service, probe=args.probe)
+    return service_profiles.readiness()
+
+
+
+if __name__ == '__main__':
+    try:
+        result = main()
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        if result.get('compatible') is False:
+            sys.exit(2)
+        if result.get('probe_requested') and not result.get('authentication_verified'):
+            sys.exit(1)
+    except common.IntegrationError as error:
+        print(json.dumps({'ok': False, 'code': error.code, 'error': str(error)}))
+        sys.exit(2)
+    except Exception:
+        print(json.dumps({'ok': False, 'code': 'LOCAL_SETUP_FAILED', 'error': 'Setup failed; no credential values are included.'}))
+        sys.exit(2)

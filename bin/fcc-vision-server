@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+task_root="$(cd "$(dirname "$0")/.." && pwd)"
+task_python="${FCC_PYTHON:-$HOME/.local/share/uv/tools/free-claude-code/bin/python}"
+if [[ ! -x "$task_python" ]]; then
+  echo "FCC Python not found: $task_python. Set FCC_PYTHON to the interpreter that has free_claude_code installed." >&2
+  exit 2
+fi
+umask 077
+exec "$task_python" "$task_root/lib/fcc_vision_server.py" "$@"
