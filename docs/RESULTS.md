@@ -1,0 +1,177 @@
+# Structured worker results
+
+Automated `bin/harness run` tasks receive a dedicated control tool:
+`mcp__reporting__report_result`. It records the worker's final self-report without
+requiring the model to serialize its final conversational response correctly.
+The runner still inspects the CLI result event and process exit. Neither a tool
+receipt, a successful process exit, nor a worker's `succeeded` claim independently
+proves that the application task met its acceptance criteria.
+
+## Worker contract
+
+Finish all task actions and checks, then publish one report through `report_result`. Use these
+fields, without additional properties:
+
+```json
+{
+  "outcome": "succeeded",
+  "summary": "The fixture's display name was updated and read back.",
+  "evidence": ["A fresh fixture snapshot displayed the requested name."],
+  "changes": ["Updated the display name in the task-owned fixture."],
+  "blockers": [],
+  "next_action": "Orchestrator: review the saved fixture evidence."
+}
+```
+
+`outcome`, `summary`, `evidence`, `changes`, and `blockers` are required.
+`next_action` is optional. Persistent reports use English unless the task
+explicitly requests a different response language. Project documentation remains
+English.
+
+- `succeeded` requires nonempty evidence and no unresolved blockers.
+- `partial` means some requested work remains or a dispatched action has an
+  uncertain outcome. Describe that uncertainty and the relevant observations.
+- `blocked` requires a concrete blocker, such as a denied permission or failed
+  prerequisite.
+- `needs_input` requires a concrete missing input. Never ask for passwords,
+  tokens, or other secrets in the report.
+
+`summary` is limited to 4,000 characters. Each list permits at most 64 nonempty
+strings, each at most 2,048 characters. `next_action` permits 2,000 characters.
+Whitespace-only strings and NUL characters are rejected. The complete encoded
+report is limited to 96 KiB. Credential fields and arbitrary output-path fields
+are not part of the schema. Do not include credentials inside any prose field;
+free-text validation cannot reliably identify all secrets.
+
+A successful call returns `recorded: true` and `independently_verified: false`.
+It records what the worker claims and does not inspect the application's state.
+After a successful call, end the task with a brief final response. Calling the
+tool again returns `REPORT_EXISTS`; the existing record is not replaced.
+A schema error before any record is created may be corrected and submitted
+again. The worker contract permits at most two validation-only corrections for
+`INVALID_REPORT` with `recorded:false`. No task action is repeated or inserted
+between reporting attempts. Omit `next_action` when no next step is needed;
+empty strings and null remain invalid. A reporting error never justifies
+repeating an application mutation.
+
+## Runner behavior and review
+
+Automated runs add a `reporting` server to their private `mcp.run.json`; static
+profile configurations remain unchanged. `--only-tools` continues to constrain
+task actions. The reporting control tool is added separately, recorded in
+`control_tools`, and grants no app, browser, network, shell, or arbitrary file
+operation. `permitted_tools` and `selected_tools` describe the task-action set.
+`omitted_tools` records all omitted profile tools. `disallowed_tools` records
+only the omitted MCP tools passed to `--disallowedTools`; omitted native tools
+are enforced through the CLI's `--tools` catalog narrowing. Explicit native
+denials are unnecessary. In Claude Code 2.1.267, `--bare` removes `Write`, `Glob`,
+and `Grep` from the available catalog even when selected. A run selecting any of
+these therefore uses standard mode with explicit instruction, memory, hook, and MCP isolation;
+other runs retain bare mode. See [CLI compatibility checks](CLI_COMPATIBILITY.md)
+for the synthetic installed-CLI evidence and its limits.
+
+At completion the runner uses the following precedence:
+
+1. Read and validate this run's stored structured report.
+2. If no stored report exists, accept a valid legacy final JSON object as a
+   compatibility fallback. The same bounded schema validation applies.
+3. If a stored report or its context is invalid, reject it and do not fall back
+   to apparently successful final text. A normally completed process becomes
+   `invalid_output` in this case.
+4. Process failure, timeout, cancellation, permission denial, or an invalid CLI
+   result event still prevents the task outcome from becoming `succeeded`.
+
+The result records `report_source` as `report_result`, `legacy_final_json`, or
+null. `report_error` identifies invalid structured evidence without including
+raw private inputs. `task_outcome` describes the worker's claim only when the
+process completed normally; otherwise it remains `unverified`.
+`independently_accepted` remains false. A normal exit with ordinary prose and no
+valid report is `completed` with an `unverified` task outcome.
+
+Review the original task, tool observations, resulting files or application
+state, and concrete acceptance checks before accepting a run. For example,
+creating a document is separate from verifying its contents and rendered pages;
+clicking Submit is separate from observing a server's accepted result. Keep
+independent acceptance evidence separate from the worker's assertions.
+
+Interactive sessions retain their existing terminal workflow. They do not
+receive this single-assignment control tool: one interactive session may contain
+multiple user tasks, and the runner does not capture its terminal transcript or
+claim an overall task outcome. Use a bounded automated run for a retained
+structured completion report.
+
+## Stored evidence and integrity
+
+The runner creates `report-context.json` exclusively in its new private
+`.runs/<run-id>` directory. The context contains the run ID, a fresh random
+nonce, and the directory's device/inode identity. The runner retains the nonce
+in memory and exports only `HARNESS_RUN_DIR` for the MCP process. The tool accepts
+no run ID, nonce, output path, credentials, or other destination argument.
+
+The server writes `worker-report.json` once, with the run identity, context
+nonce, UTC reporting timestamp, canonical report fingerprint, and report body.
+It atomically publishes a complete file without replacing an existing path.
+Files have mode `0600`; the containing run directory must be private and owned
+by the current OS user. Readers and writers pin directory descriptors and reject
+symlink components, symlink files, hardlinked files, FIFOs, malformed JSON,
+duplicate JSON keys, oversized records, and contexts copied from another run.
+The in-memory expected nonce prevents a replaced old context from silently
+becoming the current run's context.
+
+These checks detect accidental corruption, stale-run contamination, and
+unsupported replay. They are not an authentication boundary against the same OS
+user. A workspace worker with Bash, or another same-user process, can access
+local files. The fingerprint establishes content consistency, not truth or
+independent acceptance. A copied report, a valid fingerprint, or a matching
+nonce is never a substitute for reviewing actual task evidence.
+
+All artifacts remain local under `.runs`; do not publish them with source code.
+The context nonce is correlation data, not an API credential. Report evidence
+and task content may contain private data and must be handled accordingly.
+
+## Worker instruction provenance
+
+`command.json`, `status.json` and emitted run metadata include `worker_instructions` for
+new runs. Its `sections` list identifies selected capability rules; `sources`
+records each trusted file's path, UTF-8 byte count and SHA-256. Top-level
+`utf8_bytes` and `sha256` describe the assembled static contract, including its
+separators. `system_prompt_file`, `system_prompt_utf8_bytes` and
+`system_prompt_sha256` describe the final harness append prompt after dynamic run
+instructions, including automated reporting rules where applicable.
+
+That exact prompt is saved as private `system-prompt.md` (mode `0600`). The
+recorded command points to the snapshot instead of duplicating it inline.
+This is the harness's `--append-system-prompt`, not Claude's complete provider
+request: native system instructions, tool schemas, skills, task and history are
+separate. Hashes establish consistency with saved inputs, not instruction
+authenticity against same-user edits or successful task execution. Older run
+records do not have this additive metadata and are not rewritten.
+
+## Maintainer API and checks
+
+`lib/run_reports.py` exposes:
+
+- `TOOL_NAME`: the exact CLI name `mcp__reporting__report_result`.
+- `server_config(root)`: the local server entry for a `reporting` MCP key.
+- `prepare_run(directory, run_id)`: create exclusive context and return its nonce.
+- `store_report(directory, report)`: the MCP-side single-assignment operation.
+- `read_report(directory, run_id, nonce)`: return a normalized report, return
+  `None` when no report was submitted, or raise `ReportError` for invalid data.
+- `validate_report(value)`: validate a parsed structured or legacy report.
+
+The server is standard-library-only. `reporting/reporting-mcp` prefers the FCC
+Python interpreter, accepts `HARNESS_REPORTING_PYTHON` as an explicit interpreter
+override, and otherwise uses `python3`. `reporting/reporting-mcp --check` returns
+the exact tool catalog without creating a report or making network requests.
+
+Run the offline reporting tests from the project directory:
+
+```bash
+~/.local/share/uv/tools/free-claude-code/bin/python -m unittest discover -s tests -p 'test_*report*.py'
+```
+
+The tests exercise the actual stdio protocol and local file operations, including
+schema limits, duplicate submissions, malformed requests, private file modes,
+symlink/FIFO/hardlink rejection, record fingerprints, and cross-run/context
+contamination. They do not establish live model quality or application-task
+acceptance.

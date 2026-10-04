@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+task_artifact_root="$(cd "$(dirname "$0")" && pwd)"
+task_artifact_python="${HARNESS_ARTIFACT_PYTHON:-$HOME/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3}"
+if [[ ! -x "$task_artifact_python" ]]; then
+  echo "Bundled artifact Python is unavailable. Set HARNESS_ARTIFACT_PYTHON to an existing interpreter with the documented libraries." >&2
+  exit 2
+fi
+umask 077
+exec "$task_artifact_python" "$task_artifact_root/artifacts_mcp.py" "$@"

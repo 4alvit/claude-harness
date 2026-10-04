@@ -1,0 +1,5 @@
+#!/usr/bin/env python3
+import sys
+from bridge import main
+sys.argv.insert(1, "mcp")
+raise SystemExit(main())
