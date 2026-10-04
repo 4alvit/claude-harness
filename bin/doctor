@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Read-only readiness check; makes no model call and grants no OS permissions."""
+import argparse
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import sys
+import urllib.request
+from mcp_client import MCPClient
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'browser'))
+sys.path.insert(0, str(ROOT / 'lib'))
+from bridge import CATALOG as CHROME_CATALOG
+import model_policy
+import service_profiles
+
+
+def browser_runtime_check(browser, expected_version, expected_tools):
+    """A connected old extension cannot execute the newly advertised catalog."""
+    available = browser.get('availableTools', [])
+    available = available if isinstance(available, list) else []
+    missing = sorted(set(expected_tools) - {name for name in available if isinstance(name, str)})
+    matches = browser.get('extensionVersion') == expected_version
+    return {'compatible': bool(browser.get('connected') is True and matches and not missing),
+            'expected_version': expected_version, 'loaded_version': browser.get('extensionVersion'),
+            'missing_tools': missing,
+            'next_step': None if matches and not missing else 'Reload Claude Harness Browser in chrome://extensions, then rerun doctor.'}
+
+
+def profile_readiness(checks):
+    """Only a profile's actual dependencies and its own config gate readiness."""
+    permissions = checks.get('permissions', {})
+    base = bool(checks.get('fcc_executable') and checks.get('fcc_launcher', {}).get('compatible')
+                and checks.get('vision_adapter', {}).get('compatible')
+                and checks.get('proxy_running') and checks.get('free_model_routing')
+                and checks.get('reporting_available'))
+    native = base and 'mcp' in checks
+    valid = {name: item.get('valid', False) for name, item in checks.get('profile_configs', {}).items()}
+    desktop = bool(native and permissions.get('required_permissions_granted') and permissions.get('event_synthesizing'))
+    browser = bool(base and checks.get('chrome_connected') and checks.get('chrome_runtime', {}).get('compatible'))
+    research = bool(base and checks.get('web_available'))
+    artifacts = bool(base and checks.get('artifacts_available'))
+    services = bool(base and checks.get('services_available'))
+    ready = {
+        'screen_only_ready': bool(native and permissions.get('screen_recording') and valid.get('observe')),
+        'desktop_ready': desktop and bool(valid.get('desktop')),
+        'workspace_ready': base and bool(valid.get('workspace')),
+        'browser_ready': browser and bool(valid.get('browser')),
+        'research_ready': research and bool(valid.get('research')),
+        'artifacts_ready': artifacts and bool(valid.get('artifacts')),
+        'services_ready': services and bool(valid.get('services')),
+        'services-write_ready': services and bool(valid.get('services-write')),
+        'full_ready': desktop and browser and research and artifacts and services and bool(valid.get('full')),
+    }
+    for key in ready:
+        profile = 'observe' if key == 'screen_only_ready' else key.removesuffix('_ready')
+        ready[key] = bool(ready[key] and checks.get('model_profiles', {}).get(profile, {}).get('verified'))
+    return ready
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--proxy-port', type=int, default=18082)
+    parser.add_argument('--profile', choices=sorted(model_policy.PROFILES), default='desktop',
+                        help='profile whose readiness determines the exit code')
+    parser.add_argument('--model', help='reviewed route to validate for the selected profile')
+    parser.add_argument('--catalog-file', type=Path, help='explicit catalog cache')
+    parser.add_argument('--refresh-models', action='store_true', help='refresh public catalog metadata; performs no inference')
+    args = parser.parse_args()
+    os.umask(0o077)
+    report = {'model': None, 'model_passed_explicitly': True,
+              'profile': args.profile, 'fcc_claude': str(ROOT / 'bin/fcc-harness-client'), 'checks': {}}
+    checks = report['checks']
+    runner = runpy.run_path(str(ROOT / 'bin/harness'))
+    checks['model_profiles'] = {}
+    try:
+        snapshot = model_policy.load_catalog(refresh=args.refresh_models, cache_path=args.catalog_file)
+        for profile in runner['PROFILES']:
+            try:
+                checks['model_profiles'][profile] = model_policy.select_model(
+                    args.model if profile == args.profile else None, profile=profile, snapshot=snapshot)
+            except ValueError as error:
+                checks['model_profiles'][profile] = {'verified': False, 'error': str(error)}
+        report['model'] = checks['model_profiles'][args.profile].get('fcc_model')
+    except (OSError, ValueError) as error:
+        checks['model_catalog_error'] = str(error)
+    try:
+        checks['skills'] = {'valid': True, 'available': runner['local_skills'].list_available(ROOT / 'skills')}
+    except (OSError, ValueError) as error:
+        checks['skills'] = {'valid': False, 'error': str(error)}
+    checks['profile_configs'] = {}
+    for profile in runner['PROFILES']:
+        try:
+            runner['validate_config'](profile)
+            config = json.loads(runner['config_path'](profile).read_text())
+            for server in config['mcpServers'].values():
+                if not shutil.which(server['command']):
+                    raise ValueError('Configured MCP command is missing or not executable')
+            checks['profile_configs'][profile] = {'valid': True}
+        except Exception as error:
+            checks['profile_configs'][profile] = {'valid': False, 'error': str(error)}
+    checks['fcc_executable'] = os.access(report['fcc_claude'], os.X_OK)
+    try:
+        proc = subprocess.run([report['fcc_claude'], '--harness-check'], capture_output=True, text=True, timeout=15)
+        checks['fcc_launcher'] = json.loads(proc.stdout)
+        if proc.returncode != 0:
+            checks['fcc_launcher']['compatible'] = False
+    except Exception as error:
+        checks['fcc_launcher'] = {'compatible': False, 'error': str(error)}
+    try:
+        proc = subprocess.run([str(ROOT / 'bin/fcc-vision-server'), 'check'], capture_output=True, text=True, timeout=15)
+        checks['vision_adapter'] = json.loads(proc.stdout)
+    except Exception as error:
+        checks['vision_adapter'] = {'compatible': False, 'error': str(error)}
+    try:
+        with urllib.request.urlopen(f'http://127.0.0.1:{args.proxy_port}/_harness/status', timeout=3) as response:
+            status = json.load(response)
+        checks['proxy_running'] = status.get('harness') == 'victron-claude' and status.get('vision_adapter') is True
+        checks['free_model_routing'] = (status.get('model_routing_protocol') == 1 and status.get('configured_fallbacks') == []
+                                         and status.get('routing_headers') == [model_policy.MODEL_HEADER, model_policy.RUN_HEADER])
+        checks['model_routing_protocol'] = status.get('model_routing_protocol')
+    except Exception:
+        checks['proxy_running'] = False
+        checks['free_model_routing'] = False
+    try:
+        with MCPClient([str(ROOT / 'reporting/reporting-mcp')], timeout=15) as client:
+            checks['reporting_mcp'] = client.initialize()['serverInfo']
+            checks['reporting_tools'] = sorted(tool['name'] for tool in client.request('tools/list')['tools'])
+        checks['reporting_available'] = checks['reporting_tools'] == ['report_result']
+    except Exception as error:
+        checks['reporting_available'] = False
+        checks['reporting_error'] = f'{type(error).__name__}: {error}'
+    try:
+        checks['services'] = service_profiles.readiness('services')
+        with MCPClient([str(ROOT / 'integrations/services-mcp'), '--mode', 'read'], timeout=15) as client:
+            checks['services_mcp'] = client.initialize()['serverInfo']
+            checks['services_tools'] = sorted(tool['name'] for tool in client.request('tools/list')['tools'])
+        checks['services_available'] = (checks['services'].get('compatible') is True
+                                         and checks['services_tools'] == sorted(service_profiles.RAW_READ_TOOLS))
+    except Exception as error:
+        checks['services_available'] = False
+        checks['services_error'] = f'{type(error).__name__}: {error}'
+    try:
+        native = json.loads((ROOT / '.state/peekaboo.json').read_text())
+        version = subprocess.run([native['binary'], '--version'], capture_output=True, text=True, check=True, timeout=10)
+        checks['peekaboo_version'] = version.stdout.strip()
+        with MCPClient([str(ROOT / 'bin/desktop-mcp'), '--profile', 'observe'], timeout=25) as client:
+            checks['mcp'] = client.initialize()['serverInfo']
+            checks['tool_names'] = [tool['name'] for tool in client.request('tools/list')['tools']]
+            permissions = client.request('tools/call', {'name': 'permissions', 'arguments': {}})
+            checks['permissions'] = permissions.get('_meta', {})
+            checks['permission_details'] = [block['text'] for block in permissions.get('content', []) if block.get('type') == 'text']
+    except Exception as error:
+        checks['desktop_error'] = f'{type(error).__name__}: {error}'
+    try:
+        proc = subprocess.run([str(ROOT / 'browser/chrome-bridge'), 'status'], capture_output=True, text=True, timeout=35)
+        checks['chrome'] = json.loads(proc.stdout)
+        browser = checks['chrome'].get('result', {})
+        checks['chrome_connected'] = proc.returncode == 0 and browser.get('connected') is True
+        expected_version = json.loads((ROOT / 'browser/extension/manifest.json').read_text())['version']
+        checks['chrome_runtime'] = browser_runtime_check(browser, expected_version, CHROME_CATALOG)
+    except Exception as error:
+        checks['chrome_connected'] = False
+        checks['chrome'] = {'error': str(error)}
+    try:
+        proc = subprocess.run([str(ROOT / 'web/web-mcp'), 'check'], capture_output=True, text=True, timeout=15)
+        checks['web_adapter'] = json.loads(proc.stdout)
+        if proc.returncode != 0 or checks['web_adapter'].get('compatible') is not True:
+            raise RuntimeError('Public web adapter compatibility check failed')
+        with MCPClient([str(ROOT / 'web/web-mcp')], timeout=15) as client:
+            checks['web_mcp'] = client.initialize()['serverInfo']
+            checks['web_tools'] = sorted(tool['name'] for tool in client.request('tools/list')['tools'])
+        checks['web_available'] = checks['web_tools'] == ['web_fetch', 'web_search']
+    except Exception as error:
+        checks['web_available'] = False
+        checks['web_error'] = f'{type(error).__name__}: {error}'
+    try:
+        proc = subprocess.run([str(ROOT / 'artifacts/artifacts-mcp'), 'check'], capture_output=True, text=True, timeout=20)
+        checks['artifacts_adapter'] = json.loads(proc.stdout)
+        if proc.returncode != 0 or checks['artifacts_adapter'].get('compatible') is not True:
+            raise RuntimeError('Artifact runtime dependency check failed')
+        with MCPClient([str(ROOT / 'artifacts/artifacts-mcp')], timeout=20) as client:
+            checks['artifacts_mcp'] = client.initialize()['serverInfo']
+            checks['artifacts_tools'] = sorted(tool['name'] for tool in client.request('tools/list')['tools'])
+        checks['artifacts_available'] = checks['artifacts_tools'] == [
+            'artifact_create', 'artifact_inspect', 'artifact_render_pdf', 'artifact_sheet_read']
+    except Exception as error:
+        checks['artifacts_available'] = False
+        checks['artifacts_error'] = f'{type(error).__name__}: {error}'
+    report.update(profile_readiness(checks))
+    report['web_network_test'] = 'not performed by doctor; provider/network availability is checked by actual web tool calls'
+    report['browser_page_access'] = 'per-site permission or user activeTab gesture required; connection alone does not grant page access'
+    report['profile_ready'] = {
+        'observe': report['screen_only_ready'], 'desktop': report['desktop_ready'],
+        'workspace': report['workspace_ready'], 'browser': report['browser_ready'],
+        'research': report['research_ready'],
+        'artifacts': report['artifacts_ready'],
+        'services': report['services_ready'], 'services-write': report['services-write_ready'],
+        'full': report['full_ready'],
+    }[args.profile]
+    report['live_model_test'] = 'not performed by doctor; use bin/harness run --task-file tasks/observe.md'
+    report['service_access'] = 'Adapter readiness only; doctor does not verify authentication, target access, or write authorization. Use bin/services status SERVICE --probe for an explicit identity check.'
+    (ROOT / '.state').mkdir(mode=0o700, exist_ok=True)
+    (ROOT / '.state/doctor.json').write_text(json.dumps(report, indent=2, ensure_ascii=False) + '\n')
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 0 if report['profile_ready'] else 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())

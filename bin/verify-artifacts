@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Independently check a finished tasks/artifacts-smoke.md run without a model."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'lib'))
+import model_policy
+import run_reports
+# Historical runs used the free router; current runs record a reviewed route.
+MODEL = 'open_router/openrouter/free'
+MARKER = 'HARNESS-ARTIFACTS-2026'
+TITLE = 'Harness Artifact Check'
+TOOLS = {'mcp__artifacts__' + name for name in (
+    'artifact_create', 'artifact_inspect', 'artifact_sheet_read', 'artifact_render_pdf')}
+
+
+def xml_text(path, member):
+    with zipfile.ZipFile(path) as archive:
+        info = archive.getinfo(member)
+        if info.file_size > 2_000_000:
+            raise ValueError('Unexpectedly large fixture XML')
+        root = ET.fromstring(archive.read(info))
+    return list(root.itertext())
+
+
+def verify(run_id):
+    if not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}', run_id):
+        raise ValueError('Expected a harness run ID')
+    directory = ROOT / '.runs' / run_id
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError('Run directory is missing or is a symlink')
+    output = directory / 'artifacts'
+    if output.is_symlink() or not output.is_dir():
+        raise ValueError('Artifact directory is missing or is a symlink')
+    command = json.loads((directory / 'command.json').read_text())
+    status = json.loads((directory / 'status.json').read_text())
+    result = json.loads((directory / 'result.json').read_text())
+    argv = command['argv']
+    expected_model = status.get('model', MODEL)
+    controls = command.get('control_tools', [])
+    checks = {
+        'explicit_free_model': model_policy.known_model_ref(expected_model) and argv[argv.index('--model') + 1] == expected_model,
+        'expected_control_tools': controls in ([], [run_reports.TOOL_NAME]),
+        'artifacts_profile': status.get('profile') == 'artifacts',
+        'process_completed': result.get('status') == 'completed',
+        'office_skill_selected': any(x.get('name') == 'office-artifacts' for x in command.get('loaded_skills', [])),
+        'recorded_skill_context': (directory / 'loaded-skills.md').is_file(),
+        'scoped_output_directory': command['environment_overrides'].get('CLAUDE_HARNESS_ARTIFACT_DIR') == str(output),
+    }
+    events = []
+    with (directory / 'stdout.jsonl').open() as stream:
+        for index in range(2000):
+            line = stream.readline(16_000_001)
+            if not line:
+                break
+            if len(line) > 16_000_000:
+                raise ValueError('Unexpectedly large event')
+            events.append(json.loads(line))
+        else:
+            raise ValueError('Too many events for a smoke run')
+    init = next((x for x in events if x.get('type') == 'system' and x.get('subtype') == 'init'), {})
+    # CLI initialization confirms its requested route, not upstream provider provenance.
+    checks['cli_requested_model'] = init.get('model') == expected_model
+    checks['exact_tool_catalog'] = set(init.get('tools', [])) == TOOLS | set(controls)
+    checks['mcp_connected'] = {'name': 'artifacts', 'status': 'connected'} in init.get('mcp_servers', [])
+    calls = [block for event in events if event.get('type') == 'assistant'
+             for block in event.get('message', {}).get('content', [])
+             if isinstance(block, dict) and block.get('type') == 'tool_use']
+    successful_ids = {block.get('tool_use_id') for event in events if event.get('type') == 'user'
+                      for block in event.get('message', {}).get('content', [])
+                      if isinstance(block, dict) and block.get('type') == 'tool_result'
+                      and not block.get('is_error', False) and block.get('content')}
+    successful_calls = [call for call in calls if call.get('id') in successful_ids]
+    counts = {name: sum(x.get('name') == name for x in calls) for name in sorted(TOOLS)}
+    successful_counts = {name: sum(x.get('name') == name for x in successful_calls) for name in sorted(TOOLS)}
+    checks['actual_required_tool_calls'] = all(successful_counts[name] >= minimum for name, minimum in (
+        ('mcp__artifacts__artifact_create', 4), ('mcp__artifacts__artifact_inspect', 4),
+        ('mcp__artifacts__artifact_sheet_read', 1), ('mcp__artifacts__artifact_render_pdf', 1)))
+    def called(name, **expected):
+        return any(call.get('name') == 'mcp__artifacts__' + name and
+                   all(call.get('input', {}).get(key) == value for key, value in expected.items())
+                   for call in successful_calls)
+    checks['four_formats_created_and_inspected'] = all(
+        called('artifact_create', format=extension, filename='harness-smoke.' + extension)
+        and called('artifact_inspect', path=str(output / ('harness-smoke.' + extension)))
+        for extension in ['pdf', 'docx', 'xlsx', 'pptx'])
+    checks['expected_sheet_read'] = called('artifact_sheet_read', path=str(output / 'harness-smoke.xlsx'), sheet='Checks', range='A1:B3')
+    checks['expected_pdf_rendered'] = called('artifact_render_pdf', path=str(output / 'harness-smoke.pdf'), page=1, filename='harness-smoke-page.png')
+    files = {}
+    for name in ['harness-smoke.pdf', 'harness-smoke.docx', 'harness-smoke.xlsx',
+                 'harness-smoke.pptx', 'harness-smoke-page.png']:
+        path = output / name
+        if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 20_000_000:
+            raise ValueError(f'Missing or invalid fixture: {name}')
+        files[name] = {'bytes': path.stat().st_size, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+    docx = '\n'.join(xml_text(output / 'harness-smoke.docx', 'word/document.xml'))
+    pptx = '\n'.join(xml_text(output / 'harness-smoke.pptx', 'ppt/slides/slide1.xml'))
+    checks['docx_content'] = TITLE in docx and MARKER in docx
+    checks['pptx_content'] = TITLE in pptx and MARKER in pptx and 'Count: 37' in pptx
+    with zipfile.ZipFile(output / 'harness-smoke.xlsx') as workbook:
+        ns = {'s': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+        sheet = ET.fromstring(workbook.read('xl/worksheets/sheet1.xml'))
+        strings = []
+        if 'xl/sharedStrings.xml' in workbook.namelist():
+            strings = [''.join(x.itertext()) for x in ET.fromstring(workbook.read('xl/sharedStrings.xml'))]
+        cells = {}
+        cell_nodes = {}
+        for cell in sheet.findall('.//s:c', ns):
+            cell_nodes[cell.attrib['r']] = cell
+            value = cell.find('s:v', ns)
+            cells[cell.attrib['r']] = (strings[int(value.text)] if cell.get('t') == 's' else
+                ''.join(cell.find('s:is', ns).itertext()) if cell.get('t') == 'inlineStr' else
+                value.text if value is not None else None)
+        names = [s.attrib['name'] for s in ET.fromstring(workbook.read('xl/workbook.xml')).findall('.//s:sheet', ns)]
+    checks['xlsx_cells'] = cells == {'A1': 'Item', 'B1': 'Value', 'A2': 'Marker', 'B2': MARKER, 'A3': 'Count', 'B3': '37'}
+    checks['xlsx_numeric_literal'] = ('B3' in cell_nodes and cell_nodes['B3'].get('t', 'n') == 'n'
+                                      and all(cell.find('s:f', ns) is None for cell in cell_nodes.values()))
+    checks['xlsx_sheet'] = names == ['Checks']
+    text_result = subprocess.run(['/opt/homebrew/bin/pdftotext', '-layout', str(output / 'harness-smoke.pdf'), '-'],
+                                 capture_output=True, text=True, timeout=20, check=True)
+    checks['pdf_content'] = TITLE in text_result.stdout and MARKER in text_result.stdout
+    png = (output / 'harness-smoke-page.png').read_bytes()
+    width, height = struct.unpack('>II', png[16:24])
+    checks['pdf_image'] = png[:8] == b'\x89PNG\r\n\x1a\n' and 300 <= width <= 4000 and 300 <= height <= 4000
+    return {'run_id': run_id, 'accepted': all(checks.values()), 'checks': checks, 'tool_call_counts': counts,
+            'successful_tool_call_counts': successful_counts,
+            'files': files, 'visual_review': 'Inspect artifacts/harness-smoke-page.png separately; this checker validates content and image structure.'}
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('run_id')
+    args = parser.parse_args()
+    try:
+        report = verify(args.run_id)
+    except (ValueError, KeyError, IndexError, OSError, struct.error, ET.ParseError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
+        print(json.dumps({'accepted': False, 'error': str(error)}))
+        return 2
+    print(json.dumps(report, indent=2))
+    return 0 if report['accepted'] else 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())

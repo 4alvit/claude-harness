@@ -1,0 +1,571 @@
+# Validation on this Mac
+
+Evidence paths under `.runs/`, `.state/` and `../../output/` refer to private
+local validation archives and are not included in this repository. They record
+historical checks, not results automatically reproduced by cloning the source.
+See [repository setup and testing](REPOSITORY.md) for reproducible checks.
+
+Environment: macOS 26.7, Apple Silicon; Claude Code 2.1.267,
+FCC 5.15.2; local Peekaboo 4.5.0.
+
+## Private repository publication — 2026-10-03
+
+The complete suite passed **334 tests in 61.239 seconds** after moving the
+installation to `claude-harness`, with no skipped tests. The run used
+`HARNESS_TEST_CLAUDE_CLI=/opt/homebrew/bin/claude bash scripts/test.sh -v`, the
+installed FCC interpreter, Node.js, and the existing artifact runtime. Python
+network access was limited to loopback before FCC imports. The installed CLI
+tests used a synthetic local provider, without external model inference.
+
+This includes the four FIFO/directory subcases added after Grok's review and
+two new artifact-launcher tests for portable interpreter selection and missing
+runtime rejection. Real local PDF/DOCX/XLSX/PPTX creation, inspection, and PNG
+rendering also passed. Artifact renderer discovery now covers standard Poppler
+locations on macOS and Linux; other resource and subprocess limits are unchanged.
+
+All nine generated MCP configurations were regenerated, and all twelve embedded
+command paths resolve inside the renamed installation. The pinned Peekaboo
+binary was reused. Current documentation uses the new directory name; stable
+native-host and Python identifiers are unchanged. The compatibility symlink is
+described in [repository setup](REPOSITORY.md).
+
+Git's whitespace check and actionlint passed. The publication source excludes
+private state, credentials, generated MCP paths, local tasks, and run archives.
+A source-only Gitleaks scan raised one finding: the extension manifest's public
+DER key. OpenSSL validated it as a public key; it is the stable extension-ID
+input, not a secret. No other scanner findings were reported. Private logs and
+source-audit evidence remain under `../../output/claude-harness-publication-20261003/`.
+
+An independent comparison matched all **277 installed FCC Python source files**
+to upstream commit `af59bc08b1f9265cee941aaa703fe6280aa69274`. Test dependencies
+pin that commit and archive SHA-256. The new GitHub workflow installs dependencies
+then runs fixture tests; it intentionally omits the nine optional installed-Claude
+checks. Local results above do not establish hosted CI status or Linux runtime
+coverage; the pull request's checks record those separately.
+
+## Model routing, service profiles, and reliable results (2026-10-02)
+
+The current implementation was exercised through the installed Claude CLI and
+the dedicated FCC proxy at `127.0.0.1:18082`. Three parallel implementation
+tracks covered model routing, service profiles, and structured results. A
+separate peer review of the acceptance changes found no blocking issue.
+Installed FCC and Claude files were not modified. The existing FCC service on
+port 8082 and existing service account configuration were preserved.
+
+The final full suite passed **317 tests in 66.357 seconds**, including the
+optional tests against the real installed Claude CLI with a local synthetic
+provider. Those compatibility tests consume no external model quota. The
+22 smoke-acceptance regressions include malformed reports, excess recovery
+attempts, task errors, interspersed actions, duplicate publication, and calls
+after publication. Run the same complete suite with:
+
+```bash
+HARNESS_TEST_CLAUDE_CLI=/opt/homebrew/bin/claude \
+  ~/.local/share/uv/tools/free-claude-code/bin/python \
+  -m unittest discover -s tests -p 'test_*.py'
+```
+
+The captured log is `.state/tests-final-20261002.log`.
+
+### Verified implementation
+
+- Model selection pins a reviewed route per run, checks all advertised prices
+  and required tool/image capabilities against a fresh catalog, and disables
+  saved FCC fallbacks. The 2026-10-02 21:03 UTC public catalog snapshot contained
+  all seven reviewed routes. These are availability and pricing checks, not
+  evidence that every route can complete a task.
+- A local launcher restores routing headers after FCC sanitizes its environment
+  and removes alternate provider selectors. The proxy binds each request to
+  its run and model; auxiliary Claude model aliases use the same pinned route.
+- Actual CLI tests established that Claude 2.1.267 bare mode omits native Write,
+  Glob, and Grep. Runs selecting those tools now use standard mode with explicit
+  isolation controls and the exact selected tool catalog. Local synthetic
+  provider tests verify native execution, omitted-tool denial, and instruction,
+  memory, hook, and MCP isolation. See [CLI compatibility](CLI_COMPATIBILITY.md).
+- The process-local FCC converter preserves tool calls, reasoning, images,
+  and message order while replacing an otherwise empty assistant text message
+  with a neutral placeholder. This addresses the observed Cohere HTTP 400
+  compatibility failure without dropping messages or changing installed files.
+- Every automated run gets a strict reporting MCP. Reports are bound to the
+  run and published once. At most two rejected schema-only submissions may be
+  corrected before publication; task actions cannot be repeated as part of
+  recovery. Process failures still override claimed success. Independent
+  acceptance remains separate from the worker's self-report.
+- The services profiles expose bounded diagnostics/reads and separately
+  selected writes. Setup regenerated all nine profile configurations, and
+  doctor reported all nine readiness indicators true. This proves adapter and
+  prerequisite readiness, not model inference, service authorization, or
+  success in an arbitrary application.
+
+### Fresh end-to-end acceptance
+
+**Workspace code passed** in run `20261002T213102Z-2a6a10b7`, using the explicit
+North route and `workspace-code-readback-v3`. All **33 independent checks**
+passed. The worker read 19 fresh synthetic records, wrote `aggregate.py` through
+native Write, executed exactly `python3 aggregate.py`, read the complete saved
+output, and published one valid report. The verifier independently recomputed
+the four groups, checked input integrity, matched script content to the Write
+call, and confirmed the exact file set and tool sequence. No report retry was
+needed. This verifies the generated program on this fixture, not every possible
+input. Evidence: `.runs/20261002T213102Z-2a6a10b7/acceptance.json`.
+
+**Native desktop control passed** in run `20261002T211223Z-f965300a`, using the
+explicit Omni route. All **19 independent checks** passed in about 101 seconds.
+The worker observed a fresh random code and color in the dedicated demo app,
+entered the matching challenge, and activated Record. The application recorded
+one fresh successful attempt. One earlier click call was refused before
+dispatch because its snapshot was stale; the worker refreshed its observation.
+The subsequent click was dispatched with an unconfirmed receipt, and the worker
+observed the result instead of repeating the action. A fresh screenshot and
+the application's independent result confirmed success. No built-in file or
+shell tools were exposed. Evidence:
+`.runs/20261002T211223Z-f965300a/acceptance.json`.
+
+**Offline service diagnostics passed** in run `20261002T210838Z-34e98357`, using
+the explicit North route. All **25 original acceptance checks** passed: exactly
+one offline `services_status {}` call and one recorded report, with no remote
+service operation or fixture file creation. The current verifier also accepts
+this preserved `services-offline-v1` evidence under its original strict report
+contract. Evidence: `.runs/20261002T210838Z-34e98357/acceptance.json`.
+
+The previous office-artifact run `20261002T173813Z-689fa828` was also rechecked
+without inference: all **21 current checks** passed for its five saved files.
+The new check accepts reviewed current routes and the historical free-router
+reference; the original acceptance and visual-review records were preserved.
+No fresh office-artifact generation or browser task was run in this phase.
+
+### Evidence boundaries and remaining limits
+
+The route headers and CLI initialization establish the requested model, not the
+actual upstream provider or backend revision. Accepted runs retain this
+provenance limitation explicitly. The runner intentionally keeps
+`independently_accepted: false` in its own result; a separate `acceptance.json`
+holds the independent verdict.
+
+A Qwen probe received an upstream shared-pool HTTP 429. Subsequent Nemotron and
+Dots probes hit FCC's provider admission state and were inconclusive; they do
+not establish independent rate limits for those models. No admission state was
+cleared to evade a limit, and no failed task was silently switched to another
+model. The accepted Omni desktop run was a separate, explicitly selected route.
+For reproducing today's successful desktop path, select `--model omni`; Qwen
+remains the configured visual default.
+
+Read-only identity probes succeeded for the existing GitHub and GitLab account
+configuration. Slack, Confluence, Terraform, Telegram, and IRC remain
+unconfigured. IRC currently reports prerequisites rather than implementing a
+connection. There were no remote service writes or sent messages. IGW changes
+and iPhone application installation were not performed.
+
+Earlier failed workspace attempts remain rejected and unchanged. They exposed
+bare-mode tool suppression, provider message compatibility, an extra output
+read, and a rejected report format. Future fixture contracts were versioned
+when their requirements changed; no earlier failure was rewritten as a pass.
+The precise sequence, report recovery rules, and preserved run IDs are in
+[repeatable smoke tests](SMOKE_TESTS.md). The tool profiles and these evidence
+checks are not an OS sandbox against the same local user.
+
+## Portable skills and artifact tools (2026-10-02)
+
+The runner now loads five local workflow packs explicitly through `--skill`.
+The selected bodies enter user context; metadata records source SHA-256 hashes
+and byte counts. Loader tests cover traversal, symlinks, malformed metadata,
+UTF-8/size/count limits, duplicate selection, and preservation of tool subsets.
+
+Interactive startup was tested in a dedicated subprocess PTY, without controlling
+iTerm's UI. The first run, `.runs/20261002T173129Z-1fb13c93`, displayed the selected
+repository skill and explicit free model but used an unnecessary Bash `echo` to
+announce readiness. The initial instruction was clarified to acknowledge only
+in text and call no tool until a task arrives. The corrected run,
+`.runs/20261002T173424Z-5fa63327`, visibly acknowledged readiness without a tool
+call and waited for the task. Ctrl-C closed the owned session with exit 0.
+Its `acceptance.json` records startup evidence; it does not claim completion of
+a repository task. Interactive transcripts are not saved by the harness.
+
+Artifact tools use the local bundled Python runtime and Poppler. Diagnostic
+startup verified all four advertised tools and available format libraries;
+`artifacts_ready` and `full_ready` were true. Diagnostic readiness alone is not
+document creation or visual acceptance.
+
+**The live artifact test passed:** `.runs/20261002T173813Z-689fa828`, using
+`artifacts` and `office-artifacts`, completed in about 100 seconds. The real CLI
+init event confirmed `open_router/openrouter/free`, one connected `artifacts`
+server, and exactly its four tools. Ten calls succeeded: four creates, four
+inspections, one spreadsheet range read, and one PDF render. No tool permission
+denials occurred. Fresh DOCX, PDF, XLSX, PPTX, and PNG files were created with
+mode `0600` in this run's artifact directory.
+
+`bin/verify-artifacts 20261002T173813Z-689fa828` independently passed all 20
+checks and wrote its captured output to the run's `acceptance.json`. It matches
+successful tool-result IDs to calls and checks exact file targets, actual OOXML
+content, numeric literal B3=37 without formulas, PDF text, and PNG structure.
+The orchestrator also viewed the 827×1170 PNG: the complete title, Verification
+heading, and marker were readable without clipping or missing glyphs.
+`visual-review.json` records that separate observation. DOCX/PPTX layout rendering
+was not part of this test; their content was verified structurally.
+
+The worker's final JSON contained an extra closing brace. The runner correctly
+kept `task_outcome: unverified`; the independent file checker reported
+`accepted: true`. A malformed self-report is not silently repaired into success.
+
+The full suite passed **159 tests**. The artifact module's 14 tests were also
+independently reviewed and rerun, including the final encoded-XML rejection case.
+Five verifier regressions reject a string or formula in the numeric test cell,
+failed/unmatched tool results, and incorrect read/render targets. Five skill
+packs passed frontmatter validation. Public documentation remains English.
+
+## Live tests
+
+1. `fcc-claude` was invoked with **`--model open_router/openrouter/free`**.
+   Claude's `system/init` event confirmed that model, `dontAsk`, and a connected
+   `peekaboo` MCP server. The worker called `permissions` and `app action=list`
+   and received actual responses. Run: `.runs/20261001T234333Z-bb35326d`.
+2. A real screenshot-only test exercised the full path: Claude → MCP → Peekaboo →
+   FCC adapter → OpenRouter. The model read a random code and circle color from
+   a dedicated **Claude Harness Demo** window. Both values exactly matched the
+   local reference; neither was present in the prompt, and OCR/AX was not used
+   to obtain the answer. The model returned the required JSON.
+   Run: `.runs/20261001T234617Z-77005505`.
+3. The MCP policy was tested separately: calls prohibited by the observe profile
+   never reach native MCP, malformed JSON does not crash the transport, and
+   termination of the child server stops the wrapper without hanging.
+
+The first run ignored the required JSON format even though its tools worked.
+The runner therefore stores `task_outcome` separately from process status and
+marks an unstructured response `unverified`. Do not trust `completed` alone.
+
+## Permissions and control verification
+
+After the user's confirmation and local Touch ID authentication, Accessibility
+was granted to the Peekaboo binary. **iTerm (`/Applications/iTerm.app`)** was then
+added separately to Accessibility and Screen & System Audio Recording; both
+switches were verified in System Settings. The graphical Claude application's
+permission was not changed. macOS warned that iTerm might need to restart for
+screen recording; existing terminal sessions were not forcibly terminated.
+
+A fresh diagnostic from Codex confirmed Screen Recording, Accessibility, and
+Event Synthesizing: `desktop_ready: true`. The user then ran `bin/doctor` in
+iTerm and provided its output: Screen Recording, Accessibility, Event
+Synthesizing, `desktop_ready`, and free routing were all true. The user thus
+confirmed the diagnostic specifically from iTerm. CUA prohibits controlling the
+iTerm application itself; we did not control its existing terminal sessions.
+
+The live run `.runs/20261001T235722Z-06e7b050` called `set_value` and `click`;
+the test application recorded a fresh successful result. Because the field
+already contained the correct text before the run, this proves that the button
+was activated, but does not prove fresh text entry. The model repeated the click
+after native MCP returned `isError`, even though `_meta` indicated that the action
+had already been sent. The wrapper now includes those details in visible text
+for the model as `HARNESS_ACTION_RECEIPT`; the original `isError`, metadata, and
+image are preserved.
+
+**The full repeat test passed:** `.runs/20261002T000011Z-d2ffff4a` (2026-10-01
+local time, 2026-10-02 UTC). A new test application generated a different random
+code and an empty field. Claude received a screenshot, read the code and color,
+performed `set_value`, one `click`, and a fresh observation. Independent checks
+confirmed a matching `run_id`, a new `recorded_at` after task start, both match
+flags, and `success:true`; `attempt:1`. The check is recorded in `acceptance.json`
+inside the run directory. The full run took about 154 seconds; free-model latency
+is substantial.
+
+The model placed an explanation before the JSON block, so the runner's strict
+parser kept `task_outcome:unverified`. This test's success was established from
+the application's fresh independent record and the observed UI change, rather
+than the model's self-assessment.
+
+Repeatable test:
+
+```bash
+cd ~/victron/claude-harness
+bin/doctor
+bin/demo-app open
+bin/harness run --profile desktop --task-file tasks/desktop-smoke.md --timeout 180 --max-turns 12
+```
+
+Independent acceptance: `.state/demo-result.json` must contain `success: true`,
+`code_matches: true`, `color_matches: true`, and the same `run_id` as
+`.state/demo-expected.json`. The result timestamp must be later than the start
+of the task under test; a successful result from an earlier run does not count.
+Also verify a current screenshot showing the application's confirmation.
+
+IGW settings and installation of an application on the iPhone **were not
+performed**. These are future task examples for which no endpoint, secrets,
+or installation link has been supplied. Templates were prepared using Inverter
+Desktop source code and Apple documentation.
+
+## Fixed defects
+
+- Homebrew's Peekaboo 4.6.0 crashed with `_swift_initBorrow`. The official local
+  4.5.0 binary was installed with a verified SHA-256; the newly added, nonworking
+  Homebrew installation was removed.
+- FCC serialized MCP images as base64 text. The fix applies only in the dedicated
+  process, guarded by a source fingerprint check. The existing FCC on port 8082
+  and the installed Python package are unchanged.
+- MCP wrapper termination through `os._exit` was replaced with orderly shutdown.
+- UI profile rejection, missing permissions, timeouts, and invalid responses are
+  not reported as verified success of an action in the application.
+
+## Expanded access: workspace, interactive, and Chrome
+
+- The live `workspace` run `.runs/20261002T013544Z-09e09681` read random input
+  text using Read, created a transformed file using Write, and ran a Bash check.
+  Exact contents, SHA-256, absence of permission denials, the explicit model ID,
+  and `--bare` were independently confirmed; `acceptance.json` contains
+  `accepted:true`. The model returned `task_outcome:succeeded`.
+- The live interactive startup `.runs/20261002T013831Z-69ceff22` displayed
+  Claude 2.1.267, `open_router/openrouter/free`, the correct directory, and
+  `don't ask on` in a dedicated test PTY. No trust or authentication prompt
+  appeared; Ctrl-C stopped only that process. Result: `interactive_closed`,
+  exit 0. The user's iTerm was not touched.
+- Live MCP after enabling `--bare`: `.runs/20261002T013918Z-27940f9a`.
+  The init event confirmed a connected Peekaboo server; the only tool called
+  was `permissions`. `acceptance.json` was true. The model again did not follow
+  the JSON format, leaving `task_outcome:unverified` despite the verified MCP call.
+- The expanded native MCP catalog was checked: 12 tools for observe and 21
+  for desktop. Live `space/list` and `dock/list` calls completed without error.
+  The new Spaces, Dock, and paste mutations were not separately exercised on
+  the live UI.
+- `verify_state` targeting the Demo window by name and exact PID returned
+  **unknown**: Peekaboo reported incomplete identification of other processes.
+  This is an observed limitation of native 4.5; `isError:false` does not mean
+  the predicate was satisfied. The contract requires direct observation of
+  the target window through inspect_ui/see.
+- The Chrome MV3 extension and Native Messaging host are implemented; the host
+  is registered for the current user. Fourteen browser tests cover the actual
+  local transport and mocked Chrome APIs, including ownership, groups, DOM
+  freshness, the installer, and cancellation of pending actions when a client
+  disconnects. The user manually loaded the extension into Chrome. CUA had
+  previously refused to open `chrome://extensions/` under its browser URL policy;
+  no alternative method was used to bypass that restriction.
+
+**The live Chrome smoke test passed** on 2026-10-01 at 20:08 PDT:
+`.runs/20261002T030806Z-77d18162`. The real fcc-claude, explicitly using
+`open_router/openrouter/free`, connected to the `chrome` MCP server and called
+browser_status, browser_open twice, browser_tabs, browser_group_update, and
+browser_tabs again. It created two inactive tabs for example.com and the
+official tabGroups documentation. They belong to one group whose name means
+**"Claude Harness · ready"**, with color **green**, group ID `1763956259`, and
+tab IDs `32390210`, `32390213`. The exact observed label is preserved in
+acceptance.json (local evidence: `../.runs/20261002T030806Z-77d18162/acceptance.json`).
+
+After the model finished, a separate CLI request read Chrome's actual state
+and verified both URLs, ownership, the shared group, its name, and its color.
+`acceptance.json` contains `accepted:true`; the model also returned valid final
+JSON with `task_outcome:succeeded`. The tabs were left open for inspection.
+At that stage, `doctor --profile full` returned `browser_ready:true`,
+`profile_ready:true`, and exit code 0. The later runtime-version check described
+below deliberately requires reloading the updated extension.
+
+This initial run verified tabs and groups, **not DOM click/fill**. At that time no persistent site
+permissions were granted (`grantedOrigins:[]`); access to page contents requires
+the user's activeTab gesture or permission for the specific site through the
+popup. A successful connection does not prove access to page contents.
+
+A Chrome API operation already dispatched may complete after client cancellation;
+cancellation is not a rollback. New or pending steps check cancellation and their
+execution deadline, and an uncertain result requires observation before retrying.
+
+## Second expansion: web, orchestration, native access, and forms
+
+The second expansion adds 17 Chrome tools in extension 1.1.0, 22 desktop tools,
+the research profile, browser ownership continuation, historical context, recent
+run listing, and cooperative cancellation. Root and specialist agents reviewed
+each other's code. Findings fixed during review include stale submitter/form/link
+identity, leftover worker process-group children, clipboard response association,
+fixture lifetime enforcement, per-profile diagnostic configuration checks, and
+bounded public web parsing.
+
+**Public web passed a real model test:** `.runs/20261002T045930Z-cdb7f102`,
+explicitly using `open_router/openrouter/free`. The init catalog contained exactly
+`mcp__web__web_fetch` and `mcp__web__web_search`. Three actual tool calls fetched
+example.com, searched for the Chrome tabGroups documentation, and fetched the
+official result. Independent inspection matched each tool result to its call,
+verified the actual URLs/content, and recorded `accepted:true` in acceptance.json.
+The later local parser bounds were verified with adversarial offline fixtures.
+
+A preceding built-in WebFetch/WebSearch probe exposed an empty CLI tool catalog
+and made zero calls, despite the model claiming success. Its record in
+`.state/web-tools-probe/acceptance.json` is explicitly `accepted:false`. The new
+public MCP is the functional implementation; built-in tool claims are not evidence.
+
+**Continuation exposed a model instruction-following failure:** the original
+historical session had no owned tabs; the cause was not established. A fresh
+disposable tab was then created by `.runs/20261002T050030Z-0e4b926d`. Follow-up
+`.runs/20261002T050113Z-2db45e35` correctly reused ownership and renamed its group,
+but then called browser_close despite an explicit instruction not to close it.
+The independent readback confirmed the tab was gone. That run is marked
+`accepted:false`, although the model reported success. This prompted the exact
+per-run `--only-tools` restriction, including explicit CLI denials for omitted
+tools. The subsequent bounded continuation test is recorded below.
+
+**Bounded continuation then passed:** `.runs/20261002T050615Z-39d7547a`
+created exactly one inactive local fixture tab with only open/status/tabs exposed.
+Follow-up `.runs/20261002T050709Z-9816d498` used `--continue-browser`,
+`--context-from`, and an exact status/tabs/group_update subset. The actual Claude
+init catalog contained only those three tools; close/open/navigation/DOM tools
+were absent. Four actual calls verified the original tab, updated the group,
+and verified it again. A separate CLI readback confirmed that tab `32390329`
+remained owned in group `183444733`, titled **Claude Harness · bounded continuation**
+and colored blue. Both runs have independent `accepted:true` records. The tab
+was deliberately left open for the subsequent user-authorized DOM fixture test.
+
+New clipboard/lifecycle operations were checked against the real native catalog
+and tested with fake native responses; no personal clipboard read/write or app
+quit/relaunch was performed. Browser select/check/submit/scroll/history have
+controller and DOM regression tests. The later live fixture validation is recorded
+below. An old 1.0.0 connection alone does not make the new browser/full profile
+ready; doctor detects a version/catalog mismatch.
+
+The final full suite passed **122 tests** (2026-10-01, 22:06 PDT), including
+39 runner tests, 17 browser tests, and 14 public web tests. The exact tool-subset
+logic also passed 24 independently generated profile/selection checks.
+All 19 public Markdown files were checked for English-only prose
+and valid local links; shell examples and Python source files passed syntax
+checks. Generated private run evidence was preserved unchanged except for added
+independent acceptance records.
+
+## Live DOM validation after the user's extension reload
+
+On 2026-10-01 at 22:37 PDT, the user had reloaded extension **1.1.0** and granted
+only `http://127.0.0.1:56797/*`. `doctor --profile full` returned exit 0 with
+all readiness flags true. No further extension reload or broader site grant was
+needed for this validation.
+
+Real FCC run `.runs/20261002T053735Z-11e6d220` used the explicit free model and an
+exact 11-tool browser subset. It made 24 actual calls. Independent checks confirmed:
+
+- One new inactive owned tab, ID `32390335`, group `193308680`.
+- The random visible code was read and filled; IGW was selected; the checkbox was
+  checked; submission occurred exactly once.
+- The fixture's own result file confirmed every input and `success:true`,
+  `attempt:1`, with a timestamp inside the run. A subsequent DOM snapshot showed
+  the acceptance message.
+- Scroll moved from 0 to 600 pixels and back to 0, verified by fresh snapshots.
+- The observed link opened the expected local history-target page. The tab stayed
+  owned and open; no close/reload tool was available or called.
+
+**The combined task was partial.** History back/forward returned Chrome's
+"Cannot find a next page in history" error. The model repeated the attempt and
+did not produce the required final report schema, so `task_outcome:unverified`
+was retained. Independent `acceptance.json` records `form_click_scroll:true`,
+`history_navigation:false`, and overall `accepted:false`; the successful subset
+is not presented as a fully successful combined task.
+
+Two direct diagnostic sequences reproduced the history failure using the normal
+Chrome API, including a fresh inactive owned tab navigated with browser_navigate.
+The temporary diagnostic tab was closed; the original model test tab was retained.
+Evidence is in `.state/history-live-navigation.json` and
+`.state/history-fresh-navigation.json`. No history override, injected activation,
+or disabled browser protection was used.
+
+Chromium's implementation uses the same error for back and forward. Its history
+intervention can make entries without user activation ineligible, and extension
+tabs.update explicitly marks navigation as renderer-initiated. This explains the
+observations consistently with browser policy; exact internal entry flags were
+not read from the user's Chrome process.
+[History intervention](https://chromium.googlesource.com/chromium/src/+/refs/heads/lkgr/docs/history_manipulation_intervention.md),
+[tabs API implementation](https://github.com/chromium/chromium/blob/main/chrome/browser/extensions/api/tabs/tabs_api.cc).
+
+The Python bridge now reports the precise `NO_NAVIGABLE_HISTORY` condition and
+the requested direction, and the worker contract stops retries on that condition.
+This improves diagnosis while preserving Chrome's actual navigation behavior.
+One bounded live verification confirmed the new error code and direction against
+the same owned tab; `.state/history-error-verified.json` preserves the response.
+The final suite after this correction passed **124 tests**, including the two
+new native-messaging transport regressions. All 19 public Markdown files and
+28 shell examples passed the English-language, local-link and syntax checks.
+
+## Repeating automated checks
+
+The full run after the first expansion passed **all 72 tests** (2026-10-01,
+18:39 PDT), including 20 runner tests and 14 browser tests. It also confirmed
+that the explicit model ID, auxiliary aliases, and an unknown auxiliary name
+all route to free, and that the isolated proxy does not inherit saved FCC fallbacks.
+
+```bash
+~/.local/share/uv/tools/free-claude-code/bin/python -m unittest discover -s ~/victron/claude-harness/tests -p 'test_*.py'
+```
+
+Offline tests use mock processes, local sockets and PTYs, and the real FCC
+converter. They do not use the external network or the user's interface.
+Compilation and signing of the test AppKit application, Python syntax, and
+dry-run commands were also checked separately.
+
+## Worker-contract compression — 2026-10-02 23:25 UTC
+
+`CLAUDE.md` was reduced from 20,728 to 7,681 UTF-8 bytes (62.94%).
+Operation/maintenance instructions moved to `docs/MAINTENANCE.md`; runtime
+implementation and selected tool catalogs did not change. An independent
+semantic review checked the effective worker contract, including unchanged
+per-run instructions and report/tool schemas. Its two wording corrections
+were applied before final measurement.
+
+Four paired installed-CLI cases (workspace, research, full and a narrow full
+subset) all exited successfully against an inert loopback provider. No task
+tools or external inference were called. Before/after task messages and tool
+definitions were identical; reporting correction limits, model pinning and
+scope remained present. Every request saved 13,254 wire bytes. This validates
+prompt assembly and size reduction, not live task quality equivalence.
+
+The prior source and new source, exact captured requests, hashes, measurements
+and review are preserved under `../../output/claude-harness-prompt-compression/`.
+See [context-budget update](CONTEXT_BUDGET.md#applied-worker-contract-compression)
+for the per-profile results. No new unit tests or full-suite rerun were needed
+for this documentation change.
+
+## Capability-scoped worker context — 2026-10-03 00:50 UTC
+
+The runner now assembles shared rules plus mandatory sections for the selected
+capabilities, and records the exact append prompt and source provenance in each
+private run directory. This changes runtime prompt assembly. Tool catalogs,
+profile permissions, desktop locking, model routing and reporting behavior remain
+unchanged. Full with Bash retains every section; browser continuation retains
+browser ownership rules even with a narrowed tool selection.
+
+The complete suite passed **331 tests in 64.719 seconds**, using the installed
+FCC Python and enabling the installed-Claude fixture tests. This includes all
+58 runner tests and 11 new instruction-loader tests; the three new runner tests
+are part of those 58, not additional. Checks cover all nine profiles, narrow
+selections, interactive/automated instructions, source integrity, invalid or
+missing required files, parent-directory swaps, size bounds, exact private prompt
+snapshots and matching hashes. Required-file failure is checked before creation
+of run artifacts or worker execution. Python non-loopback sockets were blocked
+before importing FCC/tokenizer code; Claude fixtures used isolated configuration
+and explicit inert loopback endpoints. No OS-wide network sandbox is claimed.
+
+Seven before/after installed-CLI pairs all exited successfully and made no task
+tool calls. Tool definitions, task messages and requested output reserve were
+identical. Dynamic instructions matched after fixture-workdir normalization.
+Complete-request savings range from 5.60% for desktop to 33.79% for research;
+full retains every rule and grows by 81 bytes. See the
+[per-profile measurements](CONTEXT_BUDGET.md#applied-capability-scoped-instructions).
+
+An independent agent reviewed semantic preservation, selection and failure
+behavior. Two defects in an intermediate implementation were fixed before the
+final suite: a misplaced loader call and parent-path symlink traversal. The final
+review and additional directory-swap probes passed. Evidence, source snapshots,
+the full test log and reproducible comparison checks are preserved in
+`../../output/claude-harness-context-scoping/`. These checks establish assembly,
+guard retention and request-size savings; they do not establish identical live
+model task quality or guarantee that every future request fits a model window.
+
+## Review follow-up — 2026-10-03
+
+The corrected native Grok assessment did not identify a runtime defect in the
+supported instruction selections. Its nonregular-file coverage recommendation
+is now implemented in
+`RunnerTests.test_nonregular_required_instructions_fail_without_blocking_or_launching`.
+The test replaces either the shared `CLAUDE.md` or required `desktop.md` with
+an actual FIFO without a writer, then a directory. Every case must return
+`configuration_error`, identify the regular-file requirement, and create neither
+run artifacts nor a worker invocation. Each subprocess has a five-second
+deadline so a blocking FIFO open fails the test instead of hanging the suite.
+
+All **15 focused tests passed in 1.857 seconds**: 11 instruction-loader tests,
+the new runner test with four input cases, and the three existing runner tests
+for missing instructions, private prompt provenance and interactive behavior.
+These counts include the existing tests; they are not additional model runs.
+Validation used local synthetic runner fixtures with the Python non-loopback
+network guard enabled. No runtime code, instruction text, selected tools or
+model routing changed, so the previously captured wire measurements remain
+applicable. Live task-quality equivalence and model-aware budget admission
+remain separate, unimplemented validation and engineering work.

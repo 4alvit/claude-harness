@@ -1,0 +1,8 @@
+# FCC 5.15.2: this commit matches all 277 installed Python source files reviewed.
+free-claude-code @ https://github.com/Alishahryar1/free-claude-code/archive/af59bc08b1f9265cee941aaa703fe6280aa69274.zip#sha256=70bd355c7b0d4b142d2675968b5105c553f417b8b216db6a2e3577188c264c18
+python-docx==1.2.0
+python-pptx==1.0.2
+openpyxl==3.1.5
+pypdf==6.10.0
+reportlab==4.4.9
+Pillow==12.3.0

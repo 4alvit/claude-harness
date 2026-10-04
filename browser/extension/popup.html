@@ -1,0 +1,11 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Claude Harness Browser</title>
+<style>body{font:14px system-ui;width:330px;margin:18px;color:#18222e}h1{font-size:17px}button,select{width:100%;margin:5px 0;padding:9px}p{line-height:1.4}small{color:#536477}#status{white-space:pre-wrap;word-break:break-word}</style></head>
+<body><h1>Claude Harness Browser</h1><p id="status">Checking…</p>
+<button id="connect">Reconnect local bridge</button>
+<label>Task session<select id="session"></select></label>
+<button id="adopt">Give this tab to the selected task</button>
+<p><small>Opening this popup grants temporary page access to the current tab. Adoption allows the selected task to navigate, edit or close this tab.</small></p>
+<button id="allow">Allow page access on this site</button>
+<button id="revoke">Remove this site's saved access</button>
+<p id="site"></p><script src="popup.js" type="module"></script></body></html>

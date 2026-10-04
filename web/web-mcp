@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+task_web_root="$(cd "$(dirname "$0")" && pwd)"
+task_fcc_python="${FCC_PYTHON:-$HOME/.local/share/uv/tools/free-claude-code/bin/python}"
+if [[ ! -x "$task_fcc_python" ]]; then
+  echo "FCC Python not found. Set FCC_PYTHON to the existing FCC environment interpreter." >&2
+  exit 2
+fi
+umask 077
+exec "$task_fcc_python" "$task_web_root/web_mcp.py" "$@"

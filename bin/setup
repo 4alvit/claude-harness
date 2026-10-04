@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Install the tested local Peekaboo release and regenerate absolute MCP paths."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'lib'))
+import service_profiles
+VERSION = '4.5.0'
+DIGEST = 'a65323e5c79a0094c860199c86f99248c60955d9803ac2fa7a62b18494186beb'
+URL = f'https://github.com/openclaw/Peekaboo/releases/download/v{VERSION}/peekaboo-macos-arm64.tar.gz'
+
+
+def main():
+    os.umask(0o077)
+    if platform.system() != 'Darwin' or platform.machine() != 'arm64':
+        raise RuntimeError('This pinned installer targets Apple Silicon macOS; review the release for other architectures.')
+    destination = ROOT / '.vendor' / f'peekaboo-{VERSION}'
+    binary = destination / 'peekaboo-macos-arm64' / 'peekaboo'
+    if not binary.is_file():
+        destination.parent.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='claude-harness-install-') as temporary:
+            archive = Path(temporary) / 'peekaboo.tar.gz'
+            with urllib.request.urlopen(URL, timeout=60) as response, archive.open('wb') as output:
+                shutil.copyfileobj(response, output)
+            if hashlib.sha256(archive.read_bytes()).hexdigest() != DIGEST:
+                raise RuntimeError('Peekaboo archive checksum mismatch; refusing extraction.')
+            staging = Path(temporary) / 'extract'
+            staging.mkdir()
+            with tarfile.open(archive) as package:
+                for member in package.getmembers():
+                    if member.name.startswith('/') or '..' in Path(member.name).parts or member.issym() or member.islnk():
+                        raise RuntimeError('Unexpected archive path/link.')
+                package.extractall(staging)
+            # This directory is exclusively owned by this installer.
+            destination.mkdir(exist_ok=True)
+            shutil.copytree(staging, destination, dirs_exist_ok=True)
+    observed = subprocess.run([str(binary), '--version'], capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+    if f'Peekaboo {VERSION}' not in observed:
+        raise RuntimeError(f'Unexpected binary version: {observed}')
+    (ROOT / '.state').mkdir(exist_ok=True, mode=0o700)
+    state = {'version': VERSION, 'binary': str(binary), 'archive_sha256': DIGEST, 'source_url': URL}
+    (ROOT / '.state/peekaboo.json').write_text(json.dumps(state, indent=2) + '\n')
+    desktop = {'command': str(ROOT / 'bin/desktop-mcp'), 'args': ['--profile', 'desktop']}
+    observe = {'command': str(ROOT / 'bin/desktop-mcp'), 'args': ['--profile', 'observe']}
+    chrome = {'command': str(ROOT / 'browser/browser-mcp'), 'args': ['--profile', 'control']}
+    web = {'command': str(ROOT / 'web/web-mcp'), 'args': []}
+    artifacts = {'command': str(ROOT / 'artifacts/artifacts-mcp'), 'args': []}
+    services = service_profiles.mcp_config(ROOT, 'services')['mcpServers']['services']
+    services_write = service_profiles.mcp_config(ROOT, 'services-write')['mcpServers']['services']
+    configurations = {
+        'mcp.observe.json': {'peekaboo': observe},
+        'mcp.json': {'peekaboo': desktop},
+        'mcp.workspace.json': {},
+        'mcp.browser.json': {'chrome': chrome},
+        'mcp.research.json': {'web': web},
+        'mcp.artifacts.json': {'artifacts': artifacts},
+        'mcp.services.json': {'services': services},
+        'mcp.services-write.json': {'services': services_write},
+        'mcp.full.json': {'peekaboo': desktop, 'chrome': chrome, 'web': web, 'artifacts': artifacts, 'services': services},
+    }
+    for name, servers in configurations.items():
+        config = {'mcpServers': servers}
+        (ROOT / name).write_text(json.dumps(config, indent=2) + '\n')
+    print(json.dumps({'installed': observed, 'binary': str(binary), 'configs': list(configurations)}))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as error:
+        print(f'setup: {error}', file=sys.stderr)
+        sys.exit(2)

@@ -1,0 +1,1190 @@
+"""Offline runner contract tests; never invoke a model or desktop application."""
+
+import fcntl
+import datetime as dt
+import hashlib
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+import runpy
+from types import SimpleNamespace
+
+
+SOURCE = Path(__file__).resolve().parents[1] / "bin/harness"
+FIXTURE = r'''#!/usr/bin/env python3
+import json, os, pathlib, sys, time
+if '--print' in sys.argv:
+    task = sys.stdin.read()
+else:
+    print('INTERACTIVE_READY', flush=True)
+    task = sys.stdin.readline().strip()
+pathlib.Path("received.json").write_text(json.dumps({"argv": sys.argv[1:], "task": task,
+                                                    "host": os.environ.get("HOST"), "port": os.environ.get("PORT"),
+                                                    "run_id": os.environ.get("CLAUDE_HARNESS_RUN_ID"),
+                                                    "workdir_env": os.environ.get("CLAUDE_HARNESS_WORKDIR"),
+                                                    "artifact_dir_env": os.environ.get("CLAUDE_HARNESS_ARTIFACT_DIR"),
+                                                    "report_dir_env": os.environ.get("HARNESS_RUN_DIR"),
+                                                    "model_env": os.environ.get("CLAUDE_HARNESS_MODEL"),
+                                                    "cli_mode_env": os.environ.get("CLAUDE_HARNESS_CLI_MODE"),
+                                                    "custom_headers": os.environ.get("ANTHROPIC_CUSTOM_HEADERS"),
+                                                    "cwd": str(pathlib.Path.cwd())}))
+print(json.dumps({"type": "system", "subtype": "init"}), flush=True)
+if task.startswith("structured"):
+    sys.path.insert(0, str(pathlib.Path(__file__).parent / "lib"))
+    import run_reports
+    run_dir = pathlib.Path(os.environ["HARNESS_RUN_DIR"])
+    report = {"outcome": "succeeded", "summary": "Structured fixture completed",
+              "evidence": ["Read back fixture state: ready"], "changes": [], "blockers": []}
+    if task == "structured_invalid":
+        (run_dir / run_reports.REPORT_FILE).write_text('{broken')
+        (run_dir / run_reports.REPORT_FILE).chmod(0o600)
+    else:
+        run_reports.store_report(run_dir, report)
+    if task == "structured_failure":
+        sys.exit(7)
+    if task == "structured_no_event":
+        sys.exit(0)
+    if task == "structured_timeout":
+        time.sleep(60)
+if task == "orphan":
+    import subprocess
+    child_code = "import os,pathlib,signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); pathlib.Path('orphan-ready').write_text(str(os.getpid())); time.sleep(60) # claude-harness-orphan-fixture"
+    child = subprocess.Popen([sys.executable, "-c", child_code], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.monotonic() + 3
+    while not pathlib.Path('orphan-ready').exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    pathlib.Path('orphan.json').write_text(json.dumps({"pid": child.pid, "pgid": os.getpgid(child.pid)}))
+if task == "timeout":
+    print("fixture waiting", file=sys.stderr, flush=True)
+    time.sleep(60)
+elif task == "invalid":
+    print("not a Claude result")
+elif task == "failure":
+    print("fixture provider error", file=sys.stderr)
+    sys.exit(7)
+else:
+    result = {"type": "result", "subtype": "success", "is_error": False, "result": "Fixture task completed"}
+    if task == "structured_invalid":
+        result["result"] = json.dumps(report)
+    if task in {"denied", "structured_denied"}:
+        result["permission_denials"] = [{"tool_name": "Bash", "tool_input": {"command": "example"}}]
+    elif task == "max_turns":
+        result.update(subtype="error_max_turns", is_error=True)
+    elif task.startswith("report:"):
+        result["result"] = task[len("report:"):]
+    print(json.dumps(result), flush=True)
+'''
+
+
+PROXY_FIXTURE = r'''import json, pathlib, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+class FixtureProxy(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/_harness/status":
+            self.send_error(404)
+            return
+        body = pathlib.Path(sys.argv[1]).read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args):
+        pass
+server = ThreadingHTTPServer(("127.0.0.1", 0), FixtureProxy)
+print(server.server_port, flush=True)
+server.serve_forever(poll_interval=0.01)
+'''
+
+
+class RunnerTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name).resolve()
+        (self.root / "bin").mkdir()
+        self.runner = self.root / "bin/harness"
+        shutil.copy2(SOURCE, self.runner)
+        (self.root / "lib").mkdir()
+        for module in ("skills.py", "model_policy.py", "run_reports.py", "service_profiles.py", "worker_instructions.py"):
+            shutil.copy2(SOURCE.parents[1] / "lib" / module, self.root / "lib" / module)
+        shutil.copytree(SOURCE.parents[1] / "integrations", self.root / "integrations", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(SOURCE.parents[1] / "reporting", self.root / "reporting", ignore=shutil.ignore_patterns("__pycache__"))
+        self.catalog = self.root / "catalog.json"
+        self.catalog.write_text(json.dumps({
+            "schema_version": 1, "source": "https://openrouter.ai/api/v1/models",
+            "fetched_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "data": [{"id": name, "pricing": {"prompt": "0", "completion": "0"},
+                      "architecture": {"input_modalities": ["text"] + (["image"] if image else []),
+                                       "output_modalities": ["text"]},
+                      "supported_parameters": ["tools", "tool_choice"]}
+                     for name, image in (("qwen/qwen3.8-27b:free", True), ("cohere/north-mini-code:free", False),
+                                         ("nvidia/nemotron-3-super-120b-a12b:free", False), ("openrouter/free", True))]}))
+        self.proxy_status = {"harness": "victron-claude", "vision_adapter": True,
+                             "model_routing_protocol": 1, "configured_fallbacks": [],
+                             "routing_headers": ["X-Harness-Model", "X-Harness-Run-ID"]}
+        self.proxy_status_file = self.root / "proxy-status.json"
+        self.proxy_status_file.write_text(json.dumps(self.proxy_status))
+        self.proxy = subprocess.Popen([sys.executable, "-c", PROXY_FIXTURE, str(self.proxy_status_file)],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.proxy_port = int(self.proxy.stdout.readline())
+        (self.root / "CLAUDE.md").write_text("Never invent successful UI actions.\n")
+        shutil.copytree(SOURCE.parents[1] / "instructions", self.root / "instructions")
+        for filename in ("mcp.json", "mcp.observe.json"):
+            (self.root / filename).write_text(json.dumps({"mcpServers": {"peekaboo": {"command": "/fixture/peekaboo"}}}))
+        (self.root / "mcp.workspace.json").write_text('{"mcpServers": {}}')
+        (self.root / "mcp.browser.json").write_text(json.dumps({"mcpServers": {"chrome": {"command": "/fixture/chrome"}}}))
+        (self.root / "mcp.research.json").write_text(json.dumps({"mcpServers": {"web": {"command": "/fixture/web"}}}))
+        (self.root / "mcp.artifacts.json").write_text(json.dumps({"mcpServers": {"artifacts": {"command": "/fixture/artifacts"}}}))
+        (self.root / "mcp.full.json").write_text(json.dumps({"mcpServers": {
+            "peekaboo": {"command": "/fixture/peekaboo"}, "chrome": {"command": "/fixture/chrome"},
+            "web": {"command": "/fixture/web"}, "artifacts": {"command": "/fixture/artifacts"},
+            "services": {"command": str(self.root / "integrations/services-mcp"), "args": ["--mode", "read"]}}}))
+        for profile, mode in (("services", "read"), ("services-write", "write")):
+            (self.root / f"mcp.{profile}.json").write_text(json.dumps({"mcpServers": {"services": {
+                "command": str(self.root / "integrations/services-mcp"), "args": ["--mode", mode]}}}))
+        self.fixture = self.root / "mock-fcc"
+        self.fixture.write_text(FIXTURE)
+        self.fixture.chmod(0o700)
+        self.lock = self.root / "desktop.lock"
+
+    def tearDown(self):
+        self.proxy.terminate()
+        self.proxy.communicate(timeout=5)
+        self.temporary.cleanup()
+
+    def runner_command(self, mode, *extra):
+        return [sys.executable, str(self.runner), mode, "--catalog-file", str(self.catalog),
+                "--proxy-port", str(self.proxy_port), *extra]
+
+    def command(self, task="success", *extra):
+        return self.runner_command('run', "--prompt", task,
+                "--executable", str(self.fixture), "--lock-file", str(self.lock), *extra)
+
+    def run_task(self, task="success", *extra):
+        process = subprocess.run(self.command(task, *extra), capture_output=True, text=True, timeout=15)
+        self.assertEqual(process.stderr, "")
+        return process, json.loads(process.stdout)
+
+    def add_skill(self, name="fixture-workflow", body="Inspect the file and verify the output."):
+        directory = self.root / "skills" / name
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / "SKILL.md"
+        path.write_text(f"---\nname: {name}\ndescription: A local fixture workflow.\n---\n\n{body}\n", encoding="utf-8")
+        return path
+
+    def test_artifacts_profile_has_four_tools_private_output_and_no_gui_lock(self):
+        workdir = self.root / "office project"
+        workdir.mkdir()
+        with self.lock.open("w") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            process, result = self.run_task("create a file", "--profile", "artifacts", "--workdir", str(workdir))
+        self.assertEqual(process.returncode, 0)
+        self.assertFalse(result["uses_desktop_lock"])
+        received = json.loads((workdir / "received.json").read_text())
+        argv = received["argv"]
+        self.assertEqual(argv[argv.index("--tools") + 1], "")
+        self.assertEqual(argv[argv.index("--allowedTools") + 1].split(","), [
+            "mcp__artifacts__artifact_inspect", "mcp__artifacts__artifact_create",
+            "mcp__artifacts__artifact_sheet_read", "mcp__artifacts__artifact_render_pdf", "mcp__reporting__report_result"])
+        self.assertEqual(received["workdir_env"], str(workdir))
+        output = Path(result["artifacts"]) / "artifacts"
+        self.assertEqual(result["artifact_directory"], str(output))
+        self.assertEqual(received["artifact_dir_env"], str(output))
+        self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o700)
+        command = json.loads((Path(result["artifacts"]) / "command.json").read_text())
+        self.assertEqual(command["environment_overrides"]["CLAUDE_HARNESS_ARTIFACT_DIR"], str(output))
+
+    def test_scoped_instructions_and_private_prompt_match_actual_worker_argv(self):
+        process, result = self.run_task("Inspect a public URL", "--profile", "research",
+                                        "--only-tools", "mcp__web__web_fetch")
+        self.assertEqual(process.returncode, 0)
+        received = json.loads((self.root / "received.json").read_text())
+        argv = received["argv"]
+        prompt = argv[argv.index("--append-system-prompt") + 1]
+        metadata = result["worker_instructions"]
+        self.assertEqual(metadata["sections"], ["research"])
+        self.assertIn("primary sources", prompt)
+        self.assertNotIn("browser_status", prompt)
+        self.assertNotIn("Call `permissions`", prompt)
+        self.assertIn("at most two corrections", prompt)
+        self.assertIn("Do not change the model or launch another worker", prompt)
+        saved = Path(metadata["system_prompt_file"])
+        self.assertEqual(saved.read_text(), prompt)
+        self.assertEqual(stat.S_IMODE(saved.stat().st_mode), 0o600)
+        self.assertEqual(metadata["system_prompt_utf8_bytes"], len(prompt.encode()))
+        self.assertEqual(metadata["system_prompt_sha256"], hashlib.sha256(prompt.encode()).hexdigest())
+        command = json.loads((Path(result["artifacts"]) / "command.json").read_text())
+        self.assertEqual(command["worker_instructions"], metadata)
+
+    def test_missing_required_instructions_prevent_artifacts_and_worker_launch(self):
+        (self.root / "instructions/desktop.md").unlink()
+        process, result = self.run_task("Do not launch")
+        self.assertEqual(process.returncode, 2)
+        self.assertEqual(result["status"], "configuration_error")
+        self.assertFalse((self.root / ".runs").exists())
+        self.assertFalse((self.root / "received.json").exists())
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX named pipes")
+    def test_nonregular_required_instructions_fail_without_blocking_or_launching(self):
+        for relative in ("CLAUDE.md", "instructions/desktop.md"):
+            path = self.root / relative
+            original = path.read_bytes()
+            for kind in ("fifo", "directory"):
+                with self.subTest(source=relative, kind=kind):
+                    path.unlink()
+                    if kind == "fifo":
+                        os.mkfifo(path, 0o600)
+                    else:
+                        path.mkdir()
+                    try:
+                        # A FIFO with no writer must fail, not hang in open().
+                        # The subprocess deadline also catches that regression.
+                        process = subprocess.run(self.command("Do not launch"),
+                                                 capture_output=True, text=True, timeout=5)
+                        self.assertEqual(process.returncode, 2, process.stdout + process.stderr)
+                        self.assertEqual(process.stderr, "")
+                        result = json.loads(process.stdout)
+                        self.assertEqual(result["status"], "configuration_error")
+                        self.assertIn("regular files", result["error"])
+                        self.assertFalse((self.root / ".runs").exists())
+                        self.assertFalse((self.root / "received.json").exists())
+                    finally:
+                        if kind == "directory":
+                            path.rmdir()
+                        else:
+                            path.unlink()
+                        path.write_bytes(original)
+
+    def test_interactive_scoped_context_has_no_automated_reporting_publication(self):
+        process = subprocess.run(self.runner_command('interactive', "--dry-run", "--profile", "research",
+                                  "--executable", str(self.fixture)), capture_output=True, text=True)
+        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+        result = json.loads(process.stdout)
+        prompt = Path(result["worker_instructions"]["system_prompt_file"]).read_text()
+        self.assertEqual(result["worker_instructions"]["sections"], ["research"])
+        self.assertIn("Wait for the user's tasks", prompt)
+        self.assertNotIn("On completion publish exactly one report", prompt)
+        self.assertEqual(result["control_tools"], [])
+
+    def test_selected_skills_are_user_context_with_hashes_and_unchanged_permissions(self):
+        canary = self.root / "must-not-be-created"
+        marker = f"literal `touch {canary}` $(touch {canary}) workflow"
+        path = self.add_skill(body=marker)
+        task = self.root / "file-task.md"
+        task.write_text("Inspect only the requested artifact.")
+        args = self.runner_command('run', "--task-file", str(task),
+                "--profile", "artifacts", "--skill", "fixture-workflow", "--only-tools", "mcp__artifacts__artifact_inspect",
+                "--executable", str(self.fixture))
+        process = subprocess.run(args, capture_output=True, text=True, timeout=15)
+        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+        result = json.loads(process.stdout)
+        received = json.loads((self.root / "received.json").read_text())
+        argv = received["argv"]
+        self.assertIn(marker, received["task"])
+        self.assertTrue(received["task"].endswith(task.read_text()))
+        self.assertNotIn(marker, argv[argv.index("--append-system-prompt") + 1])
+        self.assertEqual(argv[argv.index("--allowedTools") + 1], "mcp__artifacts__artifact_inspect,mcp__reporting__report_result")
+        self.assertEqual(len(argv[argv.index("--disallowedTools") + 1].split(",")), 3)
+        self.assertEqual(argv[argv.index("--model") + 1], "open_router/qwen/qwen3.8-27b:free")
+        self.assertIn("--bare", argv)
+        self.assertIn("--disable-slash-commands", argv)
+        selected = result["loaded_skills"]
+        self.assertEqual([item["name"] for item in selected], ["fixture-workflow"])
+        self.assertEqual(selected[0]["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+        directory = Path(result["artifacts"])
+        self.assertEqual((directory / "input.md").read_text(), received["task"])
+        self.assertIn(marker, (directory / "loaded-skills.md").read_text())
+        self.assertEqual(stat.S_IMODE((directory / "loaded-skills.md").stat().st_mode), 0o600)
+        self.assertEqual(json.loads((directory / "command.json").read_text())["loaded_skills"], selected)
+        self.assertFalse(canary.exists())
+
+    def test_skills_list_is_explicit_and_does_not_load_without_flag(self):
+        self.add_skill(body="UNSELECTED_SKILL_MARKER")
+        process = subprocess.run([sys.executable, str(self.runner), "skills"], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(process.stdout), {"skills": [{"name": "fixture-workflow", "description": "A local fixture workflow."}]})
+        process, result = self.run_task("unchanged user task")
+        received = json.loads((self.root / "received.json").read_text())
+        self.assertEqual(received["task"], "unchanged user task")
+        self.assertEqual(result["loaded_skills"], [])
+        self.assertFalse((Path(result["artifacts"]) / "loaded-skills.md").exists())
+
+    def test_interactive_skills_use_initial_user_prompt_with_recorded_redaction(self):
+        self.add_skill(body="SELECTED_INTERACTIVE_WORKFLOW")
+        process = subprocess.run(self.runner_command('interactive', "--dry-run", "--profile", "artifacts",
+                                  "--skill", "fixture-workflow", "--executable", str(self.fixture)), capture_output=True, text=True)
+        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+        result = json.loads(process.stdout)
+        directory = Path(result["artifacts"])
+        command = json.loads((directory / "command.json").read_text())
+        self.assertEqual(command["stdin"], "terminal")
+        self.assertEqual(command["initial_user_prompt"], "input.md")
+        self.assertEqual(command["argv"][-2], "--")
+        self.assertNotIn("SELECTED_INTERACTIVE_WORKFLOW", json.dumps(command))
+        self.assertIn("SELECTED_INTERACTIVE_WORKFLOW", (directory / "input.md").read_text())
+        self.assertIn("Wait for the user's task", (directory / "input.md").read_text())
+        self.assertIn("Do not call any tool", (directory / "input.md").read_text())
+        self.assertEqual(command["argv"][command["argv"].index("--model") + 1], "open_router/qwen/qwen3.8-27b:free")
+
+    def test_invalid_selected_skills_rejected_before_run_artifacts_or_launch(self):
+        self.add_skill()
+        for names in [("../outside",), ("fixture-workflow", "fixture-workflow"), ("missing",), ("fixture-workflow/SKILL.md",)]:
+            with self.subTest(names=names):
+                extra = [argument for name in names for argument in ("--skill", name)]
+                process, result = self.run_task("ignored", *extra)
+                self.assertEqual(process.returncode, 2)
+                self.assertEqual(result["status"], "configuration_error")
+                self.assertFalse((self.root / ".runs").exists())
+                self.assertFalse((self.root / "received.json").exists())
+
+    def test_success_uses_exact_model_isolation_and_private_artifacts(self):
+        process, result = self.run_task("task with unicode: настройки IGW")
+        self.assertEqual(process.returncode, 0)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["task_outcome"], "unverified")
+        received = json.loads((self.root / "received.json").read_text())
+        argv = received["argv"]
+        self.assertEqual(argv[argv.index("--model") + 1], "open_router/qwen/qwen3.8-27b:free")
+        self.assertEqual(argv[argv.index("--tools") + 1], "")
+        self.assertEqual(argv[argv.index("--setting-sources") + 1], "")
+        self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
+        self.assertIn("--strict-mcp-config", argv)
+        self.assertIn("--bare", argv)
+        self.assertEqual(received["cli_mode_env"], "bare")
+        self.assertEqual(result["cli_mode"], "bare")
+        self.assertNotIn("--dangerously-skip-permissions", argv)
+        self.assertEqual(received["task"], "task with unicode: настройки IGW")
+        self.assertEqual(received["host"], "127.0.0.1")
+        self.assertEqual(received["port"], str(self.proxy_port))
+        self.assertEqual(received["run_id"], result["run_id"])
+        self.assertNotIn(received["task"], argv)
+        self.assertEqual(argv[argv.index("--mcp-config") + 1], str(Path(result["artifacts"]) / "mcp.run.json"))
+        directory = Path(result["artifacts"])
+        self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
+        for name in ("status.json", "result.json", "stdout.jsonl", "stderr.log", "task.md", "command.json"):
+            self.assertEqual(stat.S_IMODE((directory / name).stat().st_mode), 0o600)
+        native = json.loads((directory / "result.json").read_text())["claude_result"]
+        self.assertEqual(native["result"], "Fixture task completed")
+
+    def test_desktop_profile_selects_desktop_mcp(self):
+        process, result = self.run_task("success", "--profile", "desktop", "--max-turns", "3", "--proxy-port", str(self.proxy_port))
+        self.assertEqual(process.returncode, 0)
+        argv = json.loads((self.root / "received.json").read_text())["argv"]
+        self.assertEqual(argv[argv.index("--mcp-config") + 1], str(Path(result["artifacts"]) / "mcp.run.json"))
+        self.assertEqual(argv[argv.index("--max-turns") + 1], "3")
+        self.assertEqual(result["proxy_port"], self.proxy_port)
+
+    def test_workspace_profile_uses_explicit_native_tools_and_requested_cwd(self):
+        workdir = self.root / "project with spaces"
+        workdir.mkdir()
+        with self.lock.open("w") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            process, result = self.run_task("success", "--profile", "workspace", "--workdir", str(workdir))
+        self.assertEqual(process.returncode, 0)
+        self.assertEqual(result["workdir"], str(workdir))
+        self.assertFalse(result["uses_desktop_lock"])
+        self.assertIsNone(result["lock_file"])
+        received = json.loads((workdir / "received.json").read_text())
+        self.assertEqual(received["cwd"], str(workdir))
+        argv = received["argv"]
+        self.assertEqual(argv[argv.index("--tools") + 1], "Read,Edit,Write,Glob,Grep,Bash")
+        self.assertEqual(argv[argv.index("--allowedTools") + 1], "Read,Edit,Write,Glob,Grep,Bash,mcp__reporting__report_result")
+        self.assertEqual(argv[argv.index("--mcp-config") + 1], str(Path(result["artifacts"]) / "mcp.run.json"))
+        self.assertNotIn("--bare", argv)
+        self.assertEqual(received["cli_mode_env"], "standard")
+        self.assertEqual(result["cli_mode"], "standard")
+        command = json.loads((Path(result["artifacts"]) / "command.json").read_text())
+        self.assertEqual(command["cwd"], str(workdir))
+
+    def test_browser_and_full_profiles_pin_browser_tools(self):
+        for profile in ("browser", "full"):
+            with self.subTest(profile=profile):
+                process, result = self.run_task("success", "--profile", profile)
+                self.assertEqual(process.returncode, 0)
+                self.assertTrue(result["uses_desktop_lock"])
+                argv = json.loads((self.root / "received.json").read_text())["argv"]
+                allowed = argv[argv.index("--allowedTools") + 1].split(",")
+                chrome = [name for name in allowed if name.startswith("mcp__chrome__")]
+                self.assertEqual(len(chrome), 17)
+                self.assertIn("mcp__chrome__browser_group", chrome)
+                self.assertIn("mcp__chrome__browser_snapshot", chrome)
+                self.assertIn("mcp__chrome__browser_submit", chrome)
+                self.assertTrue(all("*" not in name for name in allowed))
+                self.assertEqual("Bash" in allowed, profile == "full")
+                self.assertEqual("--bare" in argv, profile != "full")
+                self.assertEqual(result["cli_mode"], "standard" if profile == "full" else "bare")
+                self.assertEqual("mcp__peekaboo__click" in allowed, profile == "full")
+                self.assertEqual("mcp__peekaboo__clipboard" in allowed, profile == "full")
+                self.assertEqual("mcp__web__web_fetch" in allowed, profile == "full")
+                self.assertEqual("mcp__artifacts__artifact_create" in allowed, profile == "full")
+                self.assertEqual(argv[argv.index("--mcp-config") + 1], str(Path(result["artifacts"]) / "mcp.run.json"))
+
+    def test_only_tools_narrows_mcp_catalog_and_explicitly_disallows_close(self):
+        selected = ["mcp__chrome__browser_status", "mcp__chrome__browser_tabs", "mcp__chrome__browser_group_update"]
+        process, result = self.run_task("preserve tabs", "--profile", "browser", "--only-tools", ",".join(selected))
+        self.assertEqual(process.returncode, 0)
+        received = json.loads((self.root / "received.json").read_text())
+        argv = received["argv"]
+        self.assertEqual(argv[argv.index("--tools") + 1], "")
+        self.assertEqual(argv[argv.index("--allowedTools") + 1].split(","), selected + ["mcp__reporting__report_result"])
+        disallowed = argv[argv.index("--disallowedTools") + 1].split(",")
+        self.assertIn("mcp__chrome__browser_close", disallowed)
+        self.assertEqual(len(disallowed), 14)
+        self.assertFalse(set(selected) & set(disallowed))
+        self.assertEqual(result["permitted_tools"], selected)
+        self.assertEqual(result["only_tools"], selected)
+        command = json.loads((Path(result["artifacts"]) / "command.json").read_text())
+        self.assertEqual(command["selected_tools"], selected)
+        self.assertEqual(command["disallowed_tools"], disallowed)
+        self.assertEqual(result["disallowed_tools"], disallowed)
+        self.assertEqual(argv[argv.index("--model") + 1], "open_router/cohere/north-mini-code:free")
+
+    def test_only_tools_narrows_native_and_mixed_profile_tools(self):
+        for profile, selected, expected_native in [
+            ("workspace", ["Read", "Grep"], "Read,Grep"),
+            ("full", ["Read", "mcp__chrome__browser_tabs"], "Read"),
+        ]:
+            with self.subTest(profile=profile):
+                process, result = self.run_task("inspect only", "--profile", profile, "--only-tools", ",".join(selected))
+                self.assertEqual(process.returncode, 0)
+                argv = json.loads((self.root / "received.json").read_text())["argv"]
+                self.assertEqual(argv[argv.index("--tools") + 1], expected_native)
+                self.assertEqual(argv[argv.index("--allowedTools") + 1].split(","), selected + ["mcp__reporting__report_result"])
+                disallowed = argv[argv.index("--disallowedTools") + 1].split(",") if "--disallowedTools" in argv else []
+                self.assertTrue(all(name.startswith("mcp__") for name in disallowed))
+                self.assertNotIn("Bash", disallowed)
+                self.assertNotIn("Write", disallowed)
+                self.assertIn("Bash", result["omitted_tools"])
+                self.assertIn("Write", result["omitted_tools"])
+                self.assertEqual(result["disallowed_tools"], disallowed)
+                self.assertEqual(result["permitted_tools"], selected)
+
+    def test_native_subsets_choose_compatible_mode_and_exact_catalog_narrowing(self):
+        # The installed CLI omits Write/Glob/Grep from bare mode's catalog. Native omissions
+        # are enforced by --tools; explicit denials are needed only for MCP tools.
+        for selected in (["Read", "Write"], ["Write"], ["Read", "Edit"], ["Read", "Grep"], ["Glob"]):
+            with self.subTest(selected=selected):
+                process, result = self.run_task("native subset", "--profile", "workspace", "--only-tools", ",".join(selected))
+                self.assertEqual(process.returncode, 0, result)
+                received = json.loads((self.root / "received.json").read_text())
+                argv = received["argv"]
+                self.assertEqual(argv[argv.index("--tools") + 1].split(","), selected)
+                self.assertEqual(argv[argv.index("--allowedTools") + 1].split(","), selected + ["mcp__reporting__report_result"])
+                self.assertNotIn("--disallowedTools", argv)
+                standard_mode = bool({"Write", "Glob", "Grep"}.intersection(selected))
+                self.assertEqual("--bare" in argv, not standard_mode)
+                self.assertEqual(result["cli_mode"], "standard" if standard_mode else "bare")
+                self.assertEqual(received["cli_mode_env"], result["cli_mode"])
+                self.assertEqual(result["disallowed_tools"], [])
+                omitted = [name for name in ["Read", "Edit", "Write", "Glob", "Grep", "Bash"] if name not in selected]
+                self.assertEqual(result["omitted_tools"], omitted)
+                self.assertFalse(set(result["omitted_tools"]) & set(selected))
+                command = json.loads((Path(result["artifacts"]) / "command.json").read_text())
+                self.assertEqual(command["omitted_tools"], omitted)
+                self.assertEqual(command["disallowed_tools"], [])
+                self.assertEqual(command["environment_overrides"]["CLAUDE_HARNESS_CLI_MODE"], result["cli_mode"])
+
+    def test_only_tools_rejects_empty_duplicates_unknown_patterns_and_cross_profile(self):
+        cases = [("workspace", value) for value in ("", " ", "Read,", "Read,,Edit", "Read,Read", "Read, Read", "Read,Unknown", "Bash(*)", "*", "mcp__chrome__browser_tabs")]
+        cases += [("browser", "Bash"), ("browser", "mcp__chrome__browser_*"), ("observe", "mcp__peekaboo__click")]
+        for profile, names in cases:
+            with self.subTest(profile=profile, names=names):
+                process, result = self.run_task("must not launch", "--profile", profile, "--only-tools", names)
+                self.assertEqual(process.returncode, 2)
+                self.assertEqual(result["status"], "configuration_error")
+                self.assertIn("--only-tools", result["error"])
+                self.assertFalse((self.root / "received.json").exists())
+                self.assertFalse((self.root / ".runs").exists())
+
+    def test_interactive_only_tools_and_omission_preserve_expected_flags(self):
+        command = self.runner_command('interactive', "--profile", "full", "--dry-run",
+                   "--only-tools", "Read,mcp__chrome__browser_tabs", "--executable", str(self.fixture))
+        process = subprocess.run(command, capture_output=True, text=True, timeout=10)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        result = json.loads(process.stdout)
+        argv = json.loads((Path(result["artifacts"]) / "command.json").read_text())["argv"]
+        self.assertEqual(argv[argv.index("--tools") + 1], "Read")
+        self.assertEqual(argv[argv.index("--allowedTools") + 1], "Read,mcp__chrome__browser_tabs")
+        self.assertIn("mcp__chrome__browser_close", argv[argv.index("--disallowedTools") + 1].split(","))
+        self.assertNotIn("--print", argv)
+        process, result = self.run_task("unchanged default", "--profile", "workspace")
+        self.assertEqual(process.returncode, 0)
+        argv = json.loads((self.root / "received.json").read_text())["argv"]
+        self.assertEqual(argv[argv.index("--tools") + 1], "Read,Edit,Write,Glob,Grep,Bash")
+        self.assertNotIn("--disallowedTools", argv)
+        self.assertIsNone(result["only_tools"])
+        self.assertEqual(result["disallowed_tools"], [])
+
+    def test_profile_configs_reject_unselected_mcp_servers(self):
+        (self.root / "mcp.workspace.json").write_text('{"mcpServers":{"peekaboo":{"command":"x"}}}')
+        process, result = self.run_task("success", "--profile", "workspace")
+        self.assertEqual(process.returncode, 2)
+        self.assertEqual(result["status"], "configuration_error")
+        (self.root / "mcp.browser.json").write_text('{"mcpServers":{"chrome":{"url":"http://localhost"}}}')
+        process, _ = self.run_task("success", "--profile", "browser")
+        self.assertEqual(process.returncode, 2)
+        self.assertFalse((self.root / "received.json").exists())
+
+    def test_research_profile_has_only_public_web_mcp_and_no_desktop_lock(self):
+        with self.lock.open("w") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            process, result = self.run_task("research", "--profile", "research")
+        self.assertEqual(process.returncode, 0)
+        self.assertEqual(result["permitted_tools"], ["mcp__web__web_fetch", "mcp__web__web_search"])
+        self.assertFalse(result["uses_desktop_lock"])
+        argv = json.loads((self.root / "received.json").read_text())["argv"]
+        self.assertEqual(argv[argv.index("--tools") + 1], "")
+        self.assertEqual(argv[argv.index("--mcp-config") + 1], str(Path(result["artifacts"]) / "mcp.run.json"))
+
+    def test_invalid_workdir_fails_before_creating_run_or_launching(self):
+        for path in (self.root / "missing", self.root / "CLAUDE.md"):
+            with self.subTest(path=path):
+                process, result = self.run_task("success", "--workdir", str(path))
+                self.assertEqual(process.returncode, 2)
+                self.assertEqual(result["status"], "configuration_error")
+                self.assertFalse((self.root / "received.json").exists())
+                self.assertFalse((self.root / ".runs").exists())
+
+    def test_interactive_dry_run_has_exact_model_tools_and_no_print_flags(self):
+        command = self.runner_command('interactive', "--profile", "full", "--dry-run",
+                   "--executable", str(self.fixture), "--lock-file", str(self.lock))
+        process = subprocess.run(command, capture_output=True, text=True, timeout=15)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        result = json.loads(process.stdout)
+        argv = json.loads((Path(result["artifacts"]) / "command.json").read_text())["argv"]
+        self.assertEqual(argv[argv.index("--model") + 1], "open_router/qwen/qwen3.8-27b:free")
+        self.assertNotIn("--bare", argv)
+        self.assertEqual(result["cli_mode"], "standard")
+        self.assertNotIn("--print", argv)
+        self.assertNotIn("--output-format", argv)
+        self.assertNotIn("--no-session-persistence", argv)
+        self.assertNotIn("--dangerously-skip-permissions", argv)
+        self.assertFalse(result["transcript_captured"])
+        self.assertFalse(self.lock.exists())
+
+    def test_interactive_requires_real_terminal(self):
+        process = subprocess.run(self.runner_command('interactive', "--executable", str(self.fixture)),
+                                 capture_output=True, text=True, timeout=15)
+        self.assertEqual(process.returncode, 2)
+        self.assertIn("requires a terminal", json.loads(process.stdout)["error"])
+        self.assertFalse((self.root / "received.json").exists())
+
+    def test_interactive_foreground_terminal_and_desktop_lock_lifecycle(self):
+        self.add_skill(body="INTERACTIVE_SKILL_BODY")
+        command = self.runner_command('interactive', "--profile", "desktop",
+                   "--executable", str(self.fixture), "--lock-file", str(self.lock), "--timeout", "10",
+                   "--skill", "fixture-workflow")
+        pid, terminal = pty.fork()
+        if pid == 0:
+            os.execv(sys.executable, command)
+        output = b""
+        reaped = False
+        try:
+            deadline = time.monotonic() + 10
+            while b"INTERACTIVE_READY" not in output and time.monotonic() < deadline:
+                if select.select([terminal], [], [], 0.2)[0]:
+                    output += os.read(terminal, 65536)
+            self.assertIn(b"INTERACTIVE_READY", output)
+            with self.lock.open("a+") as lock:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            os.write(terminal, b"done\n")
+            while time.monotonic() < deadline:
+                if select.select([terminal], [], [], 0.2)[0]:
+                    try:
+                        block = os.read(terminal, 65536)
+                    except OSError:
+                        break
+                    if not block:
+                        break
+                    output += block
+            _, status = os.waitpid(pid, 0)
+            reaped = True
+            self.assertEqual(os.waitstatus_to_exitcode(status), 0, output.decode(errors="replace"))
+            statuses = [json.loads(path.read_text()) for path in (self.root / ".runs").glob("*/status.json")]
+            self.assertEqual(statuses[-1]["status"], "interactive_closed")
+            self.assertEqual(statuses[-1]["task_outcome"], "unverified")
+            received = json.loads((self.root / "received.json").read_text())
+            self.assertEqual(received["task"], "done")
+            self.assertEqual(received["argv"][-2], "--")
+            self.assertIn("INTERACTIVE_SKILL_BODY", received["argv"][-1])
+            self.assertNotIn("INTERACTIVE_SKILL_BODY", received["argv"][received["argv"].index("--append-system-prompt") + 1])
+            self.assertEqual(received["artifact_dir_env"], statuses[-1]["artifact_directory"])
+            with self.lock.open("a+") as lock:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            if not reaped:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                os.waitpid(pid, 0)
+            os.close(terminal)
+
+    def test_interactive_timeout_stops_child_and_releases_lock(self):
+        command = self.runner_command('interactive', "--profile", "desktop",
+                   "--executable", str(self.fixture), "--lock-file", str(self.lock), "--timeout", "0.3")
+        pid, terminal = pty.fork()
+        if pid == 0:
+            os.execv(sys.executable, command)
+        output = b""
+        reaped = False
+        try:
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                if select.select([terminal], [], [], 0.2)[0]:
+                    try:
+                        block = os.read(terminal, 65536)
+                    except OSError:
+                        break
+                    if not block:
+                        break
+                    output += block
+            _, status = os.waitpid(pid, 0)
+            reaped = True
+            self.assertEqual(os.waitstatus_to_exitcode(status), 124, output.decode(errors="replace"))
+            result = json.loads(next((self.root / ".runs").glob("*/status.json")).read_text())
+            self.assertEqual(result["status"], "timeout")
+            with self.assertRaises(ProcessLookupError):
+                os.kill(result["pid"], 0)
+            with self.lock.open("a+") as lock:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            if not reaped:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                os.waitpid(pid, 0)
+            os.close(terminal)
+
+    def test_worker_report_separates_task_outcome_from_completed_process(self):
+        for outcome in ("succeeded", "partial", "blocked", "needs_input"):
+            with self.subTest(outcome=outcome):
+                report = {"outcome": outcome, "summary": "Reported result", "evidence": ["observed state"], "changes": [],
+                          "blockers": ["Missing fixture input"] if outcome in {"blocked", "needs_input"} else []}
+                process, result = self.run_task("report:" + json.dumps(report))
+                self.assertEqual(process.returncode, 0)
+                self.assertEqual(result["status"], "completed")
+                self.assertEqual(result["task_outcome"], outcome)
+        report["outcome"] = "blocked"
+        _, result = self.run_task("report:```json\n" + json.dumps(report) + "\n```")
+        self.assertEqual(result["task_outcome"], "blocked")
+
+    def test_incomplete_or_unsupported_worker_report_is_unverified(self):
+        for report in ({"outcome": "succeeded"}, {"outcome": "succeeded", "summary": "Done", "evidence": [], "changes": [], "blockers": []}, ["succeeded"]):
+            with self.subTest(report=report):
+                _, result = self.run_task("report:" + json.dumps(report))
+                self.assertEqual(result["task_outcome"], "unverified")
+
+    def test_dry_run_never_launches_fixture_or_acquires_lock(self):
+        process, result = self.run_task("success", "--dry-run")
+        self.assertEqual(process.returncode, 0)
+        self.assertEqual(result["status"], "dry_run")
+        self.assertFalse((self.root / "received.json").exists())
+        self.assertFalse(self.lock.exists())
+
+    def test_provider_error_and_missing_result_are_not_success(self):
+        for task, status in (("failure", "failed"), ("invalid", "invalid_output"), ("max_turns", "failed")):
+            with self.subTest(task=task):
+                process, result = self.run_task(task)
+                self.assertEqual(process.returncode, 1)
+                self.assertEqual(result["status"], status)
+
+    def test_permission_denial_is_blocked(self):
+        process, result = self.run_task("denied")
+        self.assertEqual(process.returncode, 4)
+        self.assertEqual(result["status"], "blocked")
+
+    def test_timeout_stops_child_and_releases_lock(self):
+        process, result = self.run_task("timeout", "--timeout", "0.2")
+        self.assertEqual(process.returncode, 124)
+        self.assertEqual(result["status"], "timeout")
+        with self.assertRaises(ProcessLookupError):
+            os.kill(result["pid"], 0)
+        again, _ = self.run_task()
+        self.assertEqual(again.returncode, 0)
+
+    def assert_orphan_stopped(self):
+        orphan = json.loads((self.root / "orphan.json").read_text())
+        listing = subprocess.run(["/bin/ps", "-p", str(orphan["pid"]), "-o", "stat="], capture_output=True, text=True).stdout.strip()
+        if listing and not listing.startswith("Z"):
+            # Only clean up the deliberately spawned fixture on assertion failure.
+            command = subprocess.run(["/bin/ps", "-p", str(orphan["pid"]), "-o", "command="], capture_output=True, text=True).stdout
+            if "claude-harness-orphan-fixture" in command:
+                os.kill(orphan["pid"], signal.SIGKILL)
+            self.fail("a live worker-group descendant survived normal completion")
+        return orphan
+
+    def test_normal_browser_completion_cleans_descendants_before_continuation(self):
+        process, result = self.run_task("orphan", "--profile", "browser")
+        self.assertEqual(process.returncode, 0)
+        self.assertEqual(result["process_exit_code"], 0, "cleanup must preserve the exited leader's actual status")
+        self.assertEqual(self.assert_orphan_stopped()["pgid"], result["pid"])
+        with self.lock.open("a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        continued, next_run = self.run_task("next", "--profile", "browser", "--continue-browser", result["run_id"])
+        self.assertEqual(continued.returncode, 0)
+        self.assertEqual(next_run["browser_session_id"], result["run_id"])
+
+    def test_cleanup_never_signals_a_reaped_or_unowned_group(self):
+        terminate = runpy.run_path(str(self.runner))["terminate_group"]
+        with mock.patch("os.killpg") as send:
+            terminate(SimpleNamespace(pid=12345, returncode=0))
+            send.assert_not_called()
+            with mock.patch("os.waitid", side_effect=ChildProcessError), self.assertRaisesRegex(ValueError, "already reaped"):
+                terminate(SimpleNamespace(pid=12345, returncode=None))
+            send.assert_not_called()
+
+    def test_large_task_is_fully_delivered_with_nonblocking_stdin(self):
+        task = "nonsecret fixture input " * 10000
+        task_file = self.root / "large-task.md"
+        task_file.write_text(task)
+        process = subprocess.run(self.runner_command('run', "--task-file", str(task_file),
+                                  "--profile", "workspace", "--executable", str(self.fixture)), capture_output=True, text=True, timeout=10)
+        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+        self.assertEqual(json.loads((self.root / "received.json").read_text())["task"], task)
+
+    def test_normal_interactive_completion_cleans_descendants(self):
+        command = self.runner_command('interactive', "--profile", "browser",
+                   "--executable", str(self.fixture), "--lock-file", str(self.lock), "--timeout", "10")
+        pid, terminal = pty.fork()
+        if pid == 0:
+            os.execv(sys.executable, command)
+        output = b""
+        reaped = False
+        try:
+            deadline = time.monotonic() + 10
+            while b"INTERACTIVE_READY" not in output and time.monotonic() < deadline:
+                if select.select([terminal], [], [], 0.2)[0]:
+                    output += os.read(terminal, 65536)
+            self.assertIn(b"INTERACTIVE_READY", output)
+            os.write(terminal, b"orphan\n")
+            while time.monotonic() < deadline:
+                if select.select([terminal], [], [], 0.2)[0]:
+                    try:
+                        block = os.read(terminal, 65536)
+                    except OSError:
+                        break
+                    if not block:
+                        break
+                    output += block
+            _, status = os.waitpid(pid, 0)
+            reaped = True
+            self.assertEqual(os.waitstatus_to_exitcode(status), 0, output.decode(errors="replace"))
+            recorded = json.loads(next((self.root / ".runs").glob("*/status.json")).read_text())
+            self.assertEqual(recorded["status"], "interactive_closed")
+            self.assertEqual(recorded["process_exit_code"], 0)
+            self.assertEqual(self.assert_orphan_stopped()["pgid"], recorded["pid"])
+        finally:
+            if not reaped:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                os.waitpid(pid, 0)
+            os.close(terminal)
+
+    def test_sigterm_records_interruption_and_releases_lock(self):
+        process = subprocess.Popen(self.command("timeout"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.monotonic() + 5
+            while not (self.root / "received.json").exists() and time.monotonic() < deadline:
+                time.sleep(0.025)
+            self.assertTrue((self.root / "received.json").exists())
+            process.send_signal(signal.SIGTERM)
+            output, errors = process.communicate(timeout=6)
+            self.assertEqual(errors, "")
+            result = json.loads(output)
+            self.assertEqual(process.returncode, 130)
+            self.assertEqual(result["status"], "interrupted")
+            with self.assertRaises(ProcessLookupError):
+                os.kill(result["pid"], 0)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+    def test_busy_lock_prevents_launch(self):
+        with self.lock.open("w") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            process, result = self.run_task()
+            self.assertEqual(process.returncode, 3)
+            self.assertEqual(result["status"], "busy")
+            self.assertFalse((self.root / "received.json").exists())
+
+    def test_status_and_path_traversal(self):
+        _, result = self.run_task()
+        process = subprocess.run([sys.executable, str(self.runner), "status", result["run_id"]], capture_output=True, text=True)
+        self.assertEqual(json.loads(process.stdout)["run_id"], result["run_id"])
+        invalid = subprocess.run([sys.executable, str(self.runner), "status", "../other"], capture_output=True, text=True)
+        self.assertEqual(invalid.returncode, 2)
+
+    def test_invalid_config_and_empty_tasks_do_not_launch(self):
+        (self.root / "mcp.observe.json").write_text('{"mcpServers":{"unexpected":{"command":"x"}}}')
+        process, result = self.run_task()
+        self.assertEqual(process.returncode, 2)
+        self.assertEqual(result["status"], "configuration_error")
+        self.assertFalse((self.root / "received.json").exists())
+        process, _ = self.run_task("  ")
+        self.assertEqual(process.returncode, 2)
+
+    def start_waiting_run(self, *extra):
+        process = subprocess.Popen(self.command("timeout", *extra), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            for path in (self.root / ".runs").glob("*/status.json"):
+                status = json.loads(path.read_text())
+                if status.get("controller_pid") == process.pid and status.get("status") == "running":
+                    return process, status
+            time.sleep(0.025)
+        process.terminate()
+        process.communicate(timeout=5)
+        self.fail("waiting fixture did not become ready")
+
+    def stop_owned(self, run_id, *extra):
+        process = subprocess.run([sys.executable, str(self.runner), "stop", run_id, *extra],
+                                 capture_output=True, text=True, timeout=15)
+        self.assertEqual(process.stderr, "")
+        return process, json.loads(process.stdout)
+
+    def test_browser_continuation_reuses_owned_session_with_new_artifacts_and_no_claude_history(self):
+        _, original = self.run_task("success", "--profile", "browser")
+        # Existing schema-v2 browser runs did not record browser_session_id.
+        source_path = Path(original["artifacts"]) / "status.json"
+        old = json.loads(source_path.read_text())
+        old.pop("browser_session_id")
+        old["schema_version"] = 2
+        source_path.write_text(json.dumps(old))
+        process, continued = self.run_task("next task", "--profile", "full", "--continue-browser", original["run_id"])
+        self.assertEqual(process.returncode, 0)
+        self.assertNotEqual(continued["run_id"], original["run_id"])
+        self.assertEqual(continued["browser_session_id"], original["run_id"])
+        received = json.loads((self.root / "received.json").read_text())
+        self.assertEqual(received["run_id"], original["run_id"])
+        self.assertEqual(received["task"], "next task")
+        argv = received["argv"]
+        self.assertNotIn("--resume", argv)
+        self.assertNotIn("--continue", argv)
+        self.assertEqual(argv[argv.index("--model") + 1], "open_router/qwen/qwen3.8-27b:free")
+        _, third = self.run_task("another task", "--profile", "browser", "--continue-browser", continued["run_id"])
+        self.assertEqual(third["browser_session_id"], original["run_id"])
+
+    def test_browser_continuation_rejects_unlaunched_wrong_profile_or_active_source(self):
+        _, dry = self.run_task("success", "--profile", "browser", "--dry-run")
+        _, workspace = self.run_task("success", "--profile", "workspace")
+        for source in (dry, workspace):
+            process, result = self.run_task("next", "--profile", "browser", "--continue-browser", source["run_id"])
+            self.assertEqual(process.returncode, 2)
+            self.assertEqual(result["status"], "configuration_error")
+        active, source = self.start_waiting_run("--profile", "browser")
+        try:
+            process, _ = self.run_task("next", "--profile", "browser", "--continue-browser", source["run_id"])
+            self.assertEqual(process.returncode, 2)
+        finally:
+            active.terminate()
+            active.communicate(timeout=5)
+
+    def test_browser_session_lock_prevents_parallel_continuation_even_with_different_desktop_lock(self):
+        _, source = self.run_task("success", "--profile", "browser")
+        active, resumed = self.start_waiting_run("--profile", "browser", "--continue-browser", source["run_id"])
+        try:
+            process, result = self.run_task("next", "--profile", "browser", "--continue-browser", source["run_id"],
+                                            "--lock-file", str(self.root / "another-desktop.lock"))
+            self.assertEqual(process.returncode, 3)
+            self.assertEqual(result["status"], "busy")
+            self.assertIn("browser session", result["reason"])
+        finally:
+            active.terminate()
+            active.communicate(timeout=5)
+
+    def test_context_from_includes_bounded_history_as_data_but_keeps_new_task_separate(self):
+        report = {"outcome": "partial", "summary": "Old result", "evidence": ["old fact"], "changes": [], "blockers": ["next step"]}
+        _, source = self.run_task("report:" + json.dumps(report), "--profile", "workspace")
+        process, result = self.run_task("new instruction", "--profile", "workspace", "--context-from", source["run_id"])
+        self.assertEqual(process.returncode, 0)
+        self.assertEqual(result["context_from"], source["run_id"])
+        received = json.loads((self.root / "received.json").read_text())
+        self.assertIn("Historical context", received["task"])
+        self.assertIn('"summary": "Old result"', received["task"])
+        self.assertTrue(received["task"].endswith("CURRENT TASK:\nnew instruction"))
+        self.assertEqual((Path(result["artifacts"]) / "task.md").read_text(), "new instruction")
+        self.assertEqual((Path(result["artifacts"]) / "input.md").read_text(), received["task"])
+        self.assertNotIn("--resume", received["argv"])
+        (Path(source["artifacts"]) / "task.md").write_text("a" * 131073)
+        process, result = self.run_task("new", "--context-from", source["run_id"])
+        self.assertEqual(process.returncode, 2)
+        self.assertIn("128 KiB", result["error"])
+
+    def test_run_references_reject_symlink_escape_and_path_traversal(self):
+        _, source = self.run_task("success", "--profile", "browser")
+        target = self.root / ".runs" / "20260101T000000Z-1234abcd"
+        target.symlink_to(Path(source["artifacts"]), target_is_directory=True)
+        for reference in ("../other", target.name):
+            process, result = self.run_task("new", "--profile", "browser", "--continue-browser", reference)
+            self.assertEqual(process.returncode, 2)
+            self.assertEqual(result["status"], "configuration_error")
+
+    def test_cooperative_stop_cancels_owned_worker_without_exposing_nonce_and_releases_locks(self):
+        active, run = self.start_waiting_run("--profile", "browser")
+        try:
+            marker = json.loads((Path(run["artifacts"]) / "control.json").read_text())
+            process, result = self.stop_owned(run["run_id"])
+            self.assertEqual(process.returncode, 0)
+            self.assertEqual(result["status"], "cancelled")
+            output, errors = active.communicate(timeout=5)
+            self.assertEqual(errors, "")
+            self.assertEqual(active.returncode, 130)
+            self.assertNotIn(marker["nonce"], output + process.stdout)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(run["pid"], 0)
+            repeated, result = self.stop_owned(run["run_id"])
+            self.assertEqual(repeated.returncode, 0)
+            self.assertFalse(result["stop_requested"])
+            again, _ = self.run_task("next", "--profile", "browser", "--continue-browser", run["run_id"])
+            self.assertEqual(again.returncode, 0)
+        finally:
+            if active.poll() is None:
+                active.terminate()
+                active.communicate(timeout=5)
+
+    def test_cooperative_stop_rejects_identity_mismatch_and_worker_ignores_wrong_nonce(self):
+        active, run = self.start_waiting_run("--profile", "workspace")
+        try:
+            directory = Path(run["artifacts"])
+            marker_path = directory / "control.json"
+            marker = json.loads(marker_path.read_text())
+            corrupt = {**marker, "identity": {**marker["identity"], "start_and_command_sha256": "0" * 64}}
+            marker_path.write_text(json.dumps(corrupt))
+            process, result = self.stop_owned(run["run_id"])
+            self.assertEqual(process.returncode, 2)
+            self.assertIn("identity", result["error"])
+            self.assertFalse((directory / "stop-request.json").exists())
+            marker_path.write_text(json.dumps(marker))
+            (directory / "stop-request.json").write_text(json.dumps({"run_id": run["run_id"], "nonce": "wrong"}))
+            time.sleep(0.35)
+            self.assertIsNone(active.poll())
+            process, result = self.stop_owned(run["run_id"])
+            self.assertEqual(process.returncode, 0)
+            self.assertEqual(result["status"], "cancelled")
+            active.communicate(timeout=5)
+        finally:
+            if active.poll() is None:
+                active.terminate()
+                active.communicate(timeout=5)
+
+    def test_stop_never_signals_a_pid_taken_from_editable_status(self):
+        unrelated = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        active, run = self.start_waiting_run("--profile", "workspace")
+        try:
+            status_path = Path(run["artifacts"]) / "status.json"
+            tampered = json.loads(status_path.read_text())
+            tampered["pid"] = unrelated.pid
+            status_path.write_text(json.dumps(tampered))
+            process, result = self.stop_owned(run["run_id"])
+            self.assertEqual(process.returncode, 0)
+            self.assertEqual(result["status"], "cancelled")
+            active.communicate(timeout=5)
+            self.assertIsNone(unrelated.poll())
+        finally:
+            if active.poll() is None:
+                active.terminate()
+                active.communicate(timeout=5)
+            unrelated.terminate()
+            unrelated.wait(timeout=5)
+
+    def test_browser_continuation_checks_source_model_mode_and_recorded_environment(self):
+        _, source = self.run_task("success", "--profile", "browser")
+        status_path = Path(source["artifacts"]) / "status.json"
+        original = json.loads(status_path.read_text())
+        for changed in ({"model": "other/model"}, {"mode": "unknown"}, {"process_exit_code": None}):
+            status_path.write_text(json.dumps({**original, **changed}))
+            process, _ = self.run_task("next", "--profile", "browser", "--continue-browser", source["run_id"])
+            self.assertEqual(process.returncode, 2)
+        status_path.write_text(json.dumps(original))
+        command_path = Path(source["artifacts"]) / "command.json"
+        command = json.loads(command_path.read_text())
+        command["environment_overrides"]["CLAUDE_HARNESS_RUN_ID"] = "different-session"
+        command_path.write_text(json.dumps(command))
+        process, result = self.run_task("next", "--profile", "browser", "--continue-browser", source["run_id"])
+        self.assertEqual(process.returncode, 2)
+        self.assertIn("ownership", result["error"])
+
+    def test_old_active_runs_cannot_be_stopped_and_list_reports_liveness_without_task_text(self):
+        active, run = self.start_waiting_run("--profile", "workspace")
+        try:
+            listing = subprocess.run([sys.executable, str(self.runner), "list", "--limit", "1"], capture_output=True, text=True)
+            item = json.loads(listing.stdout)["runs"][0]
+            self.assertEqual(item["run_id"], run["run_id"])
+            self.assertTrue(item["controller_live"])
+            self.assertNotIn("task", item)
+            (Path(run["artifacts"]) / "control.json").unlink()
+            process, result = self.stop_owned(run["run_id"])
+            self.assertEqual(process.returncode, 2)
+            self.assertIn("older runs are unsupported", result["error"])
+            self.assertIsNone(active.poll())
+        finally:
+            active.terminate()
+            active.communicate(timeout=5)
+
+    def test_structured_report_has_separate_control_tool_and_no_independent_acceptance(self):
+        process, result = self.run_task("structured_success", "--profile", "workspace", "--only-tools", "Read")
+        self.assertEqual(process.returncode, 0, result)
+        self.assertEqual(result["task_outcome"], "succeeded")
+        self.assertEqual(result["report_source"], "report_result")
+        self.assertFalse(result["independently_accepted"])
+        self.assertEqual(result["permitted_tools"], ["Read"])
+        self.assertEqual(result["control_tools"], ["mcp__reporting__report_result"])
+        directory = Path(result["artifacts"])
+        receipt = json.loads((directory / "result.json").read_text())
+        self.assertEqual(receipt["worker_report"]["summary"], "Structured fixture completed")
+        self.assertEqual(receipt["claude_result"]["result"], "Fixture task completed")
+        self.assertFalse(receipt["independently_accepted"])
+        self.assertIsNone(receipt["report_error"])
+        command = json.loads((directory / "command.json").read_text())
+        self.assertEqual(command["control_tools"], result["control_tools"])
+        self.assertEqual(command["environment_overrides"]["HARNESS_RUN_DIR"], str(directory))
+        config = json.loads((directory / "mcp.run.json").read_text())
+        self.assertEqual(set(config["mcpServers"]), {"reporting"})
+        self.assertEqual(config["mcpServers"]["reporting"]["command"], str(self.root / "reporting/reporting-mcp"))
+        argv = json.loads((self.root / "received.json").read_text())["argv"]
+        self.assertEqual(argv[argv.index("--allowedTools") + 1], "Read,mcp__reporting__report_result")
+        self.assertNotIn("--disallowedTools", argv)
+        self.assertIn("Bash", result["omitted_tools"])
+        self.assertEqual(result["disallowed_tools"], [])
+        nonce = json.loads((directory / "report-context.json").read_text())["nonce"]
+        self.assertNotIn(nonce, json.dumps(result))
+        self.assertNotIn(nonce, json.dumps(command))
+
+    def test_corrupt_structured_report_never_falls_back_to_successful_final_json(self):
+        process, result = self.run_task("structured_invalid", "--profile", "workspace")
+        self.assertEqual(process.returncode, 1, result)
+        self.assertEqual(result["status"], "invalid_output")
+        self.assertEqual(result["task_outcome"], "unverified")
+        self.assertIsNone(result["report_source"])
+        self.assertTrue(result["report_error"])
+        receipt = json.loads((Path(result["artifacts"]) / "result.json").read_text())
+        self.assertEqual(json.loads(receipt["claude_result"]["result"])["outcome"], "succeeded")
+        self.assertIsNone(receipt["worker_report"])
+
+    def test_structured_success_cannot_override_process_failure_denial_or_timeout(self):
+        for task, status, code, extra in (
+                ("structured_failure", "failed", 1, ()),
+                ("structured_no_event", "invalid_output", 1, ()),
+                ("structured_denied", "blocked", 4, ()),
+                ("structured_timeout", "timeout", 124, ("--timeout", "0.3"))):
+            with self.subTest(task=task):
+                process, result = self.run_task(task, "--profile", "workspace", *extra)
+                self.assertEqual(process.returncode, code, result)
+                self.assertEqual(result["status"], status)
+                self.assertEqual(result["task_outcome"], "unverified")
+                self.assertEqual(result["report_source"], "report_result")
+                self.assertFalse(result["independently_accepted"])
+                receipt = json.loads((Path(result["artifacts"]) / "result.json").read_text())
+                self.assertEqual(receipt["worker_report"]["outcome"], "succeeded")
+
+    def test_legacy_fallback_is_identified_and_plain_exit_zero_is_unverified(self):
+        report = {"outcome": "succeeded", "summary": "Legacy fixture report", "evidence": ["Observed fixture state"],
+                  "changes": [], "blockers": []}
+        process, result = self.run_task("report:" + json.dumps(report), "--profile", "workspace")
+        self.assertEqual(process.returncode, 0, result)
+        self.assertEqual(result["report_source"], "legacy_final_json")
+        self.assertFalse(result["independently_accepted"])
+        process, result = self.run_task("ordinary prose", "--profile", "workspace")
+        self.assertEqual(process.returncode, 0, result)
+        self.assertEqual(result["task_outcome"], "unverified")
+        self.assertIsNone(result["report_source"])
+        self.assertFalse(result["independently_accepted"])
+
+    def test_interactive_does_not_enable_single_assignment_reporting(self):
+        process = subprocess.run(self.runner_command("interactive", "--dry-run", "--profile", "workspace",
+                                                      "--executable", str(self.fixture)),
+                                 capture_output=True, text=True, timeout=10)
+        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+        result = json.loads(process.stdout)
+        self.assertEqual(result["control_tools"], [])
+        directory = Path(result["artifacts"])
+        self.assertFalse((directory / "report-context.json").exists())
+        command = json.loads((directory / "command.json").read_text())
+        self.assertNotIn("HARNESS_RUN_DIR", command["environment_overrides"])
+        self.assertNotIn("mcp__reporting__report_result", command["argv"])
+        self.assertFalse((directory / "mcp.run.json").exists())
+
+    def test_explicit_fixed_model_is_routed_with_current_run_identity(self):
+        process, result = self.run_task("inspect", "--profile", "workspace", "--model", "nemotron")
+        self.assertEqual(process.returncode, 0, result)
+        expected = "open_router/nvidia/nemotron-3-super-120b-a12b:free"
+        self.assertEqual(result["model"], expected)
+        self.assertTrue(result["model_selection"]["verified"])
+        self.assertFalse(result["model_selection"]["nondeterministic"])
+        self.assertEqual(result["model_selection"]["configured_fallbacks"], [])
+        received = json.loads((self.root / "received.json").read_text())
+        self.assertEqual(received["argv"][received["argv"].index("--model") + 1], expected)
+        self.assertEqual(received["model_env"], expected)
+        self.assertIn("X-Harness-Model: " + expected, received["custom_headers"])
+        self.assertIn("X-Harness-Run-ID: " + result["run_id"], received["custom_headers"])
+
+    def test_service_profiles_have_exact_modes_no_desktop_lock_and_fixed_default_model(self):
+        for profile, mode in (("services", "read"), ("services-write", "write")):
+            with self.subTest(profile=profile):
+                process, result = self.run_task("inspect fixture services", "--profile", profile)
+                self.assertEqual(process.returncode, 0, result)
+                self.assertFalse(result["uses_desktop_lock"])
+                self.assertEqual(result["model"], "open_router/nvidia/nemotron-3-super-120b-a12b:free")
+                self.assertTrue(all(name.startswith("mcp__services__") for name in result["permitted_tools"]))
+                config = json.loads((Path(result["artifacts"]) / "mcp.run.json").read_text())
+                self.assertEqual(set(config["mcpServers"]), {"services", "reporting"})
+                self.assertEqual(config["mcpServers"]["services"]["args"], ["--mode", mode])
+
+    def test_service_configuration_cannot_increase_profile_write_authority(self):
+        for profile, mode in (("services", "write"), ("services-write", "read"), ("full", "write")):
+            with self.subTest(profile=profile):
+                path = self.root / f"mcp.{profile}.json"
+                config = json.loads(path.read_text())
+                config["mcpServers"]["services"]["args"] = ["--mode", mode]
+                path.write_text(json.dumps(config))
+                process, result = self.run_task("must not launch", "--profile", profile)
+                self.assertEqual(process.returncode, 2, result)
+                self.assertEqual(result["status"], "configuration_error")
+                self.assertFalse((self.root / "received.json").exists())
+                self.assertFalse((self.root / ".runs").exists())
+
+    def test_model_policy_rejects_unreviewed_paid_or_incompatible_routes_before_launch(self):
+        for model, profile in (("unreviewed/vendor", "workspace"), ("north", "observe")):
+            with self.subTest(model=model):
+                process, result = self.run_task("must not launch", "--profile", profile, "--model", model)
+                self.assertEqual(process.returncode, 2, result)
+                self.assertFalse((self.root / ".runs").exists())
+        snapshot = json.loads(self.catalog.read_text())
+        next(row for row in snapshot["data"] if row["id"] == "cohere/north-mini-code:free")["pricing"]["prompt"] = "0.01"
+        self.catalog.write_text(json.dumps(snapshot))
+        process, result = self.run_task("must not launch", "--profile", "workspace")
+        self.assertEqual(process.returncode, 2, result)
+        self.assertIn("zero", result["error"])
+        self.assertFalse((self.root / "received.json").exists())
+        self.assertFalse((self.root / ".runs").exists())
+
+    def test_proxy_preflight_rejects_incompatible_or_fallback_enabled_server(self):
+        for patch in ({"vision_adapter": False}, {"model_routing_protocol": 0}, {"routing_headers": []},
+                      {"configured_fallbacks": ["paid-model"]}, {"harness": "unrelated"}):
+            with self.subTest(patch=patch):
+                self.proxy_status_file.write_text(json.dumps({**self.proxy_status, **patch}))
+                process, result = self.run_task("must not launch", "--profile", "workspace")
+                self.assertEqual(process.returncode, 2, result)
+                self.assertEqual(result["status"], "configuration_error")
+                self.assertFalse((self.root / "received.json").exists())
+                self.assertFalse((self.root / ".runs").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
