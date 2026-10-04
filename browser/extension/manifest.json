@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Claude Harness Browser",
+  "version": "1.1.0",
+  "description": "Local Claude harness: task-owned Chrome tabs, groups and opt-in page controls.",
+  "minimum_chrome_version": "116",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtIgg6ryHz+6LjVQZvedsdBw5ak83FNc12LHXG7Jqm+aU+eebUo4syZbrXKYJ2gTLxIkvQpIMyk6HhxrIUlTJOENv5GGN25wNQnub/9g/Tu3y2PrxIlu6twm+V099PFjHXL6gmWRImzUVIC0oElYPwCt1kXcUR/PoY0wHWeOdTuSZeUd6pY8tkVSjbWS8gaC80YKxWF8dNeqGltr6d8/MhL2+wcHAHEJ/TevY+eYn5oCoR7zAhWIsrEnkVJ3Z2gMNJ86rTBH54+aC2rIMKkdDohrPilFvh4lyfoA4ixJbz3WPIKng5HuiKJKvjj5wT/Ga1bKnc6LujO38WAgbR9+WxwIDAQAB",
+  "permissions": ["tabs", "tabGroups", "storage", "nativeMessaging", "scripting", "activeTab", "alarms"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "background": {"service_worker": "background.js", "type": "module"},
+  "action": {"default_popup": "popup.html", "default_title": "Claude Harness Browser"}
+}

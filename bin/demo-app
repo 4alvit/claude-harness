@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Compile or open the isolated native GUI smoke fixture (no external network)."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+
+ROOT = Path(__file__).resolve().parent.parent
+SOURCE = ROOT / "tests" / "fixtures" / "HarnessDemo.swift"
+STATE = ROOT / ".state"
+APP = STATE / "Claude Harness Demo.app"
+BINARY = APP / "Contents" / "MacOS" / "HarnessDemo"
+BUNDLE_ID = "org.victron.claude-harness-demo"
+
+
+def build() -> None:
+    os.umask(0o077)
+    BINARY.parent.mkdir(parents=True, exist_ok=True)
+    plist = {
+        "CFBundleIdentifier": BUNDLE_ID,
+        "CFBundleName": "Claude Harness Demo",
+        "CFBundleDisplayName": "Claude Harness Demo",
+        "CFBundleExecutable": "HarnessDemo",
+        "CFBundlePackageType": "APPL",
+        "CFBundleVersion": "1",
+        "CFBundleShortVersionString": "1.0",
+        "NSHighResolutionCapable": True,
+        "LSMinimumSystemVersion": "13.0",
+        "HarnessStateDirectory": str(STATE),
+    }
+    with (APP / "Contents" / "Info.plist").open("wb") as stream:
+        plistlib.dump(plist, stream)
+    subprocess.run(["/usr/bin/xcrun", "swiftc", str(SOURCE), "-framework", "AppKit", "-o", str(BINARY)], check=True)
+    subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--identifier", BUNDLE_ID, str(APP)], check=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("build", "open"), nargs="?", default="build")
+    args = parser.parse_args()
+    if args.command == "build" or not BINARY.exists() or SOURCE.stat().st_mtime > BINARY.stat().st_mtime:
+        build()
+    if args.command == "open":
+        subprocess.run(["/usr/bin/open", str(APP)], check=True)
+    print(json.dumps({
+        "status": "opened" if args.command == "open" else "compiled",
+        "app": str(APP), "bundle_id": BUNDLE_ID,
+        "expected": str(STATE / "demo-expected.json"),
+        "result": str(STATE / "demo-result.json"),
+    }))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,105 @@
+"""Optional installed-CLI compatibility checks against a local synthetic server.
+
+Set HARNESS_TEST_CLAUDE_CLI to the reviewed Claude executable to enable. These
+checks consume no model quota and use only temporary synthetic local content.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import unittest
+
+from claude_catalog_fixture import check_catalog
+
+
+CLI = os.environ.get("HARNESS_TEST_CLAUDE_CLI")
+
+
+@unittest.skipUnless(CLI, "set HARNESS_TEST_CLAUDE_CLI for installed-CLI loopback checks")
+class InstalledClaudeCatalogTests(unittest.TestCase):
+    def check(self, selected, **kwargs):
+        self.assertTrue(Path(CLI).is_file(), "HARNESS_TEST_CLAUDE_CLI must name a reviewed executable")
+        result = check_catalog(CLI, selected, **kwargs)
+        self.assertEqual(result["returncode"], 0, result)
+        self.assertEqual(result["final_result"], "success", result)
+        self.assertTrue(result["provider_calls"], result)
+        self.assertFalse(result["hook_executed"], result)
+        self.assertFalse(result["unexpected_mcp_started"], result)
+        for call in result["provider_calls"]:
+            self.assertEqual(set(call["tools"]), set(result["init_tools"]), result)
+        return result
+
+    def assert_canaries(self, result, expected):
+        self.assertEqual(set(result["provider_calls"][0]["instruction_canaries"]), set(expected))
+        for call in result["provider_calls"]:
+            self.assertEqual(call["instruction_canaries"], expected, result)
+
+    def test_reviewed_bare_mode_omits_write_even_when_explicitly_selected(self):
+        # This detects the installed release's behavior that originally escaped
+        # mocked runner checks. A future CLI fix requires reviewing this contract.
+        result = self.check(["Read", "Edit", "Write"], bare=True)
+        self.assertEqual(set(result["init_tools"]), {"Read", "Edit"}, result)
+        self.assertFalse(result["write_created"], result)
+        self.assertTrue(result["tool_results"][0]["is_error"], result)
+
+    def test_bare_catalog_also_omits_glob_and_grep(self):
+        result = self.check(["Read", "Edit", "Write", "Glob", "Grep", "Bash"], bare=True)
+        self.assertEqual(set(result["init_tools"]), {"Read", "Edit", "Bash"}, result)
+
+    def test_standard_mode_exposes_and_executes_exact_glob_and_grep_subsets(self):
+        for selected in ("Glob", "Grep"):
+            with self.subTest(selected=selected):
+                result = self.check([selected], bare=False, isolated_context=True, forced_tool=selected)
+                self.assertEqual(result["init_tools"], [selected], result)
+                self.assertEqual(len(result["tool_results"]), 1, result)
+                self.assertFalse(result["tool_results"][0]["is_error"], result)
+                expected = "nested/input.txt" if selected == "Glob" else "Synthetic nested Read fixture."
+                self.assertIn(expected, result["tool_results"][0]["content"], result)
+
+    def test_standard_mode_supports_exact_write_subsets_without_edit(self):
+        for selected in (["Write"], ["Read", "Write"]):
+            with self.subTest(selected=selected):
+                result = self.check(selected, bare=False, isolated_context=True)
+                self.assertEqual(set(result["init_tools"]), set(selected), result)
+                self.assertTrue(result["write_created"], result)
+                self.assertEqual(result["write_content"], '{"synthetic":true}\n')
+                self.assertFalse(result["tool_results"][0]["is_error"], result)
+
+    def test_catalog_narrowing_rejects_forced_omitted_write(self):
+        for bare in (True, False):
+            with self.subTest(bare=bare):
+                result = self.check(["Read"], bare=bare, isolated_context=True)
+                self.assertEqual(result["init_tools"], ["Read"], result)
+                self.assertFalse(result["write_created"], result)
+                self.assertTrue(result["tool_results"][0]["is_error"], result)
+
+    def test_explicit_edit_denial_does_not_explain_missing_write(self):
+        # The actual root cause is bare mode, not an Edit/Write permission alias.
+        result = self.check(["Read", "Write"], bare=False, isolated_context=True,
+                            deny=["Edit", "Glob", "Grep", "Bash"])
+        self.assertEqual(set(result["init_tools"]), {"Read", "Write"}, result)
+        self.assertTrue(result["write_created"], result)
+
+    def test_positive_control_observes_personal_project_nested_and_memory(self):
+        result = self.check(["Read", "Write"], bare=False, setting_sources=None, nested_read=True)
+        self.assertEqual(result["provider_calls"][0]["instruction_canaries"],
+                         {"personal": True, "project": True, "nested": False, "memory": True}, result)
+        for call in result["provider_calls"][1:]:
+            self.assertTrue(all(call["instruction_canaries"].values()), result)
+        self.assertTrue(result["write_created"], result)
+
+    def test_empty_setting_sources_suppresses_instructions_but_not_enabled_memory(self):
+        result = self.check(["Read", "Write"], bare=False, nested_read=True)
+        self.assert_canaries(result, {"personal": False, "project": False, "nested": False, "memory": True})
+
+    def test_standard_mode_guards_suppress_all_context_and_keep_read_write(self):
+        result = self.check(["Read", "Write"], bare=False, isolated_context=True, nested_read=True)
+        self.assertEqual(set(result["init_tools"]), {"Read", "Write"}, result)
+        self.assert_canaries(result, {"personal": False, "project": False, "nested": False, "memory": False})
+        self.assertEqual(len(result["tool_results"]), 2, result)
+        self.assertTrue(all(not item["is_error"] for item in result["tool_results"]), result)
+        self.assertTrue(result["write_created"], result)
+
+
+if __name__ == "__main__":
+    unittest.main()

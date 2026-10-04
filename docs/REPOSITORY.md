@@ -1,0 +1,84 @@
+# Repository setup and testing
+
+The private source repository is [4alvit/claude-harness](https://github.com/4alvit/claude-harness).
+Repository provisioning belongs to the independent
+[`claude-harness-repository` Terraform stack](https://github.com/4alvit/terraform-github-4alvit/tree/codex/add-claude-harness-repository/stacks/claude-harness-repository).
+It owns only this repository, vulnerability alerts, and Dependabot security
+updates. State is held in the HCP workspace
+[`victron-venus/github-claude-harness-repository`](https://app.terraform.io/app/victron-venus/workspaces/github-claude-harness-repository).
+The GitHub owner is `4alvit`; the HCP organization name does not change that owner.
+No existing Terraform resources or state were migrated.
+
+## Source and local installation
+
+The first Git commit is an empty repository bootstrap. The initial source import
+is a separate reviewable commit and pull request; Git history before this import
+is not reconstructed from historical local experiments.
+
+The existing installation was moved from `~/victron/claude_harness` to
+`~/victron/claude-harness` on 2026-10-03. A local relative symlink preserves the old
+path for the installed Chrome native-host launcher and historical evidence.
+The symlink lives outside the repository. Current commands use the new path;
+all nine generated MCP configurations were regenerated for it. Keep the stable
+Chrome native-host identifier `com.victron.claude_harness` unchanged.
+
+On another Apple Silicon Mac, clone the repository, provision the reviewed FCC
+and Claude CLI versions, then follow the [quick start](../README.md#quick-start).
+`bin/setup` verifies and installs the pinned Peekaboo release and writes MCP
+configuration for that checkout. Accounts and macOS permissions still require
+their normal setup; cloning source does not transfer them.
+
+Only source, synthetic fixtures, task templates, and English documentation are
+versioned. Generated MCP paths, `.runs/`, `.state/`, `runs/`, `.vendor/`, local task
+files, credentials, environments, and generated artifacts are ignored. The
+historical `../../output/` review archives remain private local evidence and are
+not part of a clone. Published validation documents distinguish those historical
+observations from repeatable tests and from unexecuted proposals.
+
+## Repeatable fixture tests
+
+For the existing reviewed installation:
+
+```bash
+bash scripts/test.sh -v
+```
+
+Set `FCC_PYTHON` to another existing FCC interpreter if required. The reviewed
+FCC 5.15.2 requires Python 3.14 or newer. `requirements-test.txt` pins its upstream
+commit, whose 277 Python files match the reviewed installation; converter and
+launcher fingerprint checks remain active. It also pins the six artifact test
+libraries. Transitive dependencies are resolved by pip, so this is not a complete
+environment lock. Install test requirements only in an isolated environment:
+
+```bash
+python3.14 -m venv .venv
+.venv/bin/python -m pip install -r requirements-test.txt
+FCC_PYTHON="$PWD/.venv/bin/python" \
+  HARNESS_ARTIFACT_PYTHON="$PWD/.venv/bin/python" bash scripts/test.sh -v
+```
+
+Node.js is needed for the Chrome API and DOM fixtures. Artifact integration
+tests additionally need Poppler's `pdftoppm` in a standard installation directory
+and a supported Unicode font; Linux CI installs Poppler and DejaVu. The artifact
+launcher uses `HARNESS_ARTIFACT_PYTHON` or the current user's bundled runtime.
+An unavailable artifact interpreter or Node causes explicit test skips. Missing
+libraries in a selected interpreter are failures, not successful verification.
+
+`scripts/test.sh` installs a test-only Python socket guard before FCC imports.
+It allows loopback fixtures and rejects other Python connections, including DNS
+lookups. This is not an OS-wide network sandbox. CI downloads dependencies before
+the guard is active; fixture execution uses synthetic providers and account
+responses, with no live model inference or service credentials.
+
+The optional installed-Claude tests are disabled unless explicitly selected:
+
+```bash
+HARNESS_TEST_CLAUDE_CLI=/opt/homebrew/bin/claude bash scripts/test.sh -v
+```
+
+They exercise the reviewed Claude Code 2.1.267 against a local synthetic provider.
+CI does not install that proprietary CLI or run macOS GUI tasks. Its green result
+does not establish live provider quality, macOS permissions, extension readiness,
+account access, or model-window fit. See [validation records](VALIDATION.md),
+[CLI compatibility](CLI_COMPATIBILITY.md), and the
+[context review](CONTEXT_REVIEW.md) for those boundaries.

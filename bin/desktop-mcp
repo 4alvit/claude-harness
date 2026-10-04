@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Stdio-only Peekaboo policy proxy. Never writes diagnostics to stdout."""
+import argparse
+import json
+from pathlib import Path
+import queue
+import signal
+import subprocess
+import sys
+import threading
+import time
+from desktop_policy import catalog, reject
+
+
+RECEIPT_FLAGS = ('mutation_dispatched', 'retry_safe', 'requires_fresh_observation')
+CLIPBOARD_TEXT_LIMIT = 32768
+RECEIPT_STATES = {
+    'dispatch_state': {'none', 'not_dispatched', 'dispatched', 'partially_dispatched', 'unknown'},
+    'effect': {'none', 'confirmed', 'unconfirmed', 'unverifiable', 'unknown', 'failed', 'not_checked'},
+    'state': {'confirmed', 'confirmed_no_change', 'confirmed_change', 'dispatched_confirmed',
+              'dispatched_unverified', 'not_dispatched', 'failed', 'rejected', 'blocked', 'partial', 'unknown'},
+    'escalation': {'none', 'observe_before_retry', 'requires_user_action', 'foreground_required',
+                   'human_authorization_required', 'retry', 'unsupported', 'unknown'},
+}
+
+
+def receipt_metadata(metadata):
+    """Keep only bounded, non-content action status fields."""
+    if not isinstance(metadata, dict):
+        return {}
+    receipt = {key: metadata[key] for key in RECEIPT_FLAGS if type(metadata.get(key)) is bool}
+    for key, known_values in RECEIPT_STATES.items():
+        if key in metadata:
+            value = metadata[key]
+            receipt[key] = value if isinstance(value, str) and value in known_values else 'unknown'
+    return receipt
+
+
+def with_action_receipt(result):
+    """Expose native action state to models that cannot see MCP _meta.
+
+    Preserve all native fields and content, including images and isError. The
+    added receipt contains only booleans/known status enums, never target IDs,
+    coordinates, free text, or nested metadata that could contain private data.
+    """
+    if not isinstance(result, dict) or not isinstance(result.get('_meta'), dict):
+        return result
+    receipt = receipt_metadata(result['_meta'])
+    content = result.get('content', [])
+    if not receipt or not isinstance(content, list):
+        return result
+    may_have_acted = (receipt.get('mutation_dispatched') is True
+                     or receipt.get('requires_fresh_observation') is True
+                     or receipt.get('dispatch_state') in {'dispatched', 'partially_dispatched', 'unknown'}
+                     or receipt.get('escalation') == 'observe_before_retry')
+    instruction = (
+        'Input may already have taken effect; observe the target before any retry. '
+        'If the intended effect is visible, do not repeat the action.'
+        if may_have_acted else
+        'Inspect the reported state and observe the target before deciding another action. '
+        'If the intended effect is visible, do not repeat the action.'
+    )
+    updated = dict(result)
+    updated['content'] = [*content, {'type': 'text', 'text': 'HARNESS_ACTION_RECEIPT '
+                           + json.dumps(receipt, separators=(',', ':'), sort_keys=True)
+                           + '\n' + instruction}]
+    return updated
+
+
+def clipboard_text_result(result):
+    """Bound explicit clipboard reads and prevent alternate payload passthrough.
+
+    A native preferred UTI is not a format guarantee. Retain only text blocks;
+    arbitrary structured content, resources, and metadata are not a text API.
+    The total visible text budget includes the output notice and action receipt.
+    """
+    if not isinstance(result, dict) or not isinstance(result.get('content'), list):
+        return {'isError': True, 'content': [{'type': 'text', 'text':
+                'HARNESS_CLIPBOARD_OUTPUT: invalid native clipboard result; content omitted.'}]}
+    receipt = receipt_metadata(result.get('_meta'))
+    receipt_content = with_action_receipt({'content': [], '_meta': receipt})['content']
+    remaining = CLIPBOARD_TEXT_LIMIT - 512 - sum(len(item['text']) for item in receipt_content)
+    content = []
+    original_chars = returned_chars = non_text = 0
+    for item in result['content']:
+        if not isinstance(item, dict) or item.get('type') != 'text' or not isinstance(item.get('text'), str):
+            non_text += 1
+            continue
+        original_chars += len(item['text'])
+        selected = item['text'][:remaining]
+        if selected:
+            content.append({'type': 'text', 'text': selected})
+        returned_chars += len(selected)
+        remaining -= len(selected)
+    stats = {'text_truncated': original_chars > returned_chars,
+             'original_text_chars': original_chars, 'returned_text_chars': returned_chars,
+             'omitted_non_text_blocks': non_text,
+             'structured_content_omitted': 'structuredContent' in result}
+    notice = 'HARNESS_CLIPBOARD_OUTPUT ' + json.dumps(stats, separators=(',', ':'), sort_keys=True)
+    output = {'content': [*content, {'type': 'text', 'text': notice}, *receipt_content],
+              '_meta': {**receipt, 'harness_clipboard': stats}}
+    if type(result.get('isError')) is bool:
+        output['isError'] = result['isError']
+    return output
+
+
+def valid_id(value):
+    return value is None or type(value) in (int, str)
+
+
+def emit(message):
+    print(json.dumps(message, separators=(',', ':')), flush=True)
+
+
+def rpc_error(identifier, code, message):
+    emit({'jsonrpc': '2.0', 'id': identifier, 'error': {'code': code, 'message': message}})
+
+
+def reader(stream, source, events):
+    try:
+        for line in stream:
+            events.put((source, line))
+    finally:
+        events.put((source, None))
+
+
+def serve(child, profile):
+    # Only this main thread writes stdout or touches pending requests. Readers
+    # wake it on EOF, so a native crash terminates even while client stdin is idle.
+    events = queue.Queue()
+    for stream, name in ((sys.stdin, 'client'), (child.stdout, 'native')):
+        threading.Thread(target=reader, args=(stream, name, events), daemon=True).start()
+    pending_lists = set()
+    pending_calls = {}
+    pending_ids = set()
+    input_deadline = None
+    while True:
+        if input_deadline is not None and time.monotonic() >= input_deadline:
+            return
+        try:
+            source, line = events.get(timeout=0.1)
+        except queue.Empty:
+            continue
+        if line is None:
+            if source == 'native':
+                return
+            child.stdin.close()
+            input_deadline = time.monotonic() + 3
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError:
+            if source == 'client':
+                rpc_error(None, -32700, 'Invalid JSON')
+            else:
+                print('MCP native output was not JSON', file=sys.stderr)
+            continue
+        if not isinstance(message, dict) or not valid_id(message.get('id')):
+            if source == 'client':
+                rpc_error(None, -32600, 'Invalid JSON-RPC request')
+            else:
+                print('MCP native output had invalid JSON-RPC shape', file=sys.stderr)
+            continue
+        identifier = message.get('id')
+        if source == 'native':
+            if 'id' in message:
+                pending_ids.discard(identifier)
+            if identifier in pending_lists:
+                pending_lists.discard(identifier)
+                if 'result' in message:
+                    try:
+                        message['result']['tools'] = catalog(profile, message['result'].get('tools', []))
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        rpc_error(identifier, -32603, 'Invalid native tool catalog')
+                        continue
+            if 'id' in message and identifier in pending_calls:
+                called_tool, called_action = pending_calls.pop(identifier)
+                if 'result' in message:
+                    if (called_tool, called_action) == ('clipboard', 'get'):
+                        message['result'] = clipboard_text_result(message['result'])
+                    else:
+                        message['result'] = with_action_receipt(message['result'])
+                elif (called_tool, called_action) == ('clipboard', 'get') and 'error' in message:
+                    error = message['error'] if isinstance(message['error'], dict) else {}
+                    error_text = error.get('message')
+                    message['error'] = {'code': error.get('code') if type(error.get('code')) is int else -32603,
+                                        'message': (error_text[:512] if isinstance(error_text, str)
+                                                    else 'Native clipboard call failed')}
+            emit(message)
+            continue
+        method = message.get('method')
+        if message.get('jsonrpc') != '2.0' or not isinstance(method, str):
+            rpc_error(identifier, -32600, 'Invalid JSON-RPC request')
+            continue
+        if 'id' in message and identifier in pending_ids:
+            rpc_error(identifier, -32600, 'Duplicate in-flight request identifier')
+            continue
+        if method == 'tools/list':
+            if 'id' in message:
+                pending_lists.add(identifier)
+        elif method == 'tools/call':
+            params = message.get('params', {})
+            if not isinstance(params, dict):
+                rpc_error(identifier, -32602, 'Tool params must be an object')
+                continue
+            reason = reject(profile, params.get('name'), params.get('arguments', {}))
+            if reason:
+                emit({'jsonrpc': '2.0', 'id': identifier, 'result': {
+                    'isError': True, 'content': [{'type': 'text', 'text': 'HARNESS_POLICY: ' + reason}]}})
+                continue
+            if 'id' in message:
+                pending_calls[identifier] = (params.get('name'), params.get('arguments', {}).get('action'))
+        elif method not in {'initialize', 'ping', 'notifications/initialized', 'notifications/cancelled'}:
+            if 'id' in message:
+                rpc_error(identifier, -32601, 'Method not exposed by harness')
+            continue
+        if 'id' in message:
+            pending_ids.add(identifier)
+        child.stdin.write(json.dumps(message) + '\n')
+        child.stdin.flush()
+
+
+def stop(child):
+    if child.stdin and not child.stdin.closed:
+        try:
+            child.stdin.close()
+        except BrokenPipeError:
+            pass
+    if child.poll() is None:
+        child.terminate()
+    try:
+        child.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--profile', choices=['observe', 'desktop'], default='observe')
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parent.parent
+    config = json.loads((root / '.state' / 'peekaboo.json').read_text())
+    command = [config['binary'], 'mcp', 'serve']
+    if args.profile == 'desktop':
+        command.append('--allow-foreground')
+    child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=sys.stderr, text=True, bufsize=1)
+
+    def interrupted(_signum, _frame):
+        raise KeyboardInterrupt
+
+    previous_term = signal.signal(signal.SIGTERM, interrupted)
+    try:
+        serve(child, args.profile)
+        try:
+            return child.wait(timeout=0.2)
+        except subprocess.TimeoutExpired:
+            return 1
+    except KeyboardInterrupt:
+        return 130
+    except (BrokenPipeError, OSError) as error:
+        print(f'MCP transport closed: {type(error).__name__}', file=sys.stderr)
+        return 1
+    finally:
+        signal.signal(signal.SIGTERM, previous_term)
+        stop(child)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

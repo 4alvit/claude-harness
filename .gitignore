@@ -1,0 +1,25 @@
+# Local run history, machine state, downloaded tools, and generated MCP paths.
+/.runs/
+/.state/
+/.vendor/
+/runs/
+/mcp*.json
+/artifact-output/
+/output/
+/tasks/local-*
+
+# Local environments, caches, logs, and credentials are never source artifacts.
+.venv/
+node_modules/
+__pycache__/
+*.pyc
+*.log
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+.coverage
+htmlcov/
+.DS_Store

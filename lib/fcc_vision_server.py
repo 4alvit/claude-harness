@@ -1,0 +1,231 @@
+"""Run a separate FCC proxy with the process-local screenshot adapter."""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+from fcc_vision import compatibility, install
+from model_policy import MODEL_HEADER, RUN_HEADER, ROUTING_PROTOCOL, RUN_ID_RE, ModelPolicyError, record_health, select_model
+
+FREE_MODEL = "open_router/openrouter/free"  # Legacy identity only; requests require an explicit route header.
+MAX_REQUEST_BYTES = 24 * 1024 * 1024
+
+
+def harness_settings(settings, model=FREE_MODEL):
+    """Create isolated settings without changing the user's saved FCC routing.
+
+    CLI --model covers the primary request, but auxiliary Claude requests can
+    use aliases. FCC also applies configured fallbacks to explicit model IDs.
+    """
+    return settings.model_copy(deep=True, update={
+        "model": model,
+        "model_fable": model,
+        "model_opus": model,
+        "model_sonnet": model,
+        "model_haiku": model,
+        "model_fallbacks": None,
+        "telegram_bot_token": None,
+        "discord_bot_token": None,
+        "voice_note_enabled": False,
+        "log_level": "WARNING",
+        "log_raw_api_payloads": False,
+        "log_raw_sse_events": False,
+        "log_raw_messaging_content": False,
+        "log_raw_cli_diagnostics": False,
+        "log_api_error_tracebacks": False,
+        "log_messaging_error_details": False,
+    })
+
+
+def request_needs_image(payload):
+    """Inspect content types only; do not persist or log source content."""
+    stack = [payload.get("messages", []), payload.get("system", [])]
+    needs_image = False
+    while stack:
+        item = stack.pop()
+        if isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            kind = item.get("type")
+            if kind == "image":
+                needs_image = True
+            if kind in {"document", "audio", "video", "input_audio", "input_video"}:
+                raise ModelPolicyError("This proxy supports text and image blocks only")
+            # Content inside tool results matters; user-provided JSON in tool
+            # arguments is not interpreted as a transport content block.
+            if "content" in item:
+                stack.append(item["content"])
+    return needs_image
+
+
+async def send_error(send, status, message):
+    body = json.dumps({"type": "error", "error": {"type": "invalid_request_error", "message": message}}).encode()
+    await send({"type": "http.response.start", "status": status, "headers": [(b"content-type", b"application/json")]})
+    await send({"type": "http.response.body", "body": body})
+
+
+class ModelRoutingMiddleware:
+    """Bind every Claude alias to one validated route without shared settings changes."""
+
+    def __init__(self, app, *, selector=select_model, health_path=None):
+        self.app = app
+        self.selector = selector
+        self.health_path = health_path
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "")
+        if scope.get("method") != "POST":
+            await self.app(scope, receive, send)
+            return
+        if path not in {"/v1/messages", "/v1/messages/count_tokens"}:
+            await send_error(send, 403, "Only the harness Anthropic messages endpoints are enabled")
+            return
+        headers = scope.get("headers", [])
+        model_values = [v for k, v in headers if k.lower() == MODEL_HEADER.lower().encode()]
+        run_values = [v for k, v in headers if k.lower() == RUN_HEADER.lower().encode()]
+        if len(model_values) != 1 or len(run_values) != 1:
+            await send_error(send, 400, "Exactly one model and run ID routing header is required")
+            return
+        try:
+            model = model_values[0].decode("ascii")
+            run_id = run_values[0].decode("ascii")
+            if not RUN_ID_RE.fullmatch(run_id):
+                raise ModelPolicyError("Invalid run ID")
+            raw = bytearray()
+            async with asyncio.timeout(30):
+                while True:
+                    part = await receive()
+                    if part["type"] == "http.disconnect":
+                        return
+                    if part["type"] != "http.request":
+                        raise ModelPolicyError("Invalid HTTP request body")
+                    raw.extend(part.get("body", b""))
+                    if len(raw) > MAX_REQUEST_BYTES:
+                        await send_error(send, 413, "Request exceeds the harness body limit")
+                        return
+                    if not part.get("more_body", False):
+                        break
+            payload = json.loads(raw)
+            if not isinstance(payload, dict):
+                raise ModelPolicyError("Request body must be a JSON object")
+            if payload.get("extra_body") or any(key in payload for key in ("models", "provider", "plugins", "route", "transforms")):
+                raise ModelPolicyError("Provider overrides, plugins, and routing extensions are disabled")
+            for tool in payload.get("tools", []):
+                if not isinstance(tool, dict) or tool.get("type", "custom") != "custom":
+                    raise ModelPolicyError("Only client-executed custom tools are supported")
+            needs_image = request_needs_image(payload)
+            selection = await asyncio.to_thread(self.selector, model, "workspace", require_image=needs_image)
+            if selection.get("inference_allowed") is not True:
+                raise ModelPolicyError("Unverified model selection cannot authorize inference")
+            payload["model"] = selection["fcc_model"]
+            body = json.dumps(payload, separators=(",", ":")).encode()
+        except (ValueError, TypeError, KeyError, UnicodeError, TimeoutError) as error:
+            # Only our fixed policy errors are safe to expose. JSON exception
+            # details and submitted header values are deliberately omitted.
+            message = str(error) if isinstance(error, ModelPolicyError) else "Invalid or timed-out harness request"
+            await send_error(send, 400, message)
+            return
+        event = {"kind": "proxy_request", "request_kind": "token_count" if path.endswith("/count_tokens") else "inference", "run_id": run_id, "alias": selection["alias"], "catalog_id": selection["catalog_id"], "fcc_model": selection["fcc_model"], "catalog_fetched_at": selection["catalog"]["fetched_at"], "status": "dispatching", "resolved_upstream_model": None, "resolved_upstream_provider": None, "resolution_provenance": "unknown; FCC model echo is not upstream evidence", "provider_dispatch_observed": None}
+        # An unwritable audit record fails before dispatch. Completion records
+        # never trigger a retry, even if the downstream request already ran.
+        try:
+            record_health(event, path=self.health_path)
+        except OSError:
+            await send_error(send, 503, "Cannot persist harness routing evidence")
+            return
+        routed_scope = {**scope, "headers": [(k, v) for k, v in headers if k.lower() not in {b"content-length", b"x-harness-model", b"x-harness-run-id"}] + [(b"content-length", str(len(body)).encode())]}
+        delivered = False
+        started = time.monotonic()
+
+        async def routed_receive():
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+
+        async def routed_send(message):
+            if message["type"] == "http.response.start":
+                event["http_status"] = message["status"]
+                event["status"] = "rate_limited" if message["status"] == 429 else "http_error" if message["status"] >= 400 else "http_response"
+                if message["status"] == 429:
+                    event["rate_limit_origin"] = "unknown_upstream_or_fcc_recovery"
+                message = {**message, "headers": list(message.get("headers", [])) + [(b"x-harness-routing-protocol", str(ROUTING_PROTOCOL).encode())]}
+            await send(message)
+
+        try:
+            await self.app(routed_scope, routed_receive, routed_send)
+        except BaseException as error:
+            event.update(status="interrupted", error_type=type(error).__name__)
+            raise
+        finally:
+            event["elapsed_seconds"] = round(time.monotonic() - started, 3)
+            try:
+                record_health(event, path=self.health_path)
+            except OSError:
+                print("harness: routing completion evidence could not be persisted; no request replayed", file=sys.stderr)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["check", "run"])
+    parser.add_argument("--port", type=int, default=18082)
+    args = parser.parse_args()
+    report = compatibility()
+    if args.action == "check":
+        print(json.dumps(report, indent=2))
+        return 0 if report["compatible"] else 2
+    if not 1024 <= args.port <= 65535:
+        parser.error("port must be in 1024..65535")
+    install()
+    # Resolve existing credentials read-only, with no managed-config migration.
+    from free_claude_code.config.env_files import dotenv_values_from_file
+    from free_claude_code.config.paths import managed_env_path
+    from free_claude_code.config.loader import compose_settings_snapshot
+    from free_claude_code.runtime import bootstrap
+    from free_claude_code.runtime.codex_catalog import CodexModelCatalogPublisher
+    import uvicorn
+
+    task_root = Path(__file__).resolve().parents[1]
+    task_logs = task_root / "runs" / "vision-server"
+    task_logs.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.environ["LOG_FILE"] = str(task_logs / "server.log")
+    env = dict(os.environ)
+    env.update(HOST="127.0.0.1", PORT=str(args.port), FCC_OPEN_BROWSER="false", LOG_RAW_API_PAYLOADS="false", LOG_RAW_SSE_EVENTS="false", LOG_RAW_MESSAGING_CONTENT="false", LOG_RAW_CLI_DIAGNOSTICS="false", VOICE_NOTE_ENABLED="false")
+    managed = managed_env_path()
+    values = dotenv_values_from_file(managed) if managed.is_file() else {}
+    settings = harness_settings(compose_settings_snapshot(values, env).settings)
+    # Do not duplicate an existing FCC bot or overwrite its Codex model catalog.
+    bootstrap.CodexModelCatalogPublisher = lambda: CodexModelCatalogPublisher(task_logs / "models.json")
+    app = ModelRoutingMiddleware(bootstrap.build_asgi_app(settings))
+
+    async def wrapped(scope, receive, send):
+        path = scope.get("path", "")
+        if scope["type"] == "http" and (path == "/_harness/status" or path.startswith("/admin")):
+            is_status = path == "/_harness/status"
+            response = {"harness": "victron-claude", "vision_adapter": True, "assistant_placeholder_adapter": True, "default_model": None, "model_routing_protocol": ROUTING_PROTOCOL, "routing_headers": [MODEL_HEADER, RUN_HEADER], "configured_fallbacks": [], "port": args.port, "pid": os.getpid(), "control_nonce": os.environ.get("HARNESS_PROXY_NONCE")} if is_status else {"error": "Admin is disabled on the isolated harness proxy; use the existing FCC service."}
+            body = json.dumps(response).encode()
+            await send({"type": "http.response.start", "status": 200 if is_status else 403, "headers": [(b"content-type", b"application/json")]})
+            await send({"type": "http.response.body", "body": body})
+            return
+        await app(scope, receive, send)
+
+    print(f"Vision overlay proxy http://127.0.0.1:{args.port}; installed FCC remains unchanged.", flush=True)
+    uvicorn.run(wrapped, host="127.0.0.1", port=args.port, log_level="warning", timeout_graceful_shutdown=5)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as error:
+        print(f"fcc-vision-server: {type(error).__name__}: {error}", file=sys.stderr)
+        sys.exit(2)
