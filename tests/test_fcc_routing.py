@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from fcc_vision_server import FREE_MODEL, MAX_REQUEST_BYTES, ModelRoutingMiddleware, harness_settings
@@ -65,6 +66,9 @@ class RoutingTests(unittest.TestCase):
 
 class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        from free_claude_code.core.anthropic.conversion import AnthropicToOpenAIConverter as converter
+        self.enterContext(patch.object(converter, "convert_messages", staticmethod(converter.convert_messages)))
+        self.enterContext(patch.object(converter, "_victron_vision_adapter", getattr(converter, "_victron_vision_adapter", False), create=True))
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.health = Path(self.directory.name) / "health.jsonl"
@@ -84,7 +88,7 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
         selection = select_model(model, "workspace", offline=True)
         headers = headers if headers is not None else [(b"x-harness-model", selection["fcc_model"].encode()), (b"x-harness-run-id", ("test-" + model).encode())]
         scope = {"type": "http", "method": "POST", "path": path, "headers": headers}
-        payload = payload if payload is not None else {"model": incoming, "messages": [{"role": "user", "content": "synthetic"}]}
+        payload = payload if payload is not None else {"model": incoming, "max_tokens": 32000, "messages": [{"role": "user", "content": "synthetic"}]}
         async def receive():
             return {"type": "http.request", "body": raw if raw is not None else json.dumps(payload).encode(), "more_body": False}
         responses = []
@@ -126,14 +130,42 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.request(raw=b"{SECRET"))[0]["status"], 400)
         self.assertEqual(self.seen, [])
 
-    async def test_zero_token_and_token_count_requests_keep_selected_route(self):
-        for path, payload in [("/v1/messages", {"model": "haiku", "max_tokens": 0, "messages": []}), ("/v1/messages/count_tokens", {"model": "sonnet", "messages": []})]:
+    async def test_token_count_requests_keep_selected_route(self):
+        for path, payload in [("/v1/messages/count_tokens", {"model": "sonnet", "messages": []})]:
             responses = await self.request("north", payload=payload, path=path)
             self.assertEqual(responses[0]["status"], 200)
             self.assertEqual(json.loads(responses[1]["body"])["route"], "open_router/cohere/north-mini-code:free")
         events = [json.loads(line) for line in self.health.read_text().splitlines()]
-        self.assertEqual([row["request_kind"] for row in events], ["inference", "inference", "token_count", "token_count"])
+        self.assertEqual([row["request_kind"] for row in events], ["token_count", "token_count"])
         self.assertTrue(all(row["provider_dispatch_observed"] is None for row in events))
+
+
+    async def test_context_overflow_never_dispatches_or_leaks_input(self):
+        for payload in [
+            {"model": "haiku", "max_tokens": 64001, "messages": []},
+            {"model": "haiku", "max_tokens": 0, "messages": []},
+            {"model": "haiku", "max_tokens": 32000, "system": "SECRET" * 23000, "messages": []},
+            {"model": "haiku", "max_tokens": 32000, "messages": [{"role": "assistant", "content": "history"}, {"role": "user", "content": "SECRET" * 34000}]},
+        ]:
+            responses = await self.request("north", payload=payload)
+            self.assertEqual(responses[0]["status"], 400)
+            error = json.loads(responses[1]["body"])["error"]
+            self.assertIn("context_budget", error)
+            self.assertNotIn("SECRET", json.dumps(error))
+        self.assertEqual(self.seen, [])
+        self.assertNotIn("SECRET", self.health.read_text())
+        events = [json.loads(line) for line in self.health.read_text().splitlines()]
+        self.assertTrue(all(event["status"] == "rejected" for event in events))
+        self.assertEqual(events[-1]["context_stage"], "continued")
+
+    async def test_request_metrics_are_retained_without_content(self):
+        responses = await self.request("north")
+        self.assertEqual(responses[0]["status"], 200)
+        event = json.loads(self.health.read_text().splitlines()[0])
+        self.assertEqual(event["output_token_reserve"], 32000)
+        self.assertEqual(event["context_length"], 256000)
+        self.assertEqual(event["context_stage"], "initial")
+        self.assertNotIn("synthetic", self.health.read_text())
 
 
 if __name__ == "__main__":

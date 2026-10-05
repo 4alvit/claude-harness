@@ -5,12 +5,88 @@ local validation archives and are not included in this repository. They record
 historical checks, not results automatically reproduced by cloning the source.
 See [repository setup and testing](REPOSITORY.md) for reproducible checks.
 
-Audit date: 2026-10-02; capability-scoping update: 2026-10-03 UTC (October 2 locally). Target: the installed Claude Code 2.1.267 runner and FCC 5.15.2, not a generic Claude subscription. Worker-context reductions below are implemented. Model-aware budget admission remains a design; no candidate package was installed.
+Audit date: 2026-10-02; capability-scoping update: 2026-10-03 UTC (October 2 locally). Target: the installed Claude Code 2.1.267 runner and FCC 5.15.2, not a generic Claude subscription. Worker-context reductions below are implemented. The October 5 update adds conservative model-aware request admission; no external tokenizer or candidate package was installed.
 
 The subsequent [native Grok review and critical assessment](CONTEXT_REVIEW.md)
 corroborate the implementation and measurements, correct the review's initial
 interpretation errors, and separate static validation from proposed task-quality
 evaluation.
+
+## Applied complete-request admission (October 5, 2026)
+
+`lib/context_budget.py` and the isolated proxy now enforce a budget before **every**
+upstream inference request, including later tool results and retained history.
+This code runs in the proxy; it adds no instruction file or tool schema to worker
+prompts. The existing small tool profiles and capability-scoped instructions
+remain the first way to reduce the initial request.
+
+The gate reads the fresh reviewed model selection's `context_limits`. Capacity
+is the lower of the model and `top_provider.context_length` advertisements when
+both are available. An invalid or missing model context fails closed. A missing
+provider completion limit remains explicitly unknown; it is not replaced with
+an invented output limit. These fields come from the public
+[OpenRouter catalog schema](https://openrouter.ai/docs/api/api-reference/models/get-models).
+They describe advertisements, not an independently identified runtime endpoint.
+
+The gate measures the **whole Claude request**, including system text, tools,
+task/skills, message history, retained results, reasoning fields and other JSON
+fields. For inference it also runs the installed FCC OpenRouter conversion
+locally without provider IO: the existing fingerprint-checked screenshot overlay,
+synthetic assistant boundaries, tool-name encoding and structured reasoning
+replay are included. Admission uses the larger estimate of the incoming and
+converted bodies. Saved per-provider reasoning settings and the upstream chat
+template are not reproduced exactly; they are covered by an explicit uncertainty
+reserve. A conversion failure blocks dispatch with a fixed message, never its
+possibly sensitive exception contents.
+
+Policy version 1 deliberately favors spare capacity:
+
+- One UTF-8 byte of complete compact JSON text counts as one estimated token unit.
+  This is conservative for ordinary text/code, **not an exact tokenizer count or
+  a universal upper-bound proof**. Non-ASCII text is measured in UTF-8 bytes.
+- Inline still PNG, JPEG and WebP images receive a separate reservation of
+  `4096 + 4 * ceil(width / 16) * ceil(height / 16)` units per image. This is an
+  intentionally generous policy heuristic, not the model's visual tokenizer.
+  Base64 bytes are excluded from text estimation. Remote images, GIF and detected
+  animated PNG/WebP fail with actionable guidance; dimensions over 16 megapixels
+  or a 16,384-pixel edge are rejected. No remote image is fetched or decompressed.
+- Requested output is reserved unchanged and checked against the advertised
+  completion maximum. Installed FCC 5.15.2 turns absent/null/zero `max_tokens`
+  into **81,920**, so those cases reserve 81,920 rather than zero. The tested
+  Claude CLI normally sends 32,000. Token-count-only requests reserve zero output
+  and use incoming-body estimation; their answer is not promoted to a verified
+  tokenizer for the selected OpenRouter route.
+- An uncertainty reserve of `max(4096, ceil(context_length * 0.15))` covers
+  provider encoding, framing and estimation uncertainty. Initial input is also
+  limited to half the advertised window, leaving room for execution. Requests
+  containing assistant history use the remaining capacity after output and
+  uncertainty reserves. After compaction removes assistant history, the stricter
+  initial limit applies again. These percentages are local policy, not a
+  guarantee about provider behavior.
+
+For the October 5 North advertisement (256,000 context / 64,000 completion),
+a 32,000 output request allows an initial estimate up to **128,000** and a
+continued estimate up to **185,600**. Small scoped runs fit comfortably; a
+large retained result can block a later request even if launch was admitted.
+The 24 MiB HTTP body cap and static instruction/task file caps remain independent
+resource limits and must not be described as token budgets.
+
+Rejection returns HTTP 400 with `error.context_budget`: stage, component byte
+counts, image reservation, context/output limits, estimated allowance and excess.
+It never truncates messages, drops instructions, changes models, replays tools or
+silently reduces output. Narrow the exact tool subset, use fewer skills, shorten
+bounded reads or start a fresh scoped handoff after inspecting partial effects.
+Aggregate numeric metrics and the estimator name are saved to private
+`.state/models/health.jsonl` for admitted and rejected requests, with no prompt,
+image, tool arguments or credential contents. `/_harness/status` advertises
+`context_admission_policy: 1`; finish active runs before restarting an older proxy.
+
+The policy has focused offline regressions for initial/continued overflow, output
+limits (including FCC's implicit default), Unicode, nested tool-result images,
+converted-body expansion, real installed FCC conversion, route isolation and
+content-free errors/audits. The metrics remain estimates; passing the gate is
+neither a provider availability claim nor independent task acceptance. A compact
+launch-size preview and exact per-model tokenizer integration remain future work.
 
 ## Applied capability-scoped instructions
 
@@ -88,7 +164,7 @@ Four paired installed-CLI scenarios (eight local fixture launches) checked the a
 
 Each pair saved 13,254 wire bytes; JSON escaping makes that differ from the raw Markdown saving. These tests use an inert local provider and perform no task actions. They establish prompt/catalog consistency and size savings, not identical live model behavior. Evidence, preserved before/after files and the independent checklist are in `../../output/claude-harness-prompt-compression/`; exact comparison is in comparison.json (local evidence: `../../output/claude-harness-prompt-compression/comparison.json`).
 
-This section records the first compression stage; the capability-scoped section above supersedes its current sizes. The original audit measurements below and the earlier dashboard remain the **pre-compression baseline**. Their saved evidence is unchanged; the 10-byte difference between earlier and paired baseline requests comes from the new fixture directory length. Model-aware context admission is still proposed, not implemented.
+This section records the first compression stage; the capability-scoped section above supersedes its current sizes. The original audit measurements below and the earlier dashboard remain the **pre-compression baseline**. Their saved evidence is unchanged; the 10-byte difference between earlier and paired baseline requests comes from the new fixture directory length. At that historical stage, model-aware admission was still proposed; the October 5 section above describes its implementation.
 
 ## Decision
 
@@ -162,9 +238,9 @@ Use two gates:
 
 A smaller output reserve should be an explicit, tested model/task configuration. The observed CLI request asks for 32,000 output tokens; reserving that much for a short structured report can reduce usable input unnecessarily. The FCC fallback cap is a separate conditional behavior and is not evidence that this run requested that cap. Verify the value after launcher sanitization and FCC translation.
 
-The current implementation checks free pricing and capabilities, but does not enforce this combined context invariant. The 1,000,000-byte task/skill/history limit and the proxy's 24 MiB body limit are transport safeguards, not context admission. Historical handoff JSON alone may approach 192 KiB; its source task may approach 128 KiB. Do not use these maxima as recommended prompt sizes.
+At the time of the original audit, the implementation checked free pricing and capabilities but did not enforce this combined context invariant. The October 5 implementation above now enforces a conservative estimated budget. The 1,000,000-byte task/skill/history limit and the proxy's 24 MiB body limit are transport safeguards, not context admission. Historical handoff JSON alone may approach 192 KiB; its source task may approach 128 KiB. Do not use these maxima as recommended prompt sizes.
 
-Start policy experiments with an explicit headroom allocation rather than a universal percentage advertised as safe. For example, North's saved advertisement is 256,000 context tokens. With 8,192 output tokens and 25,600 tokens of execution headroom, the nominal initial-input allowance is 222,208; with the observed 32,000 output request it is 198,400. Neither calculation proves upstream fit: correct counting, actual endpoint capacity and later per-request admission remain necessary. These are illustrative policy choices, not current settings or provider guarantees.
+Start policy experiments with an explicit headroom allocation rather than a universal percentage advertised as safe. For example, North's saved advertisement is 256,000 context tokens. With 8,192 output tokens and 25,600 tokens of execution headroom, the nominal initial-input allowance is 222,208; with the observed 32,000 output request it is 198,400. Neither calculation proves upstream fit: correct counting, actual endpoint capacity and later per-request admission remain necessary. These were illustrative policy choices, not provider guarantees. The implemented October 5 policy above uses different explicit reserves.
 
 Keep a separate concurrency and rate-limit budget. A request can fit the window and still fail with 429. Schedule shared free-provider calls conservatively, honor observed retry guidance, and distinguish provider exhaustion from a failed task or a model-quality result.
 

@@ -4,7 +4,8 @@ Private source: [4alvit/claude-harness](https://github.com/4alvit/claude-harness
 See [repository setup and testing](docs/REPOSITORY.md) for Terraform ownership,
 the directory migration, reproducible dependencies, and CI scope.
 
-A local worker for Codex orchestration and direct use from iTerm2:
+A local worker pool for Codex, OpenCode, agy and Claude CLI coordination,
+and direct use from iTerm2:
 `fcc-claude` → dedicated FCC proxy → OpenRouter. Peekaboo controls macOS and
 iPhone Mirroring, Chrome MCP controls tabs and pages, and Claude's built-in
 tools handle files and shell commands. A public web MCP provides search and
@@ -20,10 +21,18 @@ required capabilities, and zero pricing. Per-run headers pin auxiliary Claude
 aliases to the same route without changing concurrent runs. Saved FCC fallbacks
 are disabled. See [model selection and checks](docs/MODELS.md).
 
+On October 5 the default Qwen route is absent from the live catalog. Visual jobs
+need an explicit available reviewed alternative such as `--model omni`; the
+harness does not silently replace a selected model. Workspace North is available.
+
 All project documentation and task templates are maintained in English.
 [CLAUDE.md](CLAUDE.md) defines the shared worker contract. The runner adds only
 the relevant [capability instructions](instructions/) for the selected tools.
 Harness maintainers also read [MAINTENANCE.md](docs/MAINTENANCE.md).
+The [shared MCP coordinator guide](docs/COORDINATOR.md) covers client setup,
+durable jobs, isolated editing worktrees, cancellation, independent acceptance,
+verified handoffs and complete-request context limits. Ordinary workers do not
+inherit the coordinator tools or its conversation history.
 See the [native Grok context review](docs/CONTEXT_REVIEW.md) for independently
 checked savings, remaining limits and the next validation priorities.
 
@@ -44,6 +53,13 @@ bin/doctor --profile desktop
 bin/harness run --task-file tasks/observe.md --profile observe --model omni --timeout 180 --max-turns 8
 bin/harness status
 ```
+
+For cross-CLI delegation, connect `bin/harness-mcp --allow-root /absolute/project`
+as a stdio MCP server in the parent client. Generate the matching format with
+`bin/coordinator-config --client opencode --allow-root /absolute/project`
+(also `claude`, `agy`, `codex`). See the [complete setup](docs/COORDINATOR.md).
+After upgrading the proxy, restart it when no run is active: the runner now
+requires context admission policy 1, as well as per-run model routing.
 
 `setup` installs the tested Peekaboo 4.5.0 locally in `.vendor`, verifies the
 archive SHA-256, and generates MCP configurations with absolute paths.

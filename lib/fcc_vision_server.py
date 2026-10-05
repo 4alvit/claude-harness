@@ -10,6 +10,7 @@ import sys
 import time
 
 from fcc_vision import compatibility, install
+from context_budget import ContextBudgetError, admit_request
 from model_policy import MODEL_HEADER, RUN_HEADER, ROUTING_PROTOCOL, RUN_ID_RE, ModelPolicyError, record_health, select_model
 
 FREE_MODEL = "open_router/openrouter/free"  # Legacy identity only; requests require an explicit route header.
@@ -63,10 +64,45 @@ def request_needs_image(payload):
     return needs_image
 
 
-async def send_error(send, status, message):
-    body = json.dumps({"type": "error", "error": {"type": "invalid_request_error", "message": message}}).encode()
+async def send_error(send, status, message, *, details=None):
+    error = {"type": "invalid_request_error", "message": message}
+    if details is not None:
+        error["context_budget"] = details
+    body = json.dumps({"type": "error", "error": error}).encode()
     await send({"type": "http.response.start", "status": status, "headers": [(b"content-type", b"application/json")]})
     await send({"type": "http.response.body", "body": body})
+
+
+def preview_fcc_request(payload):
+    """Use installed FCC's reviewed OpenRouter conversion without provider IO.
+
+    The same vision overlay, tool-name encoding, tool/result ordering and opaque
+    reasoning replay are applied. Saved per-provider reasoning settings and
+    remote chat-template tokenization are covered by the uncertainty reserve,
+    not claimed as exactly measured. Never expose converter error contents.
+    """
+    try:
+        from free_claude_code.core.anthropic.models import MessagesRequest
+        from free_claude_code.core.reasoning import ReasoningPolicy
+        from free_claude_code.providers.open_router.client import _PROFILE
+        from free_claude_code.providers.openai_chat.request_policy import build_openai_chat_request_body
+        install()
+        return build_openai_chat_request_body(
+            MessagesRequest.model_validate(payload), reasoning=ReasoningPolicy.provider_default(),
+            policy=_PROFILE.request_policy, postprocessors=_PROFILE.request_postprocessors,
+        )
+    except Exception:
+        raise ContextBudgetError("Cannot project the complete request through the reviewed FCC converter; inspect compatibility and request structure") from None
+
+
+def context_health(metrics):
+    """Copy only reviewed aggregate budget metadata into the private audit trail."""
+    keys = {"context_length", "input_token_estimate", "output_token_reserve", "uncertainty_token_reserve", "input_token_allowance", "estimated_remaining_tokens", "image_count", "image_token_reserve", "text_json_bytes", "converted_text_json_bytes"}
+    result = {key: metrics[key] for key in keys if key in metrics}
+    for source, target in (("policy_version", "context_policy_version"), ("estimator", "context_estimator"), ("stage", "context_stage")):
+        if source in metrics:
+            result[target] = metrics[source]
+    return result
 
 
 class ModelRoutingMiddleware:
@@ -126,14 +162,25 @@ class ModelRoutingMiddleware:
             if selection.get("inference_allowed") is not True:
                 raise ModelPolicyError("Unverified model selection cannot authorize inference")
             payload["model"] = selection["fcc_model"]
+            is_count = path.endswith("/count_tokens")
+            projection = None if is_count else preview_fcc_request(payload)
+            context = admit_request(payload, selection, token_count=is_count, converted_payload=projection)
             body = json.dumps(payload, separators=(",", ":")).encode()
-        except (ValueError, TypeError, KeyError, UnicodeError, TimeoutError) as error:
+        except ContextBudgetError as error:
+            try:
+                record_health({"kind": "context_admission", "run_id": run_id, "status": "rejected", "alias": selection["alias"], "catalog_id": selection["catalog_id"], **context_health(error.details)}, path=self.health_path)
+            except OSError:
+                await send_error(send, 503, "Cannot persist harness context evidence")
+                return
+            await send_error(send, 400, str(error), details=error.details)
+            return
+        except (ValueError, TypeError, KeyError, UnicodeError, TimeoutError, RecursionError) as error:
             # Only our fixed policy errors are safe to expose. JSON exception
             # details and submitted header values are deliberately omitted.
             message = str(error) if isinstance(error, ModelPolicyError) else "Invalid or timed-out harness request"
             await send_error(send, 400, message)
             return
-        event = {"kind": "proxy_request", "request_kind": "token_count" if path.endswith("/count_tokens") else "inference", "run_id": run_id, "alias": selection["alias"], "catalog_id": selection["catalog_id"], "fcc_model": selection["fcc_model"], "catalog_fetched_at": selection["catalog"]["fetched_at"], "status": "dispatching", "resolved_upstream_model": None, "resolved_upstream_provider": None, "resolution_provenance": "unknown; FCC model echo is not upstream evidence", "provider_dispatch_observed": None}
+        event = {"kind": "proxy_request", "request_kind": "token_count" if path.endswith("/count_tokens") else "inference", "run_id": run_id, "alias": selection["alias"], "catalog_id": selection["catalog_id"], "fcc_model": selection["fcc_model"], "catalog_fetched_at": selection["catalog"]["fetched_at"], "status": "dispatching", "resolved_upstream_model": None, "resolved_upstream_provider": None, "resolution_provenance": "unknown; FCC model echo is not upstream evidence", "provider_dispatch_observed": None, **context_health(context)}
         # An unwritable audit record fails before dispatch. Completion records
         # never trigger a retry, even if the downstream request already ran.
         try:
@@ -211,7 +258,7 @@ def main():
         path = scope.get("path", "")
         if scope["type"] == "http" and (path == "/_harness/status" or path.startswith("/admin")):
             is_status = path == "/_harness/status"
-            response = {"harness": "victron-claude", "vision_adapter": True, "assistant_placeholder_adapter": True, "default_model": None, "model_routing_protocol": ROUTING_PROTOCOL, "routing_headers": [MODEL_HEADER, RUN_HEADER], "configured_fallbacks": [], "port": args.port, "pid": os.getpid(), "control_nonce": os.environ.get("HARNESS_PROXY_NONCE")} if is_status else {"error": "Admin is disabled on the isolated harness proxy; use the existing FCC service."}
+            response = {"harness": "victron-claude", "vision_adapter": True, "assistant_placeholder_adapter": True, "context_admission_policy": 1, "context_estimator": "utf8_bytes_plus_image_reserve_v1", "default_model": None, "model_routing_protocol": ROUTING_PROTOCOL, "routing_headers": [MODEL_HEADER, RUN_HEADER], "configured_fallbacks": [], "port": args.port, "pid": os.getpid(), "control_nonce": os.environ.get("HARNESS_PROXY_NONCE")} if is_status else {"error": "Admin is disabled on the isolated harness proxy; use the existing FCC service."}
             body = json.dumps(response).encode()
             await send({"type": "http.response.start", "status": 200 if is_status else 403, "headers": [(b"content-type", b"application/json")]})
             await send({"type": "http.response.body", "body": body})

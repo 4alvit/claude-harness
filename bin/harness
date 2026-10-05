@@ -152,6 +152,7 @@ def parser() -> argparse.ArgumentParser:
                             ("interactive", "open Claude in the current terminal with the selected capabilities")):
         run = commands.add_parser(mode, help=help_text)
         if mode == "run":
+            run.add_argument("--run-id", help="preassigned coordinator run ID; existing evidence is never reused")
             source = run.add_mutually_exclusive_group(required=True)
             source.add_argument("--task-file", type=Path, help="UTF-8 task file, sent to the model")
             source.add_argument("--prompt", help="task text (prefer a file to avoid shell history)")
@@ -572,13 +573,17 @@ def proxy_preflight(port: int) -> dict:
     status = json.loads(raw)
     if (not isinstance(status, dict) or status.get("harness") != "victron-claude"
             or status.get("vision_adapter") is not True
+            or status.get("context_admission_policy") != 1
             or status.get("routing_headers") != [model_policy.MODEL_HEADER, model_policy.RUN_HEADER]
             or status.get("model_routing_protocol") != 1 or status.get("configured_fallbacks") != []):
-        raise ValueError("isolated proxy needs per-run routing protocol 1 with no configured fallbacks; restart it with bin/proxy stop and bin/proxy start")
-    return {"model_routing_protocol": 1, "configured_fallbacks": []}
+        raise ValueError("isolated proxy needs per-run routing protocol 1, context admission policy 1 and no configured fallbacks; restart it with bin/proxy stop and bin/proxy start")
+    return {"model_routing_protocol": 1, "context_admission_policy": 1, "configured_fallbacks": []}
 
 
 def run_task(args: argparse.Namespace) -> int:
+    assigned_run_id = getattr(args, "run_id", None)
+    if assigned_run_id is not None and not re.fullmatch(RUN_ID_PATTERN, assigned_run_id):
+        raise ValueError("run-id must have format YYYYMMDDTHHMMSSZ-xxxxxxxx (lowercase hex)")
     task = load_task(args)
     selected = selected_tools(args.profile, args.only_tools)
     omitted = tuple(name for name in permitted_tools(args.profile) if name not in selected)
@@ -622,7 +627,7 @@ def run_task(args: argparse.Namespace) -> int:
         instructions += " This is an interactive session in the user's terminal. Wait for the user's tasks; do not start a task without one."
     if inherited_browser_session:
         instructions += f" This run explicitly continues browser ownership from run {args.continue_browser}. The browser session ID is {inherited_browser_session}. Call browser_tabs to obtain current tab state; no previous Claude conversation or observations have been resumed."
-    run_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
+    run_id = assigned_run_id or (dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8])
     directory = ROOT / ".runs" / run_id
     directory.mkdir(parents=True, mode=0o700)
     directory.parent.chmod(0o700)

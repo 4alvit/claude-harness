@@ -29,11 +29,17 @@ Omitting `--model` chooses the profile default:
   free router. Its underlying model may change between requests. Historical
   runs using this route remain valid continuation references.
 
+On October 5 the fresh catalog no longer listed the reviewed Qwen ID. Its default
+is intentionally not silently replaced. Run `bin/models list` or `bin/models
+refresh`, then explicitly choose an available visual alias such as `--model omni`
+or `--model dots` and check that profile with `bin/doctor`. Availability changes;
+a previous successful visual task is not proof of today's route health.
+
 For example:
 
 ```bash
 bin/harness run --profile workspace --model north --task-file tasks/local-code.txt
-bin/harness run --profile observe --model qwen --task-file tasks/local-observe.txt
+bin/harness run --profile observe --model omni --task-file tasks/local-observe.txt
 bin/harness run --profile research --model nemotron --task-file tasks/local-research.txt
 ```
 
@@ -156,6 +162,16 @@ routing metadata. After updating an older proxy, finish active runs, stop the
 owned isolated proxy, then start it again with `bin/proxy stop` and
 `bin/proxy start`. The globally installed FCC service is not changed.
 
+The selection also records validated `context_limits` and the advertised
+`tokenizer` family. The effective catalog capacity is the lower model/provider
+context advertisement; output is bounded by the provider completion maximum when
+present. Missing context metadata blocks inference, while an absent provider
+completion maximum remains unknown. A tokenizer family label is not an installed
+or verified tokenizer. The proxy performs complete-request budget admission on
+every turn, including the locally projected FCC OpenRouter request. See
+[context budget policy](CONTEXT_BUDGET.md#applied-complete-request-admission-october-5-2026)
+for estimates, initial headroom, images, errors and limitations.
+
 The middleware validates exactly one occurrence of each header, caps request
 bodies at 24 MiB, bounds body receipt to 30 seconds, checks actual image blocks
 (including images nested in tool results), and rewrites the JSON `model` before
@@ -199,7 +215,9 @@ as permission to repeat an application action.
 Routing dispatch/completion metadata is append-only in
 `.state/models/health.jsonl`, protected by an interprocess file lock and private
 file permissions. Records include run ID, requested route, catalog timestamp,
-HTTP status, elapsed time and error category. They exclude prompts, screenshots,
+HTTP status, elapsed time, error category and aggregate context-budget estimates. Context
+rejections are recorded before provider dispatch; admitted requests record input/output
+reservations, advertised capacity, remaining estimate and measurement policy. They exclude prompts, screenshots,
 tool arguments, response text and credentials. Raw FCC payload/SSE/messaging
 logging is disabled in the isolated proxy even if enabled in saved settings.
 `request_kind` distinguishes `token_count` from `inference`; a fast token-count

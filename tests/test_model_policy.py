@@ -16,7 +16,7 @@ import model_policy as policy
 
 
 def snapshot():
-    return {"schema_version": 1, "source": policy.CATALOG_URL, "fetched_at": policy.utc_now(), "data": [{"id": entry["id"], "architecture": {"input_modalities": ["text"] + (["image"] if entry["image"] else []), "output_modalities": ["text"]}, "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": ["tools", "tool_choice"]} for entry in policy.REGISTRY.values()]}
+    return {"schema_version": 1, "source": policy.CATALOG_URL, "fetched_at": policy.utc_now(), "data": [{"id": entry["id"], "context_length": 256000, "top_provider": {"context_length": 256000, "max_completion_tokens": 64000}, "architecture": {"input_modalities": ["text"] + (["image"] if entry["image"] else []), "output_modalities": ["text"]}, "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": ["tools", "tool_choice"]} for entry in policy.REGISTRY.values()]}
 
 
 class ModelPolicyTests(unittest.TestCase):
@@ -33,6 +33,16 @@ class ModelPolicyTests(unittest.TestCase):
             self.assertEqual(chosen["configured_fallbacks"], [])
         self.assertEqual(policy.default_model("research"), "nemotron")
         self.assertEqual(policy.default_model("browser"), "north")
+
+    def test_context_limits_are_validated_and_exposed(self):
+        chosen = policy.select_model("north", "workspace", snapshot=snapshot())
+        self.assertEqual(chosen["context_limits"]["context_length"], 256000)
+        self.assertEqual(chosen["context_limits"]["max_completion_tokens"], 64000)
+        for value in (None, 0, True, "256000"):
+            data = snapshot()
+            data["data"][0]["context_length"] = value
+            with self.assertRaises(policy.ModelPolicyError):
+                policy.select_model("qwen", snapshot=data)
 
     def test_all_paid_unknown_and_nonfinite_prices_fail_closed(self):
         for value in ["0.00001", "-1", "NaN", "Infinity", "unknown", None, False, {}, []]:

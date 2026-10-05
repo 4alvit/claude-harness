@@ -268,6 +268,12 @@ def verify(run_id, manifest_path, *, root=ROOT):
     final_events = [event for event in events if event.get('type') == 'result']
     checks['terminal_event_success'] = (len(final_events) == 1 and final_events[0].get('subtype') == 'success'
                                       and not final_events[0].get('is_error', False) and result.get('claude_result') == final_events[0])
+    final_indices = [index for index, event in enumerate(events) if event.get('type') == 'result']
+    # A successful result cannot certify actions or observations that occur
+    # later in the stream. Only trailing rate-limit telemetry is harmless.
+    checks['terminal_event_order'] = (len(final_indices) == 1
+        and all(index < final_indices[0] for index in [*call_indices.values(), *result_indices.values()])
+        and all(event.get('type') == 'rate_limit_event' for event in events[final_indices[0] + 1:]))
     report_calls = [call for call in calls if call.get('name') == run_reports.TOOL_NAME]
     context = decode(read(directory / run_reports.CONTEXT_FILE, 4096))
     report = run_reports.read_report(directory, run_id, context.get('nonce'))

@@ -61,6 +61,19 @@ from the new checkout and the bridge reconnects. The native-host identifier
 These launch commands are for the orchestrator or an interactive user. A delegated
 worker must not recursively launch another worker unless expressly requested.
 
+For durable delegation from Codex, OpenCode, agy or Claude CLI, use the separate
+[shared MCP coordinator](COORDINATOR.md). Keep its server in the parent's client
+configuration, never in generated worker MCP profiles. `bin/coordinator-config`
+prints the correct client format. Shared clients must use identical startup
+roots, state directory and pool limits. A lost dispatch is uncertain, not a
+reason to replay mutations. Inspect result evidence before independent acceptance.
+
+The proxy now enforces model-aware admission on initial and continued requests.
+After an upgrade, finish active runs before `bin/proxy stop` / `bin/proxy start`.
+`doctor` and runner preflight require `context_admission_policy: 1`. Budget
+rejections need a narrower task/tool selection or bounded handoff; do not bypass
+the policy, change routes silently or count UTF-8 bytes as exact model tokens.
+
 ## How to change the harness
 
 - Read the relevant source and existing tests before editing. Use `rg` to locate
@@ -102,6 +115,12 @@ worker must not recursively launch another worker unless expressly requested.
 - Structured reports belong in `reporting/` and `lib/run_reports.py`. Preserve
   run identity, strict schema, exclusive writes, and separation of self-report
   from independent acceptance. A report must never override a process failure.
+- Coordinator jobs belong in `lib/coordinator_jobs.py`, the stdio protocol in
+  `lib/coordinator_mcp.py`, and context admission in `lib/context_budget.py`.
+  Preserve transactional idempotency, unique preassigned run IDs, no replay after
+  uncertain dispatch, shared desktop ownership and independently checked result
+  semantics. Verified memory is an explicit host attestation/retrieval API in
+  `lib/verified_memory.py`; never turn worker reports into accepted receipts.
 - Public web tools belong in `web/`. Preserve public-address checks, DNS pinning,
   redirect validation, bounded responses, source fingerprints, and explicit
   provider failure reporting. Do not add saved cookies, credentials, or paid

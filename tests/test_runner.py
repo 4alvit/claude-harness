@@ -116,7 +116,7 @@ class RunnerTests(unittest.TestCase):
         self.runner = self.root / "bin/harness"
         shutil.copy2(SOURCE, self.runner)
         (self.root / "lib").mkdir()
-        for module in ("skills.py", "model_policy.py", "run_reports.py", "service_profiles.py", "worker_instructions.py"):
+        for module in ("skills.py", "model_policy.py", "context_budget.py", "run_reports.py", "service_profiles.py", "worker_instructions.py"):
             shutil.copy2(SOURCE.parents[1] / "lib" / module, self.root / "lib" / module)
         shutil.copytree(SOURCE.parents[1] / "integrations", self.root / "integrations", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(SOURCE.parents[1] / "reporting", self.root / "reporting", ignore=shutil.ignore_patterns("__pycache__"))
@@ -127,10 +127,11 @@ class RunnerTests(unittest.TestCase):
             "data": [{"id": name, "pricing": {"prompt": "0", "completion": "0"},
                       "architecture": {"input_modalities": ["text"] + (["image"] if image else []),
                                        "output_modalities": ["text"]},
-                      "supported_parameters": ["tools", "tool_choice"]}
+                      "supported_parameters": ["tools", "tool_choice"], "context_length": 256000, "top_provider": {"context_length": 256000, "max_completion_tokens": 64000}}
                      for name, image in (("qwen/qwen3.8-27b:free", True), ("cohere/north-mini-code:free", False),
                                          ("nvidia/nemotron-3-super-120b-a12b:free", False), ("openrouter/free", True))]}))
         self.proxy_status = {"harness": "victron-claude", "vision_adapter": True,
+                             "context_admission_policy": 1,
                              "model_routing_protocol": 1, "configured_fallbacks": [],
                              "routing_headers": ["X-Harness-Model", "X-Harness-Run-ID"]}
         self.proxy_status_file = self.root / "proxy-status.json"
@@ -182,6 +183,22 @@ class RunnerTests(unittest.TestCase):
         path = directory / "SKILL.md"
         path.write_text(f"---\nname: {name}\ndescription: A local fixture workflow.\n---\n\n{body}\n", encoding="utf-8")
         return path
+
+    def test_preassigned_run_identity_is_exclusive_and_rejects_path_escape(self):
+        assigned = "20261005T220000Z-abcdef12"
+        process, result = self.run_task("success", "--run-id", assigned)
+        self.assertEqual(process.returncode, 0)
+        self.assertEqual(result["run_id"], assigned)
+        original = (self.root / ".runs" / assigned / "result.json").read_bytes()
+        duplicate = subprocess.run(self.command("different task", "--run-id", assigned),
+                                   capture_output=True, text=True, timeout=15)
+        self.assertNotEqual(duplicate.returncode, 0)
+        self.assertEqual((self.root / ".runs" / assigned / "result.json").read_bytes(), original)
+        for invalid in ("../escape", "/tmp/escape", "20261005T220000Z-ABCDEF12"):
+            rejected = subprocess.run(self.command("success", "--run-id", invalid),
+                                      capture_output=True, text=True, timeout=15)
+            self.assertNotEqual(rejected.returncode, 0)
+        self.assertEqual(len(list((self.root / ".runs").iterdir())), 1)
 
     def test_artifacts_profile_has_four_tools_private_output_and_no_gui_lock(self):
         workdir = self.root / "office project"
@@ -1175,7 +1192,7 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse((self.root / ".runs").exists())
 
     def test_proxy_preflight_rejects_incompatible_or_fallback_enabled_server(self):
-        for patch in ({"vision_adapter": False}, {"model_routing_protocol": 0}, {"routing_headers": []},
+        for patch in ({"vision_adapter": False}, {"model_routing_protocol": 0}, {"routing_headers": []}, {"context_admission_policy": 0},
                       {"configured_fallbacks": ["paid-model"]}, {"harness": "unrelated"}):
             with self.subTest(patch=patch):
                 self.proxy_status_file.write_text(json.dumps({**self.proxy_status, **patch}))

@@ -8,6 +8,80 @@ See [repository setup and testing](REPOSITORY.md) for reproducible checks.
 Environment: macOS 26.7, Apple Silicon; Claude Code 2.1.267,
 FCC 5.15.2; local Peekaboo 4.5.0.
 
+## Shared coordinator and context admission — 2026-10-05
+
+The final frozen-source offline run completed **393 tests in 87.277 seconds**:
+384 passed and nine optional installed-Claude catalog tests were skipped by that
+command. All **nine installed CLI tests** then had separate passing evidence
+(`HARNESS_TEST_CLAUDE_CLI=/opt/homebrew/bin/claude`, synthetic loopback provider,
+3.554 seconds). The final protocol-envelope adjustment also passed all eight
+MCP/configuration tests. No fixture calls external model inference. Local logs:
+`/tmp/claude-harness-tests-frozen-20261005.log` and
+`/tmp/claude-harness-catalog-20261005.log`.
+
+Coverage includes 22 coordinator lifecycle cases with actual detached fixture
+processes: concurrent idempotent submits, source changes between retries,
+isolated editing worktrees, shared desktop reservations, cancellation, supervisor
+loss, inherited runner leases, uncertainty resolution and unsuccessful runner
+exit overriding success-shaped files. Additional context tests cover first and
+continued requests, output limits, actual FCC conversion, non-ASCII, tool output
+and image dimensions. Memory tests reject unverified/stale/forged observations;
+smoke acceptance now rejects a terminal result before task/tool-result events.
+
+An earlier full run found two failures caused by test-global FCC adapter state.
+The new context/routing tests now restore that state; the stock-converter tests
+still assert the original behavior. A second sweep was stopped because test
+discovery had loaded old fixture definitions while concurrent engine edits
+changed the detached worker contract. Neither run is counted as passing. The
+frozen-source run above followed completion of those changes.
+
+### Real coordinator-to-FCC task
+
+The final live job was `job-bc7873ab769446c2a5c60f054648a3b7`, run
+`20261005T221959Z-ab38cee2`, using explicit North and only native Read plus the
+reporting control tool. The original stdio connection closed after submission;
+a second client resumed event/result observation. An identical submission reused
+the same job ID. Observed runner exit was zero, task outcome succeeded, and all
+**11 independent checks** passed: exact source Read, only allowed tool calls,
+paired successful results, Read result before report, terminal after actions,
+factual source agreement, no changes, idempotency/reconnection and request budgets.
+The runner's own `independently_accepted:false` remains unchanged; external
+acceptance is separate evidence.
+
+The actual initial Claude request contained **10,319 UTF-8 JSON bytes**, and its
+FCC OpenRouter projection **9,840 bytes**. Conservative input reservation was
+10,319 units against an advertised 256,000-token context, with a 32,000-token
+requested output reserve and 38,400-unit uncertainty reserve. The initial input
+allowance was 128,000; both subsequent inference requests passed fresh admission
+checks. These are measured bytes and conservative estimates, **not exact model
+token counts**. The proxy recorded only aggregate budget/routing metadata.
+
+Private receipts are `.state/coordinator-live-final-20261005.json`,
+`.state/coordinator/jobs/job-bc7873ab769446c2a5c60f054648a3b7/independent-checks.json`,
+the corresponding `.runs` evidence, and `.state/models/health.jsonl`.
+An earlier FCC documentation inventory completed its two Reads but omitted the
+required report; it correctly remained unverified and was not accepted into memory.
+This small task demonstrates the local delegation path, not general task quality.
+
+### Installed parent clients and limits
+
+Registered the same coordinator in user configurations for Claude Code 2.1.267,
+OpenCode 1.18.30, agy 1.2.14 and Codex. Preserved private backups before edits.
+`claude mcp get fcc-harness` and `opencode mcp list` both reported **connected**.
+`agy mcp list` reported the stdio definition enabled; `codex mcp get` confirmed
+the enabled command and arguments. A real generic MCP client exercised
+initialize, catalog, discovery, submit, deduplication, disconnect/reconnect,
+wait and result. agy and Codex were configuration-verified, **not each subjected
+to a separate live parent-model delegation**. Existing parent sessions may need
+to reload MCP configuration or restart before discovering the new server.
+
+The dedicated proxy was restarted after active runs had completed. Workspace
+doctor passed with routing protocol 1 and context admission policy 1. No
+installed FCC binary, worker instruction file, JavaScript bundle, desktop
+permission or browser extension was changed. Qwen remained unavailable in the
+fresh catalog; visual work requires an explicitly selected eligible alternative.
+See [coordinator guide](COORDINATOR.md) and [review decisions](COORDINATOR_REVIEW.md).
+
 ## Private repository publication — 2026-10-03
 
 The complete suite passed **334 tests in 61.239 seconds** after moving the
