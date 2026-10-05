@@ -273,9 +273,9 @@ GitHub popularity is a discovery signal. It is not proof of FCC compatibility, n
 
 ## Evidence and rollout order
 
-Before enabling additions, implement and verify context accounting, then benchmark a single candidate against the existing task bundle with the compact worker contract. Compare task correctness, actual request bytes, defensible token estimates/usage, tool calls, elapsed time and failure recovery on the same fixtures. Preserve exact package versions and raw evidence.
+At the time of the October 2 audit, the recommended order was to implement and verify context accounting before benchmarking a candidate against the existing task bundle. The October 5 update above implements that admission guard. Candidate comparisons still need task correctness, actual request bytes, defensible estimates/usage, tool calls, elapsed time and failure recovery on the same fixtures, with exact versions and evidence retained.
 
-The separate Grok acceptance review found an unresolved terminal-event chronology issue in `lib/smoke_acceptance.py`. Fix that validator with a negative ordering test before using its outcomes to certify a new optimization. This audit does not claim that the issue has been fixed or invalidate already observed named runs automatically.
+The separate Grok acceptance review found a terminal-event chronology issue in `lib/smoke_acceptance.py`. It was unresolved during this historical audit; the subsequent coordinator implementation fixed it with negative ordering coverage, as recorded in [validation](VALIDATION.md). The earlier audit itself did not rerun or invalidate already observed named runs.
 
 ## Native Grok review and critical comparison
 
@@ -291,7 +291,7 @@ These precision corrections were accepted in Grok's updated review at 22:27 UTC.
 
 The completed Grok supervisor assessment (local evidence: `../../output/grok-supervisor/claude-harness-context-review/supervisor-assessment.json`) accepts the corrected measurements and conditional recommendations. It separately corroborates 19 source fingerprints and static accounting, and records its review of our final 30-case baseline plus two discovery controls. It does not claim an independent rerun of the CLI experiment or live upstream/token-limit verification. The original Grok measurement script was not retained; its command provenance remains explicitly incomplete, with independent static corroboration kept separate.
 
-We also rank model-aware admission higher than Grok's optional category because preventing overflow before work is the user's explicit objective. A smaller first request helps but cannot establish that guarantee. This audit documents the required guard; it has not implemented one.
+The October 2 audit ranked model-aware admission higher than Grok's optional category because preventing overflow before work was the user's explicit objective. A smaller first request alone could not establish that guarantee. The guard was a recommendation at that point; the October 5 implementation and its estimation limits are documented in [applied complete-request admission](#applied-complete-request-admission-october-5-2026) above.
 
 Browser CLI suggestions need the existing ownership and lock rules. Do not run UI-affecting browser operations through `workspace` Bash to save a tool schema. A dedicated isolated headless-test profile is a future design, not a currently authorized bypass.
 

@@ -17,6 +17,11 @@ native Grok architecture review and separate agent code reviews informed its
 failure handling; neither a review nor a connected client establishes general
 model quality. See [validation evidence](VALIDATION.md) for exactly what ran.
 
+Use the [API reference](COORDINATOR_API.md) for exact defaults, limits, job states,
+event pagination and host receipt schemas. [Installation](INSTALLATION.md)
+covers fresh setup, environments and upgrades; [troubleshooting](TROUBLESHOOTING.md)
+provides symptom-specific recovery.
+
 ```mermaid
 flowchart TD
   C[Codex / OpenCode / agy / Claude CLI] --> M[Five stdio MCP tools]
@@ -32,12 +37,14 @@ flowchart TD
 
 ## Install for a coordinator
 
-First complete [local setup](../README.md#quick-start), then check
+First complete [local installation](INSTALLATION.md), then check
 `bin/proxy status` and `bin/doctor --profile workspace`. The MCP server does not
 install FCC, start the proxy, change permissions or sign in to providers.
 
-Use the **same absolute executable, allowed roots, state directory and concurrency
-limit** in all clients sharing a pool. Start with the one repository needed for
+Use the **same absolute executable, Python interpreter, allowed roots, state
+directory and concurrency limit** in all clients sharing a pool. The saved
+runner command includes `sys.executable`; different client `PATH` environments
+can cause a startup-policy mismatch. Start with the one repository needed for
 the task; a broader root such as `~/victron` permits all projects beneath it.
 Roots select eligible workspaces, not an OS filesystem sandbox. Workspace Bash
 and Edit still execute with the local user's access.
@@ -110,6 +117,8 @@ reports their serialized size without launching a worker. Tool calls validate
 types, numeric limits, required fields and unknown fields server-side; schema
 text is not the enforcement boundary. Request lines are limited to 128 KiB and
 responses to 64 KiB. Up to four control calls may be in flight per stdio server.
+`--check` does not open the persisted store, validate startup-policy agreement,
+check proxy readiness or demonstrate an actual parent connection.
 
 ## Task contract and modes
 
@@ -126,6 +135,13 @@ Non-workspace profiles require exact `only_tools`; read mode additionally limits
 them to the maintained read operations. The existing profile's scope, account
 checks and desktop lock still apply. Worktrees isolate normal relative file
 edits, not arbitrary absolute-path writes or network effects.
+
+`edit` accepts only `workspace`; `act` rejects `workspace` and `full`. The `full`
+profile is available through this coordinator only with a permitted exact
+`read` subset. Split code and GUI mutations into separately scoped jobs, or use
+the direct runner's explicitly authorized `full` workflow with its desktop lock.
+Direct-runner options such as skills, historical context, browser continuation,
+interactive sessions and alternate proxy ports are not MCP submission fields.
 
 An illustrative call (replace the repository path and use a fresh logical-task
 key when the task itself changes):
@@ -169,7 +185,8 @@ the coordinator does not merge or remove them automatically.
 At most 100 jobs may be outstanding. Completed jobs and their idempotency keys
 remain in the store; there is no automatic expiry or cleanup that could silently
 turn an old key into a new execution. Keep the SQLite database and WAL files on
-local storage and back them up together using SQLite-aware backup procedures.
+local storage. Follow the [backup procedure](INSTALLATION.md#backups-relocation-and-rollback)
+to preserve a coherent database, referenced run evidence and retained worktrees.
 
 The queue preassigns a run ID before dispatch and passes `--run-id` to the runner.
 The runner creates its evidence directory exclusively and rejects reuse. This

@@ -8,6 +8,27 @@ See [repository setup and testing](REPOSITORY.md) for reproducible checks.
 Environment: macOS 26.7, Apple Silicon; Claude Code 2.1.267,
 FCC 5.15.2; local Peekaboo 4.5.0.
 
+## Operator documentation follow-up — 2026-10-05
+
+Added a documentation index, changelog, complete installation/upgrade/backup
+guide, exact coordinator API reference, troubleshooting runbook and signed
+commit/push/PR workflow. Corrected visual quick-start model selection and
+historical statements that preceded the implemented admission guard.
+
+Independent source audits checked the documented defaults, modes, state and
+evidence boundaries, Python environment, fresh FCC setup and publishing process.
+Local verification checked Markdown paths/anchors and fences, parsed JSON and
+embedded Python, and syntax-checked shell examples without executing installation
+or mutation recipes. All four generated client fragments parsed in their native
+JSON/TOML format and retained the expected executable/root arguments; relevant
+CLI help commands exited successfully. Git whitespace checks passed.
+
+This follow-up changes documentation only. Runtime code, worker startup
+instructions, tool catalogs, dependencies and JavaScript are unchanged. It did
+not repeat live model/GUI runs or the full local fixture suite; implementation
+validation below remains dated evidence for that implementation. Hosted checks
+for a pushed documentation revision are recorded on the PR's exact head.
+
 ## Shared coordinator and context admission — 2026-10-05
 
 The final frozen-source offline run completed **393 tests in 87.277 seconds**:
@@ -641,5 +662,7 @@ These counts include the existing tests; they are not additional model runs.
 Validation used local synthetic runner fixtures with the Python non-loopback
 network guard enabled. No runtime code, instruction text, selected tools or
 model routing changed, so the previously captured wire measurements remain
-applicable. Live task-quality equivalence and model-aware budget admission
-remain separate, unimplemented validation and engineering work.
+applicable. At this October 3 checkpoint, live task-quality equivalence and
+model-aware admission remained separate validation/engineering work. The
+October 5 update above implements conservative admission; general live
+task-quality equivalence remains unproven.
