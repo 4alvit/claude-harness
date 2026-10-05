@@ -31,6 +31,8 @@ remain the worker's default guidance.
   measurements; [context review](CONTEXT_REVIEW.md) records review limitations.
 - [Coordinator review](COORDINATOR_REVIEW.md): architecture feedback, decisions
   and verification of failure handling.
+- [Delivery quality review](DELIVERY_REVIEW.md): renewed multi-agent audit,
+  measured FCC tasks, reproduced defects and prioritized simplification proposals.
 - [Validation](VALIDATION.md): what actually ran, environment and evidence limits.
 - [Smoke tests](SMOKE_TESTS.md): repeatable bounded acceptance scenarios.
 - [CLI compatibility](CLI_COMPATIBILITY.md): actual installed-Claude behavior.
