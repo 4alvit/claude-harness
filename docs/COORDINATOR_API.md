@@ -7,6 +7,11 @@ This reference describes the implemented local coordinator contract. Read
 schemas and validation are in [coordinator_mcp.py](../lib/coordinator_mcp.py);
 job policy and persistence are in [coordinator_jobs.py](../lib/coordinator_jobs.py).
 
+Use [task recipes](TASK_RECIPES.md) for parent prompts and concrete submissions,
+and [portable evaluation examples](examples/delivery-evaluation/README.md) for
+synthetic inputs and generated read/edit payloads. Direct-runner skill and
+continuation flags are intentionally distinguished from this API.
+
 These tools belong to a trusted parent client. Ordinary FCC workers receive
 their selected task tools and reporting tool, not this coordinator catalog.
 They do not automatically receive this document, other clients' conversations,

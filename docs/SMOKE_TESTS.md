@@ -6,6 +6,12 @@ a private directory and a separate manifest under `.state/smoke-fixtures`.
 It prints the exact working directory, manifest, task file, profile, and tool
 subset to use. It does not start a model or make a service request.
 
+For the separate outcome-oriented North/Nemotron evaluation, see the
+[published prompts and fixtures](examples/delivery-evaluation/README.md).
+Its host checks complement these exact-sequence smoke contracts; they do not
+replace them or claim general model quality. [Task recipes](TASK_RECIPES.md)
+cover other tool subsets, skills and context measurements.
+
 ## Workspace code fixture
 
 ```bash

@@ -21,6 +21,11 @@ remain the worker's default guidance.
 
 ## Coordinate and verify workers
 
+- [Task recipes and context control](TASK_RECIPES.md): CLI/MCP prompts, exact
+  tools, optional skills, dry runs, measured request size and bounded handoffs.
+- [Portable delivery evaluations](examples/delivery-evaluation/README.md): the
+  published synthetic task prompts, fixtures, request generation and independent
+  checks from the North/Nemotron comparison.
 - [Coordinator architecture](COORDINATOR.md): shared pool, modes, delegation,
   persistence, context and independent acceptance.
 - [Coordinator API](COORDINATOR_API.md): exact fields/defaults/bounds, state

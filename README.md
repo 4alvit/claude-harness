@@ -11,6 +11,11 @@ Start with [installation and upgrades](docs/INSTALLATION.md),
 [development and publishing](docs/DEVELOPMENT.md) covers signed commits, push
 and PR verification.
 
+[Task recipes and context control](docs/TASK_RECIPES.md) provides copyable CLI
+and MCP calls with exact tool subsets and optional skills. The
+[portable evaluation examples](docs/examples/delivery-evaluation/README.md)
+publish the synthetic test prompts, input fixtures and independent code checks.
+
 A local worker pool for Codex, OpenCode, agy and Claude CLI coordination,
 and direct use from iTerm2:
 `fcc-claude` → dedicated FCC proxy → OpenRouter. Peekaboo controls macOS and

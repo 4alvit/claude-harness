@@ -8,6 +8,11 @@ coordinator fault probes, and ran three synthetic tasks through each of two
 actual FCC routes: six worker runs through the stdio coordinator. This document records findings and proposed
 changes, **not implemented fixes**.
 
+The later documentation publication includes [portable task prompts, fixtures
+and checks](examples/delivery-evaluation/README.md) and [invocation/context
+recipes](TASK_RECIPES.md). Original private evidence remains unchanged. The
+published function checks are no longer a hidden benchmark for future runs.
+
 The goal is more independently accepted useful work per task and less parent
 supervision. A larger tool catalog, more simultaneous workers, or more initial
 instructions does not establish that result. The current architecture can

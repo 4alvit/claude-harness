@@ -5,6 +5,11 @@ local validation archives and are not included in this repository. They record
 historical checks, not results automatically reproduced by cloning the source.
 See [repository setup and testing](REPOSITORY.md) for reproducible checks.
 
+For executable CLI recipes, MCP payloads, minimal tool/skill selections and
+host-side size inspection, see [task recipes](TASK_RECIPES.md). The
+[portable evaluation prompts](examples/delivery-evaluation/README.md) provide
+small repeatable tasks without loading this audit into worker context.
+
 Audit date: 2026-10-02; capability-scoping update: 2026-10-03 UTC (October 2 locally). Target: the installed Claude Code 2.1.267 runner and FCC 5.15.2, not a generic Claude subscription. Worker-context reductions below are implemented. The October 5 update adds conservative model-aware request admission; no external tokenizer or candidate package was installed.
 
 The subsequent [native Grok review and critical assessment](CONTEXT_REVIEW.md)

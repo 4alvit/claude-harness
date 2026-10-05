@@ -1,0 +1,434 @@
+# Task prompts, invocation recipes and context control
+
+Use this cookbook from the **parent/orchestrator**, not from an ordinary FCC
+worker. It documents the implemented CLI and MCP interfaces and publishes
+repeatable synthetic tasks. Detailed manuals and examples are not automatically
+loaded into worker context. See [installation](INSTALLATION.md) first.
+
+The [delivery evaluation examples](examples/delivery-evaluation/README.md)
+contain the three October 5 task prompts, portable inputs, invocation payloads
+and independent checks. They cover tariff extraction, a missing billing day,
+and a code repair across midnight. Their README distinguishes the historical
+live runs from the portable reproduction; publishing an example is not another
+successful model run. The [delivery review](DELIVERY_REVIEW.md) records results
+and confirmed coordinator defects that remain unfixed.
+
+## Choose the smallest useful interface
+
+- **Direct `bin/harness run`:** exact tools, optional skills, task files/stdin,
+  dry runs, explicit history and browser ownership continuation. Direct workspace
+  runs edit their supplied workdir; they do not create an isolated Git worktree.
+- **Parent MCP:** durable jobs, idempotent submission, isolated workspace edits,
+  bounded waiting and compact results shared by supported parent clients. The
+  current API has no skill, history or browser-continuation parameters.
+- **`bin/harness interactive`:** a person works in a terminal with selected
+  tools/skills. It has different reporting semantics from automated runs.
+
+Use `bin/harness` for these recipes. A plain `fcc-claude` command does not receive
+the same proxy, explicit route, scoped MCP configuration, instructions or evidence.
+The chosen FCC route is a reviewed OpenRouter model, not a claim that it is an
+Anthropic Claude model. Route eligibility is checked again before real inference.
+
+## Build a short task contract
+
+Name only what this worker must know. A useful template is:
+
+```text
+Goal: [one observable result].
+Inputs: [exact relative files, URL, app or account; required real values].
+Scope: [allowed changes and explicit output location].
+Method: [essential constraints or bounded reads, not an entire manual].
+Acceptance: [checks the parent can repeat, including missing-input behavior].
+Report: evidence, changes and blockers; omit next_action when it is unnecessary.
+```
+
+Replace every bracketed field before running. Put substantive task instructions
+in `task` or a task file; MCP `acceptance_criteria` should add concrete checks
+without repeating the whole task. The coordinator appends acceptance text to the
+worker input. Do not paste the parent conversation, a full repository, all skills
+or historical transcripts. Point to exact files and let the worker read only the
+parts needed. Reading a file later still consumes context; a path is not free
+access to an unlimited document.
+
+The runner already supplies scope, reporting and selected capability rules.
+Do not duplicate them in every task. Select a skill only when its reusable
+workflow adds something useful to this task. Skills add instructions, not tools
+or authorization. Project instructions and auto-memory are not automatically
+loaded; a task working in a real project must explicitly read the relevant
+project instructions within its authorized scope.
+
+## CLI recipes
+
+Run from the harness checkout after setup:
+
+```bash
+cd ~/victron/claude-harness
+bin/harness profiles
+bin/harness skills
+bin/proxy status
+```
+
+The examples below use `--dry-run` first. This validates and records a command
+without starting Claude, task MCP processes or desktop actions. It still creates
+a private `.runs/<run-id>` directory and requires generated configuration, an
+existing workdir and a resolvable launcher executable. Model selection is an
+offline registry plan: dry-run success
+does not establish fresh catalog availability, proxy health, tool connectivity,
+complete wire size or task success. Remove `--dry-run` deliberately for the real
+run, which creates a new run ID. Live recipes can make their stated network,
+file or GUI operations; they are not part of a documentation syntax check.
+
+### 1. Read one known document: one task tool, no skill
+
+```bash
+bin/harness run --profile workspace --model north --workdir "$PWD" \
+  --only-tools Read --timeout 180 --max-turns 6 --dry-run \
+  --prompt 'Read docs/RESULTS.md. Explain process completion, worker self-report and independent acceptance in at most three short paragraphs. Cite that file. Make no changes; do not read other files.'
+```
+
+Expected task catalog: `Read`. Automated reporting remains available separately
+as `mcp__reporting__report_result`; do not add it to `--only-tools`. The parent
+checks actual Read evidence, the source explanation and absence of changes.
+This documentation extraction task does not need `repository-work`, Bash,
+search, a browser or a native desktop catalog.
+
+For an explicitly requested route comparison, repeat this same task with
+`--model nemotron`, retaining tools, limits and acceptance. Each real direct run
+is a new attempt. Record failures as well as successes; changing the route is
+not an automatic retry policy or proof that either route is generally better.
+
+### 2. Find relevant source: add search only when paths are unknown
+
+```bash
+bin/harness run --profile workspace --model north --workdir "$PWD" \
+  --only-tools Read,Glob,Grep --timeout 180 --max-turns 8 --dry-run \
+  --prompt 'Within lib/ and reporting/, locate validation of next_action in structured reports. Search narrowly, read the matching function and report its path and behavior. Make no changes. Do not read private run or state directories.'
+```
+
+The parent verifies the named function and the explanation against source.
+`Glob`/`Grep` are useful for discovery, but unnecessary when the caller already
+knows the file. In the currently tested CLI, selecting Write/Glob/Grep requires
+standard mode; the harness applies its isolation guards automatically. Removing
+a tool can change both schema size and CLI mode; compare recorded whole requests
+instead of assigning a universal token saving per tool.
+
+### 3. Make a bounded code edit: Read, Edit, Bash and an optional skill
+
+Use the [disposable code fixture](examples/delivery-evaluation/README.md) for a
+fully specified task with known checks. For a real task, first prepare a dedicated
+worktree or use MCP `edit` below. Read two absolute paths from the terminal:
+the prepared workdir and a UTF-8 task file containing the actual change and test
+command. This avoids inventing a repository path or editing the original checkout.
+
+```bash
+read -r RECIPE_WORKDIR
+read -r RECIPE_TASK_FILE
+bin/harness run --profile workspace --model north \
+  --workdir "$RECIPE_WORKDIR" --task-file "$RECIPE_TASK_FILE" \
+  --only-tools Read,Edit,Bash --skill repository-work \
+  --timeout 240 --max-turns 10 --dry-run
+```
+
+Use `repository-work` for a multi-step repository change; omit it for a tiny
+fixture whose task already supplies the complete workflow. Keep the actual
+read/edit/test authorization in the task. `Bash` is broad host access, not a
+command sandbox; naming one test command in prose does not restrict the shell
+at the operating-system level. The parent reviews the diff and reruns meaningful
+checks. A deliberately failing baseline followed by a verified repair can be
+valid evidence; preserve both results.
+
+### 4. Fetch one public page: one web tool
+
+```bash
+bin/harness run --profile research --model north --workdir "$PWD" \
+  --only-tools mcp__web__web_fetch --timeout 120 --max-turns 6 --dry-run \
+  --prompt 'Fetch https://example.com/ once with max_chars=2000. Report its title and purpose with the returned URL. Use only retrieved text. If retrieval fails or is truncated beyond what is needed, report that limitation. Do not search or access other URLs.'
+```
+
+No search skill is needed for one known URL. When the task actually requires
+discovery, add `mcp__web__web_search` to the subset and consider
+`--skill web-research`; supply a precise question, primary-source domains and a
+small source limit. Public fetch does not share Chrome login state or read local
+hosts. Verify retrieval evidence and source support, not just a citation string.
+
+### 5. Create and verify a small PDF: three artifact tools and one skill
+
+```bash
+bin/harness run --profile artifacts --model omni --workdir "$PWD" \
+  --only-tools mcp__artifacts__artifact_create,mcp__artifacts__artifact_inspect,mcp__artifacts__artifact_render_pdf \
+  --skill office-artifacts --timeout 240 --max-turns 10 --dry-run \
+  --prompt 'Create tariff-check.pdf in the run artifact directory. Include only the synthetic facts: Peak Summer, 53.81 cents/kWh, equivalent 0.5381 USD/kWh, billing day 17. Inspect it with max_chars=2000 and render page 1 at 72 dpi. Check the rendered page for legible unclipped content. Report the PDF and PNG paths and any visual limitation. Do not infer tariff hours, season dates or taxes.'
+```
+
+The parent checks actual PDF text and the rendered image independently. A render
+receipt alone does not establish visual quality. For existing XLSX data, a
+read-only alternative is `--only-tools mcp__artifacts__artifact_sheet_read` with
+an exact file under workdir, a named sheet and a small rectangle such as `A1:D5`
+with `max_cells=20`. Add `office-artifacts` only if its workflow is useful.
+Formula caches are saved state, not newly calculated values.
+
+Current model eligibility is profile-based: `artifacts`, `observe`, `desktop`
+and `full` require image capability even for text-only selected tools. Therefore
+do not copy `--model north` into such recipes. `omni` is an explicit reviewed
+visual alias, still subject to current availability and zero-price checks.
+Exact-tool model eligibility is proposed in the audit, not implemented here.
+
+### 6. Inspect Chrome connection: one tool, no page or desktop access
+
+```bash
+bin/harness run --profile browser --model north --workdir "$PWD" \
+  --only-tools mcp__chrome__browser_status --timeout 120 --max-turns 5 --dry-run \
+  --prompt 'Call browser_status once. Report whether the harness Chrome bridge is connected and which version is observed. If disconnected, report the blocker. Do not list tabs, read pages, open tabs or change Chrome.'
+```
+
+This checks bridge status only. It does not establish page permissions or a
+working form workflow. A browser profile still uses the shared desktop lock.
+For a native-window task, use `observe --model omni` with only the necessary
+Peekaboo tools, name the exact app/window and state which observations are needed;
+do not add an entire native catalog to a Chrome status task.
+
+### 7. Combine capabilities only when one result needs both
+
+```bash
+bin/harness run --profile full --model omni --workdir "$PWD" \
+  --only-tools mcp__web__web_fetch,mcp__artifacts__artifact_create,mcp__artifacts__artifact_inspect \
+  --skill office-artifacts --timeout 240 --max-turns 10 --dry-run \
+  --prompt 'Fetch https://example.com/ once with max_chars=2000. Create example-note.docx in the run artifact directory with a short source-grounded description and the returned URL. Inspect the DOCX with max_chars=2000 and compare its text to the fetched source. Report its path and any retrieval or content limitation; do not claim visual layout verification.'
+```
+
+This direct-runner example selects three tools across two capabilities. A single
+known fetch does not need a second skill. For genuine multi-source research,
+repeat `--skill web-research` and select search explicitly. `full` with Bash
+retains every capability instruction because Bash can cross those boundaries;
+using it just to avoid choosing tools increases context. Even without Bash,
+the current runner retains the profile's configured MCP servers while denying
+omitted tools. Fewer launched server processes remains a proposed improvement.
+
+## Invoke through any connected parent MCP client
+
+The same arguments work through Claude CLI, OpenCode, agy and Codex after
+[client registration](INSTALLATION.md). The client's tool-name prefix may differ;
+the server tool names and payloads are identical. The following is a parent
+prompt, not a worker task. Replace the absolute path and logical-task key first:
+
+```text
+Use the configured fcc-harness MCP coordinator. Submit one workspace read job
+under /absolute/path/to/claude-harness, model north, only_tools [Read], timeout
+180 and max_turns 6. Task: read docs/RESULTS.md and explain process completion,
+worker self-report and independent acceptance, without changes. Acceptance:
+actual Read evidence and a source-accurate explanation. Use idempotency key
+results-contract-north-001 and retain it if submission must be retried. Wait
+with the returned event cursor, retrieve the compact result, and verify it
+independently. Do not launch nested workers or paste this parent conversation
+into the task. Stop and report uncertain execution instead of replaying it.
+```
+
+Call `harness_capabilities` with `{"topic":"profile","profile":"workspace"}`
+when exact tool names are needed. Discovery lists a profile catalog; mode
+validation can narrow it further. A concrete `harness_submit` arguments object:
+
+```json
+{
+  "idempotency_key": "results-contract-north-001",
+  "task": "Read docs/RESULTS.md. Explain process completion, worker self-report and independent acceptance in at most three short paragraphs. Cite that file. Make no changes; do not read other files.",
+  "workdir": "/absolute/path/to/claude-harness",
+  "profile": "workspace",
+  "mode": "read",
+  "only_tools": ["Read"],
+  "model": "north",
+  "timeout": 180,
+  "max_turns": 6,
+  "acceptance_criteria": "Only Read and reporting occur. The parent checks the explanation against docs/RESULTS.md and verifies no changes."
+}
+```
+
+Replace the path with a directory inside the server's configured allowed roots.
+MCP JSON does not expand `$PWD`, `~` in task text or shell substitutions. Use the
+same key and identical payload after a lost response; changing model, scope or
+acceptance requires a deliberately new task/key. For a North/Nemotron comparison,
+change `model` and the key, preserve task/acceptance and retain both attempts.
+
+For an **isolated edit**, use the portable example's generated edit payload:
+`profile=workspace`, `mode=edit`, `only_tools=[Read,Edit,Bash]`. The entire source
+repository must be clean, including untracked files, and inside an allowed root.
+Use relative source paths so edits target the assigned worktree. Optional
+`base_commit` must be the full locally resolvable 40-character commit ID. The
+coordinator does not copy ignored dependencies or integrate changes afterward.
+Verify and integrate the retained diff explicitly.
+
+For a **public fetch**, use `profile=research`, `mode=read`,
+`only_tools=[mcp__web__web_fetch]` and the bounded fetch task above. For **artifact
+creation**, use `profile=artifacts`, `mode=act`, `model=omni`, and the three exact
+artifact tools above. Supply the short artifact task without a `skill` field;
+mandatory capability instructions are already present. `read` cannot create
+artifacts, `edit` accepts only workspace, and `act` rejects workspace and full.
+The combined mutating `full` recipe therefore requires the direct runner or
+separate scoped jobs with an explicitly reviewed handoff.
+
+There is no MCP `dry_run`, `skills`, `skill`, `context_from`, `continue_browser`
+or per-job token-budget field. Unknown fields fail validation. Use direct CLI
+when these supported direct-runner features are required; do not smuggle CLI
+flags into MCP JSON or tell the worker to launch another worker.
+
+After submission, pass the real `job_id` to `harness_wait`, retaining its returned
+cursor and paging while `has_more` is true. Retrieve `harness_result` for the
+compact report and evidence references. Until the audited control defect is
+fixed, avoid filling all four in-flight slots with waits; leave capacity for
+cancel/result requests. An uncertain/crashed job requires inspection, not a new
+submission. A required `next_action` may currently be absent from compact output;
+inspect the referenced full report when necessary. See the exact
+[API contract](COORDINATOR_API.md) and [known defects](DELIVERY_REVIEW.md).
+
+## Measure what actually enters context
+
+Start with the smallest recipe and compare a single addition at a time: another
+tool, a workflow skill or bounded history. `--max-turns` limits interaction and
+`--timeout` limits execution duration; neither limits initial context bytes.
+Skill count and file-size ceilings are resource bounds, not target prompt sizes.
+
+For a dry run, read its printed run ID into `RECIPE_RUN_ID`. This host-side
+inspection prints selected tools and file sizes, not the task or credentials:
+
+```bash
+read -r RECIPE_RUN_ID
+python3 - "$RECIPE_RUN_ID" <<'PY'
+import json
+import re
+import sys
+from pathlib import Path
+
+run_id = sys.argv[1]
+if not re.fullmatch(r"\d{8}T\d{6}Z-[0-9a-f]{8}", run_id):
+    raise SystemExit("Expected a real harness run ID")
+directory = Path(".runs") / run_id
+command = json.loads((directory / "command.json").read_text())
+user_file = command["stdin"]
+if user_file not in {"task.md", "input.md"}:
+    raise SystemExit("Use this inspection with an automated run")
+print(json.dumps({
+    "selected_tools": command["selected_tools"],
+    "control_tools": command["control_tools"],
+    "capability_sections": command["worker_instructions"]["sections"],
+    "skills": [item["name"] for item in command["loaded_skills"]],
+    "system_prompt_utf8_bytes": (directory / "system-prompt.md").stat().st_size,
+    "user_input_utf8_bytes": (directory / user_file).stat().st_size,
+}, indent=2))
+PY
+```
+
+These are harness-owned static files. Do not add `loaded-skills.md` separately
+to `input.md`: the latter already contains selected skills and any requested
+history. These sizes exclude CLI framing, wire schemas and FCC conversion, so
+their sum is **not** the complete request size or an exact token count.
+
+For a real run, the proxy's private `.state/models/health.jsonl` records complete
+request admission metrics. Reuse the snippet below with that real run ID. It
+filters out token-count probes and completion duplicates; rejected events are
+shown separately and have no guaranteed `request_kind`:
+
+```bash
+read -r RECIPE_RUN_ID
+python3 - "$RECIPE_RUN_ID" <<'PY'
+import json
+import re
+import sys
+from pathlib import Path
+
+run_id = sys.argv[1]
+if not re.fullmatch(r"\d{8}T\d{6}Z-[0-9a-f]{8}", run_id):
+    raise SystemExit("Expected a real harness run ID")
+keys = ("kind", "status", "request_kind", "context_stage", "context_estimator",
+        "text_json_bytes", "converted_text_json_bytes", "input_token_estimate",
+        "input_token_allowance", "output_token_reserve", "uncertainty_token_reserve",
+        "context_length", "image_count", "image_token_reserve")
+count = 0
+with Path(".state/models/health.jsonl").open() as stream:
+    for line in stream:
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue  # An active writer can leave an incomplete final line.
+        if row.get("run_id") != run_id:
+            continue
+        dispatch = (row.get("kind") == "proxy_request"
+                    and row.get("request_kind") == "inference"
+                    and row.get("status") == "dispatching")
+        rejection = row.get("kind") == "context_admission" and row.get("status") == "rejected"
+        if dispatch or rejection:
+            count += 1
+            print(json.dumps({key: row.get(key) for key in keys}))
+print(json.dumps({"matching_events": count}))
+PY
+```
+
+The first inference dispatch is the initial request; compare later requests too.
+A `dispatching` record means admission passed, not that the provider or task
+succeeded. The estimator uses the larger incoming/FCC-converted reservation plus
+image policy, reserves requested output and uncertainty, and caps initial input
+at half the advertised window. These are conservative units, not measured
+provider tokens. See [the full budget policy](CONTEXT_BUDGET.md).
+
+The original three small tasks used roughly 9.7–12 KB of initial request JSON on
+the two reviewed routes. This is dated evidence, not a size guarantee for new
+skills, models or CLI versions. There is no launch-time exact-wire preview or
+public output-reserve flag in the current runner.
+
+## Keep later turns and handoffs bounded
+
+Use explicit output limits in tasks: `web_fetch max_chars=2000`,
+`artifact_inspect max_chars=2000`, small spreadsheet rectangles, narrow code
+search and selected line ranges. A small cell count does not bound total string
+bytes. The artifact server's response cap can still exceed model allowance;
+cumulative output budgeting and automatic continuation are proposed work.
+Never present truncated or unobserved values as verified.
+
+For a staged task, have the parent inspect the previous result and pass only:
+
+```text
+Verified input: [artifact path and hash or source revision, with actual checks].
+Next goal: [one remaining observable outcome].
+Scope: [exact tools/targets and allowed effects for this stage].
+Unresolved: [missing facts and uncertainty that must be preserved].
+Acceptance: [independent checks for this stage].
+```
+
+A new task does not need the entire previous conversation. Artifacts must be
+readable within the next stage's legitimate roots; artifact tools cannot read
+another run's private directory merely because a path appears in a prompt.
+Arrange a reviewed input copy under the new workdir when needed, preserving its
+hash. A hash identifies bytes; it does not establish the truth of their contents.
+
+For a finished browser run, the direct runner can preserve tab ownership while
+starting a fresh model session. Enter its actual run ID; the following task only
+inspects the existing tabs:
+
+```bash
+read -r RECIPE_PREVIOUS_RUN
+bin/harness run --profile browser --model north --workdir "$PWD" \
+  --continue-browser "$RECIPE_PREVIOUS_RUN" \
+  --only-tools mcp__chrome__browser_tabs --timeout 120 --max-turns 5 --dry-run \
+  --prompt 'List the tabs owned by this continued browser session. Report their IDs and URLs. Make no changes and do not read page content.'
+```
+
+Add `--context-from "$RECIPE_PREVIOUS_RUN"` only if its bounded historical
+task/report text is necessary. Ownership continuation and historical context
+are separate; neither resumes the full Claude conversation or grants new
+permissions. The predecessor must be a finished real run that satisfies runner
+validation; a preparation-only dry run and a coordinator job ID are not valid
+substitutes. Ownership can be lost after a browser/extension restart. MCP has no
+equivalent field yet.
+
+## Compare useful delivery, not just prompt size
+
+Keep task text, fixture revision, tools, acceptance and limits fixed for a route
+comparison. For a context experiment, change only the selected skill or tools
+and record the added bytes. Retain every attempt, preflight failure, schema
+correction and independent acceptance result. Compare accepted work, runtime,
+tool calls, peak request reservation and the parent's verification effort.
+The smallest prompt is not useful if it omits required inputs or checks.
+
+The portable examples publish both visible and formerly hidden checks. Once
+published, those checks are not a blind benchmark for future models. Use fresh
+held-out cases and repeated tasks before claiming a quality improvement. A
+worker's `succeeded` report, valid JSON, a connected MCP client or green
+infrastructure CI alone does not establish successful delivery.

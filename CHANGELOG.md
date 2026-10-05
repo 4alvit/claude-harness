@@ -32,6 +32,11 @@ implementation validated on 2026-10-05.
 - Detailed English installation, upgrade, backup, troubleshooting, API,
   architecture, publishing and validation guides. Reference documentation stays
   outside the worker startup prompt.
+- A task cookbook with CLI/MCP invocation examples, exact tool subsets, optional
+  skills, dry-run inspection and complete-request context measurements. Published
+  synthetic evaluation prompts, fixtures and host-side function checks make the
+  dated North/Nemotron scenarios reproducible without private run archives.
+  These are documentation/examples, not new MCP fields or runtime fixes.
 
 ### Changed and fixed
 

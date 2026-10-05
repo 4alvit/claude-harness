@@ -8,6 +8,42 @@ See [repository setup and testing](REPOSITORY.md) for reproducible checks.
 Environment: macOS 26.7, Apple Silicon; Claude Code 2.1.267,
 FCC 5.15.2; local Peekaboo 4.5.0.
 
+## Published task recipes and evaluation inputs — 2026-10-05
+
+Published [CLI/MCP recipes](TASK_RECIPES.md) and the [portable synthetic task
+corpus](examples/delivery-evaluation/README.md). The three task strings,
+acceptance criteria, tool selections and fixture contents preserve the original
+North/Nemotron evaluation; machine-specific workdirs are replaced by resolved
+disposable paths. Original private evidence is unchanged. Formerly hidden
+function checks are now public and cannot serve as a future blind benchmark.
+
+All seven main CLI recipes passed actual `--dry-run` preparation with their
+documented tool/skill/model combinations; the edit example used a disposable
+workdir. This did not start Claude, task MCP processes or GUI actions. Both
+context-inspection snippets ran: static preparation reported selected tools,
+capability sections and file bytes, while a preserved real North run returned
+its three inference-admission events without exposing prompt contents.
+Private preparation/measurement evidence is under
+`.state/validation/task-recipes-20261005/`.
+
+Independent source review checked CLI/MCP differences, mode restrictions,
+reporting, model eligibility, skills and continuation. Example verification
+covered signed disposable fixture preparation, expected baseline failure,
+corrected-source success for twelve visible and 12,960 additional function
+cases, and rejection of extra files, changed tests and self-modifying source.
+A review found that `-B` alone still permits imports from existing bytecode.
+The published host helper now uses fresh host-owned bytecode paths with writes
+disabled; poisoned-cache regressions confirmed checks follow the source rather
+than ignored worktree bytecode in both directions. These are artifact checks,
+not automatic whole-run acceptance or an OS sandbox.
+
+Markdown links/anchors/fences, embedded JSON/Python and shell syntax were checked.
+No new live model, provider, browser or GUI execution was performed for this
+publication. Runtime implementation, worker startup instructions, dependencies
+and JavaScript remain unchanged; the confirmed coordinator defects in the
+[delivery review](DELIVERY_REVIEW.md) remain open. Exact-head hosted CI is recorded
+on the existing draft PR.
+
 ## Operator documentation follow-up — 2026-10-05
 
 Added a documentation index, changelog, complete installation/upgrade/backup
