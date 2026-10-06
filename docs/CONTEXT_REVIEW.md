@@ -89,6 +89,12 @@ change any measured request total or demonstrate a production code defect.
 
 ## Next work, ranked by purpose
 
+This ranking records the review's recommendations at that time. The subsequent
+October 5 implementation adds complete-request admission and bounded coordinator
+results; see [current admission policy](CONTEXT_BUDGET.md#applied-complete-request-admission-october-5-2026)
+and [coordinator API](COORDINATOR_API.md). Exact tokenizer guarantees and broad
+live task-quality equivalence remain unproven.
+
 For preventing overflow, prioritize a complete-request budget check. It must
 include the transformed system, schemas, selected skills, task, history, tool
 results, images and requested output reserve, and run again as the conversation

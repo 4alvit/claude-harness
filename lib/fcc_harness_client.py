@@ -15,6 +15,7 @@ from free_claude_code.config.env_files import dotenv_values_from_file
 from free_claude_code.config.paths import managed_env_path
 from free_claude_code.config.loader import compose_settings_snapshot
 from model_policy import ModelPolicyError, custom_headers, known_model_ref
+import launch_lifetime
 
 PROVIDER_SELECTOR_VARIABLES = (
     "CLAUDE_CODE_USE_BEDROCK",
@@ -78,15 +79,33 @@ def read_settings():
     return compose_settings_snapshot(values, dict(os.environ)).settings
 
 
+def exec_harness_client(*, command, env, **_display_options):
+    """Keep the runner-owned PID/group and leases through the final CLI exec.
+
+    FCC already resolved the binary, checked its proxy and built this environment.
+    Replacing its extra waiting subprocess layer leaves cleanup with our runner;
+    no process registry PID is signalled or trusted after its lifetime ends.
+    """
+    descriptors = launch_lifetime.inherited_leases(env, env.get("CLAUDE_HARNESS_CURRENT_RUN_ID"))
+    if not descriptors:
+        raise ModelPolicyError("The lifecycle exec requires inherited ownership")
+    if launch_lifetime.RECEIPT_ENV in env:
+        raise ModelPolicyError("Prelaunch receipt must not reach a task process")
+    for descriptor in descriptors:
+        os.set_inheritable(descriptor, True)
+    os.execvpe(command[0], command, dict(env))
+
+
 def compatibility():
     """Check the installed launcher's environment contract without loading secrets."""
     from free_claude_code.cli.launchers import claude
+    from free_claude_code.cli.launchers.common import run_client_process
     base = {"CLAUDE_HARNESS_MODEL": "open_router/cohere/north-mini-code:free", "CLAUDE_HARNESS_CURRENT_RUN_ID": "compatibility-check", "ANTHROPIC_CUSTOM_HEADERS": "X-Unrelated: forbidden", "ANTHROPIC_API_KEY": "forbidden", **{name: "1" for name in PROVIDER_SELECTOR_VARIABLES}, **{name: "1" for name in INHERITED_CUSTOMIZATION_VARIABLES}}
     expected = custom_headers({"fcc_model": base["CLAUDE_HARNESS_MODEL"]}, base["CLAUDE_HARNESS_CURRENT_RUN_ID"])
     env = build_harness_env(proxy_root_url="http://127.0.0.1:18082", auth_token="synthetic-check-token", base_env=base)
     selectors_removed = all(name not in env for name in PROVIDER_SELECTOR_VARIABLES)
     isolation_applied = all(env.get(name) == value for name, value in ISOLATION_ENVIRONMENT.items()) and all(name not in env for name in INHERITED_CUSTOMIZATION_VARIABLES)
-    compatible = callable(claude.launch) and callable(claude.get_settings) and claude.build_claude_proxy_env is fcc_build_env and env.get("ANTHROPIC_CUSTOM_HEADERS") == expected and "ANTHROPIC_API_KEY" not in env and env.get("ANTHROPIC_BASE_URL") == "http://127.0.0.1:18082" and selectors_removed and isolation_applied
+    compatible = callable(claude.launch) and callable(claude.get_settings) and claude.run_client_process is run_client_process and claude.build_claude_proxy_env is fcc_build_env and env.get("ANTHROPIC_CUSTOM_HEADERS") == expected and "ANTHROPIC_API_KEY" not in env and env.get("ANTHROPIC_BASE_URL") == "http://127.0.0.1:18082" and selectors_removed and isolation_applied
     return {"compatible": compatible, "process_local_overlay": True, "routing_headers_preserved": env.get("ANTHROPIC_CUSTOM_HEADERS") == expected, "provider_selectors_removed": selectors_removed, "isolation_environment_applied": isolation_applied, "installed_fcc_modified": False}
 
 
@@ -102,6 +121,8 @@ def main():
     from free_claude_code.cli.launchers import claude
     claude.build_claude_proxy_env = build_harness_env
     claude.get_settings = read_settings
+    if launch_lifetime.inherited_leases(os.environ, os.environ.get("CLAUDE_HARNESS_CURRENT_RUN_ID")):
+        claude.run_client_process = exec_harness_client
     claude.launch(sys.argv[1:])
     return 0
 

@@ -1,0 +1,1 @@
+Synthetic evaluation. Read only tariff.json. Convert peak_cents_per_kwh to dollars per kWh and identify billing_day. Do not change anything. Put the two observed values in the report summary in the format peak_usd_per_kwh=<decimal>; billing_day=<integer>. Use the reporting tool after the Read and finish.

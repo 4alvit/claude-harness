@@ -35,7 +35,7 @@ class ProfileReadinessTests(unittest.TestCase):
     def setUp(self):
         self.checks = {
             'fcc_executable': True, 'fcc_launcher': {'compatible': True}, 'vision_adapter': {'compatible': True},
-            'proxy_running': True, 'free_model_routing': True, 'mcp': {},
+            'proxy_running': True, 'free_model_routing': True, 'context_admission': True, 'mcp': {},
             'permissions': {'required_permissions_granted': True, 'event_synthesizing': True, 'screen_recording': True},
             'chrome_connected': True, 'chrome_runtime': {'compatible': True},
             'web_available': True, 'artifacts_available': True,
@@ -78,6 +78,11 @@ class ProfileReadinessTests(unittest.TestCase):
         self.assertFalse(ready['workspace_ready'])
         self.assertTrue(ready['services_ready'])
         self.assertTrue(ready['full_ready'])
+
+    def test_old_proxy_without_context_admission_is_not_ready(self):
+        self.checks.pop('context_admission')
+        ready = DOCTOR['profile_readiness'](self.checks)
+        self.assertTrue(all(not value for value in ready.values()))
 
     def test_reporting_required_and_services_adapter_scoped(self):
         self.checks['services_available'] = False

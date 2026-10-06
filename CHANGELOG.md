@@ -1,0 +1,110 @@
+# Changelog
+
+This file records source changes and operator impact. Unreleased entries are
+not a claim that `main`, another installation or a running process already has
+the changes. See [installation and upgrades](docs/INSTALLATION.md),
+[verification records](docs/VALIDATION.md) and
+[publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
+
+## Unreleased — shared coordinator and context admission
+
+Introduced in [PR #3](https://github.com/4alvit/claude-harness/pull/3), with
+implementation validated on 2026-10-05.
+
+### Added
+
+- A five-tool stdio MCP coordinator for Codex, OpenCode, agy and Claude CLI.
+  Parents can discover capabilities, submit work, wait with event cursors,
+  retrieve evidence and cancel jobs without inheriting another client's SDK
+  or conversation history.
+- A durable local SQLite queue with transactional idempotency, preassigned run
+  IDs, bounded concurrency, detached workers and reconnectable results. Dispatch
+  ambiguity remains uncertain and reserves capacity; it is never replayed
+  automatically. A host-only admin command records inspected recovery evidence.
+- Workspace `read` tasks and isolated Git-worktree `edit` tasks, plus explicitly
+  scoped non-workspace `act` tasks. Exact tool subsets and the existing desktop
+  lock remain enforced. Worktree results are retained for explicit integration.
+- Client-specific configuration generation for all four parents, without
+  overwriting existing configuration or exposing the coordinator to workers.
+- Opt-in verified-memory receipts: an independent host verifier records passed
+  checks and hashes; retrieval revalidates evidence. Worker success remains
+  separate from independent acceptance.
+- Detailed English installation, upgrade, backup, troubleshooting, API,
+  architecture, publishing and validation guides. Reference documentation stays
+  outside the worker startup prompt.
+- A task cookbook with CLI/MCP invocation examples, exact tool subsets, optional
+  skills, dry-run inspection and complete-request context measurements. Published
+  synthetic evaluation prompts, fixtures and host-side function checks make the
+  dated North/Nemotron scenarios reproducible without private run archives.
+  These are documentation/examples, not new MCP fields or runtime fixes.
+
+### Changed and fixed
+
+- Runner crashes without verified final evidence retain an uncertain job slot.
+  Separate inherited execution ownership survives the reviewed FCC/Claude
+  launch chain and blocks premature completion or host resolution. Desktop and
+  browser locks are forwarded with close-only release. A bound prelaunch-failure
+  receipt plus observed nonzero exit distinguishes ordinary setup rejection.
+- Four concurrent MCP waits have capacity separate from two other tool calls,
+  keeping wait saturation from excluding cancel/result requests. Both groups
+  reject overload without an unbounded queue.
+- Compact worker results retain optional `next_action` up to 512 characters and
+  report truncation accurately; full evidence remains unchanged.
+- Every initial and continued FCC request passes model-aware admission. It
+  accounts for the complete Claude request and installed FCC OpenRouter
+  projection, tools/history/images, output reserve and uncertainty margin.
+  First input is additionally capped at half the advertised model context.
+- Proxy health and runner/doctor preflight require context-admission policy 1.
+  No automatic truncation, route switching or paid fallback masks an overflow.
+- Runner evidence distinguishes process termination, structured self-report and
+  independent acceptance. Coordinator recovery preserves observed nonzero exits
+  and ambiguous dispatches instead of accepting a success-looking report.
+- Smoke acceptance checks terminal-event chronology before accepting success.
+- Visual quick-start examples explicitly select `omni`; default Qwen was absent
+  from the live catalog on 2026-10-05. Current eligibility is still checked at run
+  time. Historical context-audit recommendations are labeled as historical.
+
+### Operator action and limits
+
+Drain active work, restart the dedicated proxy after upgrade and reload parent
+MCP connections. All clients sharing state must agree on paths, roots, pool
+size and the runner Python executable. Do not delete state to solve a mismatch.
+Finish or inspect pre-upgrade jobs before restarting clients: already running
+processes cannot retroactively acquire the new inherited execution leases.
+Only workspace supports coordinator `edit`; `act` excludes `workspace` and
+`full`. `full` is available through the coordinator only with its exact read
+subset. Advanced direct-runner flags are not automatically MCP parameters.
+
+The pool is same-host/same-user orchestration, not an OS sandbox. Model-window
+accounting is conservative estimation, not an exact tokenizer guarantee. A
+catalog advertisement or FCC model echo does not prove the actual upstream
+provider's identity. See [API limits](docs/COORDINATOR_API.md) and
+[recovery](docs/TROUBLESHOOTING.md). No JavaScript or runtime dependency was
+added by this feature.
+
+The initial implementation's offline suite discovered 393 tests: 384 passed and nine
+optional installed-Claude tests were skipped in that invocation; those nine
+passed separately against a loopback fixture. Live validation covered one
+bounded North read worker with reconnect/idempotency and independent checks.
+Claude/OpenCode reported a connected parent integration; agy/Codex definitions
+were verified without a separate parent-model delegation run in each. These
+are dated observations, not claims of complete task-quality equivalence.
+Readiness-fix validation is recorded separately in [VALIDATION.md](docs/VALIDATION.md).
+
+## 2026-10-04 — repository import and dependency update
+
+- [PR #1](https://github.com/4alvit/claude-harness/pull/1) imported the existing
+  reviewed harness: scoped desktop/browser/workspace/research/artifact/service
+  profiles, explicit model routing, capability instructions, structured reports,
+  local skills, portable setup and offline fixtures. This import did not create
+  Git history for earlier local experiments; older validation remains dated
+  evidence in the documentation.
+- [PR #2](https://github.com/4alvit/claude-harness/pull/2) updated the pinned pypdf
+  dependency from 6.10.0 to 6.19.0.
+
+## 2026-10-03 — repository bootstrap
+
+Initialized the private source repository. The local checkout moved from
+`claude_harness` to `claude-harness`, with an external compatibility symlink
+retained for native-host paths and historical evidence. See
+[repository ownership and migration](docs/REPOSITORY.md).

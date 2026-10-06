@@ -22,8 +22,10 @@ The symlink lives outside the repository. Current commands use the new path;
 all nine generated MCP configurations were regenerated for it. Keep the stable
 Chrome native-host identifier `com.victron.claude_harness` unchanged.
 
-On another Apple Silicon Mac, clone the repository, provision the reviewed FCC
-and Claude CLI versions, then follow the [quick start](../README.md#quick-start).
+On another Apple Silicon Mac, follow the [complete installation guide](INSTALLATION.md)
+for source revision selection, reviewed FCC/Claude/Python versions, credentials,
+client environments and first acceptance. The [quick start](../README.md#quick-start)
+assumes those prerequisites are already present.
 `bin/setup` verifies and installs the pinned Peekaboo release and writes MCP
 configuration for that checkout. Accounts and macOS permissions still require
 their normal setup; cloning source does not transfer them.
@@ -82,3 +84,7 @@ does not establish live provider quality, macOS permissions, extension readiness
 account access, or model-window fit. See [validation records](VALIDATION.md),
 [CLI compatibility](CLI_COMPATIBILITY.md), and the
 [context review](CONTEXT_REVIEW.md) for those boundaries.
+
+For signed commits, pushing a branch, updating its PR and checking CI on the
+new head, follow [development and publishing](DEVELOPMENT.md). Source changes
+and operator impact are summarized in the [changelog](../CHANGELOG.md).

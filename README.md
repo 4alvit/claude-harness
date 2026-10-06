@@ -4,7 +4,20 @@ Private source: [4alvit/claude-harness](https://github.com/4alvit/claude-harness
 See [repository setup and testing](docs/REPOSITORY.md) for Terraform ownership,
 the directory migration, reproducible dependencies, and CI scope.
 
-A local worker for Codex orchestration and direct use from iTerm2:
+Start with [installation and upgrades](docs/INSTALLATION.md),
+[troubleshooting](docs/TROUBLESHOOTING.md), or the
+[complete documentation index](docs/INDEX.md). The
+[changelog](CHANGELOG.md) records changes and operator impact;
+[development and publishing](docs/DEVELOPMENT.md) covers signed commits, push
+and PR verification.
+
+[Task recipes and context control](docs/TASK_RECIPES.md) provides copyable CLI
+and MCP calls with exact tool subsets and optional skills. The
+[portable evaluation examples](docs/examples/delivery-evaluation/README.md)
+publish the synthetic test prompts, input fixtures and independent code checks.
+
+A local worker pool for Codex, OpenCode, agy and Claude CLI coordination,
+and direct use from iTerm2:
 `fcc-claude` → dedicated FCC proxy → OpenRouter. Peekaboo controls macOS and
 iPhone Mirroring, Chrome MCP controls tabs and pages, and Claude's built-in
 tools handle files and shell commands. A public web MCP provides search and
@@ -20,10 +33,18 @@ required capabilities, and zero pricing. Per-run headers pin auxiliary Claude
 aliases to the same route without changing concurrent runs. Saved FCC fallbacks
 are disabled. See [model selection and checks](docs/MODELS.md).
 
+On October 5 the default Qwen route is absent from the live catalog. Visual jobs
+need an explicit available reviewed alternative such as `--model omni`; the
+harness does not silently replace a selected model. Workspace North is available.
+
 All project documentation and task templates are maintained in English.
 [CLAUDE.md](CLAUDE.md) defines the shared worker contract. The runner adds only
 the relevant [capability instructions](instructions/) for the selected tools.
 Harness maintainers also read [MAINTENANCE.md](docs/MAINTENANCE.md).
+The [shared MCP coordinator guide](docs/COORDINATOR.md) covers client setup,
+durable jobs, isolated editing worktrees, cancellation, independent acceptance,
+verified handoffs and complete-request context limits. Ordinary workers do not
+inherit the coordinator tools or its conversation history.
 See the [native Grok context review](docs/CONTEXT_REVIEW.md) for independently
 checked savings, remaining limits and the next validation priorities.
 
@@ -35,19 +56,30 @@ this check. See [validation evidence and limits](docs/VALIDATION.md) and
 
 ## Quick start
 
+These commands assume the reviewed dependencies and provider configuration are
+already installed. For a fresh Mac, follow [installation](docs/INSTALLATION.md)
+first; `setup` alone does not provision FCC or Claude Code.
+
 ```bash
 cd ~/victron/claude-harness
 bin/setup
 bin/proxy start
 bin/models list
-bin/doctor --profile desktop
+bin/doctor --profile observe --model omni
 bin/harness run --task-file tasks/observe.md --profile observe --model omni --timeout 180 --max-turns 8
 bin/harness status
 ```
 
+For cross-CLI delegation, connect `bin/harness-mcp --allow-root /absolute/project`
+as a stdio MCP server in the parent client. Generate the matching format with
+`bin/coordinator-config --client opencode --allow-root /absolute/project`
+(also `claude`, `agy`, `codex`). See the [complete setup](docs/COORDINATOR.md).
+After upgrading the proxy, restart it when no run is active: the runner now
+requires context admission policy 1, as well as per-run model routing.
+
 `setup` installs the tested Peekaboo 4.5.0 locally in `.vendor`, verifies the
 archive SHA-256, and generates MCP configurations with absolute paths.
-Requirements: Apple Silicon macOS, Python 3, and an installed `fcc-claude` with
+Requirements: Apple Silicon macOS, Python 3.14+ for FCC, and an installed `fcc-claude` with
 working FCC credentials and Claude Code. This Mac uses Claude 2.1.267 and
 FCC 5.15.2. Homebrew Peekaboo 4.6.0 crashes here because of an incompatible
 Swift runtime; keep the tested local version until a replacement is validated.
@@ -73,7 +105,7 @@ is not proof that a particular application task will succeed.
 
 ```bash
 ~/victron/claude-harness/bin/proxy start
-~/victron/claude-harness/bin/harness interactive --profile full --workdir ~/victron/inverter-desktop
+~/victron/claude-harness/bin/harness interactive --profile full --model omni --workdir ~/victron/inverter-desktop
 ```
 
 Enter tasks in the normal Claude CLI interface. The runner supplies the model,
@@ -90,8 +122,8 @@ List reusable workflows with `bin/harness skills`. Add one or more skills to an
 automated or interactive session:
 
 ```bash
-bin/harness interactive --profile full --workdir ~/victron/inverter-desktop --skill repository-work --skill browser-workflows
-bin/harness run --profile artifacts --skill office-artifacts --task-file tasks/artifacts-smoke.md --timeout 600 --max-turns 20
+bin/harness interactive --profile full --model omni --workdir ~/victron/inverter-desktop --skill repository-work --skill browser-workflows
+bin/harness run --profile artifacts --model omni --skill office-artifacts --task-file tasks/artifacts-smoke.md --timeout 600 --max-turns 20
 ```
 
 The five initial packs cover office artifacts, public research, Chrome workflows,
@@ -101,7 +133,7 @@ They cannot enable tools excluded by the profile or `--only-tools`. See
 [skills and extension guide](docs/SKILLS.md) for adding another local workflow.
 
 ```bash
-bin/harness run --profile desktop --task-file tasks/local-my-task.md --timeout 600 --max-turns 20
+bin/harness run --profile desktop --model omni --task-file tasks/local-my-task.md --timeout 600 --max-turns 20
 ```
 
 Create `tasks/local-my-task.md` from an appropriate template, replacing its
@@ -179,7 +211,7 @@ the desktop lock is held.
 Example task without secrets:
 
 ```bash
-bin/harness run --profile desktop --prompt 'Open Calculator, verify its window title, then stop. Make no other changes.' --timeout 180 --max-turns 8
+bin/harness run --profile desktop --model omni --prompt 'Open Calculator, verify its window title, then stop. Make no other changes.' --timeout 180 --max-turns 8
 ```
 
 ## Chrome tabs, groups, and pages
