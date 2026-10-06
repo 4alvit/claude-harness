@@ -67,6 +67,32 @@ baseline tests. The new tests now restore the adapter state after each case;
 the stock-converter baseline remains tested. This was test isolation, not an
 excuse to weaken a production assertion.
 
+## Readiness follow-up after the delivery audit
+
+The [delivery audit](DELIVERY_REVIEW.md) found three additional defects after
+the initial implementation review. The follow-up closes them without expanding
+worker tools, startup instructions or JavaScript:
+
+- Separate execution ownership remains inherited across runner/FCC/Claude, so a
+  runner exit cannot prematurely release a slot or allow host resolution while
+  Claude still owns it. The process-local FCC overlay uses exec for this handoff;
+  installed FCC files and unrelated direct launches are not patched. Forwarded
+  desktop/browser locks use close-only release, preserving surviving holders.
+- A run/request/nonce-bound receipt proves normal prelaunch rejection separately
+  from ambiguous crashes. Its descriptor is consumed before any task launch
+  attempt. Verified nonzero exit and released execution ownership are also
+  required; an absent result or exit code is insufficient by itself.
+- MCP separates four wait slots from two other-tool slots. Saturation remains
+  bounded and returns a protocol error; it cannot consume the other group's
+  capacity. Compact reports preserve optional `next_action` up to 512 characters
+  and flag its truncation along with other shortened fields.
+
+This is ownership and no-replay containment, not proof that every arbitrary
+descendant was stopped. A process can close inherited descriptors; external
+effects can persist. Unverified crashes remain uncertain, and host recovery
+still requires truthful inspection. See [validation](VALIDATION.md) for the
+subprocess, transport and installed-launcher checks actually performed.
+
 ## Limits retained deliberately
 
 No multi-machine scheduler, hostile-worker sandbox, provider rate-quota manager,

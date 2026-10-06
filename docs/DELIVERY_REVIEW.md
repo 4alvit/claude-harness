@@ -5,13 +5,29 @@ Review date: 2026-10-05. Source baseline:
 delivery/acceptance, coordinator failure handling, and context/capability
 architecture. The parent independently inspected findings, repeated the two
 coordinator fault probes, and ran three synthetic tasks through each of two
-actual FCC routes: six worker runs through the stdio coordinator. This document records findings and proposed
-changes, **not implemented fixes**.
+actual FCC routes: six worker runs through the stdio coordinator. The numbered
+sections preserve that baseline's findings and proposed changes. Subsequent
+implementation is recorded separately below; historical evidence is unchanged.
 
 The later documentation publication includes [portable task prompts, fixtures
 and checks](examples/delivery-evaluation/README.md) and [invocation/context
 recipes](TASK_RECIPES.md). Original private evidence remains unchanged. The
 published function checks are no longer a hidden benchmark for future runs.
+
+## Disposition after the baseline audit
+
+The readiness follow-up fixes the three reproduced coordinator defects:
+ambiguous runner exits retain capacity with stronger launcher lifetime ownership
+and explicit prelaunch evidence; long waits have separate bounded capacity from
+control calls; compact reports retain bounded `next_action` and truthful
+truncation. See [the current API](COORDINATOR_API.md),
+[implementation decisions](COORDINATOR_REVIEW.md) and
+[follow-up validation](VALIDATION.md) for the supported behavior and its limits.
+
+The broader proposals in sections 4–7, generalized report recovery and optional
+artifact-verification receipts remain proposals. Closing the reproduced defects
+does not establish model parity, all-descendant sandboxing or a general task
+success rate.
 
 The goal is more independently accepted useful work per task and less parent
 supervision. A larger tool catalog, more simultaneous workers, or more initial

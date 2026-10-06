@@ -40,6 +40,16 @@ implementation validated on 2026-10-05.
 
 ### Changed and fixed
 
+- Runner crashes without verified final evidence retain an uncertain job slot.
+  Separate inherited execution ownership survives the reviewed FCC/Claude
+  launch chain and blocks premature completion or host resolution. Desktop and
+  browser locks are forwarded with close-only release. A bound prelaunch-failure
+  receipt plus observed nonzero exit distinguishes ordinary setup rejection.
+- Four concurrent MCP waits have capacity separate from two other tool calls,
+  keeping wait saturation from excluding cancel/result requests. Both groups
+  reject overload without an unbounded queue.
+- Compact worker results retain optional `next_action` up to 512 characters and
+  report truncation accurately; full evidence remains unchanged.
 - Every initial and continued FCC request passes model-aware admission. It
   accounts for the complete Claude request and installed FCC OpenRouter
   projection, tools/history/images, output reserve and uncertainty margin.
@@ -59,6 +69,8 @@ implementation validated on 2026-10-05.
 Drain active work, restart the dedicated proxy after upgrade and reload parent
 MCP connections. All clients sharing state must agree on paths, roots, pool
 size and the runner Python executable. Do not delete state to solve a mismatch.
+Finish or inspect pre-upgrade jobs before restarting clients: already running
+processes cannot retroactively acquire the new inherited execution leases.
 Only workspace supports coordinator `edit`; `act` excludes `workspace` and
 `full`. `full` is available through the coordinator only with its exact read
 subset. Advanced direct-runner flags are not automatically MCP parameters.
@@ -70,13 +82,14 @@ provider's identity. See [API limits](docs/COORDINATOR_API.md) and
 [recovery](docs/TROUBLESHOOTING.md). No JavaScript or runtime dependency was
 added by this feature.
 
-The implementation's offline suite discovered 393 tests: 384 passed and nine
+The initial implementation's offline suite discovered 393 tests: 384 passed and nine
 optional installed-Claude tests were skipped in that invocation; those nine
 passed separately against a loopback fixture. Live validation covered one
 bounded North read worker with reconnect/idempotency and independent checks.
 Claude/OpenCode reported a connected parent integration; agy/Codex definitions
 were verified without a separate parent-model delegation run in each. These
 are dated observations, not claims of complete task-quality equivalence.
+Readiness-fix validation is recorded separately in [VALIDATION.md](docs/VALIDATION.md).
 
 ## 2026-10-04 — repository import and dependency update
 

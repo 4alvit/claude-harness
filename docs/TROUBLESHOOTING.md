@@ -80,7 +80,9 @@ tool catalog. Unsupported JSON fields and misspelled tool names are rejected;
 inspect [the documented MCP contract](COORDINATOR.md#five-tools-on-demand-detail)
 instead of copying another client's private tool schema.
 
-The server allows four in-flight control calls per connection. Keep
+The server has separate capacity for four in-flight waits and two other tool
+calls per connection. A busy wait group does not block cancel/result capacity;
+a saturated group rejects excess requests instead of queueing them. Keep
 `harness_wait` at or below 20 seconds and the client timeout above that interval
 (generated OpenCode/Codex configurations use 30 seconds). Preserve the returned
 cursor. A timed-out wait or disconnected client does not cancel its worker.
@@ -341,12 +343,13 @@ It retains the reservation and never automatically replays the job. Inspect:
 
 1. `harness_result`, including its run ID and execution workdir.
 2. The job's private `worker.log`, `runner.stdout`, `runner.stderr` and any
-   `runner-exit.json`.
+   `runner-exit.json`, `launch-contract.json` and `prelaunch-failure.json`.
 3. The corresponding run's `status.json`, `result.json`, `stdout.jsonl` and
    report, if they exist.
 4. The actual files/app/service affected by the task, independently of its prose.
 
-After establishing that the old runner/controller is no longer live, record a
+After establishing that the old runner/controller and relevant task descendants
+are no longer active, inspect any partial effects and record a
 bounded inspection file **inside that job's evidence directory or run directory**.
 Then use the trusted host-only recovery command:
 
@@ -358,15 +361,23 @@ bin/coordinator-admin --state-dir /absolute/harness/.state/coordinator \
 ```
 
 Substitute an actual inspection and reason. The command accepts 1–8 regular
-evidence files, each at most 1 MiB, and refuses a live worker lease/controller
+evidence files, each at most 1 MiB, and refuses a live worker/execution lease or controller
 or unverifiable runner status. It records hashes and releases the slot as
 `resolved_uncertain`; it does **not** mark the task successful, erase uncertainty
 or resume it. It is deliberately not an MCP tool. Do not fabricate a success
 report or manually update SQLite to free a slot.
 
-`Runner exited without verified final evidence` may instead end as `failed`
-with `process_status: unverified`. That still does not prove zero effects.
-Inspect the same evidence before submitting a corrective task with a new key.
+`Runner exited without verified final evidence` now retains `uncertain` and its
+reservation. Surviving Claude ownership prevents host resolution; lock release
+alone still cannot establish the absence of arbitrary descendants or external
+effects. Never delete a lock/state file or signal a saved PID to free capacity.
+
+A verified `prelaunch_failed` result is different: its run/request-bound receipt
+confirms no task process launch was attempted, the runner exited unsuccessfully,
+and execution ownership is released. Fix the specific configuration error in
+the retained runner output before submitting a deliberately new task/key. A
+prepared worktree may already exist. Blank, missing, stale or contradictory
+receipts are not proof of prelaunch failure and must not be repaired by hand.
 
 ## Git source is dirty, changed or missing from the selected revision
 

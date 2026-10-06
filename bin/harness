@@ -28,6 +28,7 @@ import model_policy
 import run_reports
 import service_profiles
 import worker_instructions
+import launch_lifetime
 
 MODEL = "open_router/openrouter/free"
 DEFAULT_EXECUTABLE = ROOT / "bin/fcc-harness-client"
@@ -584,6 +585,7 @@ def run_task(args: argparse.Namespace) -> int:
     assigned_run_id = getattr(args, "run_id", None)
     if assigned_run_id is not None and not re.fullmatch(RUN_ID_PATTERN, assigned_run_id):
         raise ValueError("run-id must have format YYYYMMDDTHHMMSSZ-xxxxxxxx (lowercase hex)")
+    inherited_fds = launch_lifetime.inherited_leases(os.environ, assigned_run_id)
     task = load_task(args)
     selected = selected_tools(args.profile, args.only_tools)
     omitted = tuple(name for name in permitted_tools(args.profile) if name not in selected)
@@ -772,13 +774,21 @@ def run_task(args: argparse.Namespace) -> int:
             return finish("cancelled", 130, "cancellation requested before worker startup")
         environment = os.environ.copy()
         environment.update(environment_overrides)
+        lifetime_fds = tuple(sorted(set(inherited_fds + tuple(
+            owned.fileno() for owned in (lock, browser_lock) if owned is not None))))
+        if lifetime_fds:
+            environment[launch_lifetime.LEASE_ENV] = launch_lifetime.lease_manifest(run_id, lifetime_fds)
+        receipt = getattr(args, "_prelaunch_receipt", None)
+        if receipt is not None:
+            receipt.close()  # A launch attempt can no longer attest prelaunch failure.
         if interactive:
-            return run_interactive(command, workdir, environment, directory, metadata, args.timeout, control, finish)
+            return run_interactive(command, workdir, environment, directory, metadata, args.timeout, control, finish,
+                                   pass_fds=lifetime_fds)
         with (directory / "stdout.jsonl").open("wb") as output, (directory / "stderr.log").open("wb") as errors:
             # Never dump environment variables: fcc-claude injects local proxy
             # authentication itself. stdin keeps the task out of the argv list.
             process = subprocess.Popen(command, cwd=workdir, stdin=subprocess.PIPE, env=environment,
-                                       stdout=output, stderr=errors, start_new_session=True)
+                                       stdout=output, stderr=errors, start_new_session=True, pass_fds=lifetime_fds)
             metadata.update(status="running", pid=process.pid)
             write_json(directory / "status.json", metadata)
             try:
@@ -818,14 +828,12 @@ def run_task(args: argparse.Namespace) -> int:
         if control is not None:
             control.close()
         if browser_lock is not None:
-            fcntl.flock(browser_lock.fileno(), fcntl.LOCK_UN)
             browser_lock.close()
         if lock is not None:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
             lock.close()
 
 
-def run_interactive(command, workdir, environment, directory, metadata, timeout, control, finish) -> int:
+def run_interactive(command, workdir, environment, directory, metadata, timeout, control, finish, *, pass_fds=()) -> int:
     """Give the child the current terminal, while retaining the desktop lock.
 
     This is ordinary POSIX foreground-process management; it never scripts the
@@ -840,7 +848,7 @@ def run_interactive(command, workdir, environment, directory, metadata, timeout,
         # The child needs its own group so timeout/termination also stops its
         # MCP grandchildren, without terminating the user's shell.
         process = subprocess.Popen(command, cwd=workdir, env=environment,
-                                   preexec_fn=os.setpgrp)
+                                   preexec_fn=os.setpgrp, pass_fds=pass_fds)
         os.tcsetpgrp(terminal, process.pid)
         # A fast child can attempt its first read before tcsetpgrp and receive
         # SIGTTIN; resume it after transferring foreground ownership.
@@ -953,8 +961,11 @@ def main() -> int:
     # local-only with user-only permissions regardless of the login shell umask.
     os.umask(0o077)
     args = parser().parse_args()
+    receipt = None
     try:
         if args.command in {"run", "interactive"}:
+            receipt = launch_lifetime.PrelaunchReceipt(getattr(args, "run_id", None))
+            args._prelaunch_receipt = receipt
             return run_task(args)
         if args.command == "status":
             return read_status(args.run_id)
@@ -968,8 +979,13 @@ def main() -> int:
         emit({name: permitted_tools(name) for name in PROFILES})
         return 0
     except (OSError, ValueError) as error:
+        if receipt is not None:
+            receipt.reject(error)
         emit({"status": "configuration_error", "error": str(error)})
         return 2
+    finally:
+        if receipt is not None:
+            receipt.close()
 
 
 if __name__ == "__main__":

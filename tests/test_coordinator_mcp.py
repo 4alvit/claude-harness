@@ -2,9 +2,12 @@
 import json
 import os
 from pathlib import Path
+import queue
 import subprocess
 import sys
 import tempfile
+import textwrap
+import time
 import unittest
 from unittest.mock import Mock
 
@@ -101,6 +104,154 @@ class ProtocolTests(unittest.TestCase):
                 rejected = client.request("tools/call", {"name": "harness_capabilities", "arguments": {"topic": "memory", "repo": "/"}})
                 self.assertTrue(rejected["isError"])
             self.assertFalse((state / "jobs").exists())
+
+
+    def test_stdio_wait_saturation_preserves_bounded_control_capacity(self):
+        sys.path.insert(0, str(ROOT / "bin"))
+        from mcp_client import MCPClient
+
+        # Use the production stdio loop in a child process. Files are barriers
+        # for deterministic admission checks; no job or provider is launched.
+        fixture = textwrap.dedent("""
+            from pathlib import Path
+            import sys
+            import threading
+            import time
+            import types
+
+            class Store:
+                def __init__(self, state_dir, **kwargs):
+                    self.state = state_dir
+                    self.state.mkdir()
+
+                def hold(self, name, release, timeout):
+                    marker = self.state / name
+                    marker.touch()
+                    deadline = time.monotonic() + timeout
+                    try:
+                        while not (self.state / release).exists() and time.monotonic() < deadline:
+                            time.sleep(.01)
+                    finally:
+                        marker.unlink()
+
+                def wait(self, job_id, timeout=20, **kwargs):
+                    self.hold(job_id, 'release-waits', timeout)
+                    return {'job_id': job_id}
+
+                def result(self, job_id):
+                    if job_id.startswith('hold-control-'):
+                        self.hold(job_id, 'release-controls', 20)
+                    return {
+                        'job_id': job_id,
+                        'active_waits': len(list(self.state.glob('wait-*'))),
+                        'request_threads': sum(t.name.startswith('mcp-') for t in threading.enumerate()),
+                    }
+
+                def cancel(self, job_id):
+                    (self.state / 'cancel-requested').touch()
+                    return {'job_id': job_id, 'cancel_requested': True}
+
+                def tick(self):
+                    (self.state / 'maintenance').touch()
+
+            sys.modules['coordinator_jobs'] = types.SimpleNamespace(Store=Store)
+            sys.path.insert(0, sys.argv.pop(1))
+            import coordinator_mcp
+            coordinator_mcp.main()
+        """)
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary) / "state"
+            command = [sys.executable, "-c", fixture, str(ROOT / "lib"),
+                       "--allow-root", str(ROOT), "--state-dir", str(state)]
+            with MCPClient(command, timeout=5) as client:
+                client.initialize()
+
+                def send(identity, method="tools/call", **params):
+                    client.process.stdin.write(json.dumps({
+                        "jsonrpc": "2.0", "id": identity, "method": method, "params": params,
+                    }) + "\n")
+                    client.process.stdin.flush()
+
+                def receive(identities):
+                    pending = set(identities)
+                    responses = {}
+                    deadline = time.monotonic() + 2
+                    while pending:
+                        try:
+                            response = client.messages.get(timeout=max(.01, deadline - time.monotonic()))
+                        except queue.Empty:
+                            self.fail(f"No timely stdio responses for {pending}")
+                        identity = response.get("id")
+                        self.assertIn(identity, pending, response)
+                        responses[identity] = response
+                        pending.remove(identity)
+                    return responses
+
+                def markers_ready(names):
+                    deadline = time.monotonic() + 3
+                    while not all((state / name).exists() for name in names):
+                        self.assertLess(time.monotonic(), deadline, f"Fixture never reached barriers: {names}")
+                        time.sleep(.01)
+
+                def value(response):
+                    self.assertNotIn("error", response)
+                    self.assertFalse(response["result"]["isError"], response)
+                    return json.loads(response["result"]["content"][0]["text"])
+
+                wait_ids = [f"wait-{index}" for index in range(4)]
+                for identity in wait_ids:
+                    send(identity, name="harness_wait", arguments={"job_id": identity, "timeout": 20})
+                markers_ready(wait_ids)
+
+                send("excess-wait", name="harness_wait", arguments={"job_id": "overflow"})
+                send(101, name="harness_result", arguments={"job_id": "wait-0"})
+                send("cancel", name="harness_cancel", arguments={"job_id": "wait-0"})
+                send("ping", method="ping")
+                responses = receive(["excess-wait", 101, "cancel", "ping"])
+                self.assertEqual(value(responses[101])["active_waits"], 4)
+                self.assertTrue(value(responses["cancel"])["cancel_requested"])
+                self.assertEqual(responses["excess-wait"]["error"]["code"], -32000)
+                self.assertIn("4 wait", responses["excess-wait"]["error"]["message"])
+                self.assertEqual(responses["ping"]["result"], {})
+                self.assertTrue((state / "cancel-requested").exists())
+                self.assertFalse((state / "overflow").exists())
+
+                control_ids = ["hold-control-0", "hold-control-1"]
+                for identity in control_ids:
+                    send(identity, name="harness_result", arguments={"job_id": identity})
+                markers_ready(control_ids)
+                send("excess-control", name="harness_result", arguments={"job_id": "overflow"})
+                send("excess-wait-again", name="harness_wait", arguments={"job_id": "overflow"})
+                send("list", method="tools/list")
+                send("bad-params", arguments={}, name="harness_wait")
+                # Envelope errors must remain protocol errors during saturation;
+                # invalid IDs must not be copied into an overload response.
+                client.process.stdin.write('{"jsonrpc":"2.0","id":true,"method":"tools/call"}\n')
+                client.process.stdin.write('{"jsonrpc":"2.0","id":"bad-envelope","method":"tools/call","params":[]}\n')
+                client.process.stdin.write('{"jsonrpc":"2.0","method":"tools/call","params":{"name":"harness_wait"}}\n')
+                client.process.stdin.flush()
+                responses = receive(["excess-control", "excess-wait-again", "list", "bad-params", None, "bad-envelope"])
+                self.assertEqual(responses["excess-control"]["error"]["code"], -32000)
+                self.assertIn("2 control", responses["excess-control"]["error"]["message"])
+                self.assertEqual(responses["excess-wait-again"]["error"]["code"], -32000)
+                self.assertEqual(responses["bad-params"]["error"]["code"], -32000)
+                self.assertEqual(len(responses["list"]["result"]["tools"]), 5)
+                self.assertEqual(responses[None]["error"]["code"], -32600)
+                self.assertEqual(responses["bad-envelope"]["error"]["code"], -32602)
+                markers_ready(["maintenance"])
+
+                (state / "release-controls").touch()
+                for response in receive(control_ids).values():
+                    self.assertEqual(value(response)["active_waits"], 4)
+                send("reused-control", name="harness_result", arguments={"job_id": "wait-0"})
+                result = value(receive(["reused-control"])["reused-control"])
+                self.assertEqual(result["active_waits"], 4)
+                self.assertLessEqual(result["request_threads"], 6)
+                (state / "release-waits").touch()
+                for identity, response in receive(wait_ids).items():
+                    self.assertEqual(value(response)["job_id"], identity)
+                send("reused-wait", name="harness_wait", arguments={"job_id": "reused", "timeout": 0})
+                self.assertEqual(value(receive(["reused-wait"])["reused-wait"])["job_id"], "reused")
 
 
 class ClientConfigTests(unittest.TestCase):

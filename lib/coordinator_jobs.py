@@ -18,12 +18,15 @@ import os
 from pathlib import Path
 import re
 import runpy
+import secrets
 import sqlite3
 import subprocess
 import sys
 import time
 import threading
 import uuid
+
+import launch_lifetime
 
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 ACTIVE = ("dispatching", "running", "cancelling", "uncertain")
@@ -333,6 +336,33 @@ class Store:
             self._event(db, job_id, state, {"reason": reason[:2000]})
             db.commit()
 
+    def _prelaunch_failure(self, row):
+        """Only an identity-bound runner attestation proves no task was attempted."""
+        directory = self._directory(row["job_id"])
+        receipt_path = directory / "prelaunch-failure.json"
+        if not receipt_path.exists() or not receipt_path.stat().st_size:
+            return None
+        contract = _read_json(directory / "launch-contract.json", 4096)
+        if (not launch_lifetime.valid_contract(contract) or contract["run_id"] != row["run_id"]
+                or contract["request_sha256"] != row["fingerprint"]
+                or contract["resolved_request_sha256"] != hashlib.sha256(row["request"].encode()).hexdigest()):
+            raise ValueError("Prelaunch contract does not match the job")
+        receipt = _read_json(receipt_path, 4096)
+        if (set(receipt) != set(contract) | {"status", "worker_launch_attempted", "error_type"}
+                or any(receipt.get(key) != value for key, value in contract.items())
+                or receipt["status"] != "prelaunch_failed" or receipt["worker_launch_attempted"] is not False
+                or not isinstance(receipt["error_type"], str)
+                or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,79}", receipt["error_type"])):
+            raise ValueError("Prelaunch failure receipt is invalid")
+        return {"process_status": "prelaunch_failed", "task_outcome": "unverified",
+                "worker_launch_attempted": False, "independently_accepted": False,
+                "prelaunch_receipt": str(receipt_path), "error_type": receipt["error_type"]}
+
+    def _execution_held(self, row):
+        # The supervisor closes its own duplicate immediately after spawning.
+        # Unlike worker.lock, this lease then represents workload ownership only.
+        return _lease_held(self._directory(row["job_id"]) / "execution.lock")
+
     def _run_evidence(self, row):
         directory = self.harness_root / ".runs" / row["run_id"]
         if not directory.exists():
@@ -386,6 +416,9 @@ class Store:
                 compact["truncated"] = len(str(report.get("summary", ""))) > 2000 or any(isinstance(report.get(name), list) and
                                             (len(report[name]) > 4 or any(len(str(value)) > 512 for value in report[name]))
                                             for name in ("evidence", "changes", "blockers"))
+                if isinstance(report.get("next_action"), str):
+                    compact["next_action"] = report["next_action"][:512]
+                    compact["truncated"] = compact["truncated"] or len(report["next_action"]) > 512
             return {"finished": True, "process_status": status["status"], "exit_code": status.get("exit_code"),
                     "runner_model": status["model"], "resolved_upstream_model": None,
                     "task_outcome": result.get("task_outcome", "unverified"), "worker_report": compact,
@@ -403,6 +436,10 @@ class Store:
             self._uncertain(job_id, "Runner evidence could not be verified; inspect retained files before any retry")
             return
         if evidence and evidence["finished"]:
+            if self._execution_held(row):
+                if owned_exit_code is not None:
+                    self._uncertain(job_id, "Runner exited while task ownership remains live; inspect descendants before recovery")
+                return
             # A runner publishes files before its interpreter exits. Its live
             # lease fences background readers until the supervisor observes exit
             # or crash recovery proves both processes released their ownership.
@@ -439,6 +476,25 @@ class Store:
                 pass
         if _lease_held(self._directory(job_id) / "worker.lock"):
             return
+        if self._execution_held(row):
+            return
+        try:
+            prelaunch = self._prelaunch_failure(row)
+        except (ValueError, OSError):
+            self._uncertain(job_id, "Prelaunch failure evidence could not be verified; inspect retained files")
+            return
+        if prelaunch is not None:
+            exit_path = self._directory(job_id) / "runner-exit.json"
+            try:
+                receipt = _read_json(exit_path, 4096)
+                exit_code = receipt.get("exit_code")
+                valid_exit = receipt.get("run_id") == row["run_id"] and type(exit_code) is int and exit_code != 0
+            except (OSError, ValueError):
+                valid_exit = False
+            if valid_exit:
+                prelaunch.update(runner_exit_observed=True, runner_exit_code=exit_code)
+                self._terminal(job_id, "failed", "Runner rejected configuration before any task launch", prelaunch)
+                return
         if row["dispatch_time"] is not None and time.time() - row["dispatch_time"] < START_GRACE_SECONDS:
             return
         if evidence:
@@ -582,6 +638,8 @@ class Store:
         if lease is None:
             raise ValueError("Cannot resolve while a job worker or runner still owns its lease")
         try:
+            if self._execution_held(row):
+                raise ValueError("Cannot resolve while task descendants still hold execution ownership")
             status_path = self.harness_root / ".runs" / row["run_id"] / "status.json"
             if status_path.exists():
                 try:
@@ -676,10 +734,36 @@ class Store:
                     # The runner inherits the same flock description. If this
                     # supervisor dies during Popen/identity publication, its live
                     # child still reserves the lease without trusting a PID.
-                    process = subprocess.Popen(command, cwd=self.harness_root, stdin=subprocess.DEVNULL,
-                                               stdout=output, stderr=errors, start_new_session=True,
-                                               close_fds=True, pass_fds=(lease.fileno(),))
-                    launched = True
+                    execution = _lease(directory / "execution.lock")
+                    if execution is None:
+                        raise ValueError("Execution ownership is already held")
+                    receipt_fd = None
+                    try:
+                        contract = {"schema_version": 1, "run_id": row["run_id"], "request_sha256": row["fingerprint"],
+                                    "resolved_request_sha256": hashlib.sha256(row["request"].encode()).hexdigest(),
+                                    "nonce": secrets.token_hex(32)}
+                        _write_private(directory / "launch-contract.json", _json(contract))
+                        receipt_fd = os.open(directory / "prelaunch-failure.json",
+                                             os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+                        directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+                        try:
+                            os.fsync(directory_fd)
+                        finally:
+                            os.close(directory_fd)
+                        environment = os.environ.copy()
+                        environment[launch_lifetime.LEASE_ENV] = launch_lifetime.lease_manifest(
+                            row["run_id"], (lease.fileno(), execution.fileno()))
+                        environment[launch_lifetime.RECEIPT_ENV] = launch_lifetime.receipt_manifest(receipt_fd, contract)
+                        process = subprocess.Popen(command, cwd=self.harness_root, stdin=subprocess.DEVNULL,
+                                                   stdout=output, stderr=errors, start_new_session=True, env=environment,
+                                                   close_fds=True, pass_fds=(lease.fileno(), execution.fileno(), receipt_fd))
+                        launched = True
+                    finally:
+                        # Close-only: unlocking a shared flock would release a
+                        # surviving descendant's ownership after a runner crash.
+                        execution.close()
+                        if receipt_fd is not None:
+                            os.close(receipt_fd)
                     with self._db() as db:
                         db.execute("BEGIN IMMEDIATE")
                         current = self._job(job_id, db)
@@ -700,9 +784,12 @@ class Store:
                     if evidence and evidence["finished"]:
                         self._reconcile(current, owned_exit_code=process.returncode)
                     else:
-                        self._terminal(job_id, "failed", "Runner exited without verified final evidence; inspect retained output", {
-                            "process_status": "unverified", "exit_code": process.returncode,
-                            "independently_accepted": False})
+                        prelaunch = self._prelaunch_failure(current)
+                        if prelaunch is not None and process.returncode != 0 and not self._execution_held(current):
+                            prelaunch.update(runner_exit_observed=True, runner_exit_code=process.returncode)
+                            self._terminal(job_id, "failed", "Runner rejected configuration before any task launch", prelaunch)
+                        else:
+                            self._uncertain(job_id, "Runner exited without verified final evidence; descendants or partial actions may remain")
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 current = self._job(job_id)
                 if launched or current["runner_pid"] is not None:

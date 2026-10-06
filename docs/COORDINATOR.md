@@ -116,7 +116,9 @@ The schemas are intentionally small. `bin/harness-mcp --allow-root PATH --check`
 reports their serialized size without launching a worker. Tool calls validate
 types, numeric limits, required fields and unknown fields server-side; schema
 text is not the enforcement boundary. Request lines are limited to 128 KiB and
-responses to 64 KiB. Up to four control calls may be in flight per stdio server.
+responses to 64 KiB. Each stdio server allows four concurrent waits and two
+other tool calls in separate bounded groups, keeping cancellation and result
+capacity available while waits are pending. Excess calls fail without queueing.
 `--check` does not open the persisted store, validate startup-policy agreement,
 check proxy readiness or demonstrate an actual parent connection.
 
@@ -196,11 +198,22 @@ action occurred. Ambiguous execution is retained as uncertain, never silently
 replayed. Inspect the job/run evidence and actual target before submitting a
 new corrective task. A cancellation request has the same limitation.
 
+Separate execution ownership now survives runner failure through the reviewed
+FCC-to-Claude launcher chain. The process-local adapter uses an exec handoff
+when lifetime descriptors are present, preserving the owned PID/process group
+instead of introducing another waiting subprocess. Installed FCC files remain
+unchanged. Desktop/browser ownership is forwarded too, with close-only release.
+An identity-bound prelaunch receipt distinguishes a proved configuration
+rejection from a crash after task execution may have started. The
+[API reference](COORDINATOR_API.md#job-states-scheduling-and-cancellation)
+describes the evidence and limitations; absence of a lease is not proof that
+every arbitrary descendant or external effect has disappeared.
+
 An uncertain job retains its capacity reservation. After inspecting the actual
 target and ensuring the old runner has stopped, a trusted host operator can run
 `bin/coordinator-admin resolve JOB_ID --reason 'Observed outcome and recovery decision' --evidence /absolute/job/inspection.json`.
 Evidence must be a bounded file within that job's private directory or run
-directory. The command refuses a live worker/controller, records evidence hashes
+directory. The command refuses a live worker, execution lease or controller, records evidence hashes
 and releases the slot as `resolved_uncertain`. It preserves uncertainty and never
 marks the task successful or replays it. This recovery command is not an MCP tool.
 

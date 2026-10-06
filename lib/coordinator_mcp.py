@@ -12,6 +12,8 @@ import threading
 ROOT = Path(__file__).resolve().parents[1]
 MAX_REQUEST = 128 * 1024
 MAX_RESPONSE = 64 * 1024
+MAX_WAIT_REQUESTS = 4
+MAX_CONTROL_REQUESTS = 2
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 
 
@@ -129,18 +131,14 @@ class Server:
         raise ValueError("Unsupported operation")
 
     def handle(self, request):
-        if not isinstance(request, dict) or request.get("jsonrpc") != "2.0" or not isinstance(request.get("method"), str):
-            return rpc_error(None, -32600, "Invalid request")
+        invalid = request_error(request)
+        if invalid is not None:
+            return invalid
         if "id" not in request:
             return None  # Notifications never have responses.
         identity = request["id"]
-        if (type(identity) not in (str, int) or isinstance(identity, str) and len(identity) > 128
-                or type(identity) is int and not -(2 ** 53 - 1) <= identity <= 2 ** 53 - 1):
-            return rpc_error(None, -32600, "Invalid request ID")
         method = request["method"]
         params = request.get("params", {})
-        if not isinstance(params, dict):
-            return rpc_error(identity, -32602, "Invalid parameters")
         if method == "initialize":
             requested = params.get("protocolVersion")
             self.initialized = True
@@ -175,6 +173,21 @@ def bounded_json(value):
 
 def rpc_error(identity, code, message):
     return {"jsonrpc": "2.0", "id": identity, "error": {"code": code, "message": message}}
+
+
+def request_error(request):
+    """Validate the envelope before admission, including overloaded connections."""
+    if not isinstance(request, dict) or request.get("jsonrpc") != "2.0" or not isinstance(request.get("method"), str):
+        return rpc_error(None, -32600, "Invalid request")
+    if "id" not in request:
+        return None
+    identity = request["id"]
+    if (type(identity) not in (str, int) or isinstance(identity, str) and len(identity) > 128
+            or type(identity) is int and not -(2 ** 53 - 1) <= identity <= 2 ** 53 - 1):
+        return rpc_error(None, -32600, "Invalid request ID")
+    if not isinstance(request.get("params", {}), dict):
+        return rpc_error(identity, -32602, "Invalid parameters")
+    return None
 
 
 def encode_response(response):
@@ -217,7 +230,8 @@ def main():
     store = Store(args.state_dir, harness_root=ROOT, allowed_roots=args.allow_root, max_running=args.max_running)
     server = Server(store)
     output_lock = threading.Lock()
-    slots = threading.BoundedSemaphore(4)
+    wait_slots = threading.BoundedSemaphore(MAX_WAIT_REQUESTS)
+    control_slots = threading.BoundedSemaphore(MAX_CONTROL_REQUESTS)
     stop = threading.Event()
 
     def emit(response):
@@ -225,7 +239,7 @@ def main():
             with output_lock:
                 print(encode_response(response), flush=True)
 
-    def serve(request):
+    def serve(request, slots):
         try:
             emit(server.handle(request))
         finally:
@@ -240,7 +254,12 @@ def main():
                     print("Coordinator reconciliation deferred; inspect local state.", file=sys.stderr)
 
     threading.Thread(target=maintain, daemon=True).start()
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    # Admission matches each pool's capacity: excess requests are rejected, not
+    # queued, and long polls cannot consume the control tools' reserved workers.
+    with (
+        ThreadPoolExecutor(max_workers=MAX_WAIT_REQUESTS, thread_name_prefix="mcp-wait") as wait_pool,
+        ThreadPoolExecutor(max_workers=MAX_CONTROL_REQUESTS, thread_name_prefix="mcp-control") as control_pool,
+    ):
         try:
             while True:
                 line = sys.stdin.buffer.readline(MAX_REQUEST + 1)
@@ -254,11 +273,22 @@ def main():
                 except (ValueError, UnicodeError, RecursionError):
                     emit(rpc_error(None, -32700, "Invalid JSON request"))
                     continue
-                if isinstance(request, dict) and request.get("method") == "tools/call":
+                invalid = request_error(request)
+                if invalid is not None:
+                    emit(invalid)
+                    continue
+                if "id" not in request:
+                    continue
+                if request["method"] == "tools/call" and server.initialized:
+                    waiting = request.get("params", {}).get("name") == "harness_wait"
+                    pool, slots, limit, lane = (
+                        (wait_pool, wait_slots, MAX_WAIT_REQUESTS, "wait") if waiting else
+                        (control_pool, control_slots, MAX_CONTROL_REQUESTS, "control")
+                    )
                     if slots.acquire(blocking=False):
-                        pool.submit(serve, request)
-                    elif "id" in request:
-                        emit(rpc_error(request["id"], -32000, "Four requests are already in flight; retry later"))
+                        pool.submit(serve, request, slots)
+                    else:
+                        emit(rpc_error(request["id"], -32000, f"{limit} {lane} requests are already in flight; retry later"))
                 else:
                     emit(server.handle(request))
         finally:

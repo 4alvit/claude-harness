@@ -11,7 +11,7 @@ and independent checks. They cover tariff extraction, a missing billing day,
 and a code repair across midnight. Their README distinguishes the historical
 live runs from the portable reproduction; publishing an example is not another
 successful model run. The [delivery review](DELIVERY_REVIEW.md) records results
-and confirmed coordinator defects that remain unfixed.
+and the subsequent disposition of confirmed coordinator defects.
 
 ## Choose the smallest useful interface
 
@@ -272,11 +272,11 @@ flags into MCP JSON or tell the worker to launch another worker.
 
 After submission, pass the real `job_id` to `harness_wait`, retaining its returned
 cursor and paging while `has_more` is true. Retrieve `harness_result` for the
-compact report and evidence references. Until the audited control defect is
-fixed, avoid filling all four in-flight slots with waits; leave capacity for
-cancel/result requests. An uncertain/crashed job requires inspection, not a new
-submission. A required `next_action` may currently be absent from compact output;
-inspect the referenced full report when necessary. See the exact
+compact report and evidence references. Four waits and two other tool calls have
+separate bounded capacity, so pending waits do not occupy cancel/result slots.
+An uncertain/crashed job requires inspection, not a new submission. Optional
+`next_action` is preserved up to 512 characters; `truncated: true` signals
+shortened report content. Inspect the referenced full report when necessary. See the exact
 [API contract](COORDINATOR_API.md) and [known defects](DELIVERY_REVIEW.md).
 
 ## Measure what actually enters context

@@ -65,8 +65,10 @@ are rejected. A Boolean is not accepted as an integer. String schema bounds are
 character counts; task, acceptance and memory validation also enforce the UTF-8
 byte bounds stated below. These limits do not represent model tokens.
 
-At most four control calls may be in flight per server process; an additional
-call receives a busy error. Responses may finish out of order, so clients must
+Each server process admits at most four `harness_wait` calls and, separately,
+two other tool calls at once. Each group has its own bounded executor; saturation
+returns a busy error for that group without queueing another request. Waiting
+does not consume cancellation/result capacity. Responses may finish out of order, so clients must
 match JSON-RPC IDs. A tool validation error normally has `isError: true` and a
 JSON text content block containing `ok: false` and `error`. Protocol errors use
 JSON-RPC `error`. Successful tool results also appear as JSON in a text content
@@ -255,6 +257,31 @@ The pool reserves only one GUI-capable job (`observe`, `desktop`, `browser` or
 `full`) at once and also preserves the runner's shared desktop lock. Other
 authorized desktop automation and the human user are outside that lock.
 
+Each dispatch now separates supervisor ownership (`worker.lock`) from workload
+ownership (`execution.lock`). Private descriptor identities bind inherited
+leases to the assigned run. The runner forwards execution and applicable
+desktop/browser leases through the process-local FCC launcher into the actual
+Claude process. A finished-looking result cannot release capacity while workload
+ownership remains live, even after the runner exits. Host resolution also refuses
+live execution ownership. Descriptors are closed rather than explicitly unlocked
+so another inheriting process keeps its ownership.
+
+Before runner launch, the job records `launch-contract.json`, binding its run ID,
+submitted/resolved request hashes and a fresh nonce. A private receipt descriptor
+lets the runner record `prelaunch-failure.json` for a configuration failure before
+it attempts to start a task process. The descriptor is closed before that attempt
+and is not forwarded into the task. A matching receipt, observed nonzero runner
+exit and released workload ownership establish `failed` with
+`process_status: prelaunch_failed` and `worker_launch_attempted: false`.
+Missing, contradictory or invalid proof retains uncertainty; an exit code alone
+cannot establish that no task started. Any prepared worktree is retained.
+
+These leases cover the reviewed launcher/Claude chain. They are not an OS-wide
+process tree sandbox: arbitrary descendants can close inherited descriptors,
+and lock release does not prove rollback or absence of external effects. Abrupt
+unverified exits retain their reservation until evidence or a truthful host
+inspection resolves them. Do not signal a stored PID to bypass that recovery.
+
 `harness_cancel` takes only the required `job_id`. It returns a summary promptly,
 not proof that all actions have stopped. Queued jobs become `cancelled`; active
 jobs normally become `cancelling`. An uncertain job keeps that state and records
@@ -285,7 +312,10 @@ Normal final evidence includes references to available run files and an artifact
 directory path, not the complete transcript or artifact contents. A compact
 worker report retains its outcome, at most 2,000 characters of summary and at
 most four entries of 512 characters each for evidence, changes and blockers.
-Its `truncated` flag signals omitted detail. The artifact path does not establish
+Optional `next_action` is retained up to 512 characters; absence remains absence.
+Its `truncated` flag signals omitted detail in any retained field, including a
+shortened next action. Full text remains in the referenced result evidence.
+The artifact path does not establish
 that an artifact was created or verified. Reasons are also bounded to 2,000
 characters. Read only the needed local evidence when the compact result is
 insufficient.

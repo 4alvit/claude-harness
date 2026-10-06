@@ -8,6 +8,53 @@ See [repository setup and testing](REPOSITORY.md) for reproducible checks.
 Environment: macOS 26.7, Apple Silicon; Claude Code 2.1.267,
 FCC 5.15.2; local Peekaboo 4.5.0.
 
+## Coordinator readiness fixes — 2026-10-05
+
+The frozen-source run with
+`HARNESS_TEST_CLAUDE_CLI=/opt/homebrew/bin/claude bash scripts/test.sh -v`
+passed **all 404 tests in 102.091 seconds**, including all nine installed-Claude
+catalog checks. No tests were skipped in this run. The test runner blocks
+non-loopback Python connections; model responses are synthetic fixtures.
+Private output and source hashes are under
+`.state/validation/coordinator-readiness-20261005/`; the recorded implementation
+hashes remained unchanged through the run and subsequent native-CLI probe.
+
+Eight new lifecycle regressions exercise the real installed FCC launch/environment
+path with an inert CLI: runner SIGKILL, combined supervisor/runner SIGKILL,
+execution/desktop/browser ownership, retained queue slots, refused premature
+host resolution, eventual inspected release, configuration/model/proxy preflight
+rejection, and missing/contradictory/invalid evidence. Normal preflight failure
+requires a bound receipt and observed nonzero exit. Finished-looking evidence
+cannot override live execution ownership. A focused fixture initially used an
+invalid model cache that could trigger public catalog refresh; it was replaced
+by a valid synthetic nonzero-price snapshot and rerun under the network guard.
+No upstream model inference was used for this follow-up.
+
+Nine MCP tests include real stdio saturation: four pending waits leave room for
+cancel/result, excess calls are rejected, protocol IDs and notification behavior
+remain valid, and request workers remain bounded. Two new compact-report tests
+cover absent, short, boundary-length and maximum-length `next_action` values for
+both blocked and missing-input outcomes, without rewriting full evidence or
+clearing other truncation indicators. Independent source reviews found and
+closed a post-spawn classification race before the frozen run.
+
+A separate private probe used the copied real runner, installed FCC launcher
+and actual **Claude 2.1.267**, with a synthetic loopback API. While the response
+was paused, the known fixture runner was killed. Native Claude retained the
+execution lease, the job became uncertain and host resolution refused. After
+the fixture response resumed, Claude finished successfully and released the
+lease. The observed tool catalog was exactly Read plus reporting and the
+requested routing header was preserved. This verifies the native descriptor
+boundary, not provider inference or independent task success. Evidence:
+`native-lease-result-20261005T235651844181Z.json` in the private validation directory.
+
+Launcher compatibility and Markdown/link/example/whitespace checks passed.
+The five-tool parent catalog remains 3,540 serialized JSON bytes; worker startup
+instruction files, JavaScript and dependencies are unchanged. Hosted CI for the
+published fix is tracked against the PR's exact head. These checks close the
+three reproduced coordinator defects; they do not implement the wider proposals
+or create a sandbox for arbitrary descendants and external effects.
+
 ## Published task recipes and evaluation inputs — 2026-10-05
 
 Published [CLI/MCP recipes](TASK_RECIPES.md) and the [portable synthetic task
@@ -40,9 +87,10 @@ not automatic whole-run acceptance or an OS sandbox.
 Markdown links/anchors/fences, embedded JSON/Python and shell syntax were checked.
 No new live model, provider, browser or GUI execution was performed for this
 publication. Runtime implementation, worker startup instructions, dependencies
-and JavaScript remain unchanged; the confirmed coordinator defects in the
-[delivery review](DELIVERY_REVIEW.md) remain open. Exact-head hosted CI is recorded
-on the existing draft PR.
+and JavaScript remained unchanged at that publication; the coordinator defects
+in the [delivery review](DELIVERY_REVIEW.md) were still open. A later readiness
+follow-up records their fixes separately. Exact-head hosted CI is recorded
+on the PR.
 
 ## Operator documentation follow-up — 2026-10-05
 
