@@ -6,7 +6,36 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
-## Unreleased — shared coordinator and context admission
+## Unreleased — explicit stage transitions and tokenizer diagnostics
+
+- `harness_submit` accepts `continue_browser_from` and `handoff_from` job IDs.
+  Browser ownership continues along one transactionally reserved chain; compact
+  observations can cross independently allowed workspaces, including edit → check.
+  Sources must be completed/succeeded, inactive and provenance-consistent, and
+  are revalidated before launch. Idempotent retries preserve the original job.
+- Queued cancellation before launch intent releases its browser reservation;
+  dispatched failures/cancellation/uncertainty keep it consumed. Existing browser
+  and desktop locks remain enforced. No automatic action replay is introduced.
+- Hash-bound, deterministic handoffs are capped at 12 KiB, report omissions and
+  exclude source tasks, transcripts, screenshots and arbitrary artifact bodies.
+  Worker claims remain untrusted and never become independent acceptance.
+- Optional pinned North/Nemotron tokenizers measure incoming and FCC-converted
+  serialized text. Explicit asset installation and offline request-file preview
+  use local tools; no request-time download or worker tool catalog is added.
+  Subprocess time/input bounds, identity/hash validation and content-free status
+  metrics keep diagnostic failures separate from inference authorization.
+- Conservative admission remains unchanged: diagnostic counts do not prove a
+  hosted provider's chat/image encoding and cannot relax the gate. Other routes
+  have explicit fallback statuses. See [accounting](docs/CONTEXT_BUDGET.md).
+
+Reload parent MCP connections after source upgrade to expose the new fields.
+Drain active jobs before changing the shared installation or proxy interpreter;
+old running processes do not acquire these features automatically. Optional
+backend/assets and proxy restart are required for live tokenizer diagnostics.
+The five parent tools and 3,020-byte shared worker contract remain unchanged in
+number and shared instruction size; only the parent submit schema gains fields.
+
+## 2026-10-05 — shared coordinator and context admission
 
 Introduced in [PR #3](https://github.com/4alvit/claude-harness/pull/3), with
 implementation validated on 2026-10-05.

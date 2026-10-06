@@ -40,10 +40,8 @@ git log -1 --format='%H %s'
 ```
 
 The coordinator was introduced by [PR #3](https://github.com/4alvit/claude-harness/pull/3).
-While that PR is unmerged, a default clone of `main` does **not** contain these
-features. To evaluate that specific review build, use `gh pr checkout 3` in the
-clean clone and record its full commit SHA. After merge, use the approved `main`
-revision. A pushed branch is not an installed release. See the
+PR #3 is merged; use the approved `main` revision or explicitly check out the
+feature PR being evaluated, and record its full commit SHA. A pushed branch is not an installed release. See the
 [changelog](../CHANGELOG.md) and [publishing workflow](DEVELOPMENT.md).
 
 Keep the checkout at a stable path. Generated profiles, coordinator policy,
@@ -109,6 +107,35 @@ The harness proxy binds to **18082**, independently of the normal FCC service
 on **8082**. Its Admin endpoints are disabled. Its per-run reviewed route and
 empty fallback list override saved general-purpose FCC routing for harness
 requests only. Do not change a shared FCC service to troubleshoot one worker.
+
+### Optional offline model tokenizers
+
+Conservative request admission works without a tokenizer. To add text-token
+measurements, install the pinned optional backend into the **selected proxy's
+Python environment**, then explicitly fetch the reviewed public assets:
+
+```bash
+"$FCC_PYTHON" -m pip install -r requirements-tokenizers.txt
+FCC_PYTHON="$FCC_PYTHON" bin/tokenizers fetch north
+FCC_PYTHON="$FCC_PYTHON" bin/tokenizers fetch nemotron
+FCC_PYTHON="$FCC_PYTHON" bin/tokenizers status north
+```
+
+For a uv-managed existing FCC environment, prefer the isolated `.venv` recipe
+above and select that interpreter consistently rather than modifying installed
+FCC packages in place. `requirements-test.txt` includes the optional backend for
+fixtures, but does not download model assets. Asset fetches are explicit network
+operations; inference/preview never fetches them. Files stay under ignored
+`.state/tokenizers/` and are size/hash checked on every measurement. No model
+weights, remote model code or hosted tokenizer service is required.
+
+North and Nemotron are the reviewed mappings. Other routes expose an unsupported
+status. Missing backend/assets, mismatched catalog identity and timeouts produce
+explicit diagnostic fallback while retaining the conservative gate. These counts
+measure serialized request text, not provider usage or image tokens. See the
+[accounting contract and preview](CONTEXT_BUDGET.md#pinned-tokenizer-diagnostics-and-offline-preview).
+Finish active work before restarting the proxy with a changed interpreter; all
+clients sharing a coordinator pool must retain a consistent runner identity.
 
 ## 3. Generate profiles and check the dedicated proxy
 

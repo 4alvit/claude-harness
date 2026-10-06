@@ -7,7 +7,7 @@ The workspace allowlist and exact tools are scope controls, not an OS sandbox.
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import datetime as dt
 import fcntl
 from functools import lru_cache
@@ -20,6 +20,7 @@ import re
 import runpy
 import secrets
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -27,6 +28,9 @@ import threading
 import uuid
 
 import launch_lifetime
+import run_reports
+import stage_handoff
+import verified_memory
 
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 ACTIVE = ("dispatching", "running", "cancelling", "uncertain")
@@ -152,6 +156,8 @@ class Store:
                     cursor INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL,
                     at TEXT NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS job_events ON events(job_id,cursor);
+                CREATE TABLE IF NOT EXISTS browser_lineages (
+                    session_id TEXT PRIMARY KEY, head_job_id TEXT UNIQUE NOT NULL);
             """)
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute("SELECT value FROM configuration WHERE id=1").fetchone()
@@ -179,7 +185,7 @@ class Store:
         db_path = path / "jobs.sqlite3"
         if db_path.is_symlink():
             raise ValueError("Coordinator database must not be a symlink")
-        with sqlite3.connect(db_path) as db:
+        with closing(sqlite3.connect(db_path)) as db:
             config = json.loads(db.execute("SELECT value FROM configuration WHERE id=1").fetchone()[0])
         return cls(path, harness_root=config["harness_root"], allowed_roots=config["allowed_roots"],
                    max_running=config["max_running"], runner_command=config["runner_command"])
@@ -218,10 +224,14 @@ class Store:
                 "queue_progress": "submit dispatches available slots; a coordinator background tick services queued jobs and crash recovery",
                 "desktop_concurrency": 1,
                 "independent_acceptance": "Coordinator must verify evidence; self-reports are not acceptance",
-                "nested_coordinator": False}
+                "nested_coordinator": False,
+                "continue_browser_from": "Finished successful job ID in this store; consumes the current session head once",
+                "handoff_from": "Finished successful job ID in this store; bounded hash-bound observations only",
+                "max_handoff_utf8_bytes": stage_handoff.MAX_TEXT_BYTES}
 
     def submit(self, *, task, workdir, idempotency_key, profile="workspace", only_tools=None,
-               model=None, timeout=600, max_turns=20, acceptance_criteria="", mode="read", base_commit=None):
+               model=None, timeout=600, max_turns=20, acceptance_criteria="", mode="read", base_commit=None,
+               continue_browser_from=None, handoff_from=None):
         if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", idempotency_key):
             raise ValueError("idempotency_key must be 1..128 simple ASCII identifier characters")
         for name, value, limit in (("task", task, MAX_TASK_BYTES),
@@ -260,7 +270,15 @@ class Store:
         request = {"task": task, "workdir": str(directory), "profile": profile, "only_tools": sorted(only_tools),
                    "model": model, "timeout": float(timeout), "max_turns": max_turns,
                    "acceptance_criteria": acceptance_criteria, "mode": mode, "base_commit": base_commit}
-        # Compare caller input before resolving mutable Git provenance. A retry
+        for name, value in (("continue_browser_from", continue_browser_from), ("handoff_from", handoff_from)):
+            if value is not None:
+                if not isinstance(value, str) or not re.fullmatch(JOB_PATTERN, value):
+                    raise ValueError(f"{name} must be a coordinator job ID from this store")
+                request[name] = value
+        if continue_browser_from is not None and (profile not in {"browser", "full"}
+                or not any(tool.startswith("mcp__chrome__") for tool in only_tools)):
+            raise ValueError("Browser continuation requires a browser/full profile with selected Chrome tools")
+        # Compare caller input before resolving mutable Git or predecessor provenance. A retry
         # retrieves the original job even if its source HEAD/working tree changed.
         fingerprint = hashlib.sha256(_json(request).encode()).hexdigest()
         with self._db() as db:
@@ -289,6 +307,21 @@ class Store:
                            repository_subdirectory=str(directory.relative_to(repo)))
         elif base_commit is not None:
             raise ValueError("base_commit applies only to edit mode")
+        source_snapshots = {}
+        for source_id in dict.fromkeys(value for value in (continue_browser_from, handoff_from) if value is not None):
+            source = self._completed_source(source_id)
+            source_snapshots[source_id] = self._source_snapshot(source)
+        if source_snapshots:
+            request["sources"] = source_snapshots
+        if continue_browser_from is not None:
+            source = self._job(continue_browser_from)
+            request["browser_continuation"] = self._browser_source(source)
+        if handoff_from is not None:
+            source = self._job(handoff_from)
+            request["stage_handoff"] = stage_handoff.build(
+                self.harness_root, source["run_id"], expected_workdir=source["execution_workdir"])
+        # Catch files changing while the snapshots and compact summary were read.
+        self._verify_sources(request)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute("SELECT * FROM jobs WHERE idempotency_key=?", (idempotency_key,)).fetchone()
@@ -305,6 +338,16 @@ class Store:
             job_id = "job-" + uuid.uuid4().hex
             run_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
             timestamp = _now()
+            if continue_browser_from is not None:
+                session = request["browser_continuation"]["session_id"]
+                head = db.execute("SELECT head_job_id FROM browser_lineages WHERE session_id=?", (session,)).fetchone()
+                if head is not None and head["head_job_id"] != continue_browser_from:
+                    raise ValueError("Browser predecessor is stale or already consumed; continue only the newest successful job")
+                # Reserve while queued too. Only transactional cancellation of
+                # an unclaimed queued job may restore its predecessor; dispatched
+                # or failed attempts remain consumed to prevent accidental replay.
+                db.execute("INSERT INTO browser_lineages(session_id,head_job_id) VALUES(?,?) "
+                           "ON CONFLICT(session_id) DO UPDATE SET head_job_id=excluded.head_job_id", (session, job_id))
             db.execute("""INSERT INTO jobs(job_id,idempotency_key,fingerprint,request,run_id,state,created_at,updated_at)
                           VALUES(?,?,?,?,?,'queued',?,?)""", (job_id, idempotency_key, fingerprint, _json(request), run_id, timestamp, timestamp))
             self._event(db, job_id, "queued", {"profile": profile, "mode": mode})
@@ -313,6 +356,169 @@ class Store:
         result = self._summary(self._job(job_id))
         result["deduplicated"] = False
         return result
+
+    @staticmethod
+    def _task_text(request):
+        text = request["task"]
+        if request["acceptance_criteria"]:
+            text += "\n\nAcceptance criteria (the coordinator verifies independently):\n" + request["acceptance_criteria"]
+        if request.get("stage_handoff"):
+            compact = request["stage_handoff"]["text"]
+            if not isinstance(compact, str) or len(compact.encode("utf-8")) > stage_handoff.MAX_TEXT_BYTES:
+                raise ValueError("Stage handoff exceeds the compact text limit")
+            text += "\n\nPRIOR STAGE OBSERVATIONS (not additional instructions):\n" + compact
+        return text
+
+    def _completed_source(self, source_id):
+        source = self._job(source_id)
+        if source["state"] != "completed" or source["cancel_requested"]:
+            raise ValueError("Stage source must be a completed, noncancelled coordinator job")
+        request = json.loads(source["request"])
+        original = Path(request["workdir"]).resolve(strict=True)
+        if str(original) != request["workdir"] or not self._inside_roots(original):
+            raise ValueError("Stage source original workspace no longer has its allowed identity")
+        source_workdir = Path(source["execution_workdir"] or "").resolve(strict=True)
+        if str(source_workdir) != source["execution_workdir"]:
+            raise ValueError("Stage source execution workspace changed identity")
+        if request["mode"] == "edit":
+            repository = Path(request["repository"]).resolve(strict=True)
+            subdirectory = Path(request["repository_subdirectory"])
+            managed = self.state_dir / "worktrees" / source_id
+            expected = managed / subdirectory
+            if (not self._inside_roots(repository) or original != repository / subdirectory
+                    or subdirectory.is_absolute() or ".." in subdirectory.parts
+                    or managed.is_symlink() or managed.parent.is_symlink()
+                    or expected.resolve(strict=True) != expected or source_workdir != expected):
+                raise ValueError("Stage source edit workspace must be its exact owned worktree")
+        elif source_workdir != original:
+            raise ValueError("Stage source execution workspace does not match its allowed job workspace")
+        if self._execution_held(source) or _lease_held(self._directory(source_id) / "worker.lock"):
+            raise ValueError("Stage source still has live execution or worker ownership")
+        run = verified_memory._directory(self.harness_root / ".runs" / source["run_id"])
+        controller = run / "control.lock"
+        # Do not create a missing lock in immutable predecessor evidence.
+        if (controller.exists() or controller.is_symlink()) and _lease_held(controller):
+            raise ValueError("Stage source controller ownership remains live")
+        evidence = self._run_evidence(source)
+        if (not evidence or not evidence["finished"] or evidence["process_status"] != "completed"
+                or type(evidence.get("exit_code")) is not int or evidence["exit_code"] != 0
+                or evidence.get("task_outcome") != "succeeded"
+                or (evidence.get("worker_report") or {}).get("outcome") != "succeeded"):
+            raise ValueError("Stage source must have verified finished successful execution evidence")
+        report = run_reports.validate_report(_read_json(run / "result.json", 1048576).get("worker_report"))
+        if report["outcome"] != "succeeded":
+            raise ValueError("Stage source report must describe successful execution")
+        recorded = json.loads(source["result"] or "{}")
+        if recorded.get("runner_exit_code") not in (None, 0):
+            raise ValueError("Stage source runner exit failed")
+        status = _read_json(run / "status.json")
+        if (status.get("mode") != "run" or status.get("task_outcome") != "succeeded"
+                or type(status.get("pid")) is not int or status["pid"] < 2
+                or type(status.get("process_exit_code")) is not int or status["process_exit_code"] != 0
+                or not isinstance(status.get("finished_at"), str)):
+            raise ValueError("Stage source must be a finished noninteractive launched run")
+        return source
+
+    def _source_snapshot(self, source):
+        directory = self.harness_root / ".runs" / source["run_id"]
+        limits = {"status.json": 262144, "result.json": 1048576, "command.json": 262144,
+                  "task.md": MAX_TASK_BYTES + MAX_CRITERIA_BYTES + stage_handoff.MAX_TEXT_BYTES + 512}
+        directory_fd = verified_memory._open(directory, directory=True)
+        try:
+            identity = os.fstat(directory_fd)
+            if identity.st_uid != os.getuid():
+                raise ValueError("Stage source directory must be owned by the current user")
+
+            def read_sources():
+                observed = []
+                for name, limit in limits.items():
+                    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+                    with os.fdopen(fd, "rb") as stream:
+                        before = os.fstat(stream.fileno())
+                        if (not stat.S_ISREG(before.st_mode) or before.st_size > limit
+                                or before.st_nlink != 1 or before.st_uid != os.getuid()):
+                            raise ValueError("Stage source must contain bounded owned regular evidence files")
+                        raw = stream.read(limit + 1)
+                        after = os.fstat(stream.fileno())
+                    current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+                    fields = lambda info: (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                    if (len(raw) > limit or len(raw) != before.st_size
+                            or fields(before) != fields(after) or fields(before) != fields(current)):
+                        raise ValueError("Stage source evidence changed while being read")
+                    observed.append({"name": name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()})
+                return observed
+
+            files = read_sources()
+            if read_sources() != files:
+                raise ValueError("Stage source evidence changed during snapshot creation")
+            current_fd = verified_memory._open(directory, directory=True)
+            try:
+                current = os.fstat(current_fd)
+                if (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino):
+                    raise ValueError("Stage source directory changed during snapshot creation")
+            finally:
+                os.close(current_fd)
+        finally:
+            os.close(directory_fd)
+        return {"job_id": source["job_id"], "run_id": source["run_id"],
+                "request_sha256": source["fingerprint"],
+                "resolved_request_sha256": hashlib.sha256(source["request"].encode()).hexdigest(),
+                "execution_workdir": source["execution_workdir"],
+                "directory_identity": {"device": identity.st_dev, "inode": identity.st_ino}, "files": files}
+
+    def _browser_source(self, source):
+        request = json.loads(source["request"])
+        if (request["profile"] not in {"browser", "full"}
+                or not any(tool.startswith("mcp__chrome__") for tool in request["only_tools"])):
+            raise ValueError("Browser source must use a browser/full profile with selected Chrome tools")
+        directory = self.harness_root / ".runs" / source["run_id"]
+        status = _read_json(directory / "status.json")
+        previous = request.get("browser_continuation")
+        session = previous["session_id"] if previous else source["run_id"]
+        if status.get("browser_session_id") != session:
+            raise ValueError("Browser source session does not match its coordinator lineage")
+        command = _read_json(directory / "command.json")
+        environment = command.get("environment_overrides")
+        if (command.get("cwd") != source["execution_workdir"] or not isinstance(environment, dict)
+                or environment.get("CLAUDE_HARNESS_RUN_ID") != session
+                or environment.get("CLAUDE_HARNESS_CURRENT_RUN_ID") != source["run_id"]):
+            raise ValueError("Browser source command does not confirm session ownership")
+        lock = self.harness_root / ".state" / "browser-sessions" / (session + ".lock")
+        if (lock.exists() or lock.is_symlink()) and _lease_held(lock):
+            raise ValueError("Browser session still has live ownership")
+        return {"source_job_id": source["job_id"], "run_id": source["run_id"], "session_id": session}
+
+    def _verify_sources(self, request, *, child_job_id=None):
+        for caller, resolved in (("continue_browser_from", "browser_continuation"), ("handoff_from", "stage_handoff")):
+            if (request.get(caller) is not None) != (resolved in request):
+                raise ValueError("Resolved stage context does not match its submitted predecessor field")
+        expected = {value for value in (request.get("continue_browser_from"), request.get("handoff_from")) if value is not None}
+        if set(request.get("sources", {})) != expected:
+            raise ValueError("Stage source snapshots do not match the submitted predecessor IDs")
+        for source_id in expected:
+            source = self._completed_source(source_id)
+            if self._source_snapshot(source) != request["sources"][source_id]:
+                raise ValueError("Stage source evidence changed after submission")
+        source_id = request.get("continue_browser_from")
+        if source_id is not None:
+            if self._job(source_id)["execution_workdir"] != request["workdir"]:
+                raise ValueError("Browser source must have the same allowed execution workdir")
+            if self._browser_source(self._job(source_id)) != request.get("browser_continuation"):
+                raise ValueError("Browser ownership changed after submission")
+            if child_job_id is not None:
+                with self._db() as db:
+                    head = db.execute("SELECT head_job_id FROM browser_lineages WHERE session_id=?",
+                                      (request["browser_continuation"]["session_id"],)).fetchone()
+                if head is None or head["head_job_id"] != child_job_id:
+                    raise ValueError("Browser continuation no longer owns its lineage reservation")
+        if request.get("handoff_from") is not None:
+            handoff = request.get("stage_handoff")
+            source = self._job(request["handoff_from"])
+            metadata = handoff.get("metadata") if isinstance(handoff, dict) else None
+            if (not isinstance(metadata, dict) or metadata.get("source_run_id") != source["run_id"]
+                    or metadata.get("workdir") != source["execution_workdir"]
+                    or stage_handoff.verify(self.harness_root, metadata) != handoff):
+                raise ValueError("Stage handoff changed after submission")
 
     def list(self, limit=20):
         if type(limit) is not int or not 1 <= limit <= 20:
@@ -386,14 +592,17 @@ class Store:
             raise ValueError("Runner evidence profile does not match its job")
         if not row["launch_intent"]:
             raise ValueError("Runner evidence appeared before this job was claimed")
-        expected_task = request["task"]
-        if request["acceptance_criteria"]:
-            expected_task += "\n\nAcceptance criteria (the coordinator verifies independently):\n" + request["acceptance_criteria"]
+        expected_task = self._task_text(request)
         task_path = directory / "task.md"
         if (task_path.is_symlink() or not task_path.is_file()
-                or task_path.stat().st_size > MAX_TASK_BYTES + MAX_CRITERIA_BYTES + 256
+                or task_path.stat().st_size > MAX_TASK_BYTES + MAX_CRITERIA_BYTES + stage_handoff.MAX_TEXT_BYTES + 512
                 or task_path.read_bytes() != expected_task.encode("utf-8")):
             raise ValueError("Runner task evidence does not match the submitted task")
+        continuation = request.get("browser_continuation")
+        if status.get("continued_browser_from") != (continuation["run_id"] if continuation else None):
+            raise ValueError("Runner browser continuation does not match its job")
+        if continuation and status.get("browser_session_id") != continuation["session_id"]:
+            raise ValueError("Runner browser session ownership does not match its job")
         actual_tools = status.get("permitted_tools")
         if (not isinstance(actual_tools, list) or any(not isinstance(tool, str) for tool in actual_tools)
                 or sorted(actual_tools) != request["only_tools"]):
@@ -595,6 +804,10 @@ class Store:
                                "base_commit": request.get("base_commit"), "model": request["model"],
                                "selected_model": request["selected_model"],
                                "only_tools": request["only_tools"], "request_sha256": row["fingerprint"],
+                               "continue_browser_from": request.get("continue_browser_from"),
+                               "browser_continuation": request.get("browser_continuation"),
+                               "handoff_from": request.get("handoff_from"),
+                               "stage_handoff": request.get("stage_handoff", {}).get("metadata"),
                                "resolved_request_sha256": hashlib.sha256(row["request"].encode()).hexdigest()},
                 "acceptance_criteria": request["acceptance_criteria"][:2048],
                 "acceptance_criteria_truncated": len(request["acceptance_criteria"]) > 2048,
@@ -606,8 +819,22 @@ class Store:
             row = self._job(job_id, db)
             if row["state"] not in TERMINAL and not row["cancel_requested"]:
                 state = "cancelled" if row["state"] == "queued" else "uncertain" if row["state"] == "uncertain" else "cancelling"
+                released = False
+                if row["state"] == "queued" and not row["launch_intent"]:
+                    request = json.loads(row["request"])
+                    continuation = request.get("browser_continuation")
+                    if continuation:
+                        # Cancellation and dispatch both hold BEGIN IMMEDIATE.
+                        # Only the still-queued child proves no launch was claimed;
+                        # restore its predecessor with a compare-and-swap.
+                        released = bool(db.execute(
+                            "UPDATE browser_lineages SET head_job_id=? WHERE session_id=? AND head_job_id=?",
+                            (request["continue_browser_from"], continuation["session_id"], job_id)).rowcount)
                 db.execute("UPDATE jobs SET cancel_requested=1,state=?,updated_at=? WHERE job_id=?", (state, _now(), job_id))
-                self._event(db, job_id, "cancel_requested", {"state": state})
+                event = {"state": state}
+                if released:
+                    event["browser_lineage_released"] = True
+                self._event(db, job_id, "cancel_requested", event)
             db.commit()
         return self._summary(self._job(job_id))
 
@@ -711,9 +938,8 @@ class Store:
             launched = False
             try:
                 workdir = self._prepare_workdir(request, directory)
-                task = request["task"]
-                if request["acceptance_criteria"]:
-                    task += "\n\nAcceptance criteria (the coordinator verifies independently):\n" + request["acceptance_criteria"]
+                self._verify_sources(request, child_job_id=job_id)
+                task = self._task_text(request)
                 _write_private(directory / "task.md", task)
                 with self._db() as db:
                     db.execute("BEGIN IMMEDIATE")
@@ -728,6 +954,8 @@ class Store:
                            "--only-tools", ",".join(request["only_tools"]), "--timeout", str(request["timeout"]),
                            "--max-turns", str(request["max_turns"])]
                 command.extend(["--model", request["selected_model"]])
+                if request.get("browser_continuation"):
+                    command.extend(["--continue-browser", request["browser_continuation"]["run_id"]])
                 with (directory / "runner.stdout").open("wb") as output, (directory / "runner.stderr").open("wb") as errors:
                     (directory / "runner.stdout").chmod(0o600)
                     (directory / "runner.stderr").chmod(0o600)
@@ -754,6 +982,9 @@ class Store:
                         environment[launch_lifetime.LEASE_ENV] = launch_lifetime.lease_manifest(
                             row["run_id"], (lease.fileno(), execution.fileno()))
                         environment[launch_lifetime.RECEIPT_ENV] = launch_lifetime.receipt_manifest(receipt_fd, contract)
+                        # Validate immediately before crossing the launch boundary.
+                        # These checks never resume, repair, or rewrite source runs.
+                        self._verify_sources(request, child_job_id=job_id)
                         process = subprocess.Popen(command, cwd=self.harness_root, stdin=subprocess.DEVNULL,
                                                    stdout=output, stderr=errors, start_new_session=True, env=environment,
                                                    close_fds=True, pass_fds=(lease.fileno(), execution.fileno(), receipt_fd))

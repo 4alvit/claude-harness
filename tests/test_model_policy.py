@@ -5,6 +5,7 @@ import json
 import io
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -20,6 +21,15 @@ def snapshot():
 
 
 class ModelPolicyTests(unittest.TestCase):
+    def test_package_import_works_without_launcher_library_path(self):
+        root = Path(__file__).resolve().parents[1]
+        code = ("import sys; sys.path.insert(0, " + repr(str(root)) + "); "
+                "from lib.model_policy import select_model; "
+                "assert not select_model('north', 'workspace', offline=True)['inference_allowed']")
+        result = subprocess.run([sys.executable, "-I", "-c", code],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_profile_defaults_and_all_aliases(self):
         for profile in policy.PROFILES:
             chosen = policy.select_model(profile=profile, snapshot=snapshot())
@@ -35,9 +45,14 @@ class ModelPolicyTests(unittest.TestCase):
         self.assertEqual(policy.default_model("browser"), "north")
 
     def test_context_limits_are_validated_and_exposed(self):
-        chosen = policy.select_model("north", "workspace", snapshot=snapshot())
+        source = snapshot()
+        north = next(row for row in source["data"] if row["id"] == policy.REGISTRY["north"]["id"])
+        north["hugging_face_id"] = "CohereLabs/North-Mini-Code-1.0"
+        chosen = policy.select_model("north", "workspace", snapshot=source)
         self.assertEqual(chosen["context_limits"]["context_length"], 256000)
         self.assertEqual(chosen["context_limits"]["max_completion_tokens"], 64000)
+        self.assertEqual(chosen["hugging_face_id"], north["hugging_face_id"])
+        self.assertIsNone(chosen["resolved_upstream_model"])
         for value in (None, 0, True, "256000"):
             data = snapshot()
             data["data"][0]["context_length"] = value
@@ -109,13 +124,18 @@ class ModelPolicyTests(unittest.TestCase):
     def test_health_is_private_concurrent_and_excludes_payloads(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "health.jsonl"
-            threads = [threading.Thread(target=policy.record_health, args=({"run_id": f"run-{i}", "kind": "test", "prompt": "SECRET", "authorization": "SECRET"},), kwargs={"path": path}) for i in range(30)]
+            threads = [threading.Thread(target=policy.record_health, args=({"run_id": f"run-{i}", "kind": "test", "prompt": "SECRET", "authorization": "SECRET", "tokenizer_status": "counted", "tokenizer_anthropic_json_tokens": 17, "tokenizer_exact_request": False, "tokenizer_text": "SECRET", "tokenizer_source": {"private": "SECRET"}},), kwargs={"path": path}) for i in range(30)]
             for thread in threads:
                 thread.start()
             for thread in threads:
                 thread.join()
             text = path.read_text()
-            self.assertEqual(len([json.loads(line) for line in text.splitlines()]), 30)
+            rows = [json.loads(line) for line in text.splitlines()]
+            self.assertEqual(len(rows), 30)
+            for row in rows:
+                self.assertEqual(row["tokenizer_anthropic_json_tokens"], 17)
+                self.assertFalse(row["tokenizer_exact_request"])
+                self.assertNotIn("tokenizer_source", row)
             self.assertNotIn("SECRET", text)
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 

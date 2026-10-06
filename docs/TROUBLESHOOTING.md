@@ -229,9 +229,22 @@ Reduce the actual input at its source:
   than whole repositories or accumulated transcripts.
 - Split work before large histories or repeated screenshots exhaust the budget.
 - For a direct-runner follow-up, use bounded `--context-from RUN_ID` only after
-  the source run finishes. It creates a fresh session. The MCP API currently
-  has no `context_from`, `skill` or `continue_browser` field; give the parent a
-  compact verified handoff in a new task instead.
+  the source run finishes. It creates a fresh session. Through MCP, use
+  `handoff_from` with a completed successful job ID for a bounded 12 KiB
+  historical projection; `continue_browser_from` independently preserves browser
+  ownership. These fields do not resume a full model conversation.
+
+For a stage-source error, inspect the source job and its evidence rather than
+editing saved receipts. Live ownership, cancellation, stale evidence or a consumed
+browser predecessor must be resolved explicitly. Queued cancellation before any
+launch intent restores the predecessor; cancellation after dispatch does not.
+See [stage transitions](COORDINATOR_API.md#stage-transitions-and-compact-evidence).
+
+Optional tokenizer diagnostics can be checked with `bin/tokenizers status north`
+or `nemotron`. `asset_missing`, `backend_unavailable`, `route_mismatch`, `busy`,
+`input_limit` and `timeout` describe unavailable diagnostics, not an admission
+bypass. Install/fetch only through the documented explicit setup and inspect a
+saved request with `bin/context-count`; it does not authorize inference.
 
 The proxy checks every request, including FCC's converted request shape.
 Initial input is capped at half the advertised context, and every inference
