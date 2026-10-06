@@ -8,6 +8,7 @@ import datetime as dt
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -118,6 +119,13 @@ def positive_timeout(value: str) -> float:
     return number
 
 
+def absolute_deadline(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number) or number <= 0:
+        raise argparse.ArgumentTypeError("deadline must be a positive finite absolute Unix timestamp")
+    return number
+
+
 def bounded_turns(value: str) -> int:
     number = int(value)
     if not 1 <= number <= 100:
@@ -154,6 +162,8 @@ def parser() -> argparse.ArgumentParser:
         run = commands.add_parser(mode, help=help_text)
         if mode == "run":
             run.add_argument("--run-id", help="preassigned coordinator run ID; existing evidence is never reused")
+            run.add_argument("--deadline", type=absolute_deadline,
+                             help="absolute Unix deadline; preflight consumes this budget and late worker launch is refused")
             source = run.add_mutually_exclusive_group(required=True)
             source.add_argument("--task-file", type=Path, help="UTF-8 task file, sent to the model")
             source.add_argument("--prompt", help="task text (prefer a file to avoid shell history)")
@@ -583,6 +593,9 @@ def proxy_preflight(port: int) -> dict:
 
 def run_task(args: argparse.Namespace) -> int:
     assigned_run_id = getattr(args, "run_id", None)
+    dispatch_deadline = getattr(args, "deadline", None)
+    if dispatch_deadline is not None and time.time() >= dispatch_deadline:
+        raise ValueError("absolute deadline expired before runner preflight; no worker was started")
     if assigned_run_id is not None and not re.fullmatch(RUN_ID_PATTERN, assigned_run_id):
         raise ValueError("run-id must have format YYYYMMDDTHHMMSSZ-xxxxxxxx (lowercase hex)")
     inherited_fds = launch_lifetime.inherited_leases(os.environ, assigned_run_id)
@@ -612,6 +625,8 @@ def run_task(args: argparse.Namespace) -> int:
     args.model_ref = selection["fcc_model"]
     cli_mode = 'standard' if STANDARD_NATIVE_TOOLS.intersection(selected) else 'bare'
     proxy_state = proxy_preflight(args.proxy_port) if not args.dry_run else None
+    if dispatch_deadline is not None and time.time() >= dispatch_deadline:
+        raise ValueError("absolute deadline expired during runner preflight; no worker was started")
     instructions += (
         f"\n\nThis run uses the {args.profile!r} capability profile. Only the explicitly "
         f"permitted tools may be used: {', '.join(selected)}. "
@@ -707,7 +722,8 @@ def run_task(args: argparse.Namespace) -> int:
         "loaded_skills_file": str(directory / "loaded-skills.md") if loaded_skills else None,
         "only_tools": selected if args.only_tools is not None else None,
         "omitted_tools": omitted, "disallowed_tools": denied,
-        "timeout_seconds": args.timeout, "started_at": now(), "status": "prepared",
+        "timeout_seconds": args.timeout, "dispatch_deadline": dispatch_deadline,
+        "worker_timeout_seconds": None, "started_at": now(), "status": "prepared",
         "proxy_port": args.proxy_port,
         "artifacts": str(directory), "uses_desktop_lock": uses_desktop_lock(args.profile),
         "lock_file": str(args.lock_file.expanduser()) if uses_desktop_lock(args.profile) else None,
@@ -787,12 +803,19 @@ def run_task(args: argparse.Namespace) -> int:
         with (directory / "stdout.jsonl").open("wb") as output, (directory / "stderr.log").open("wb") as errors:
             # Never dump environment variables: fcc-claude injects local proxy
             # authentication itself. stdin keeps the task out of the argv list.
+            worker_timeout = args.timeout
+            if dispatch_deadline is not None:
+                worker_timeout = min(worker_timeout, dispatch_deadline - time.time())
+                if worker_timeout <= 0:
+                    return finish("timeout", 124, "absolute deadline expired before worker launch; no worker was started")
+            metadata["worker_timeout_seconds"] = worker_timeout
             process = subprocess.Popen(command, cwd=workdir, stdin=subprocess.PIPE, env=environment,
                                        stdout=output, stderr=errors, start_new_session=True, pass_fds=lifetime_fds)
             metadata.update(status="running", pid=process.pid)
             write_json(directory / "status.json", metadata)
             try:
-                wait_for_worker(process, args.timeout, control, input_text.encode("utf-8"))
+                remaining = worker_timeout if dispatch_deadline is None else min(worker_timeout, max(0, dispatch_deadline - time.time()))
+                wait_for_worker(process, remaining, control, input_text.encode("utf-8"))
             except Cancelled:
                 terminate_group(process)
                 metadata["process_exit_code"] = process.returncode

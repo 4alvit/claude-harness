@@ -10,7 +10,7 @@ host-side size inspection, see [task recipes](TASK_RECIPES.md). The
 [portable evaluation prompts](examples/delivery-evaluation/README.md) provide
 small repeatable tasks without loading this audit into worker context.
 
-Audit date: 2026-10-02; capability-scoping update: 2026-10-03 UTC (October 2 locally). Target: the installed Claude Code 2.1.267 runner and FCC 5.15.2, not a generic Claude subscription. Worker-context reductions below are implemented. The October 5 update adds conservative model-aware request admission; no external tokenizer or candidate package was installed.
+Audit date: 2026-10-02; capability-scoping update: 2026-10-03 UTC (October 2 locally). Target: the installed Claude Code 2.1.267 runner and FCC 5.15.2, not a generic Claude subscription. Worker-context reductions below are implemented. The October 5 admission update added conservative model-aware request checks. The subsequent staged-context update adds optional pinned tokenizer diagnostics and an offline preview, described below.
 
 The subsequent [native Grok review and critical assessment](CONTEXT_REVIEW.md)
 corroborate the implementation and measurements, correct the review's initial
@@ -90,8 +90,63 @@ The policy has focused offline regressions for initial/continued overflow, outpu
 limits (including FCC's implicit default), Unicode, nested tool-result images,
 converted-body expansion, real installed FCC conversion, route isolation and
 content-free errors/audits. The metrics remain estimates; passing the gate is
-neither a provider availability claim nor independent task acceptance. A compact
-launch-size preview and exact per-model tokenizer integration remain future work.
+neither a provider availability claim nor independent task acceptance. The
+request-file preview below adds real model-tokenizer text measurements; a complete
+launcher-generated preview and exact hosted-provider accounting remain future work.
+
+## Pinned tokenizer diagnostics and offline preview
+
+`lib/token_accounting.py` measures the complete canonical, image-redacted JSON
+strings already used by admission: incoming Anthropic request and, when present,
+the installed FCC OpenRouter projection. It uses `tokenizers==0.22.2` and official
+North/Nemotron tokenizer JSON pinned by immutable revision, exact byte length and
+SHA-256. The live catalog's Hugging Face model identity must match the reviewed
+mapping. A route/model echo alone does not identify the actual serving checkpoint.
+
+The optional diagnostics expose `tokenizer_status`, backend, source revision,
+asset fingerprint, incoming/converted JSON token counts and
+`tokenizer_exact_request: false`. JSON punctuation, tool schemas and history are
+included; provider chat templates, hidden settings and visual encoding are not
+reproduced. These are actual tokenizer counts of the measured strings, **not
+exact provider input, usage or billing**. The admission estimate, initial-window
+cap, output and image/uncertainty reserves are unchanged. A smaller tokenizer
+number never authorizes a request rejected by the conservative gate.
+
+Only `bin/tokenizers fetch north|nemotron` downloads assets, after explicit setup
+of the optional backend; see [installation](INSTALLATION.md#optional-offline-model-tokenizers).
+Request-time diagnostics and `status` have no downloader path. Missing/wrong
+backend, missing/changed asset, mismatched catalog identity, unsupported route,
+input limit or timeout produces a named fallback, not a guessed count. Each
+serialization is bounded to 256 KiB and assets to 32 MiB. Each measurement checks
+the bytes actually read, runs encoding in a disposable process with a three-second
+timeout and retains neither prompt nor tokenizer objects. The proxy performs
+admission outside its event loop. Health logs retain only reviewed scalar metrics;
+request text, images, arguments and credentials are never diagnostic log fields.
+
+For a saved Anthropic request JSON, run this **offline** preview using explicit
+capacity assumptions (the numbers below are illustrative, not fresh metadata):
+
+```bash
+FCC_PYTHON="$PWD/.venv/bin/python" bin/context-count \
+  --model north --context-length 256000 --max-completion-tokens 64000 \
+  --request /absolute/path/to/private-request.json
+```
+
+The preview applies the installed FCC conversion and the same admission policy.
+`--request -` reads stdin; `--anthropic-only` omits FCC conversion and reports the
+narrower measurement. Output contains numeric diagnostics and fixed errors, not
+the supplied task. It never performs inference, queries a model catalog, downloads
+an asset or changes the request to make it fit. It always returns
+`inference_allowed: false` and labels capacity as caller-supplied. Exit 0 means
+admitted **under those assumptions**, while exit 2 means rejected/invalid.
+This previews an existing full request; it does not synthesize the installed
+Claude CLI's complete startup request from a task file.
+
+A coordinator `handoff_from` additionally bounds injected prior observations to
+12 KiB and avoids copying the full previous conversation. Hashes bind provenance,
+not truth; reports remain untrusted and the new stage must independently verify
+material claims. Neither the two new parent submission fields nor these local
+accounting tools add worker MCP catalogs or shared startup instructions.
 
 ## Applied capability-scoped instructions
 
