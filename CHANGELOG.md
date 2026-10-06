@@ -6,8 +6,22 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
-## Unreleased — explicit stage transitions and tokenizer diagnostics
+## Unreleased — durable code workflows and explicit stage transitions
 
+- Host-only `bin/coordinator-workflow` creates and drives bounded code delivery
+  workflows, retains SQLite checkpoints across parent restarts, and reuses job
+  identities after lost acknowledgements. Budgets cover rounds, jobs, per-job
+  turns and elapsed time; uncertain actions are not automatically replayed.
+- Immutable code candidates preserve tracked and untracked edits and deletions
+  between implementation, review and repair. Candidate stages receive fresh
+  isolated worktrees; the original checkout and index remain separate.
+- Host-authored verification commands produce candidate-bound receipts with
+  bounded logs, timeouts, cancellation and explicit manual/skipped outcomes.
+  Separate review workers return compact findings with stable IDs and explicit
+  resolution tracking. `ready` remains separate from independent acceptance.
+- English workflow reference and a synthetic interval example document recovery,
+  actual CLI checks, an independent functional oracle and expected failing
+  baseline. No default skill pack or shared worker instructions were added.
 - `harness_submit` accepts `continue_browser_from` and `handoff_from` job IDs.
   Browser ownership continues along one transactionally reserved chain; compact
   observations can cross independently allowed workspaces, including edit → check.

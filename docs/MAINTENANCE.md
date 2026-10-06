@@ -51,6 +51,9 @@ moving an installation with durable jobs or worktrees.
    Omitted MCP tools are explicitly denied by the CLI; native tools are removed
    from its built-in catalog with `--tools`. Extra native denials are unnecessary;
    keep metadata clear about catalog omissions versus explicit MCP denials. Prompts alone do not enforce an action subset.
+   For a host workflow, `run --deadline <positive-Unix-timestamp>` also bounds
+   preflight and worker launch against its persisted absolute deadline; it cannot
+   extend `--timeout`. See [code workflows](CODE_WORKFLOWS.md) for durable stages.
    Use `bin/harness skills` to discover maintained local workflows; select a
    relevant pack with repeatable `--skill <name>`. Skill instructions are user
    context, preserve the current task's scope, and cannot grant additional tools.

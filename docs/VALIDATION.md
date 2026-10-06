@@ -1,5 +1,81 @@
 # Validation on this Mac
 
+## 2026-10-06: durable code candidates and review workflows
+
+This follow-up extends the `codex/staged-context` branch from `91a2d49` in
+[PR #4](https://github.com/4alvit/claude-harness/pull/4). Three implementation
+agents owned candidate transport, workflow state and host checks; cross-review
+and parent integration corrected cancellation/readiness races, live check
+ownership reporting, receipt revalidation and absolute-deadline propagation.
+Documentation and published examples are English. The installed primary
+checkout and its proxy were not upgraded by these source checks.
+
+### Repeatable verification
+
+The final offline suite passed **526 tests in 196.913 seconds, with no skips**.
+Python 3.14 used the isolated FCC environment and non-loopback socket guard;
+PDF/Office tests used the bundled artifact interpreter. Installed Claude
+2.1.267 catalog fixtures and the actual FCC 5.15.2 projection/lifetime path
+were included. Final log: `.state/workflow-full-tests-final.log`.
+
+Coverage includes candidate provenance, binary files/deletions, filter-free
+materialization, source drift, interrupted checks, process ownership, receipt
+tampering, cancellation, deadline expiry during verification and before worker
+launch, queued expiry after reopening, concurrent drivers, idempotent recovery,
+stable review finding resolution and repeated-candidate stopping. A two-round
+fixture uses actual Git worktrees, four inert worker processes and real host
+commands across store reopenings. It is a state-machine test, not a model run.
+
+All 140 local Markdown links checked in changed documentation resolve; six JSON
+examples parse, 21 shell examples pass syntax checks and 14 changed/new Python
+sources parse. Whitespace validation passed. Documentation examples were not
+executed as installation or publishing commands during these checks.
+
+### Actual free-model workflow
+
+Three deliberately separate synthetic evaluation campaigns were retained; none
+was silently resumed or relabeled successful:
+
+- `workflow-evaluation-5g1cqkqt`: North changed the code but omitted the mandatory
+  structured report. Run `20261006T214902Z-61f697ba` remained `unverified`; the
+  workflow halted before capture/review. The implementation prompt was then
+  made explicit about completing the reporting tool.
+- `workflow-evaluation-fs4af636`: North supplied the report and both host checks
+  passed. Nemotron repeatedly searched source for the historical test command,
+  exhausted its 12-turn limit and failed without a report. Review run
+  `20261006T215253Z-535c4dc8` and the halted workflow remain retained. This led
+  to clearer separation of functional code review from historical operational
+  instructions, explicit host receipt references and optional narrow review tools.
+- `workflow-evaluation-g_di9xan`: workflow
+  `workflow-749bb2a807c6437ab3c1132d38e4a2f1` reached `ready` with one round and
+  two jobs. North run `20261006T215621Z-24ff3f61` used `Read,Edit,Bash` and
+  completed in seven CLI turns. Nemotron run `20261006T215648Z-030c0c67` used
+  only `Read` and completed in ten turns with candidate-bound approval. Both
+  used the existing reporting tool. The workflow had 900 seconds total,
+  180 seconds per job and at most 20 turns per job.
+
+The final task corrected midnight-crossing half-open intervals in `tariff.py`.
+The pristine baseline failed the independent host oracle before inference.
+After implementation, the existing tests and an external oracle covering
+12,960 function cases passed. The parent inspected the diff and revalidated
+the candidate, terminal receipts and log hashes; exactly one file changed.
+The original source HEAD and clean working tree were preserved, and no live
+worker/check ownership remained. Private evidence and `host-inspection.json`
+are under the feature checkout's `.state/workflow-evaluation-g_di9xan/`.
+
+This establishes a small end-to-end scenario, not a general model success rate
+or proof that an LLM verdict is independently correct. The successful live run
+needed no repair round; multi-round repair and restart recovery are exercised
+with deterministic local workers, real Git snapshots and actual host commands.
+`ready` remains `independently_accepted: false`. CLI cost estimates for custom
+model names are not provider billing evidence; route eligibility still requires
+the current catalog's zero prices and no paid fallback.
+
+The parent MCP catalog remains five tools: serialized metadata increased from
+3,687 to 3,756 bytes (+69), and `CLAUDE.md` remains 3,020 bytes. Workflow schemas,
+verification commands and detailed documentation are not added to default
+worker context. These are byte measurements, not token counts.
+
 
 ## 2026-10-05: explicit stage transitions and token diagnostics
 

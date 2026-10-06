@@ -27,6 +27,7 @@ import time
 import threading
 import uuid
 
+import code_candidates
 import launch_lifetime
 import run_reports
 import stage_handoff
@@ -151,15 +152,19 @@ class Store:
                     state TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
                     dispatch_time REAL, launch_intent INTEGER NOT NULL DEFAULT 0,
                     cancel_requested INTEGER NOT NULL DEFAULT 0, worker_pid INTEGER,
-                    runner_pid INTEGER, execution_workdir TEXT, reason TEXT, result TEXT);
+                    runner_pid INTEGER, execution_workdir TEXT, execution_timeout REAL, reason TEXT, result TEXT);
                 CREATE TABLE IF NOT EXISTS events (
                     cursor INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL,
                     at TEXT NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS job_events ON events(job_id,cursor);
+                CREATE TABLE IF NOT EXISTS code_candidates (
+                    candidate_id TEXT PRIMARY KEY, source_job_id TEXT UNIQUE NOT NULL, manifest TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS browser_lineages (
                     session_id TEXT PRIMARY KEY, head_job_id TEXT UNIQUE NOT NULL);
             """)
             db.execute("BEGIN IMMEDIATE")
+            if "execution_timeout" not in {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}:
+                db.execute("ALTER TABLE jobs ADD COLUMN execution_timeout REAL")
             existing = db.execute("SELECT value FROM configuration WHERE id=1").fetchone()
             if existing is not None and json.loads(existing["value"]) != self.config:
                 raise ValueError("This state directory already has different coordinator startup policy")
@@ -227,11 +232,13 @@ class Store:
                 "nested_coordinator": False,
                 "continue_browser_from": "Finished successful job ID in this store; consumes the current session head once",
                 "handoff_from": "Finished successful job ID in this store; bounded hash-bound observations only",
-                "max_handoff_utf8_bytes": stage_handoff.MAX_TEXT_BYTES}
+                "max_handoff_utf8_bytes": stage_handoff.MAX_TEXT_BYTES,
+                "candidate_id": "Immutable local code candidate for isolated workspace read/edit stages",
+                "workflow": "Host CLI: bin/coordinator-workflow; load docs/CODE_WORKFLOWS.md on demand"}
 
     def submit(self, *, task, workdir, idempotency_key, profile="workspace", only_tools=None,
                model=None, timeout=600, max_turns=20, acceptance_criteria="", mode="read", base_commit=None,
-               continue_browser_from=None, handoff_from=None):
+               continue_browser_from=None, handoff_from=None, candidate_id=None, dispatch_deadline=None):
         if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", idempotency_key):
             raise ValueError("idempotency_key must be 1..128 simple ASCII identifier characters")
         for name, value, limit in (("task", task, MAX_TASK_BYTES),
@@ -270,6 +277,17 @@ class Store:
         request = {"task": task, "workdir": str(directory), "profile": profile, "only_tools": sorted(only_tools),
                    "model": model, "timeout": float(timeout), "max_turns": max_turns,
                    "acceptance_criteria": acceptance_criteria, "mode": mode, "base_commit": base_commit}
+        if dispatch_deadline is not None:
+            if (type(dispatch_deadline) not in (int, float) or not math.isfinite(dispatch_deadline)
+                    or dispatch_deadline <= 0):
+                raise ValueError("dispatch_deadline must be a positive finite absolute Unix timestamp")
+            request["dispatch_deadline"] = float(dispatch_deadline)
+        if candidate_id is not None:
+            if not isinstance(candidate_id, str) or not re.fullmatch(code_candidates.CANDIDATE_PATTERN, candidate_id):
+                raise ValueError("candidate_id must identify an immutable code candidate")
+            if profile != "workspace" or mode not in {"read", "edit"} or base_commit is not None:
+                raise ValueError("Code candidates require workspace read/edit mode without base_commit")
+            request["candidate_id"] = candidate_id
         for name, value in (("continue_browser_from", continue_browser_from), ("handoff_from", handoff_from)):
             if value is not None:
                 if not isinstance(value, str) or not re.fullmatch(JOB_PATTERN, value):
@@ -291,7 +309,15 @@ class Store:
         # The runner still validates the fresh public catalog before inference.
         from model_policy import select_model
         request["selected_model"] = select_model(model, profile=profile, offline=True)["fcc_model"]
-        if mode == "edit":
+        if candidate_id is not None:
+            candidate = self.candidate(candidate_id)
+            repo = Path(candidate["repository"]).resolve(strict=True)
+            if (not self._inside_roots(repo) or directory != repo / candidate["repository_subdirectory"]
+                    or code_candidates.repository_identity(repo)["repository"] != str(repo)):
+                raise ValueError("Code candidate must use its original allowed repository and workspace scope")
+            request.update(base_commit=candidate["commit"], repository=str(repo),
+                           repository_subdirectory=candidate["repository_subdirectory"], code_candidate=candidate)
+        elif mode == "edit":
             repo = Path(_git(directory, "rev-parse", "--show-toplevel")).resolve(strict=True)
             if not self._inside_roots(repo):
                 raise ValueError("The entire Git repository must be inside an allowed workspace root")
@@ -380,7 +406,7 @@ class Store:
         source_workdir = Path(source["execution_workdir"] or "").resolve(strict=True)
         if str(source_workdir) != source["execution_workdir"]:
             raise ValueError("Stage source execution workspace changed identity")
-        if request["mode"] == "edit":
+        if request["mode"] == "edit" or request.get("candidate_id"):
             repository = Path(request["repository"]).resolve(strict=True)
             subdirectory = Path(request["repository_subdirectory"])
             managed = self.state_dir / "worktrees" / source_id
@@ -489,6 +515,15 @@ class Store:
         return {"source_job_id": source["job_id"], "run_id": source["run_id"], "session_id": session}
 
     def _verify_sources(self, request, *, child_job_id=None):
+        if (request.get("candidate_id") is not None) != ("code_candidate" in request):
+            raise ValueError("Resolved code candidate does not match its submitted identity")
+        if request.get("candidate_id"):
+            candidate = self.candidate(request["candidate_id"])
+            if (candidate != request["code_candidate"] or request.get("base_commit") != candidate["commit"]
+                    or request.get("repository") != candidate["repository"]
+                    or request.get("repository_subdirectory") != candidate["repository_subdirectory"]
+                    or request["workdir"] != str(Path(candidate["repository"]) / candidate["repository_subdirectory"])):
+                raise ValueError("Resolved code candidate provenance changed")
         for caller, resolved in (("continue_browser_from", "browser_continuation"), ("handoff_from", "stage_handoff")):
             if (request.get(caller) is not None) != (resolved in request):
                 raise ValueError("Resolved stage context does not match its submitted predecessor field")
@@ -519,6 +554,93 @@ class Store:
                     or metadata.get("workdir") != source["execution_workdir"]
                     or stage_handoff.verify(self.harness_root, metadata) != handoff):
                 raise ValueError("Stage handoff changed after submission")
+
+    def capture_candidate(self, job_id):
+        """Seal one successful edit's actual files; never imply independent acceptance."""
+        source = self._completed_source(job_id)
+        request = json.loads(source["request"])
+        if request["mode"] != "edit" or request["profile"] != "workspace":
+            raise ValueError("Code candidates require a successful workspace edit source")
+        lock = _lease(self._directory(job_id) / "candidate.lock")
+        if lock is None:
+            raise ValueError("Candidate capture is already in progress; retry after it finishes")
+        try:
+            with self._db() as db:
+                existing = db.execute("SELECT candidate_id FROM code_candidates WHERE source_job_id=?", (job_id,)).fetchone()
+            if existing:
+                return self.candidate(existing["candidate_id"])
+            repo = Path(request["repository"])
+            root = self.state_dir / "worktrees" / job_id
+            identity = code_candidates.repository_identity(repo)
+            current_identity = code_candidates.repository_identity(root)
+            if any(current_identity[key] != identity[key] for key in ("git_common_dir", "device", "inode")):
+                raise ValueError("Candidate source worktree belongs to another repository")
+            evidence = self._source_snapshot(source)
+            snapshot = code_candidates.snapshot(root, request["base_commit"], write=True)
+            before = code_candidates.git(repo, "rev-parse", request["base_commit"] + "^{tree}").decode().strip()
+            baseline = {item["path"]: item for item in code_candidates.tree_manifest(repo, before)}
+            changed = {item["path"]: item for item in snapshot["files"]}
+            changes = {name for name in baseline.keys() | changed.keys() if baseline.get(name) != changed.get(name)}
+            subdirectory = request["repository_subdirectory"]
+            if subdirectory != "." and any(not name.startswith(subdirectory + "/") for name in changes):
+                raise ValueError("Candidate changes escape the original workspace subdirectory scope")
+            commit = code_candidates.make_commit(repo, snapshot["tree"], request["base_commit"], job_id)
+            metadata = {"version": 1, "source_job_id": job_id, "source_run_id": source["run_id"],
+                        "repository": str(repo), "repository_subdirectory": subdirectory,
+                        "base_commit": request["base_commit"], "commit": commit, "tree": snapshot["tree"],
+                        "changed_files": len(changes), "captured_bytes": snapshot["captured_bytes"],
+                        "source_snapshot_sha256": hashlib.sha256(_json(evidence).encode()).hexdigest(),
+                        "independently_accepted": False}
+            manifest = {"metadata": metadata, "source_snapshot": evidence, "repository_identity": identity,
+                        "files": snapshot["files"]}
+            candidate_id = "candidate-" + hashlib.sha256(_json(manifest).encode()).hexdigest()
+            # Repeat the source read before publishing. Lost capture work can be
+            # repeated safely: commits and IDs are deterministic and no task runs.
+            if (code_candidates.snapshot(root, request["base_commit"])["files"] != snapshot["files"]
+                    or self._source_snapshot(self._completed_source(job_id)) != evidence):
+                raise ValueError("Candidate source changed during capture")
+            code_candidates.git(repo, "update-ref", "refs/harness/candidates/" + candidate_id, commit)
+            with self._db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("INSERT INTO code_candidates(candidate_id,source_job_id,manifest) VALUES(?,?,?)",
+                           (candidate_id, job_id, _json(manifest)))
+                self._event(db, job_id, "candidate_captured", {"candidate_id": candidate_id, "commit": commit})
+                db.commit()
+            return {"candidate_id": candidate_id, **metadata}
+        finally:
+            lock.close()
+
+    def candidate(self, candidate_id):
+        """Verify immutable objects and retained source evidence before transport."""
+        if not isinstance(candidate_id, str) or not re.fullmatch(code_candidates.CANDIDATE_PATTERN, candidate_id):
+            raise ValueError("Invalid code candidate ID")
+        with self._db() as db:
+            row = db.execute("SELECT manifest FROM code_candidates WHERE candidate_id=?", (candidate_id,)).fetchone()
+        if row is None:
+            raise ValueError("Unknown code candidate ID")
+        manifest = json.loads(row["manifest"])
+        if "candidate-" + hashlib.sha256(_json(manifest).encode()).hexdigest() != candidate_id:
+            raise ValueError("Code candidate manifest changed")
+        metadata = manifest["metadata"]
+        source = self._completed_source(metadata["source_job_id"])
+        request = json.loads(source["request"])
+        if (request["mode"] != "edit" or request["repository"] != metadata["repository"]
+                or request["repository_subdirectory"] != metadata["repository_subdirectory"]
+                or request["base_commit"] != metadata["base_commit"]
+                or self._source_snapshot(source) != manifest["source_snapshot"]
+                or code_candidates.repository_identity(metadata["repository"]) != manifest["repository_identity"]):
+            raise ValueError("Code candidate source provenance changed")
+        root = self.state_dir / "worktrees" / source["job_id"]
+        identity = code_candidates.repository_identity(root)
+        if any(identity[key] != manifest["repository_identity"][key] for key in ("git_common_dir", "device", "inode")):
+            raise ValueError("Code candidate source repository changed")
+        if code_candidates.snapshot(root, metadata["base_commit"])["files"] != manifest["files"]:
+            raise ValueError("Code candidate source files changed after capture")
+        expected_ref = code_candidates.git(metadata["repository"], "rev-parse", "refs/harness/candidates/" + candidate_id).decode().strip()
+        if expected_ref != metadata["commit"]:
+            raise ValueError("Code candidate retention reference changed")
+        code_candidates.verify_objects(metadata, manifest["files"])
+        return {"candidate_id": candidate_id, **metadata}
 
     def list(self, limit=20):
         if type(limit) is not int or not 1 <= limit <= 20:
@@ -607,11 +729,24 @@ class Store:
         if (not isinstance(actual_tools, list) or any(not isinstance(tool, str) for tool in actual_tools)
                 or sorted(actual_tools) != request["only_tools"]):
             raise ValueError("Runner tools do not match the submitted exact tool list")
+        expected_timeout = request["timeout"]
+        if request.get("dispatch_deadline") is not None:
+            # A tick may have read the row just before the worker froze the
+            # dispatch budget; refresh this field after runner evidence exists.
+            expected_timeout = self._job(row["job_id"])["execution_timeout"]
+            if (type(expected_timeout) not in (int, float) or not math.isfinite(expected_timeout)
+                    or not .1 <= expected_timeout <= request["timeout"]):
+                raise ValueError("Runner lacks a valid resolved workflow time budget")
+        if status.get("dispatch_deadline") != request.get("dispatch_deadline"):
+            raise ValueError("Runner absolute workflow deadline does not match its job")
         if (status.get("model") != request["selected_model"]
-                or status.get("timeout_seconds") != request["timeout"]
+                or status.get("timeout_seconds") != expected_timeout
                 or status.get("max_turns") != request["max_turns"]):
             raise ValueError("Runner route or execution limits do not match the submitted job")
         if status.get("status") in RUN_FINISHED and (directory / "result.json").exists():
+            if request.get("candidate_id") and request["mode"] == "read":
+                candidate = request["code_candidate"]
+                code_candidates.verify_checkout(row["execution_workdir"], candidate["commit"], candidate["tree"])
             result = _read_json(directory / "result.json", 1048576)
             if result.get("status") != status["status"]:
                 raise ValueError("Runner status and result disagree")
@@ -746,9 +881,16 @@ class Store:
             desktop_busy = any(json.loads(row["request"])["profile"] in desktop_profiles for row in active)
             queued = db.execute("SELECT job_id,request FROM jobs WHERE state='queued' ORDER BY created_at LIMIT 100").fetchall()
             for row in queued:
+                request = json.loads(row["request"])
+                if request.get("dispatch_deadline") is not None and request["dispatch_deadline"] - time.time() < .1:
+                    reason = "Workflow time budget expired before dispatch; no runner was started"
+                    db.execute("UPDATE jobs SET state='failed',reason=?,updated_at=? WHERE job_id=?",
+                               (reason, _now(), row["job_id"]))
+                    self._event(db, row["job_id"], "failed", {"reason": reason})
+                    continue
                 if not capacity:
-                    break
-                desktop = json.loads(row["request"])["profile"] in desktop_profiles
+                    continue
+                desktop = request["profile"] in desktop_profiles
                 if desktop and desktop_busy:
                     continue
                 desktop_busy = desktop_busy or desktop
@@ -800,7 +942,10 @@ class Store:
         request = json.loads(row["request"])
         result = json.loads(row["result"]) if row["result"] else None
         return {**self._summary(row), "result": result,
-                "provenance": {"source_workdir": request["workdir"], "execution_workdir": row["execution_workdir"],
+                "provenance": {"candidate_id": request.get("candidate_id"), "code_candidate": request.get("code_candidate"),
+                               "dispatch_deadline": request.get("dispatch_deadline"),
+                               "execution_timeout": row.get("execution_timeout"),
+                               "source_workdir": request["workdir"], "execution_workdir": row["execution_workdir"],
                                "base_commit": request.get("base_commit"), "model": request["model"],
                                "selected_model": request["selected_model"],
                                "only_tools": request["only_tools"], "request_sha256": row["fingerprint"],
@@ -900,6 +1045,14 @@ class Store:
         source = Path(request["workdir"]).resolve(strict=True)
         if not self._inside_roots(source):
             raise ValueError("Workspace no longer resolves inside its allowed root")
+        if request.get("candidate_id"):
+            candidate = self.candidate(request["candidate_id"])
+            if candidate != request.get("code_candidate"):
+                raise ValueError("Code candidate changed since submission")
+            destination = self.state_dir / "worktrees" / directory.name
+            destination.parent.mkdir(mode=0o700, exist_ok=True)
+            root = code_candidates.materialize(candidate, destination)
+            return root / candidate["repository_subdirectory"]
         if request["mode"] != "edit":
             return source
         repo = Path(request["repository"]).resolve(strict=True)
@@ -937,6 +1090,9 @@ class Store:
             request = json.loads(row["request"])
             launched = False
             try:
+                if request.get("dispatch_deadline") is not None and request["dispatch_deadline"] - time.time() < .1:
+                    self._terminal(job_id, "failed", "Workflow time budget expired before setup; no runner was started")
+                    return
                 workdir = self._prepare_workdir(request, directory)
                 self._verify_sources(request, child_job_id=job_id)
                 task = self._task_text(request)
@@ -985,6 +1141,20 @@ class Store:
                         # Validate immediately before crossing the launch boundary.
                         # These checks never resume, repair, or rewrite source runs.
                         self._verify_sources(request, child_job_id=job_id)
+                        if request.get("candidate_id"):
+                            code_candidates.verify_checkout(workdir, request["code_candidate"]["commit"], request["code_candidate"]["tree"])
+                        if request.get("dispatch_deadline") is not None:
+                            with self._db() as db:
+                                db.execute("BEGIN IMMEDIATE")
+                                remaining = request["dispatch_deadline"] - time.time()
+                                if remaining < .1:
+                                    raise ValueError("Workflow time budget expired before runner launch")
+                                actual_timeout = min(request["timeout"], remaining)
+                                db.execute("UPDATE jobs SET execution_timeout=?,updated_at=? WHERE job_id=?",
+                                           (actual_timeout, _now(), job_id))
+                                db.commit()
+                            command[command.index("--timeout") + 1] = str(actual_timeout)
+                            command.extend(["--deadline", str(request["dispatch_deadline"])])
                         process = subprocess.Popen(command, cwd=self.harness_root, stdin=subprocess.DEVNULL,
                                                    stdout=output, stderr=errors, start_new_session=True, env=environment,
                                                    close_fds=True, pass_fds=(lease.fileno(), execution.fileno(), receipt_fd))
