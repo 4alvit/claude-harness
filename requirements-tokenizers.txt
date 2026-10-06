@@ -1,0 +1,2 @@
+# Optional local diagnostics only. Assets are installed separately with bin/tokenizers.
+tokenizers==0.22.2

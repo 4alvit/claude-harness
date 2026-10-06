@@ -22,18 +22,18 @@ remain the worker's default guidance.
 ## Coordinate and verify workers
 
 - [Task recipes and context control](TASK_RECIPES.md): CLI/MCP prompts, exact
-  tools, optional skills, dry runs, measured request size and bounded handoffs.
+  tools, optional skills, dry runs, measured request size and explicit stage handoffs.
 - [Portable delivery evaluations](examples/delivery-evaluation/README.md): the
   published synthetic task prompts, fixtures, request generation and independent
   checks from the North/Nemotron comparison.
 - [Coordinator architecture](COORDINATOR.md): shared pool, modes, delegation,
   persistence, context and independent acceptance.
 - [Coordinator API](COORDINATOR_API.md): exact fields/defaults/bounds, state
-  machine, event cursors, results, memory receipts and host recovery.
+  machine, browser continuation, compact handoffs, event cursors, memory and recovery.
 - [Results](RESULTS.md): structured reports, process status and acceptance.
 - [Models](MODELS.md): reviewed routes, availability, free-only checks and probes.
 - [Context budget](CONTEXT_BUDGET.md): implemented admission policy and historical
-  measurements; [context review](CONTEXT_REVIEW.md) records review limitations.
+  measurements, pinned tokenizer diagnostics and offline preview; [context review](CONTEXT_REVIEW.md) records review limitations.
 - [Coordinator review](COORDINATOR_REVIEW.md): architecture feedback, decisions
   and verification of failure handling.
 - [Delivery quality review](DELIVERY_REVIEW.md): renewed multi-agent audit,

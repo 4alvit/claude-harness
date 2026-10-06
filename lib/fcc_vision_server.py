@@ -11,6 +11,7 @@ import time
 
 from fcc_vision import compatibility, install
 from context_budget import ContextBudgetError, admit_request
+from token_accounting import HEALTH_KEYS as TOKENIZER_HEALTH_KEYS
 from model_policy import MODEL_HEADER, RUN_HEADER, ROUTING_PROTOCOL, RUN_ID_RE, ModelPolicyError, record_health, select_model
 
 FREE_MODEL = "open_router/openrouter/free"  # Legacy identity only; requests require an explicit route header.
@@ -98,7 +99,7 @@ def preview_fcc_request(payload):
 def context_health(metrics):
     """Copy only reviewed aggregate budget metadata into the private audit trail."""
     keys = {"context_length", "input_token_estimate", "output_token_reserve", "uncertainty_token_reserve", "input_token_allowance", "estimated_remaining_tokens", "image_count", "image_token_reserve", "text_json_bytes", "converted_text_json_bytes"}
-    result = {key: metrics[key] for key in keys if key in metrics}
+    result = {key: metrics[key] for key in keys | TOKENIZER_HEALTH_KEYS if key in metrics}
     for source, target in (("policy_version", "context_policy_version"), ("estimator", "context_estimator"), ("stage", "context_stage")):
         if source in metrics:
             result[target] = metrics[source]
@@ -164,7 +165,7 @@ class ModelRoutingMiddleware:
             payload["model"] = selection["fcc_model"]
             is_count = path.endswith("/count_tokens")
             projection = None if is_count else preview_fcc_request(payload)
-            context = admit_request(payload, selection, token_count=is_count, converted_payload=projection)
+            context = await asyncio.to_thread(admit_request, payload, selection, token_count=is_count, converted_payload=projection)
             body = json.dumps(payload, separators=(",", ":")).encode()
         except ContextBudgetError as error:
             try:

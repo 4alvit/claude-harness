@@ -35,6 +35,22 @@ flowchart TD
   V --> H[Opt-in verified observations]
 ```
 
+## Continue work without replaying a conversation
+
+Submit the next bounded job with `continue_browser_from` to preserve browser
+ownership and/or `handoff_from` to carry compact prior observations. References
+are completed successful job IDs from this store. Source evidence is bound at
+submission and rechecked at launch; browser chains reserve a single next job.
+Read/edit verification stages may use different allowed workdirs. New tools and
+acceptance criteria remain explicit, and the parent decides the next action.
+
+The handoff is at most 12 KiB and excludes raw tasks, transcripts, screenshots
+and arbitrary artifact bodies. Report claims remain untrusted even when their
+provenance hashes match. These two optional fields extend `harness_submit`;
+the parent catalog still has five tools and worker startup instructions do not
+grow. See [API rules](COORDINATOR_API.md#stage-transitions-and-compact-evidence)
+and [concrete submissions](TASK_RECIPES.md#continue-a-completed-stage-through-mcp).
+
 ## Install for a coordinator
 
 First complete [local installation](INSTALLATION.md), then check
