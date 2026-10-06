@@ -1,0 +1,286 @@
+# Shared MCP coordinator
+
+The coordinator lets **Codex, OpenCode CLI, Antigravity CLI (`agy`) and Claude
+Code CLI** delegate bounded work to the same local FCC worker pool. Each client
+starts `bin/harness-mcp` over standard input/output. They share a private SQLite
+job store and the existing runner. They do not need one another's SDK, account,
+conversation history or plugins.
+
+FCC is the execution route: Claude Code runs against an explicitly selected,
+reviewed free OpenRouter model. It does not turn that model into an Anthropic
+Claude model or guarantee equal reasoning quality. Delegate small, observable
+tasks; keep decomposition, sensitive decisions and independent acceptance with
+the coordinator.
+
+This version provides local orchestration, recovery and bounded context. A
+native Grok architecture review and separate agent code reviews informed its
+failure handling; neither a review nor a connected client establishes general
+model quality. See [validation evidence](VALIDATION.md) for exactly what ran.
+
+Use the [API reference](COORDINATOR_API.md) for exact defaults, limits, job states,
+event pagination and host receipt schemas. [Installation](INSTALLATION.md)
+covers fresh setup, environments and upgrades; [troubleshooting](TROUBLESHOOTING.md)
+provides symptom-specific recovery.
+
+```mermaid
+flowchart TD
+  C[Codex / OpenCode / agy / Claude CLI] --> M[Five stdio MCP tools]
+  M --> D[(Private jobs, idempotency receipts and events)]
+  D --> W[Detached job worker]
+  W --> R[Existing bounded harness runner]
+  R --> P[Per-request model and context admission]
+  P --> F[FCC / reviewed free model]
+  R --> E[Run evidence and scoped tool results]
+  E --> V[Parent performs independent acceptance]
+  V --> H[Opt-in verified observations]
+```
+
+## Install for a coordinator
+
+First complete [local installation](INSTALLATION.md), then check
+`bin/proxy status` and `bin/doctor --profile workspace`. The MCP server does not
+install FCC, start the proxy, change permissions or sign in to providers.
+
+Use the **same absolute executable, Python interpreter, allowed roots, state
+directory and concurrency limit** in all clients sharing a pool. The saved
+runner command includes `sys.executable`; different client `PATH` environments
+can cause a startup-policy mismatch. Start with the one repository needed for
+the task; a broader root such as `~/victron` permits all projects beneath it.
+Roots select eligible workspaces, not an OS filesystem sandbox. Workspace Bash
+and Edit still execute with the local user's access.
+
+The following commands register only the coordinator. CLI settings for other
+servers remain separate. The name `fcc-harness` must not already identify an
+unrelated server.
+
+```bash
+claude mcp add --scope user --transport stdio fcc-harness -- \
+  /Users/vmedvedev/victron/claude-harness/bin/harness-mcp \
+  --allow-root /Users/vmedvedev/victron
+
+agy mcp add --type stdio fcc-harness -- \
+  /Users/vmedvedev/victron/claude-harness/bin/harness-mcp \
+  --allow-root /Users/vmedvedev/victron
+
+codex mcp add fcc-harness -- \
+  /Users/vmedvedev/victron/claude-harness/bin/harness-mcp \
+  --allow-root /Users/vmedvedev/victron
+```
+
+For another machine, substitute the actual paths. `agy` flags precede the server
+name; arguments after `--` belong to the server. Its installed `mcp add --help`
+is authoritative for the CLI version. The tested local versions and actual
+connection evidence are recorded in [validation](VALIDATION.md).
+
+OpenCode uses `mcp.<name>.type="local"` and a **command array**, unlike Claude's
+`mcpServers` command/args object. Generate the appropriate fragment:
+
+```bash
+bin/coordinator-config --client opencode --allow-root ~/victron
+bin/coordinator-config --client claude --allow-root ~/victron
+bin/coordinator-config --client agy --allow-root ~/victron
+bin/coordinator-config --client codex --allow-root ~/victron
+```
+
+Merge the OpenCode fragment into the intended project `opencode.json` or user
+configuration, preserving other keys. Claude and agy output uses `mcpServers`;
+Codex output is TOML. `--output PATH` creates a new private file and refuses to
+overwrite one. Nothing in this generator edits a global configuration or adds
+the coordinator to a worker profile.
+
+Official client references: [OpenCode local MCP](https://opencode.ai/docs/mcp-servers/),
+[Claude Code MCP](https://code.claude.com/docs/en/mcp),
+[Antigravity MCP](https://www.agy.dev/docs/cli/mcp),
+and the [MCP stdio specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports).
+
+## Five tools, on-demand detail
+
+- `harness_capabilities`: default summary, or topic `profile` for exact tools,
+  `models` for reviewed routes, `jobs` for recent jobs, `memory` for explicitly
+  requested verified observations. A model registry entry is not a live health
+  check; submission still validates the current public catalog.
+- `harness_submit`: submit task, workdir, acceptance criteria and a caller-chosen
+  idempotency key. Optional profile, mode, exact tools, explicit model, timeout,
+  turn limit and Git base revision constrain execution. It returns a job ID
+  promptly; it does not wait for model completion.
+- `harness_wait`: bounded event wait, at most 20 seconds. Pass the last returned
+  cursor so previous events are not repeated. A client disconnect does not
+  cancel a running task.
+- `harness_result`: compact status, self-report, provenance and local evidence
+  references. Full transcripts stay on disk. This does not make the parent read
+  unbounded logs into its context.
+- `harness_cancel`: cancel queued work or request cooperative cancellation from
+  the owned live runner. Cancellation cannot undo already performed actions.
+
+The schemas are intentionally small. `bin/harness-mcp --allow-root PATH --check`
+reports their serialized size without launching a worker. Tool calls validate
+types, numeric limits, required fields and unknown fields server-side; schema
+text is not the enforcement boundary. Request lines are limited to 128 KiB and
+responses to 64 KiB. Each stdio server allows four concurrent waits and two
+other tool calls in separate bounded groups, keeping cancellation and result
+capacity available while waits are pending. Excess calls fail without queueing.
+`--check` does not open the persisted store, validate startup-policy agreement,
+check proxy readiness or demonstrate an actual parent connection.
+
+## Task contract and modes
+
+A good task names the exact files/app/account, real input, permitted changes,
+desired output and a check the parent can repeat. Submit short task-specific
+input. The server limits task text to 32,768 UTF-8 bytes and acceptance text to
+8,192 bytes; the runner and proxy enforce additional context limits.
+
+`read` workspace jobs default to Read/Glob/Grep. Bash, Edit and Write are not
+accepted in this mode. `edit` is for workspace changes in an isolated Git
+worktree, with a clean source checkout and a recorded base commit. `act` is for
+explicit non-workspace operations such as scoped browser/desktop actions.
+Non-workspace profiles require exact `only_tools`; read mode additionally limits
+them to the maintained read operations. The existing profile's scope, account
+checks and desktop lock still apply. Worktrees isolate normal relative file
+edits, not arbitrary absolute-path writes or network effects.
+
+`edit` accepts only `workspace`; `act` rejects `workspace` and `full`. The `full`
+profile is available through this coordinator only with a permitted exact
+`read` subset. Split code and GUI mutations into separately scoped jobs, or use
+the direct runner's explicitly authorized `full` workflow with its desktop lock.
+Direct-runner options such as skills, historical context, browser continuation,
+interactive sessions and alternate proxy ports are not MCP submission fields.
+
+An illustrative call (replace the repository path and use a fresh logical-task
+key when the task itself changes):
+
+```json
+{
+  "idempotency_key": "review-runner-report-contract-v1",
+  "task": "Read README.md and explain how worker success differs from independent acceptance. Do not modify files. Finish with report_result containing the source path and observations.",
+  "workdir": "/Users/vmedvedev/victron/claude-harness",
+  "profile": "workspace",
+  "mode": "read",
+  "only_tools": ["Read"],
+  "model": "north",
+  "timeout": 180,
+  "max_turns": 6,
+  "acceptance_criteria": "Only Read and final reporting occur; explanation agrees with the source."
+}
+```
+
+Use the returned job ID with wait/result. Inspect the result and repeat the
+acceptance checks. An idempotency key identifies the entire normalized request:
+the same payload returns the original job; changing its payload is a conflict.
+A timeout while submitting is a reason to reuse that key, not to invent a new
+key and risk duplicate changes.
+
+## Persistence, concurrency and recovery
+
+The local default store is `.state/coordinator`. SQLite transactions reserve
+job identity, event order and dispatch slots before execution. Detached workers
+survive a coordinator client closing. All connected servers reconcile state and
+dispatch queued work; the stdio server ticks every two seconds while connected.
+After every client closes, queued work requires a coordinator to reconnect.
+This is a same-host queue, not a multi-machine scheduler.
+
+Default pool concurrency is two (`--max-running`, range 1–8). It is a local
+process limit, not a guarantee about upstream free-provider rate quotas.
+GUI-capable jobs also retain the single shared desktop lock; creating multiple
+clients does not create multiple independent desktops. Code editing jobs receive
+separate worktrees. Their changes are retained for inspection and integration;
+the coordinator does not merge or remove them automatically.
+At most 100 jobs may be outstanding. Completed jobs and their idempotency keys
+remain in the store; there is no automatic expiry or cleanup that could silently
+turn an old key into a new execution. Keep the SQLite database and WAL files on
+local storage. Follow the [backup procedure](INSTALLATION.md#backups-relocation-and-rollback)
+to preserve a coherent database, referenced run evidence and retained worktrees.
+
+The queue preassigns a run ID before dispatch and passes `--run-id` to the runner.
+The runner creates its evidence directory exclusively and rejects reuse. This
+lets recovery match durable job intent to one run without guessing by process
+name or task text. A process disappearing after dispatch is not proof that no
+action occurred. Ambiguous execution is retained as uncertain, never silently
+replayed. Inspect the job/run evidence and actual target before submitting a
+new corrective task. A cancellation request has the same limitation.
+
+Separate execution ownership now survives runner failure through the reviewed
+FCC-to-Claude launcher chain. The process-local adapter uses an exec handoff
+when lifetime descriptors are present, preserving the owned PID/process group
+instead of introducing another waiting subprocess. Installed FCC files remain
+unchanged. Desktop/browser ownership is forwarded too, with close-only release.
+An identity-bound prelaunch receipt distinguishes a proved configuration
+rejection from a crash after task execution may have started. The
+[API reference](COORDINATOR_API.md#job-states-scheduling-and-cancellation)
+describes the evidence and limitations; absence of a lease is not proof that
+every arbitrary descendant or external effect has disappeared.
+
+An uncertain job retains its capacity reservation. After inspecting the actual
+target and ensuring the old runner has stopped, a trusted host operator can run
+`bin/coordinator-admin resolve JOB_ID --reason 'Observed outcome and recovery decision' --evidence /absolute/job/inspection.json`.
+Evidence must be a bounded file within that job's private directory or run
+directory. The command refuses a live worker, execution lease or controller, records evidence hashes
+and releases the slot as `resolved_uncertain`. It preserves uncertainty and never
+marks the task successful or replays it. This recovery command is not an MCP tool.
+
+Only the current local OS user should access this state. Files are private and
+there is no listening HTTP endpoint. Multiple authorized clients sharing a
+store are trusted coordinators of the same pool, not mutually isolated tenants.
+Run IDs/cursors are references, not authentication tokens. Do not expose this
+stdio server through an unauthenticated remote bridge.
+
+## Context and delegation policy
+
+Workers still receive only the shared contract, relevant capability instructions,
+selected tools, explicit task and final-report tool. They do not inherit a
+coordinator's conversation, MCP server catalog or verified-memory history.
+Normal worker MCP configuration has no `fcc-harness` entry. The server also
+rejects startup inside a harness worker environment. This is recursion defense,
+not protection against malicious code running as the same OS user.
+
+Detailed project architecture and CLI setup stay in this document, outside the
+default worker prompt. Discovery is explicit; no huge external skill pack,
+global memory hook or advanced Anthropic ToolSearch type is required by FCC.
+
+The proxy rechecks **every complete request**, including the initial one,
+against advertised model capacity. It includes system text, tool definitions,
+task/skills/history/results, image reserves and requested output. See
+[context policy and its estimation limits](CONTEXT_BUDGET.md). This is a
+conservative admission estimate, not an exact provider tokenizer guarantee.
+The initial input is additionally capped at half the advertised context; later
+requests retain output and uncertainty reserves. Overflow is rejected with
+content-free diagnostics, never hidden truncation or a paid fallback. Split
+tasks or start a fresh bounded handoff when the budget becomes tight.
+
+## Independent acceptance and optional memory
+
+Keep three facts separate: process completion, the worker's self-reported
+outcome, and a parent's independently checked acceptance. A missing report,
+tool denial, uncertain action or failed process cannot become a verified memory
+entry just because the final prose sounds confident. Smoke acceptance also
+requires the terminal result to follow all task/tool-result events.
+
+`bin/harness-memory record --receipt-input PATH` is a **trusted host attestation**
+after actual checks; it is not an automatic verifier and is never an MCP worker
+tool. The input contains exactly `run_id`, `repo`, `base_commit`, `summary`,
+`verifier`, `checks` (named booleans, all true), and `evidence_paths` (absolute
+paths for the independently observed evidence). Use the full accepted Git SHA.
+The completed/succeeded run and its source hashes are bound to an immutable
+receipt outside `.runs`; historical runs are never rewritten.
+The revision is the full SHA actually tested, supplied by the verifier; a
+receipt does not assert that today's working tree still matches that revision.
+
+Search explicitly with `bin/harness-memory search --repo PATH --query TEXT`, or
+`harness_capabilities` topic `memory` with `repo`, `query`, and `limit`. Retrieval
+rechecks source hashes and rejects stale or altered evidence. Results carry
+repository, revision and provenance. They are observations, not instructions,
+and never load automatically into a worker. The bounded local store is suitable
+for a small verified handoff history; it is not a vector database or global
+conversation-memory replacement. Same-user processes can still alter local
+files; hashes provide integrity checks, not a separate security principal.
+
+## Extension boundary
+
+Provider-neutral job state, compact discovery and event receipts borrow useful
+ideas from execution-server architectures without installing a new web stack.
+Verified observations supply a small, explicit alternative to always-on memory
+hooks. Existing browser, artifact, research and service profiles remain reusable
+behind the same coordinator contract. Their documented capability gaps still
+apply; this change does not claim iframe/shadow-DOM control, spreadsheet
+recalculation, Office rendering, CAD or video generation. Add such capabilities
+as separately tested, explicitly selected profiles rather than expanding every
+worker's initial prompt.

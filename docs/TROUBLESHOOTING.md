@@ -1,0 +1,548 @@
+# Troubleshooting and recovery
+
+Use this guide from the harness repository root. Commands with `JOB_ID`,
+`RUN_ID`, `PATH` or a sample absolute path require the real value from the
+current job. The examples describe operator actions; they are not instructions
+to put in every worker's prompt.
+
+For installation and upgrades, start with [INSTALLATION.md](INSTALLATION.md)
+and [coordinator setup](COORDINATOR.md#install-for-a-coordinator). The
+[API reference](COORDINATOR_API.md) lists exact fields, defaults and bounds. For the
+execution contract, see [maintenance](MAINTENANCE.md),
+[result semantics](RESULTS.md) and [known capability gaps](CONTROL_GAPS.md).
+
+## Start with the layer that failed
+
+There are separate boundaries: the parent CLI loads the coordinator, the
+coordinator reserves a job, the runner prepares a worker, the dedicated proxy
+admits each model request, and the selected tools perform the task. Success at
+one boundary does not prove success at the next.
+
+Begin with these diagnostics:
+
+```bash
+bin/harness-mcp --allow-root "$PWD" --check
+bin/proxy status
+bin/harness list --limit 10
+bin/doctor --profile workspace
+```
+
+`--check` only prints static protocol versions, tool names and catalog size. It
+does not open the shared job store, validate its startup policy, start the proxy,
+check a client connection or exercise a model. `doctor` performs readiness
+checks and can fetch public catalog metadata, but makes no inference request,
+grants no OS permissions and does not establish task success. Its exit status
+applies to the selected profile; inspect that profile's model/configuration
+checks before interpreting failures in other profiles.
+
+For a submitted job, call `harness_result` with its **job ID** and inspect
+`state`, `reason`, `provenance`, `result` and `evidence_directory`. Use the
+returned **run ID** with the direct runner:
+
+```bash
+bin/harness status RUN_ID
+```
+
+These identifiers are different. `harness_result` accepts `job-...`; runner
+commands accept `YYYYMMDDTHHMMSSZ-xxxxxxxx`. A job may fail during preparation
+before its `.runs/RUN_ID` directory exists. Its coordinator evidence directory
+is still the first place to inspect. Do not substitute an unrelated recent run.
+
+## MCP tools are missing or the client cannot connect
+
+**Symptoms:** the parent cannot see `harness_submit`, reports a server startup
+error, or still shows the pre-upgrade tool catalog.
+
+1. Verify that the parent client, rather than an FCC worker profile, contains
+   the `fcc-harness` registration. The server intentionally rejects startup
+   when `HARNESS_RUN_DIR` or `CLAUDE_HARNESS_CURRENT_RUN_ID` identifies a worker.
+   It is not inherited by normal worker sessions.
+2. Verify the absolute executable path, executable permission, existing allowed
+   roots and the Python interpreter found by that client's `PATH`. A desktop
+   application and a terminal can have different environments.
+3. Generate a fresh fragment with `bin/coordinator-config --client CLIENT
+   --allow-root PATH`, where `CLIENT` is `codex`, `opencode`, `agy` or `claude`.
+   Compare the intended entry with the installed one, preserving unrelated
+   settings. OpenCode requires a `mcp` entry with `type: "local"` and a command
+   array. Claude/agy use `mcpServers`; Codex uses TOML. These formats are not
+   interchangeable. `--output PATH` refuses to overwrite an existing file.
+4. Reload that MCP server or restart the parent CLI session. Updating a config
+   file or checking the executable does not refresh an existing session's
+   cached catalog.
+5. Request `harness_capabilities` with `{"topic":"summary"}` from the parent.
+   Then request `{"topic":"profile","profile":"workspace"}` to discover
+   exact worker tools. This establishes connection and discovery, not execution.
+
+The coordinator is a newline-delimited JSON-RPC **stdio** server, with no HTTP
+endpoint. Do not configure an HTTP/SSE transport or put a shell banner on its
+stdout. It advertises exactly five coordinator tools, not the entire worker
+tool catalog. Unsupported JSON fields and misspelled tool names are rejected;
+inspect [the documented MCP contract](COORDINATOR.md#five-tools-on-demand-detail)
+instead of copying another client's private tool schema.
+
+The server has separate capacity for four in-flight waits and two other tool
+calls per connection. A busy wait group does not block cancel/result capacity;
+a saturated group rejects excess requests instead of queueing them. Keep
+`harness_wait` at or below 20 seconds and the client timeout above that interval
+(generated OpenCode/Codex configurations use 30 seconds). Preserve the returned
+cursor. A timed-out wait or disconnected client does not cancel its worker.
+
+## Shared clients report a different startup policy
+
+**Error:** `This state directory already has different coordinator startup policy`.
+
+The first opener records the pool's resolved harness root, allowed roots,
+concurrency limit and **runner command** in SQLite. Every subsequent opener of
+that state directory must match. The default runner command includes
+`sys.executable`; two clients launching the same `#!/usr/bin/env python3` script
+through different Python installations can therefore disagree even when their
+visible MCP arguments are identical.
+
+Compare the executable, resolved paths, `--state-dir`, all `--allow-root`
+arguments and `--max-running` in every client. To inspect only the recorded
+policy without printing task contents, use this read-only query; change the
+path for a nondefault store:
+
+```bash
+python3 - <<'PY'
+import json
+import sqlite3
+from pathlib import Path
+path = Path('.state/coordinator/jobs.sqlite3').resolve(strict=True)
+with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as db:
+    row = db.execute('SELECT value FROM configuration WHERE id=1').fetchone()
+print(json.dumps(json.loads(row[0]), indent=2))
+PY
+```
+
+Use the recorded, reviewed Python consistently in all client environments. If
+necessary, explicitly configure that absolute Python executable as the MCP
+command and the absolute `bin/harness-mcp` path as its first argument, followed
+by identical pool arguments. The configuration generator emits the script
+directly; it does not pin an interpreter for the parent application.
+
+Do not edit the configuration row, delete the database or change paths under
+active jobs to silence this check. A deliberately different policy needs a
+separate state directory and coordinated migration after existing work is
+finished or resolved. A new store has its own queue and idempotency history;
+opening one is not a recovery of the old queue. Preserve the old store and
+retained worktrees. There is no automatic coordinator-state migration command.
+
+## Proxy is stopped, unready or missing context admission
+
+**Symptoms:** connection refused; `context_admission` is false in doctor; or
+preflight requires routing protocol 1, context admission policy 1 and no
+configured fallbacks.
+
+```bash
+bin/proxy status
+bin/proxy check
+```
+
+If stopped, start the dedicated service with `bin/proxy start`. After upgrading
+its source, let active runs finish or cooperatively cancel and inspect them
+before restarting:
+
+```bash
+bin/proxy stop
+bin/proxy start
+bin/doctor --profile workspace
+```
+
+`start` preserves an already-running owned proxy; it does not hot-reload its
+Python code. An old process can still answer HTTP while lacking the new policy.
+The default harness proxy is on `127.0.0.1:18082`, separate from a global FCC
+service. Direct runner/doctor commands support `--proxy-port`; the current MCP
+submission schema does not expose a port override. Keep the default coordinator
+deployment on the documented dedicated port.
+
+If status is `unready`, inspect `runs/vision-server/console.log` privately.
+Errors about a live recorded process, unavailable HTTP identity or an occupied
+port are ownership checks. The controller verifies nonce, PID, process start
+and command before signalling. Do not erase `proxy.json`, kill a guessed PID or
+adopt an unrelated listener to bypass that protection. Diagnose the retained
+state and the actual process first. A proxy restart does not replay interrupted
+model/tool actions or reconcile their effects automatically.
+
+## A reviewed model is unavailable, no longer free or rate limited
+
+**Symptoms:** model catalog unavailable/stale; selected model absent or
+ambiguous; unknown/nonzero prices; missing tools/image support; HTTP 429.
+
+```bash
+bin/models refresh
+bin/models list
+bin/models select --profile workspace --model north
+```
+
+These commands inspect public metadata without inference. `--offline` is only
+a structural plan and cannot authorize a request. The route must appear exactly
+once in a fresh catalog, advertise the required capabilities and have every
+advertised price equal to zero. A free suffix alone is insufficient. Cached
+metadata older than the policy's six-hour limit cannot authorize inference.
+
+On October 5, 2026, the default visual alias `qwen` was missing from the live
+catalog. This is dated evidence, not a permanent availability claim. The
+reviewed visual alternatives include `omni` and `dots`; validate a candidate
+explicitly before selecting it:
+
+```bash
+bin/models select --profile desktop --model omni
+bin/doctor --profile desktop --model omni
+```
+
+If eligible for the current task, supply `model: "omni"` in a **new** MCP task
+or `--model omni` to the direct runner. Changing a task's model changes its
+idempotency payload. A registry entry, successful doctor check or requested
+route does not prove the upstream provider identity or task quality.
+
+For rate limiting, inspect numeric status/health evidence, reduce concurrent
+work and allow the provider to recover. There is no automatic paid fallback.
+Do not invent an unreviewed route, falsify cache timestamps or change prices.
+`bin/models probe --model ALIAS` performs live model inference and consumes
+provider quota; it is a separate explicit diagnostic, not part of ordinary
+metadata refresh. See [model policy and probes](MODELS.md).
+
+## Context capacity is unknown or a request exceeds its budget
+
+**Symptoms:** `Verified model context capacity is unavailable`, an invalid
+catalog-capacity error, `Requested output exceeds the advertised model
+completion limit`, or `Complete request exceeds the harness context budget`.
+
+Refresh metadata and reselect the reviewed route first when capacity is
+unknown. If the fresh catalog still lacks a valid limit, that route cannot be
+used until trustworthy capacity metadata is available or an explicitly selected
+reviewed alternative passes validation.
+
+For overflow, inspect the content-free `error.context_budget` diagnostics from
+the proxy and aggregate entries in `.state/models/health.jsonl`. They identify
+initial/continued stage, text bytes, image reservation, output reservation,
+advertised capacity and input allowance. Not every configuration/image failure
+has a completed metrics object. The estimator is conservative; UTF-8 bytes and
+image reserves are **not exact model tokens**.
+
+Reduce the actual input at its source:
+
+- Select the smallest exact tool subset and only relevant skills.
+- Give a short task with file/line targets and observable acceptance criteria.
+- Read bounded sections, search narrowly and return compact observations rather
+  than whole repositories or accumulated transcripts.
+- Split work before large histories or repeated screenshots exhaust the budget.
+- For a direct-runner follow-up, use bounded `--context-from RUN_ID` only after
+  the source run finishes. It creates a fresh session. The MCP API currently
+  has no `context_from`, `skill` or `continue_browser` field; give the parent a
+  compact verified handoff in a new task instead.
+
+The proxy checks every request, including FCC's converted request shape.
+Initial input is capped at half the advertised context, and every inference
+reserves requested output plus uncertainty. Initial admission does not guarantee
+the next large tool result will fit. Static 32 KiB MCP task, 8 KiB acceptance,
+64 KiB skill and 24 MiB HTTP body caps are different limits.
+
+The CLI normally requests 32,000 output tokens; omitted/null/zero `max_tokens`
+at the reviewed FCC boundary reserves 81,920. The public runner/MCP interfaces
+do not expose a `max_tokens` override. Do not add an undocumented flag because
+the underlying proxy error mentions lowering output. Select a reviewed route
+with sufficient completion capacity, or make a separately reviewed launcher
+change if output control is required.
+
+Remote/animated images and unbounded dimensions are rejected by the estimator.
+Provide supported bounded inline still PNG, JPEG or WebP input through the
+appropriate tool; the admission gate never fetches a remote image. It does not
+silently truncate messages, reduce output, discard rules or retry actions.
+Inspect partial effects before starting a new run after a continued-request
+failure. Full policy: [context budget](CONTEXT_BUDGET.md).
+
+## Jobs stay queued, cancellation is pending or the desktop is busy
+
+**Symptoms:** `queued` does not advance; capacity is exhausted; a GUI run
+reports `another harness run holds the desktop lock`.
+
+Use `harness_capabilities` with `{"topic":"jobs","limit":10}`, then
+`harness_result` for the relevant jobs. The default pool permits two active
+jobs; the configured range is 1–8. `dispatching`, `running`, `cancelling` and
+`uncertain` all reserve capacity. At most 100 jobs may be outstanding.
+
+At least one connected MCP server is needed to dispatch queued work and perform
+background reconciliation, normally every two seconds. Already detached
+workers can survive all clients closing, but the remaining queue requires a
+coordinator to reconnect with the **same** state directory/policy. There is no
+standalone scheduler daemon or cross-machine queue. An individual
+`harness_wait` call only observes events; it is not a forced dispatch command.
+
+The pool serializes `observe`, `desktop`, `browser` and `full` jobs. The runner
+also uses `~/.local/state/claude-harness/desktop.lock`, so direct runs outside
+the queue can occupy the same desktop. Use `bin/harness list --limit 10` and the
+reported `controller_live` state to find active runs; finish the owner or
+request cancellation through its own interface. Do not remove lock files or
+override `--lock-file` to make two jobs control the same desktop. A stale file
+by itself is not a live OS lock.
+
+Use `harness_cancel` for coordinator jobs, then wait for their updated state.
+For a known direct run, use:
+
+```bash
+bin/harness stop RUN_ID --wait 10
+bin/harness status RUN_ID
+```
+
+Queued cancellation prevents dispatch; a started task can already have changed
+files or the target application. Cancellation requests are cooperative and do
+not roll back those changes. Disconnecting the client is not cancellation.
+An uncertain cancellation remains uncertain until inspected and resolved.
+
+## Tool selection or mode is rejected
+
+**Symptoms:** `read mode cannot select mutation-capable tools`, exact-tool
+validation errors, or `Workspace mutations require edit mode`.
+
+- `workspace` + `read` defaults to `Read`, `Glob`, `Grep`. `Bash`, `Edit` and
+  `Write` are prohibited even if the task describes a harmless command.
+- `workspace` + `edit` requires a clean Git source and creates an isolated
+  worktree. It is the MCP route for workspace mutations.
+- Non-workspace profiles require a nonempty explicit `only_tools` list.
+  `read` permits only maintained read operations; `act` permits the selected
+  scoped non-workspace actions subject to the profile and task authorization.
+- `edit` is only supported for `workspace`. `act` rejects `workspace` and
+  `full`. Through MCP, `full` is therefore usable only with a permitted read
+  subset; it is not a way to combine arbitrary shell and UI mutations. Split
+  such tasks into scoped jobs or use the explicitly managed direct runner.
+
+Discover exact names with `bin/harness profiles` or the MCP `profile` topic.
+Do not use wildcards, mix raw server names with `mcp__SERVER__TOOL` names, or
+repeat a name. The runner supplies the reporting tool separately; do not add
+it to the coordinator's action `only_tools` list. A task prompt cannot grant a
+tool omitted from the catalog. Allowed roots and worktrees constrain ordinary
+operation but are not filesystem, network or Bash sandboxes.
+
+## Idempotency conflict or uncertain submission outcome
+
+**Error:** `idempotency_key already identifies a different task payload`.
+
+Reuse the original key with the **same logical payload** after a submission
+timeout or lost response. The normalized payload includes task, acceptance
+criteria, workdir, profile, tools, model, time/turn limits, mode and supplied
+base revision. A changed payload requires a new key. Reordering an identical
+tool set is normalized, but editing task text or selecting another model is a
+different request.
+
+Before creating a replacement task, inspect the original job and target for
+partial effects. Completed job keys persist; they do not expire after a client
+restarts. Deleting a database or switching state directories loses that
+deduplication history and can cause a duplicate execution. An omitted
+`base_commit` is resolved once for a new edit job; retrying the same payload
+retrieves that job even if the source checkout subsequently changes.
+
+## A job is uncertain or final evidence cannot be verified
+
+**Symptoms:** `Dispatch ownership was lost`, `Runner evidence could not be
+verified`, supervision failure after launch, or `uncertain` state.
+
+The coordinator does not assume a vanished supervisor means nothing happened.
+It retains the reservation and never automatically replays the job. Inspect:
+
+1. `harness_result`, including its run ID and execution workdir.
+2. The job's private `worker.log`, `runner.stdout`, `runner.stderr` and any
+   `runner-exit.json`, `launch-contract.json` and `prelaunch-failure.json`.
+3. The corresponding run's `status.json`, `result.json`, `stdout.jsonl` and
+   report, if they exist.
+4. The actual files/app/service affected by the task, independently of its prose.
+
+After establishing that the old runner/controller and relevant task descendants
+are no longer active, inspect any partial effects and record a
+bounded inspection file **inside that job's evidence directory or run directory**.
+Then use the trusted host-only recovery command:
+
+```bash
+bin/coordinator-admin --state-dir /absolute/harness/.state/coordinator \
+  resolve JOB_ID \
+  --reason 'Inspected the target and retained evidence; recorded observed effects and recovery decision' \
+  --evidence /absolute/harness/.state/coordinator/jobs/JOB_ID/inspection.json
+```
+
+Substitute an actual inspection and reason. The command accepts 1–8 regular
+evidence files, each at most 1 MiB, and refuses a live worker/execution lease or controller
+or unverifiable runner status. It records hashes and releases the slot as
+`resolved_uncertain`; it does **not** mark the task successful, erase uncertainty
+or resume it. It is deliberately not an MCP tool. Do not fabricate a success
+report or manually update SQLite to free a slot.
+
+`Runner exited without verified final evidence` now retains `uncertain` and its
+reservation. Surviving Claude ownership prevents host resolution; lock release
+alone still cannot establish the absence of arbitrary descendants or external
+effects. Never delete a lock/state file or signal a saved PID to free capacity.
+
+A verified `prelaunch_failed` result is different: its run/request-bound receipt
+confirms no task process launch was attempted, the runner exited unsuccessfully,
+and execution ownership is released. Fix the specific configuration error in
+the retained runner output before submitting a deliberately new task/key. A
+prepared worktree may already exist. Blank, missing, stale or contradictory
+receipts are not proof of prelaunch failure and must not be repaired by hand.
+
+## Git source is dirty, changed or missing from the selected revision
+
+**Symptoms:** dirty source checkout, repository changed before dispatch,
+invalid base commit, or job setup failure before the runner starts.
+
+```bash
+git status --short
+git rev-parse --show-toplevel
+git rev-parse HEAD
+git worktree list --porcelain
+```
+
+Edit jobs require the entire repository inside an allowed root and no tracked
+or untracked source changes. Commit intentional changes through the normal
+review workflow or select a separate clean checkout. Do not discard another
+person's modifications to satisfy the preflight. The coordinator checks source
+HEAD and cleanliness again at dispatch; edits made while a job is queued can
+invalidate its preparation.
+
+An explicit `base_commit` must be an exact local 40-character Git commit ID.
+Branches, abbreviated hashes and remote-only commits are not accepted by this
+API. If the submitted workdir is a subdirectory, it must exist in the selected
+base revision too. A directory present only in a later revision will not appear
+in the detached worktree; choose the correct revision or repository root.
+
+The coordinator creates worktrees below the selected state directory's
+`worktrees/JOB_ID`. They persist after success, failure or cancellation. The
+source checkout is not automatically updated, merged or cleaned. Use the
+result's `provenance.execution_workdir` and inspect its Git diff/tests before
+integrating changes. Preserve wanted files and evidence before any ordinary
+Git worktree removal; do not run broad cleanup over the state directory.
+
+Generic `Job setup failed before runner launch: ValueError` is intentionally
+not a complete Git diagnostic. Check roots, current source status, base commit,
+subdirectory and any retained worktree in that order. Git validation suppresses
+arbitrary repository output in the MCP response. A worktree may exist even if
+the later runner launch failed.
+
+## Process succeeded, but the result or memory is not accepted
+
+**Symptoms:** missing/invalid `worker-report.json`, `blocked` or
+`invalid_output`, or `independently_accepted: false` after a completed task.
+
+Process completion, self-reported task success and independent acceptance are
+separate. Check exit status, terminal event order, tool errors/denials and the
+actual requested output. A report cannot turn a failed process into success.
+`harness_result` deliberately keeps `independently_accepted: false`; it does not
+run the parent's checks. The [result contract](RESULTS.md) explains the exact
+report schema and [smoke tests](SMOKE_TESTS.md) describe repeatable acceptance.
+
+If a tool is absent in the installed CLI despite being selected, consult the
+next section before broadening permissions. If the worker omitted the final
+report, preserve its evidence and issue a scoped correction only after checking
+what already happened. Do not rewrite historical `.runs` to create acceptance.
+
+Verified memory is optional. `bin/harness-memory record --receipt-input PATH`
+records a trusted host attestation after real independent checks; it is not an
+automatic test runner. It accepts only completed successful runs, explicit
+passed checks, the full tested revision and bounded evidence in the repository
+or selected run. A worker cannot attest its own acceptance.
+
+```bash
+bin/harness-memory search --repo /absolute/repository --query 'report contract' --limit 5
+```
+
+If a search excludes an earlier record, inspect its `invalid` and
+`validation_limit_reached` counts. Receipt identity and every source hash are
+rechecked; moved, missing or edited evidence makes the record stale. Limits on
+candidate count and total evidence can bound a search before every candidate is
+validated. Narrow the query when appropriate. The store holds at most 512
+receipts; archive old receipts deliberately when needed, preserving their
+provenance. There is no automatic expiry or archive command.
+
+Do not edit receipt hashes to make a stale result valid. Reperform the relevant
+checks against the intended revision and record new acceptance. Search results
+are historical observations, never a claim that today's checkout still matches
+the tested commit; they are not injected automatically into worker context.
+
+## Installed CLI or FCC compatibility changed
+
+**Symptoms:** `Write`, `Glob` or `Grep` absent; compatibility/fingerprint failure;
+`Only client-executed custom tools are supported`; complete-request FCC
+projection failure.
+
+```bash
+bin/fcc-harness-client --harness-check
+bin/fcc-vision-server check
+```
+
+The reviewed Claude Code 2.1.267 bare mode omits `Write`, `Glob` and `Grep`. The
+runner selects isolated standard mode when those tools are needed. Do not force
+bare mode or use a raw `fcc-claude` command as an equivalent replacement for the
+managed launcher. The installed CLI's real catalog must be tested after a CLI
+upgrade; fake runner tests cannot prove it.
+
+```bash
+HARNESS_TEST_CLAUDE_CLI=/opt/homebrew/bin/claude \
+  bash scripts/test.sh -v
+```
+
+Use the actual executable under review. These optional catalog tests use
+synthetic loopback requests, temporary configuration and files, not a live
+model. If the variable is unset, the installed-CLI checks are skipped. See
+[CLI compatibility](CLI_COMPATIBILITY.md) and
+[repository testing](REPOSITORY.md).
+
+FCC is pinned and its converter is fingerprint checked. Investigate version or
+source changes and update adapters, tests and evidence together. Do not patch
+the installed FCC package in place or bypass the compatibility gate. The proxy
+supports client-executed custom tools; advanced Anthropic tool types and a new
+SDK feature are not automatically compatible with a free OpenRouter route.
+Projection failures are sanitized because their original exception may contain
+request content. Inspect structure and local compatibility rather than logging
+entire private payloads.
+
+## Browser, desktop, artifact or service readiness fails
+
+Use `bin/doctor --profile PROFILE --model ALIAS` for the actual selected profile
+and reviewed route. A missing visual model must not be mistaken for a macOS
+permission failure. The relevant subsystem guides contain targeted recovery:
+
+- [Chrome bridge](../browser/README.md): extension/native-host installation,
+  per-site permissions, owned tabs and stale snapshots. A new extension catalog
+  requires reloading the extension in `chrome://extensions`; reconnecting an old
+  loaded version is insufficient. A moved checkout requires generated paths
+  and native-host launchers to be updated deliberately. Iframes, Shadow DOM,
+  uploads and trusted-input operations remain documented capability gaps.
+- [Native access](NATIVE_ACCESS.md): macOS Screen Recording, Accessibility and
+  event-synthesis readiness. Doctor does not grant permissions or establish
+  successful control of the target app.
+- [Artifacts](../artifacts/README.md): `artifacts/artifacts-mcp check`, explicit
+  Python runtime, Poppler, scoped file roots and exclusive output filenames.
+  Missing formula caches are not calculation failures: the tools do not
+  recalculate workbooks. DOCX/PPTX text inspection does not validate layout.
+- [Services](SERVICES.md), [Git hosts](GIT_HOSTS.md),
+  [messaging](MESSAGING.md) and [work services](WORK_SERVICES.md): configured
+  credentials/accounts/targets and separate read/write capabilities. Parent CLI
+  credentials, plugins and service sessions do not transfer automatically.
+- [Public research](RESEARCH.md): public-address restrictions, provider failures,
+  bounded responses and source evidence. Saved browser cookies are not a
+  workaround for an unavailable public research endpoint.
+
+Do not rerun installers, reset permissions or add a broader profile on every
+failure. Repair the specific dependency, then repeat a scoped observable task.
+
+## Collect diagnostics without publishing private state
+
+Keep full evidence local. A useful issue or PR can include the Git revision,
+tested CLI/FCC versions, profile, reviewed model alias, sanitized error text,
+relevant boolean/numeric diagnostics and a minimal synthetic reproduction.
+Explain whether the result came from static inspection, local fixtures,
+readiness checks or a live task. See [validation](VALIDATION.md) for that
+distinction and [repository workflow](REPOSITORY.md) before pushing.
+
+Do not publish `.runs/`, `.state/`, `runs/`, `.vendor/`, generated MCP configs,
+task files, full model/tool transcripts, screenshots, cookies, tokens, account
+details or service payloads. Coordinator SQLite/WAL files contain tasks and
+acceptance text; logs can contain sensitive failures. The proxy state file also
+contains a private control nonce. Even configuration fragments and generated
+commands disclose local filesystem paths; sanitize them when sharing outside
+the intended audience.
+
+Back up SQLite using SQLite-aware procedures with its WAL state intact; copying
+only `jobs.sqlite3` while it is live is not a complete backup. Preserve job/run
+identity, worktrees and immutable acceptance evidence together when recovering.
+Historical evidence must remain distinguishable from a new run or a new
+independent check.

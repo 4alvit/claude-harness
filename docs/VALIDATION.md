@@ -8,6 +8,185 @@ See [repository setup and testing](REPOSITORY.md) for reproducible checks.
 Environment: macOS 26.7, Apple Silicon; Claude Code 2.1.267,
 FCC 5.15.2; local Peekaboo 4.5.0.
 
+## Coordinator readiness fixes — 2026-10-05
+
+The frozen-source run with
+`HARNESS_TEST_CLAUDE_CLI=/opt/homebrew/bin/claude bash scripts/test.sh -v`
+passed **all 404 tests in 102.091 seconds**, including all nine installed-Claude
+catalog checks. No tests were skipped in this run. The test runner blocks
+non-loopback Python connections; model responses are synthetic fixtures.
+Private output and source hashes are under
+`.state/validation/coordinator-readiness-20261005/`; the recorded implementation
+hashes remained unchanged through the run and subsequent native-CLI probe.
+
+Eight new lifecycle regressions exercise the real installed FCC launch/environment
+path with an inert CLI: runner SIGKILL, combined supervisor/runner SIGKILL,
+execution/desktop/browser ownership, retained queue slots, refused premature
+host resolution, eventual inspected release, configuration/model/proxy preflight
+rejection, and missing/contradictory/invalid evidence. Normal preflight failure
+requires a bound receipt and observed nonzero exit. Finished-looking evidence
+cannot override live execution ownership. A focused fixture initially used an
+invalid model cache that could trigger public catalog refresh; it was replaced
+by a valid synthetic nonzero-price snapshot and rerun under the network guard.
+No upstream model inference was used for this follow-up.
+
+Nine MCP tests include real stdio saturation: four pending waits leave room for
+cancel/result, excess calls are rejected, protocol IDs and notification behavior
+remain valid, and request workers remain bounded. Two new compact-report tests
+cover absent, short, boundary-length and maximum-length `next_action` values for
+both blocked and missing-input outcomes, without rewriting full evidence or
+clearing other truncation indicators. Independent source reviews found and
+closed a post-spawn classification race before the frozen run.
+
+A separate private probe used the copied real runner, installed FCC launcher
+and actual **Claude 2.1.267**, with a synthetic loopback API. While the response
+was paused, the known fixture runner was killed. Native Claude retained the
+execution lease, the job became uncertain and host resolution refused. After
+the fixture response resumed, Claude finished successfully and released the
+lease. The observed tool catalog was exactly Read plus reporting and the
+requested routing header was preserved. This verifies the native descriptor
+boundary, not provider inference or independent task success. Evidence:
+`native-lease-result-20261005T235651844181Z.json` in the private validation directory.
+
+Launcher compatibility and Markdown/link/example/whitespace checks passed.
+The five-tool parent catalog remains 3,540 serialized JSON bytes; worker startup
+instruction files, JavaScript and dependencies are unchanged. Hosted CI for the
+published fix is tracked against the PR's exact head. These checks close the
+three reproduced coordinator defects; they do not implement the wider proposals
+or create a sandbox for arbitrary descendants and external effects.
+
+## Published task recipes and evaluation inputs — 2026-10-05
+
+Published [CLI/MCP recipes](TASK_RECIPES.md) and the [portable synthetic task
+corpus](examples/delivery-evaluation/README.md). The three task strings,
+acceptance criteria, tool selections and fixture contents preserve the original
+North/Nemotron evaluation; machine-specific workdirs are replaced by resolved
+disposable paths. Original private evidence is unchanged. Formerly hidden
+function checks are now public and cannot serve as a future blind benchmark.
+
+All seven main CLI recipes passed actual `--dry-run` preparation with their
+documented tool/skill/model combinations; the edit example used a disposable
+workdir. This did not start Claude, task MCP processes or GUI actions. Both
+context-inspection snippets ran: static preparation reported selected tools,
+capability sections and file bytes, while a preserved real North run returned
+its three inference-admission events without exposing prompt contents.
+Private preparation/measurement evidence is under
+`.state/validation/task-recipes-20261005/`.
+
+Independent source review checked CLI/MCP differences, mode restrictions,
+reporting, model eligibility, skills and continuation. Example verification
+covered signed disposable fixture preparation, expected baseline failure,
+corrected-source success for twelve visible and 12,960 additional function
+cases, and rejection of extra files, changed tests and self-modifying source.
+A review found that `-B` alone still permits imports from existing bytecode.
+The published host helper now uses fresh host-owned bytecode paths with writes
+disabled; poisoned-cache regressions confirmed checks follow the source rather
+than ignored worktree bytecode in both directions. These are artifact checks,
+not automatic whole-run acceptance or an OS sandbox.
+
+Markdown links/anchors/fences, embedded JSON/Python and shell syntax were checked.
+No new live model, provider, browser or GUI execution was performed for this
+publication. Runtime implementation, worker startup instructions, dependencies
+and JavaScript remained unchanged at that publication; the coordinator defects
+in the [delivery review](DELIVERY_REVIEW.md) were still open. A later readiness
+follow-up records their fixes separately. Exact-head hosted CI is recorded
+on the PR.
+
+## Operator documentation follow-up — 2026-10-05
+
+Added a documentation index, changelog, complete installation/upgrade/backup
+guide, exact coordinator API reference, troubleshooting runbook and signed
+commit/push/PR workflow. Corrected visual quick-start model selection and
+historical statements that preceded the implemented admission guard.
+
+Independent source audits checked the documented defaults, modes, state and
+evidence boundaries, Python environment, fresh FCC setup and publishing process.
+Local verification checked Markdown paths/anchors and fences, parsed JSON and
+embedded Python, and syntax-checked shell examples without executing installation
+or mutation recipes. All four generated client fragments parsed in their native
+JSON/TOML format and retained the expected executable/root arguments; relevant
+CLI help commands exited successfully. Git whitespace checks passed.
+
+This follow-up changes documentation only. Runtime code, worker startup
+instructions, tool catalogs, dependencies and JavaScript are unchanged. It did
+not repeat live model/GUI runs or the full local fixture suite; implementation
+validation below remains dated evidence for that implementation. Hosted checks
+for a pushed documentation revision are recorded on the PR's exact head.
+
+## Shared coordinator and context admission — 2026-10-05
+
+The final frozen-source offline run completed **393 tests in 87.277 seconds**:
+384 passed and nine optional installed-Claude catalog tests were skipped by that
+command. All **nine installed CLI tests** then had separate passing evidence
+(`HARNESS_TEST_CLAUDE_CLI=/opt/homebrew/bin/claude`, synthetic loopback provider,
+3.554 seconds). The final protocol-envelope adjustment also passed all eight
+MCP/configuration tests. No fixture calls external model inference. Local logs:
+`/tmp/claude-harness-tests-frozen-20261005.log` and
+`/tmp/claude-harness-catalog-20261005.log`.
+
+Coverage includes 22 coordinator lifecycle cases with actual detached fixture
+processes: concurrent idempotent submits, source changes between retries,
+isolated editing worktrees, shared desktop reservations, cancellation, supervisor
+loss, inherited runner leases, uncertainty resolution and unsuccessful runner
+exit overriding success-shaped files. Additional context tests cover first and
+continued requests, output limits, actual FCC conversion, non-ASCII, tool output
+and image dimensions. Memory tests reject unverified/stale/forged observations;
+smoke acceptance now rejects a terminal result before task/tool-result events.
+
+An earlier full run found two failures caused by test-global FCC adapter state.
+The new context/routing tests now restore that state; the stock-converter tests
+still assert the original behavior. A second sweep was stopped because test
+discovery had loaded old fixture definitions while concurrent engine edits
+changed the detached worker contract. Neither run is counted as passing. The
+frozen-source run above followed completion of those changes.
+
+### Real coordinator-to-FCC task
+
+The final live job was `job-bc7873ab769446c2a5c60f054648a3b7`, run
+`20261005T221959Z-ab38cee2`, using explicit North and only native Read plus the
+reporting control tool. The original stdio connection closed after submission;
+a second client resumed event/result observation. An identical submission reused
+the same job ID. Observed runner exit was zero, task outcome succeeded, and all
+**11 independent checks** passed: exact source Read, only allowed tool calls,
+paired successful results, Read result before report, terminal after actions,
+factual source agreement, no changes, idempotency/reconnection and request budgets.
+The runner's own `independently_accepted:false` remains unchanged; external
+acceptance is separate evidence.
+
+The actual initial Claude request contained **10,319 UTF-8 JSON bytes**, and its
+FCC OpenRouter projection **9,840 bytes**. Conservative input reservation was
+10,319 units against an advertised 256,000-token context, with a 32,000-token
+requested output reserve and 38,400-unit uncertainty reserve. The initial input
+allowance was 128,000; both subsequent inference requests passed fresh admission
+checks. These are measured bytes and conservative estimates, **not exact model
+token counts**. The proxy recorded only aggregate budget/routing metadata.
+
+Private receipts are `.state/coordinator-live-final-20261005.json`,
+`.state/coordinator/jobs/job-bc7873ab769446c2a5c60f054648a3b7/independent-checks.json`,
+the corresponding `.runs` evidence, and `.state/models/health.jsonl`.
+An earlier FCC documentation inventory completed its two Reads but omitted the
+required report; it correctly remained unverified and was not accepted into memory.
+This small task demonstrates the local delegation path, not general task quality.
+
+### Installed parent clients and limits
+
+Registered the same coordinator in user configurations for Claude Code 2.1.267,
+OpenCode 1.18.30, agy 1.2.14 and Codex. Preserved private backups before edits.
+`claude mcp get fcc-harness` and `opencode mcp list` both reported **connected**.
+`agy mcp list` reported the stdio definition enabled; `codex mcp get` confirmed
+the enabled command and arguments. A real generic MCP client exercised
+initialize, catalog, discovery, submit, deduplication, disconnect/reconnect,
+wait and result. agy and Codex were configuration-verified, **not each subjected
+to a separate live parent-model delegation**. Existing parent sessions may need
+to reload MCP configuration or restart before discovering the new server.
+
+The dedicated proxy was restarted after active runs had completed. Workspace
+doctor passed with routing protocol 1 and context admission policy 1. No
+installed FCC binary, worker instruction file, JavaScript bundle, desktop
+permission or browser extension was changed. Qwen remained unavailable in the
+fresh catalog; visual work requires an explicitly selected eligible alternative.
+See [coordinator guide](COORDINATOR.md) and [review decisions](COORDINATOR_REVIEW.md).
+
 ## Private repository publication — 2026-10-03
 
 The complete suite passed **334 tests in 61.239 seconds** after moving the
@@ -567,5 +746,7 @@ These counts include the existing tests; they are not additional model runs.
 Validation used local synthetic runner fixtures with the Python non-loopback
 network guard enabled. No runtime code, instruction text, selected tools or
 model routing changed, so the previously captured wire measurements remain
-applicable. Live task-quality equivalence and model-aware budget admission
-remain separate, unimplemented validation and engineering work.
+applicable. At this October 3 checkpoint, live task-quality equivalence and
+model-aware admission remained separate validation/engineering work. The
+October 5 update above implements conservative admission; general live
+task-quality equivalence remains unproven.

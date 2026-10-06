@@ -1,0 +1,67 @@
+# Documentation index
+
+All maintained project documentation is in English. Start with the page for
+your task; these manuals are not injected into every FCC worker. The compact
+[worker contract](../CLAUDE.md) and selected [capability instructions](../instructions/)
+remain the worker's default guidance.
+
+## Install, operate and publish
+
+- [Installation](INSTALLATION.md): supported versions, fresh checkout, Python/FCC
+  setup, permissions, all four clients, acceptance, upgrades, backups and removal.
+- [Troubleshooting](TROUBLESHOOTING.md): symptoms, diagnostics and recovery by
+  layer, including uncertain dispatch, context failures and missing evidence.
+- [Maintenance](MAINTENANCE.md): daily operation and source ownership rules.
+- [Development and publishing](DEVELOPMENT.md): verification, signed commits,
+  push, PR updates, CI and the boundary between source and deployment.
+- [Repository](REPOSITORY.md): Terraform ownership, directory migration,
+  reproducible fixture environment and CI scope.
+- [Changelog](../CHANGELOG.md): implemented changes, upgrade requirements and
+  dated limitations, separated from unreleased work.
+
+## Coordinate and verify workers
+
+- [Task recipes and context control](TASK_RECIPES.md): CLI/MCP prompts, exact
+  tools, optional skills, dry runs, measured request size and bounded handoffs.
+- [Portable delivery evaluations](examples/delivery-evaluation/README.md): the
+  published synthetic task prompts, fixtures, request generation and independent
+  checks from the North/Nemotron comparison.
+- [Coordinator architecture](COORDINATOR.md): shared pool, modes, delegation,
+  persistence, context and independent acceptance.
+- [Coordinator API](COORDINATOR_API.md): exact fields/defaults/bounds, state
+  machine, event cursors, results, memory receipts and host recovery.
+- [Results](RESULTS.md): structured reports, process status and acceptance.
+- [Models](MODELS.md): reviewed routes, availability, free-only checks and probes.
+- [Context budget](CONTEXT_BUDGET.md): implemented admission policy and historical
+  measurements; [context review](CONTEXT_REVIEW.md) records review limitations.
+- [Coordinator review](COORDINATOR_REVIEW.md): architecture feedback, decisions
+  and verification of failure handling.
+- [Delivery quality review](DELIVERY_REVIEW.md): renewed multi-agent audit,
+  measured FCC tasks, reproduced defects and prioritized simplification proposals.
+- [Validation](VALIDATION.md): what actually ran, environment and evidence limits.
+- [Smoke tests](SMOKE_TESTS.md): repeatable bounded acceptance scenarios.
+- [CLI compatibility](CLI_COMPATIBILITY.md): actual installed-Claude behavior.
+
+## Capabilities and workflows
+
+- [Capabilities](CAPABILITIES.md), [control gaps](CONTROL_GAPS.md) and
+  [workflow coverage](WORKFLOWS.md): supported operations and remaining gaps.
+- [Native access](NATIVE_ACCESS.md): desktop/clipboard/app boundaries.
+- [Chrome bridge](../browser/README.md) and
+  [tab-group example](../browser/examples/tab-groups.md): installation, ownership,
+  site access, selectors and browser operation limits.
+- [Public web adapter](../web/README.md) and [research](RESEARCH.md): search,
+  bounded fetch, provider/network checks and source evidence.
+- [Artifacts](../artifacts/README.md): PDF/DOCX/XLSX/PPTX schemas, dependencies,
+  parsing/rendering/output scopes and format limits.
+- [Services](SERVICES.md), [Git hosts](GIT_HOSTS.md),
+  [work services](WORK_SERVICES.md) and [messaging](MESSAGING.md): account setup,
+  scoped reads/writes, diagnostics and explicit send authorization.
+- [Skills](SKILLS.md): maintained opt-in workflow packs and instruction budget.
+  [Task templates](../tasks/) need their real inputs and acceptance criteria
+  filled before use; they do not grant permission by themselves.
+
+Private `.runs`, `.state`, `runs` and external `output` references in validation
+documents identify local historical evidence. They are not missing installation
+files and are not distributed by a Git clone. A checked source link or successful
+fixture run does not reproduce those live observations automatically.
