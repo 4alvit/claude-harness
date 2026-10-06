@@ -134,6 +134,12 @@ Optional arguments:
 - `timeout`: execution timeout in seconds, from 1 through 7,200, default 600.
   Fractional values are allowed within this range. This is not a queue expiry.
 - `max_turns`: integer from 1 through 100, default 20.
+- `candidate_id`: an immutable code candidate captured by this store, at most
+  80 characters. Workspace `read` and `edit` stages materialize that version in
+  a fresh worktree; they must use its original repository and subdirectory.
+  It cannot be combined with `base_commit`. Capture and inspect candidates with
+  the host [workflow CLI](CODE_WORKFLOWS.md); no candidate-capture tool is added
+  to workers or the five-tool parent MCP catalog.
 - `continue_browser_from`: completed successful predecessor **job ID in this
   store**, at most 80 characters. Continues owned browser tabs, not a model
   conversation. Requires browser/full profile and selected Chrome tools.

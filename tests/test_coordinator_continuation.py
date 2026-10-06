@@ -12,14 +12,14 @@ import coordinator_jobs as jobs
 
 
 FAKE_STAGE_RUNNER = test_coordinator_jobs.FAKE_RUNNER.replace(
-    "parser.add_argument('--wait')", "parser.add_argument('--wait')\nparser.add_argument('--continue-browser')"
+    "parser.add_argument('--wait')", "parser.add_argument('--wait')\nparser.add_argument('--continue-browser')\nparser.add_argument('--deadline', type=float)"
 ).replace(
     "status = {'run_id': a.run_id", "status = {'mode': 'run', 'pid': os.getpid(), 'run_id': a.run_id"
 ).replace(
     "write('status.json', status)\nwith (root / 'launches')", """session = a.run_id if a.profile in {'browser', 'full'} else None
 if a.continue_browser:
     session = json.loads((root / '.runs' / a.continue_browser / 'status.json').read_text())['browser_session_id']
-status.update(browser_session_id=session, continued_browser_from=a.continue_browser)
+status.update(browser_session_id=session, continued_browser_from=a.continue_browser, dispatch_deadline=a.deadline)
 write('command.json', {'cwd': a.workdir, 'selected_tools': a.only_tools.split(','),
     'environment_overrides': {'CLAUDE_HARNESS_RUN_ID': session or a.run_id,
         'CLAUDE_HARNESS_CURRENT_RUN_ID': a.run_id, 'CLAUDE_HARNESS_MODEL': a.model,

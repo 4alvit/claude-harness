@@ -61,7 +61,7 @@ class ProtocolTests(unittest.TestCase):
         self.request("initialize")
         arguments = {"idempotency_key": "task1", "task": "Read README", "workdir": str(ROOT),
                      "acceptance_criteria": "Cite README", "handoff_from": "job-" + "a" * 32,
-                     "continue_browser_from": "job-" + "b" * 32}
+                     "continue_browser_from": "job-" + "b" * 32, "candidate_id": "candidate-" + "c" * 64}
         self.store.submit.return_value = {"job_id": "j1", "state": "queued"}
         self.assertFalse(self.request("tools/call", {"name": "harness_submit", "arguments": arguments})["result"]["isError"])
         self.store.submit.assert_called_once_with(**arguments)
