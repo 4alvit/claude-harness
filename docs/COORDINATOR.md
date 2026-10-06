@@ -27,6 +27,9 @@ For code delivery across multiple stages, use the host-only
 code, runs explicit host checks, collects bounded independent reviews and
 tracks repair rounds in SQLite. It does not add a new worker tool catalog or
 turn a successful self-report into acceptance.
+Follow the [seven-step code example](examples/code-workflow/README.md) to prepare
+a failing baseline, run North → host checks → Nemotron and inspect the result.
+For an installation check, use the [bounded read walkthrough](examples/post-upgrade/README.md).
 
 ```mermaid
 flowchart TD
@@ -56,6 +59,17 @@ provenance hashes match. These two optional fields extend `harness_submit`;
 the parent catalog still has five tools and worker startup instructions do not
 grow. See [API rules](COORDINATOR_API.md#stage-transitions-and-compact-evidence)
 and [concrete submissions](TASK_RECIPES.md#continue-a-completed-stage-through-mcp).
+
+These text and ownership transitions do not transport an implementation's code.
+Use `candidate_id` for a retained immutable code version or the host workflow
+CLI to manage candidate stages. The next stage still has its own task, tool
+subset and budget; none of these fields imports the parent's conversation.
+
+After a server upgrade, [reconnect the actual parent](INSTALLATION.md#reconnect-the-parent-mcp-client)
+and request summary capabilities in that chat. The verified desktop app uses
+the existing server's off/on switch. Check for `candidate_id`, `workflow`,
+`handoff_from` and `continue_browser_from`, rather than relying on the unchanged
+MCP `serverInfo.version` value. Standalone discovery is a separate connection.
 
 ## Install for a coordinator
 

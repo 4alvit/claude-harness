@@ -12,6 +12,14 @@ Its host checks complement these exact-sequence smoke contracts; they do not
 replace them or claim general model quality. [Task recipes](TASK_RECIPES.md)
 cover other tool subsets, skills and context measurements.
 
+For a simpler installation check, follow the
+[post-upgrade MCP walkthrough](examples/post-upgrade/README.md): reconnect the
+current chat, read three synthetic rows and check the saved result independently.
+For candidate delivery, use the [code workflow walkthrough](examples/code-workflow/README.md)
+with a failing baseline, external oracle and candidate-bound receipts. These
+examples have their own host checks; do not pass them to `bin/verify-run`, which
+expects the specific fixture manifests described below.
+
 ## Workspace code fixture
 
 ```bash

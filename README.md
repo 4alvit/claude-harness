@@ -15,6 +15,15 @@ and PR verification.
 and MCP calls with exact tool subsets and optional skills. The
 [portable evaluation examples](docs/examples/delivery-evaluation/README.md)
 publish the synthetic test prompts, input fixtures and independent code checks.
+For complete step-by-step runs, use [post-upgrade MCP acceptance](docs/examples/post-upgrade/README.md)
+or [implementation, host checks and review](docs/examples/code-workflow/README.md).
+Each guide explains what starts a model, what success looks like and how to
+recover without replaying an uncertain action.
+
+The working installation on this Mac is `~/victron/claude-harness`.
+`~/victron/claude-harness-staged-context` is a development worktree. Merging a PR
+does not update either a running proxy or an existing parent MCP connection;
+follow the [upgrade procedure](docs/INSTALLATION.md#upgrade-an-existing-installation).
 
 A local worker pool for Codex, OpenCode, agy and Claude CLI coordination,
 and direct use from iTerm2:
@@ -79,6 +88,10 @@ as a stdio MCP server in the parent client. Generate the matching format with
 (also `claude`, `agy`, `codex`). See the [complete setup](docs/COORDINATOR.md).
 After upgrading the proxy, restart it when no run is active: the runner now
 requires context admission policy 1, as well as per-run model routing.
+Reconnect the existing `fcc-harness` entry in the parent as well. In the verified
+desktop interface, switch it off and on; there was no Restart button. Confirm
+the new fields with `harness_capabilities` in the same chat before submitting
+work. See [client reconnection](docs/INSTALLATION.md#reconnect-the-parent-mcp-client).
 
 `setup` installs the tested Peekaboo 4.5.0 locally in `.vendor`, verifies the
 archive SHA-256, and generates MCP configurations with absolute paths.
