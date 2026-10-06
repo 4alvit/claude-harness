@@ -184,7 +184,7 @@ def select_model(model_name: str | None = None, profile: str = "observe", *, ref
         limits = catalog_limits(row)
     except ContextBudgetError as error:
         raise ModelPolicyError(str(error)) from error
-    return {**selected, "context_limits": limits, "tokenizer": architecture.get("tokenizer"), "verified": True, "inference_allowed": True, "input_modalities": inputs, "supported_parameters": parameters, "pricing": row["pricing"], "catalog": {"source": snapshot["source"], "fetched_at": snapshot["fetched_at"], "age_seconds": round(age, 3), "fresh": True, "sha256": snapshot.get("sha256")}}
+    return {**selected, "context_limits": limits, "tokenizer": architecture.get("tokenizer"), "hugging_face_id": row.get("hugging_face_id"), "verified": True, "inference_allowed": True, "input_modalities": inputs, "supported_parameters": parameters, "pricing": row["pricing"], "catalog": {"source": snapshot["source"], "fetched_at": snapshot["fetched_at"], "age_seconds": round(age, 3), "fresh": True, "sha256": snapshot.get("sha256")}}
 
 
 def custom_headers(selection: dict, run_id: str) -> str:
@@ -196,6 +196,9 @@ def custom_headers(selection: dict, run_id: str) -> str:
 def record_health(event: dict, *, path: Path | None = None) -> None:
     """Append only reviewed scalar metadata under an interprocess lock."""
     allowed = {"run_id", "kind", "request_kind", "alias", "catalog_id", "fcc_model", "status", "http_status", "elapsed_seconds", "tool_roundtrip", "image_check", "resolved_upstream_model", "resolved_upstream_provider", "resolution_provenance", "error_type", "catalog_fetched_at", "rate_limit_origin", "provider_dispatch_observed", "context_policy_version", "context_estimator", "context_stage", "context_length", "input_token_estimate", "output_token_reserve", "uncertainty_token_reserve", "input_token_allowance", "estimated_remaining_tokens", "image_count", "image_token_reserve", "text_json_bytes", "converted_text_json_bytes"}
+    allowed.update({"tokenizer_status", "tokenizer_method", "tokenizer_backend", "tokenizer_fingerprint",
+                    "tokenizer_source", "tokenizer_exact_request", "tokenizer_anthropic_json_tokens",
+                    "tokenizer_converted_json_tokens"})
     safe = {key: value for key, value in event.items() if key in allowed and (value is None or isinstance(value, (str, int, float, bool)))}
     safe = {key: value[:256] if isinstance(value, str) else value for key, value in safe.items()}
     safe["recorded_at"] = utc_now()

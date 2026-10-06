@@ -44,7 +44,8 @@ TOOLS = [
         "profile": string(40), "mode": string(enum=["read", "edit", "act"]),
         "only_tools": {"type": "array", "items": string(120), "minItems": 1, "maxItems": 32, "uniqueItems": True},
         "model": string(160), "timeout": {"type": "number", "minimum": 1, "maximum": 7200},
-        "max_turns": integer(1, 100), "acceptance_criteria": string(8192), "base_commit": string(64)},
+        "max_turns": integer(1, 100), "acceptance_criteria": string(8192), "base_commit": string(64),
+        "continue_browser_from": string(80), "handoff_from": string(80)},
         ("idempotency_key", "task", "workdir", "acceptance_criteria"), idempotent=True),
     tool("harness_wait", "Wait up to 20 seconds for job events after cursor. Keep the returned cursor; reconnect using the same job ID.", {
         "job_id": string(80), "cursor": integer(0, 2147483647), "timeout": {"type": "number", "minimum": 0, "maximum": 20}},

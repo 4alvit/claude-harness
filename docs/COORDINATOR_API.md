@@ -134,6 +134,12 @@ Optional arguments:
 - `timeout`: execution timeout in seconds, from 1 through 7,200, default 600.
   Fractional values are allowed within this range. This is not a queue expiry.
 - `max_turns`: integer from 1 through 100, default 20.
+- `continue_browser_from`: completed successful predecessor **job ID in this
+  store**, at most 80 characters. Continues owned browser tabs, not a model
+  conversation. Requires browser/full profile and selected Chrome tools.
+- `handoff_from`: completed successful source **job ID in this store**, at most
+  80 characters. Appends bounded, explicitly untrusted prior observations.
+  Independent of browser continuation; either or both fields may be used.
 - `base_commit`: edit mode only. The current engine requires an exact,
   locally resolvable 40-character Git commit ID, not a branch name or abbreviated
   SHA. Defaults to the source checkout's `HEAD`; uppercase hex is normalized.
@@ -165,8 +171,56 @@ catalog remains a direct-runner capability, not a coordinator shortcut.
 The MCP API has no `skill`, `context_from`, `continue_browser`, `executable`,
 `proxy_port`, `lock_file`, shell-command or arbitrary environment argument.
 Their direct-runner equivalents are not forwarded by this server. Unknown fields
-are rejected. To hand off context, supply a short, explicitly reviewed task; do
-not treat a job ID as a conversation-resume token.
+are rejected. Use `handoff_from` for compact observations and
+`continue_browser_from` for browser ownership. Neither resumes the previous
+model conversation; submit an explicit, independently scoped new task.
+
+### Stage transitions and compact evidence
+
+Both references must identify jobs from this store with completed/succeeded,
+matching final runner evidence and released execution, worker and controller
+ownership. Cancelled, live, failed, uncertain and host-resolved uncertain sources
+are rejected. The original workspace must retain its allowed identity; an edit
+source must still use its exact store-owned worktree. Files, source job/request
+identity and execution workspace are snapshotted at submission and revalidated
+immediately before launching the next runner. A stale, replaced, symlinked or
+inconsistent source fails before that launch. This is same-user provenance
+validation, not protection against hostile code with the user's account access.
+
+Browser continuation additionally requires the same execution workdir and a
+browser/full predecessor with selected Chrome tools. A transaction reserves one
+next job for the browser session, including while queued. Continue from the
+newest successful job, not an earlier ancestor. Competing branches are rejected.
+An idempotent retry returns the existing child before rereading mutable evidence;
+it never launches a second child. Cancellation while still queued and before any
+launch intent atomically restores the predecessor as the head. Once dispatch is
+reserved, cancellation/failure/uncertainty keeps the chain consumed: inspect
+partial effects and start a separately scoped session rather than replaying an
+old predecessor. Existing runner browser-session and shared desktop locks remain
+in force. No new site grant, tab ownership or tool permission is inferred.
+
+Lineage belongs to this store. Direct CLI runs and another store do not update
+its session head: locks prevent overlapping cooperating owners, not an intervening
+sequential action from a different controller. Keep each browser chain under one
+store/controller; do not mix direct continuation or another pool into it. Re-observe
+mutable browser state on every new stage even when all saved hashes still match.
+
+A handoff may cross independently allowed workdirs, including edit → read/check.
+It does not copy edited files into the target: the parent must choose accessible
+source files explicitly, or separately integrate the changes. Only a projection
+of the source's structured report is injected, capped at **12,288 UTF-8 bytes**
+including JSON escaping and provenance. It contains bounded summary, evidence,
+changes, blockers, optional next action, route/tool metadata, explicit omissions,
+and fixed source-file references. The source task, transcript, screenshots,
+arbitrary artifact contents and acceptance receipts are not injected. An
+artifact-directory reference is uninspected and does not prove an artifact exists.
+
+Report text remains historical, untrusted data. It cannot authorize actions or
+change the new job's exact tools, model, mode or acceptance criteria. Truncation
+is explicit; inspect the referenced full evidence when a necessary detail is
+missing. Provenance binds the source directory identity, fixed evidence file
+hashes and final text hash. Source success and hash consistency do not establish
+independent acceptance, and no verified-memory receipt is created automatically.
 
 ### Submission and idempotency example
 
@@ -300,7 +354,9 @@ This tool takes only the required `job_id` and returns a snapshot with:
   task and worker-report evidence. Recovery results can have a different subset
   of fields; inspect state and evidence rather than assuming a success shape.
 - `provenance`: source and execution workdirs, selected base, requested model,
-  resolved reviewed route, exact tools and request hashes. Requested model can
+  resolved reviewed route, exact tools and request hashes. Stage jobs also expose
+  source job IDs, browser session lineage and compact handoff metadata/hashes
+  without returning the injected historical text. Requested model can
   be null when the caller used the default. This is not independent proof of
   the actual upstream provider/model identity.
 - `acceptance_criteria`: at most 2,048 characters, with

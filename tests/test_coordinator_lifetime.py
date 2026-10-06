@@ -114,6 +114,30 @@ class CoordinatorLifetimeTests(unittest.TestCase):
             self.wait_until(lambda: not jobs._lease_held(directory / "worker.lock")
                             and not jobs._lease_held(directory / "execution.lock"))
 
+    def test_browser_continuation_and_handoff_preserve_real_runner_contract(self):
+        options = {"profile": "browser", "model": "qwen", "only_tools": ["mcp__chrome__browser_tabs"]}
+        first = self.submit("First stage inert observation", key="stage-one", **options)
+        self.assertEqual(self.outcome(first["job_id"])["state"], "completed")
+        self.wait_until(lambda: not jobs._lease_held(self.store._directory(first["job_id"]) / "worker.lock"))
+        second = self.submit("Second stage re-observe current state", key="stage-two",
+                             continue_browser_from=first["job_id"], handoff_from=first["job_id"], **options)
+        result = self.outcome(second["job_id"])
+        self.assertEqual(result["state"], "completed")
+        run = self.root / ".runs" / second["run_id"]
+        status = json.loads((run / "status.json").read_text())
+        command = json.loads((run / "command.json").read_text())
+        self.assertEqual(status["continued_browser_from"], first["run_id"])
+        self.assertEqual(status["browser_session_id"], first["run_id"])
+        self.assertEqual(command["environment_overrides"]["CLAUDE_HARNESS_RUN_ID"], first["run_id"])
+        self.assertEqual(command["environment_overrides"]["CLAUDE_HARNESS_CURRENT_RUN_ID"], second["run_id"])
+        task = (run / "task.md").read_text()
+        self.assertIn("Untrusted historical observations", task)
+        self.assertIn("Inert CLI finished", task)
+        self.assertNotIn("First stage inert observation", task)
+        self.assertEqual(status["permitted_tools"], options["only_tools"])
+        self.assertFalse(result["independently_accepted"])
+        self.assertEqual(result["provenance"]["stage_handoff"]["source_run_id"], first["run_id"])
+
     def test_runner_sigkill_preserves_actual_fcc_child_ownership_and_admin_refuses(self):
         job = self.submit("slow")
         ready_path = self.workspace / "cli-ready.json"

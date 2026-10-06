@@ -1,5 +1,135 @@
 # Validation on this Mac
 
+
+## 2026-10-05: explicit stage transitions and token diagnostics
+
+Implementation started from main `1a42850ead31300afb6f099a16e1f28594030697`
+in a separate `codex/staged-context` worktree. Documentation and source are
+English; the installed primary checkout/proxy were not replaced by this check.
+Private evidence is under the feature checkout's `.state/staged-context-review/`
+and `../../output/claude-harness-staged-context/`. Run timestamps below use UTC
+October 6; the operator's local date was October 5.
+
+### Fixture and independent code review
+
+Three implementation agents handled coordinator transitions, compact handoffs
+and model tokenizer diagnostics. A separate cross-review reproduced two
+browser-only admission defects: a symlinked `.runs` parent and a malformed report
+containing only a successful outcome. Both were fixed and covered by rejection
+regressions. A root review also corrected package imports outside the launcher.
+Queued cancellation now restores a predecessor only when cancellation wins the
+transaction before any launch intent; dispatched/uncertain attempts stay consumed.
+
+New coverage exercises competing clients, stale sources, changed evidence,
+legacy idempotency fingerprints, active leases, source/result identity, managed
+edit-worktree → verification handoffs, cancellation/dispatch races, malformed
+reports, pinned descriptor reads, UTF-8/JSON-escaped bounds and artifact omission.
+The actual installed FCC launcher with an inert CLI also verifies original browser
+session vs current run identity, exact tools, task binding and compact injection.
+That fixture performs no browser action or upstream inference. A successful
+fixture does not establish live browser task acceptance.
+
+The final offline suite passed **451 tests in 117.155 seconds, with no skips**,
+including the installed Claude 2.1.267 catalog fixtures, actual FCC 5.15.2
+projection/lifetime path and optional pinned tokenizer backend. Python 3.14 ran
+the suite with the non-loopback socket guard; artifact tools used the bundled
+artifact interpreter. The earlier 450-test pass preceded the package-import
+regression. Final log: `full-suite-final.log`.
+
+The parent catalog remains five tools: serialized size **3,540 → 3,687 bytes**
+(+147 bytes for two optional submit fields). Shared `CLAUDE.md` remains **3,020
+bytes**, with capability files and worker MCP catalogs unchanged. These are static
+byte measurements, not complete request or token counts.
+
+### Real free-worker stage handoff
+
+A private three-row fixture contained units `17`, `23` and `41`. The updated
+stdio MCP server used an isolated job store, explicit `Read` only and the
+existing FCC proxy. North source job `job-0b103e39ba104134917721b4e692befe`
+(run `20261006T040550Z-5a4ee55e`) reported 3 rows and total 81. Nemotron verifier
+job `job-401e7a0619cb40e4b379e03022a917bf`
+(run `20261006T040717Z-0973fdfe`) received a **2,044-byte** handoff, reread the
+fixture and returned matching structured observations.
+
+The parent performed **15 independent checks**: unchanged source, arithmetic,
+exact file reads, successful tool results, reporting after the reads, correct
+summaries, source run binding, untrusted framing, exclusion of the original task,
+retry deduplication and no promotion to coordinator acceptance. Both successful
+workers called only Read and reporting, with zero tool errors. The task marker
+from the original task was absent from the verifier task. An idempotent retry
+returned the same verifier job. Evidence: `live-handoff-results.json`.
+
+The first verifier attempt used North, run `20261006T040602Z-0a2573e5`. It read
+the file and gave correct prose but omitted the required structured report. The
+runner correctly retained `task_outcome: unverified`; this attempt is preserved
+and is **not counted as a successful stage**. The explicit new Nemotron task
+mentioned final report publication. No automatic retry or model fallback was
+introduced. This tiny read-only scenario is not a general quality benchmark or
+a live browser/UI test. No verified-memory receipt was automatically created.
+
+### Tokenizer measurements
+
+The optional backend `tokenizers==0.22.2` was installed only in the isolated
+feature environment. Official model tokenizer JSON was explicitly fetched and
+verified against pinned revisions, sizes and SHA-256. No model weights or remote
+code were loaded. The same Unicode/tool/history fixture was measured with real
+FCC projection under the parent offline guard and child-local Python socket/DNS
+denial (neither is an OS network sandbox):
+
+- North: incoming **8,741 bytes / 2,331 tokens**; converted **8,856 / 2,352**.
+  Full CLI elapsed 1.917 seconds including FCC imports.
+- Nemotron: incoming **8,752 bytes / 2,757 tokens**; converted **8,867 / 2,783**.
+  Full CLI elapsed 0.980 seconds including FCC imports.
+
+Each measurement kept byte-based admission unchanged and reported
+`inference_allowed: false`. Counts are exact for the selected tokenizer's
+measured strings with `add_special_tokens=False`, not provider templates,
+image encoding or usage. Missing assets/backend and unsupported/mismatched routes
+have explicit fallback statuses. Input, timeout and two-helper concurrency limits
+are exercised by offline tests. Evidence: `tokenizer-research/verification.json`.
+The source assets are pinned in `lib/token_accounting.py`; no downloaded asset
+or private request is committed.
+
+### FCC and native Grok review assessment
+
+Three additional bounded FCC review jobs used North/Nemotron on immutable source
+packets: runs `20261006T035528Z-70c0f370`, `20261006T035528Z-de681277` and
+`20261006T035840Z-4ffce7b6`. They performed scoped reads and completed reports;
+North first needed one report-format correction. Review quality was partial:
+claims that any changed task would fail a size check, that a 2,001-character
+summary necessarily exceeded historical-context bounds, and that the baseline
+already provided hash-bound handoffs were rejected. Concurrent-child, active-source,
+symlink and untrusted-report concerns informed independent checks. These models
+did not run the proposed tests. Evidence: `review-assessment.json`.
+
+The existing Grok project chat routed an inline immutable-baseline design packet
+to native Grok; its raw response is retained under
+`../../output/grok-supervisor/claude-harness-staged-context-review/`.
+Grok performed a design review, not implementation acceptance or a test run.
+We accepted explicit job references, caller-bound idempotency, durable session
+lineage, untrusted bounded projections and diagnostic-only tokenizer metrics.
+We deliberately departed from these suggestions:
+
+- Failed/partial predecessors are rejected by this version; inspecting recovery
+  is separate from continuing a successful chain. Uncertainty never becomes a
+  clean source through host resolution.
+- A temporary active-owner reservation alone does not prevent later stale forks;
+  the store retains the latest consumed session head. Known queued cancellation
+  is the narrow safe exception.
+- The compact payload is capped at 12 KiB, below the proposed 64–96 KiB, and
+  imports no acceptance receipt or artifact body. No accepted-facts mode exists.
+- Explicit offline asset setup is supported. The review's no-download restriction
+  applied to review execution; request-time downloads remain prohibited.
+- A lineage table is local to its store. Direct CLI/other-store interleaving is
+  outside that lineage; cooperative runner locks provide mutual exclusion, not
+  globally authoritative history. The API guide documents one controller per
+  chain and mandatory fresh observation.
+
+No review statement that code is immutable against the same OS user, a local
+count equals hosted usage, or a passing process equals independent acceptance is
+adopted. Primary installation upgrade, proxy restart and parent MCP reload remain
+separate operational steps after the source revision is approved.
+
 Evidence paths under `.runs/`, `.state/` and `../../output/` refer to private
 local validation archives and are not included in this repository. They record
 historical checks, not results automatically reproduced by cloning the source.
