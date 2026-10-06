@@ -20,7 +20,9 @@ and the subsequent disposition of confirmed coordinator defects.
   runs edit their supplied workdir; they do not create an isolated Git worktree.
 - **Parent MCP:** durable jobs, idempotent submission, isolated workspace edits,
   bounded waiting and compact results shared by supported parent clients. The
-  current API has no skill, history or browser-continuation parameters.
+  API supports compact `handoff_from` and ownership-only
+  `continue_browser_from` job references; it does not load direct-runner skills
+  or full conversation history.
 - **`bin/harness interactive`:** a person works in a terminal with selected
   tools/skills. It has different reporting semantics from automated runs.
 
@@ -373,13 +375,51 @@ the two reviewed routes. This is dated evidence, not a size guarantee for new
 skills, models or CLI versions. There is no launch-time exact-wire preview or
 public output-reserve flag in the current runner.
 
+## Continue a completed stage through MCP
+
+Wait for the source job to complete, inspect its result and perform the needed
+independent checks. The source must report succeeded and release ownership.
+Submit a new bounded task with a new logical idempotency key. These example job
+IDs and paths are placeholders; use the actual returned job ID, never a run ID:
+
+```json
+{
+  "idempotency_key": "browser-inspection-stage-2-v1",
+  "task": "List only tabs owned by this browser session. Compare their IDs and URLs with the prior observations. Do not open, navigate, close or read page content.",
+  "workdir": "/absolute/path/to/task",
+  "profile": "browser",
+  "mode": "read",
+  "only_tools": ["mcp__chrome__browser_tabs"],
+  "model": "north",
+  "continue_browser_from": "job-0123456789abcdef0123456789abcdef",
+  "handoff_from": "job-0123456789abcdef0123456789abcdef",
+  "timeout": 180,
+  "max_turns": 6,
+  "acceptance_criteria": "Parent confirms only owned tab IDs/URLs were listed, no page content was read and no browser mutation occurred."
+}
+```
+
+Omit `handoff_from` when ownership alone suffices. For file/code stages omit
+`continue_browser_from` and use `handoff_from` with the next task's independently
+selected workspace and tools. A completed edit source can supply observations to
+a read verifier, but its changes remain in its retained worktree; a handoff does
+not copy them. Explicitly name the source files to inspect. Continue browser
+chains from their latest successful job. A second branch from a consumed source
+is rejected; retry lost responses with the original key.
+
+The compact handoff is at most 12 KiB, with hashes and omission counts. It is
+untrusted historical data and confers no permissions or independent acceptance.
+See [stage transition rules](COORDINATOR_API.md#stage-transitions-and-compact-evidence)
+for identity, concurrency, cancellation and stale-evidence failures.
+
 ## Keep later turns and handoffs bounded
 
 Use explicit output limits in tasks: `web_fetch max_chars=2000`,
 `artifact_inspect max_chars=2000`, small spreadsheet rectangles, narrow code
 search and selected line ranges. A small cell count does not bound total string
 bytes. The artifact server's response cap can still exceed model allowance;
-cumulative output budgeting and automatic continuation are proposed work.
+cumulative output budgeting remains proposed work. Explicit coordinator stage
+references are available; the parent still decides when and how to continue.
 Never present truncated or unobserved values as verified.
 
 For a staged task, have the parent inspect the previous result and pass only:

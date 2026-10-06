@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+task_root="$(cd "$(dirname "$0")/.." && pwd)"
+task_python="${FCC_PYTHON:-$HOME/.local/share/uv/tools/free-claude-code/bin/python}"
+if [[ ! -x "$task_python" ]]; then
+  task_python="python3"
+fi
+umask 077
+exec "$task_python" "$task_root/lib/token_accounting.py" "$@"
