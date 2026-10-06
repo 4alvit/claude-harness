@@ -116,7 +116,9 @@ class RunnerTests(unittest.TestCase):
         self.runner = self.root / "bin/harness"
         shutil.copy2(SOURCE, self.runner)
         (self.root / "lib").mkdir()
-        for module in ("skills.py", "model_policy.py", "context_budget.py", "run_reports.py", "service_profiles.py", "worker_instructions.py", "launch_lifetime.py"):
+        for module in ("skills.py", "model_policy.py", "context_budget.py", "run_reports.py", "service_profiles.py",
+                       "worker_instructions.py", "launch_lifetime.py", "stage_handoff.py", "verified_memory.py",
+                       "token_accounting.py"):
             shutil.copy2(SOURCE.parents[1] / "lib" / module, self.root / "lib" / module)
         shutil.copytree(SOURCE.parents[1] / "integrations", self.root / "integrations", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(SOURCE.parents[1] / "reporting", self.root / "reporting", ignore=shutil.ignore_patterns("__pycache__"))

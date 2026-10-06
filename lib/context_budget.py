@@ -1,8 +1,8 @@
 """Conservative, content-free admission evidence for complete FCC requests.
 
-No model tokenizer is installed or claimed. UTF-8 JSON bytes deliberately count
-as token units, while images receive a dimension-based reservation instead of
-counting their base64 as text. Provider-specific encoding can still differ.
+UTF-8 JSON bytes remain conservative admission units; optional pinned local
+model tokenizers measure serialized text separately. Images receive a dimension
+reservation. Neither diagnostic proves provider-template or actual usage counts.
 """
 from __future__ import annotations
 
@@ -11,6 +11,11 @@ import binascii
 import json
 import math
 import struct
+
+if __package__:
+    from .token_accounting import diagnostics as tokenizer_diagnostics
+else:
+    from token_accounting import diagnostics as tokenizer_diagnostics
 
 POLICY_VERSION = 1
 ESTIMATOR = "utf8_bytes_plus_image_reserve_v1"
@@ -146,7 +151,7 @@ def _image_reservation(block: dict) -> int:
     return 4096 + 4 * math.ceil(width / 16) * math.ceil(height / 16)
 
 
-def _measure(payload: dict) -> tuple[dict, int, int]:
+def _measure(payload: dict) -> tuple[dict, int, int, str]:
     image_units = 0
     image_count = 0
 
@@ -180,8 +185,9 @@ def _measure(payload: dict) -> tuple[dict, int, int]:
     components = {key + "_bytes": size(measured[key]) if key in measured else 0 for key in ("system", "tools", "messages")}
     components["other_bytes"] = size({key: value for key, value in measured.items() if key not in ("system", "tools", "messages")})
     # Count complete serialization (including all top-level keys and punctuation).
-    components["text_json_bytes"] = size(measured)
-    return components, image_units, image_count
+    serialized = json.dumps(measured, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    components["text_json_bytes"] = len(serialized.encode("utf-8"))
+    return components, image_units, image_count, serialized
 
 
 def admit_request(payload: dict, selection: dict, *, token_count: bool = False, converted_payload: dict | None = None) -> dict:
@@ -194,11 +200,12 @@ def admit_request(payload: dict, selection: dict, *, token_count: bool = False, 
     if output is not None and (type(output) is not int or output < 0):
         raise ContextBudgetError("max_tokens must be a nonnegative integer")
     output = 0 if token_count else output or FCC_DEFAULT_OUTPUT_TOKENS
-    components, image_units, image_count = _measure(payload)
+    components, image_units, image_count, serialized = _measure(payload)
     converted_units = 0
     converted_bytes = 0
+    converted_serialized = None
     if converted_payload is not None:
-        converted, converted_images, _ = _measure(converted_payload)
+        converted, converted_images, _, converted_serialized = _measure(converted_payload)
         converted_bytes = converted["text_json_bytes"]
         converted_units = converted_bytes + converted_images
     # A conversation with assistant history is continued. Compacted conversations
@@ -219,6 +226,7 @@ def admit_request(payload: dict, selection: dict, *, token_count: bool = False, 
                "input_token_estimate": estimate, "output_token_reserve": output,
                "uncertainty_token_reserve": margin, "input_token_allowance": allowance,
                "estimated_remaining_tokens": allowance - estimate}
+    metrics.update(tokenizer_diagnostics(selection, serialized, converted_serialized))
     completion = limits.get("max_completion_tokens")
     if completion is not None and output > completion:
         raise ContextBudgetError("Requested output exceeds the advertised model completion limit; lower max_tokens or select a reviewed model with sufficient capacity", metrics)

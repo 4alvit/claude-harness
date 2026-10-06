@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Host-only code workflows with durable state and explicit verification commands."""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import stat
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+from coordinator_jobs import Store
+from coordinator_mcp import bounded_json, parse_json
+
+
+def read_spec(path):
+    """Read a small local host-authored manifest, without following a final symlink."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
+            raise ValueError("Workflow spec must be a regular JSON file of at most 64 KiB")
+        raw = stream.read(65537)
+    if len(raw) > 65536:
+        raise ValueError("Workflow spec exceeds 64 KiB")
+    value = parse_json(raw.decode("utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError("Workflow spec must be a JSON object")
+    return value
+
+
+def positive_seconds(value):
+    number = float(value)
+    if not math.isfinite(number) or not 0.1 <= number <= 86400:
+        raise argparse.ArgumentTypeError("Expected 0.1..86400 seconds")
+    return number
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state-dir", type=Path, default=ROOT / ".state/coordinator")
+    commands = parser.add_subparsers(dest="command", required=True)
+    initialize = commands.add_parser("init", help="Initialize a pool with explicit allowed workspace roots")
+    initialize.add_argument("--allow-root", type=Path, action="append", required=True)
+    initialize.add_argument("--max-running", type=int, choices=range(1, 9), default=2)
+    create = commands.add_parser("create", help="Save a host-authored task and check manifest; does not run it")
+    create.add_argument("--spec", type=Path, required=True)
+    create.add_argument("--key", required=True, help="Stable idempotency key for this logical workflow")
+    for name, help_text in (
+        ("status", "Read a compact recovery checkpoint"),
+        ("advance", "Perform one durable transition, possibly running configured checks"),
+        ("run", "Drive a saved workflow until terminal or the local wait limit"),
+        ("cancel", "Request cancellation; inspect any already dispatched actions"),
+    ):
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("workflow_id")
+        if name == "run":
+            command.add_argument("--wait-timeout", type=positive_seconds, default=3600)
+            command.add_argument("--poll-interval", type=positive_seconds, default=1)
+    listing = commands.add_parser("list", help="List recent workflows")
+    listing.add_argument("--limit", type=int, default=10)
+    capture = commands.add_parser("capture", help="Capture a completed successful edit job as a code candidate")
+    capture.add_argument("job_id")
+    candidate = commands.add_parser("candidate", help="Read and revalidate a saved code candidate")
+    candidate.add_argument("candidate_id")
+    args = parser.parse_args()
+    if os.environ.get("HARNESS_RUN_DIR") or os.environ.get("CLAUDE_HARNESS_CURRENT_RUN_ID"):
+        parser.error("Delegated workers cannot operate host workflows")
+    os.umask(0o077)
+    try:
+        if args.command == "init":
+            store = Store(args.state_dir, allowed_roots=args.allow_root, max_running=args.max_running)
+            value = {"state_dir": str(store.state_dir), **store.capabilities()}
+        else:
+            store = Store.reopen(args.state_dir)
+            if args.command == "capture":
+                value = store.capture_candidate(args.job_id)
+            elif args.command == "candidate":
+                value = store.candidate(args.candidate_id)
+            else:
+                from coordinator_workflows import WorkflowStore, TERMINAL
+                workflows = WorkflowStore(store)
+                if args.command == "create":
+                    value = workflows.create(read_spec(args.spec), args.key)
+                elif args.command == "list":
+                    value = {"workflows": workflows.list(limit=args.limit)}
+                elif args.command == "run":
+                    deadline = time.monotonic() + args.wait_timeout
+                    previous = None
+                    while True:
+                        value = workflows.advance(args.workflow_id)
+                        progress = {key: value.get(key) for key in
+                                    ("workflow_id", "state", "phase", "round", "active_job_id", "reason")}
+                        if progress != previous:
+                            print(json.dumps(progress, ensure_ascii=False), file=sys.stderr, flush=True)
+                            previous = progress
+                        if value["state"] in TERMINAL:
+                            break
+                        if time.monotonic() >= deadline:
+                            value = {**value, "driver_wait_expired": True}
+                            break
+                        time.sleep(min(args.poll_interval, max(0, deadline - time.monotonic())))
+                else:
+                    value = getattr(workflows, args.command)(args.workflow_id)
+        print(bounded_json(value), flush=True)
+        if args.command == "run" and value["state"] != "ready":
+            return 2
+        return 0
+    except KeyboardInterrupt:
+        print("Workflow driver interrupted. Saved jobs remain inspectable; use status, run or cancel explicitly.", file=sys.stderr)
+        return 130
+    except (ValueError, OSError, UnicodeError):
+        # A manifest or subprocess exception can contain private task content.
+        print(json.dumps({"ok": False, "error": "Workflow operation failed. Check the manifest, saved state and retained evidence; do not replay uncertain actions."}))
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -45,6 +45,9 @@ The [shared MCP coordinator guide](docs/COORDINATOR.md) covers client setup,
 durable jobs, isolated editing worktrees, cancellation, independent acceptance,
 verified handoffs and complete-request context limits. Ordinary workers do not
 inherit the coordinator tools or its conversation history.
+Use [durable code workflows](docs/CODE_WORKFLOWS.md) for an implementation,
+host-check and independent-review loop that preserves the candidate code and
+can resume from a saved checkpoint. The host CLI loads its manifest on demand.
 See the [native Grok context review](docs/CONTEXT_REVIEW.md) for independently
 checked savings, remaining limits and the next validation priorities.
 

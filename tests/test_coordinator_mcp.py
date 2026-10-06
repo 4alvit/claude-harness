@@ -46,6 +46,10 @@ class ProtocolTests(unittest.TestCase):
             ("harness_wait", {"job_id": "x", "timeout": 21}),
             ("harness_wait", {"job_id": "x", "cursor": True}),
             ("harness_submit", {"task": "x" * 32769}),
+            ("harness_submit", {"idempotency_key": "stage", "task": "Inspect", "workdir": str(ROOT),
+                                "acceptance_criteria": "Verify", "handoff_from": {"path": "/private"}}),
+            ("harness_submit", {"idempotency_key": "stage", "task": "Inspect", "workdir": str(ROOT),
+                                "acceptance_criteria": "Verify", "continue_browser_from": "x" * 81}),
             ("unknown", {}),
         ]:
             result = self.request("tools/call", {"name": name, "arguments": arguments})
@@ -55,7 +59,9 @@ class ProtocolTests(unittest.TestCase):
 
     def test_submit_wait_result_cancel_forward_exact_validated_fields(self):
         self.request("initialize")
-        arguments = {"idempotency_key": "task1", "task": "Read README", "workdir": str(ROOT), "acceptance_criteria": "Cite README"}
+        arguments = {"idempotency_key": "task1", "task": "Read README", "workdir": str(ROOT),
+                     "acceptance_criteria": "Cite README", "handoff_from": "job-" + "a" * 32,
+                     "continue_browser_from": "job-" + "b" * 32, "candidate_id": "candidate-" + "c" * 64}
         self.store.submit.return_value = {"job_id": "j1", "state": "queued"}
         self.assertFalse(self.request("tools/call", {"name": "harness_submit", "arguments": arguments})["result"]["isError"])
         self.store.submit.assert_called_once_with(**arguments)
