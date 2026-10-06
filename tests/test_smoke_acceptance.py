@@ -261,6 +261,27 @@ class AcceptanceTests(unittest.TestCase):
         self.events = [self.events[0], self.events[-1]]
         self.assertFalse(self.accepted())
 
+    def test_terminal_result_must_follow_every_action_and_observation(self):
+        self.make_run()
+        original = copy.deepcopy(self.events)
+        for position in (1, len(original) - 2):
+            with self.subTest(position=position):
+                self.events = copy.deepcopy(original)
+                terminal = self.events.pop()
+                self.events.insert(position, terminal)
+                self.assertFalse(self.accepted())
+                checks = acceptance.verify(self.run_id, self.manifest, root=self.root)['checks']
+                self.assertTrue(checks['terminal_event_success'])
+                self.assertFalse(checks['terminal_event_order'])
+
+    def test_only_rate_limit_telemetry_may_follow_terminal_result(self):
+        self.make_run()
+        self.events.append({'type': 'rate_limit_event', 'session_id': 'fixture-session'})
+        self.assertTrue(self.accepted())
+        self.events.append({'type': 'assistant', 'session_id': 'fixture-session',
+                            'message': {'content': [{'type': 'text', 'text': 'More work happened.'}]}})
+        self.assertFalse(self.accepted())
+
     def test_mismatched_run_model_catalog_and_cli_catalog_fail(self):
         self.make_run()
         original = copy.deepcopy((self.status, self.command, self.events))

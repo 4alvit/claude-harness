@@ -6,6 +6,11 @@ enters the worker's user context; the selected profile and optional `--only-tool
 subset continue to determine tool access. A pack cannot enable another tool,
 authenticate an account, or expand the task's authorized changes.
 
+For side-by-side tasks with no skill, one skill or combined capabilities, see
+[task recipes and context control](TASK_RECIPES.md). That guide also explains
+how to measure added context. The current coordinator MCP has no skill-selection
+field; use the direct runner for an explicitly selected pack.
+
 Every `run` and `interactive` launch passes an explicit reviewed model through
 the local FCC launcher adapter. See [MODELS.md](MODELS.md). Saved model
 preferences are not used. The examples below invoke the harness so that model,

@@ -1,0 +1,435 @@
+# Coordinator API and evidence reference
+
+This reference describes the implemented local coordinator contract. Read
+[COORDINATOR.md](COORDINATOR.md) for architecture and delegation policy,
+[INSTALLATION.md](INSTALLATION.md) for client registration and upgrades, and
+[TROUBLESHOOTING.md](TROUBLESHOOTING.md) for operational recovery. The authoritative
+schemas and validation are in [coordinator_mcp.py](../lib/coordinator_mcp.py);
+job policy and persistence are in [coordinator_jobs.py](../lib/coordinator_jobs.py).
+
+Use [task recipes](TASK_RECIPES.md) for parent prompts and concrete submissions,
+and [portable evaluation examples](examples/delivery-evaluation/README.md) for
+synthetic inputs and generated read/edit payloads. Direct-runner skill and
+continuation flags are intentionally distinguished from this API.
+
+These tools belong to a trusted parent client. Ordinary FCC workers receive
+their selected task tools and reporting tool, not this coordinator catalog.
+They do not automatically receive this document, other clients' conversations,
+or verified-memory records.
+
+## Startup, transport and configuration identity
+
+[bin/harness-mcp](../bin/harness-mcp) accepts:
+
+- `--allow-root PATH`: required and repeatable. Every root must resolve to an
+  existing directory when the store opens. Resolved, deduplicated roots are
+  sorted before recording the configuration.
+- `--state-dir PATH`: defaults to `.state/coordinator` under this harness
+  checkout. The state directory must be owned by the current OS user and must
+  not itself be a symlink; it is made private. The SQLite database must not be a
+  symlink. Use local storage.
+- `--max-running N`: integer from 1 through 8, default 2. This counts reserved
+  dispatching, running, cancelling and uncertain jobs, not just live processes.
+- `--check`: prints tool names, serialized catalog bytes, supported protocol
+  versions, transport and worker-inheritance metadata, then exits. It does not
+  open the store, validate its saved policy, resolve allowed roots, start workers,
+  check the proxy, or demonstrate a client connection.
+
+The persisted startup identity contains a configuration version, the absolute
+harness root, resolved allowed roots, concurrency limit and exact runner command.
+The runner command includes `sys.executable`, the Python interpreter executing
+the MCP server. Clients sharing a pool must therefore resolve the same interpreter
+as well as the same checkout and options. Different client `PATH` environments
+can produce a policy mismatch even when their visible `harness-mcp` command is
+identical. A changed identity is rejected; there is no in-place policy migration
+command. Do not edit SQLite configuration or erase the job store to bypass this
+check. Follow the installation and troubleshooting guides.
+
+Startup is refused when `HARNESS_RUN_DIR` or `CLAUDE_HARNESS_CURRENT_RUN_ID` marks
+the process as a delegated worker. This prevents accidental recursive delegation;
+it is not a security boundary against code running as the same local user.
+Allowed roots constrain eligible workspaces, not Bash filesystem permissions.
+
+The server uses newline-delimited JSON-RPC over stdio. Supported MCP protocol
+versions are `2024-11-05`, `2025-03-26`, `2025-06-18` and `2025-11-25`. It implements
+`initialize`, `ping`, `tools/list` and `tools/call`; this version has no resources,
+prompts, HTTP listener or streaming log subscription. Stdout is reserved for
+protocol responses. Notifications receive no response; transport-level request
+cancellation is not a substitute for `harness_cancel`.
+
+Input lines are limited to 128 KiB, including their JSON envelope. Tool payloads
+and complete response envelopes are each capped at 64 KiB. Oversized responses
+produce an error instead of a partial JSON document. Duplicate JSON keys,
+nonfinite numbers, NUL-containing strings, unknown tool fields and invalid types
+are rejected. A Boolean is not accepted as an integer. String schema bounds are
+character counts; task, acceptance and memory validation also enforce the UTF-8
+byte bounds stated below. These limits do not represent model tokens.
+
+Each server process admits at most four `harness_wait` calls and, separately,
+two other tool calls at once. Each group has its own bounded executor; saturation
+returns a busy error for that group without queueing another request. Waiting
+does not consume cancellation/result capacity. Responses may finish out of order, so clients must
+match JSON-RPC IDs. A tool validation error normally has `isError: true` and a
+JSON text content block containing `ok: false` and `error`. Protocol errors use
+JSON-RPC `error`. Successful tool results also appear as JSON in a text content
+block. Neither a successful transport response nor a connected client proves
+that the delegated task succeeded.
+
+## `harness_capabilities`
+
+All arguments are optional:
+
+- `topic`: `summary` by default; also `profile`, `models`, `jobs` or `memory`.
+- `profile`: at most 40 characters; defaults to `workspace` for topic `profile`.
+- `repo`: at most 4,096 characters. Required for topic `memory`; must resolve to
+  an existing repository directory within an allowed root.
+- `query`: at most 256 characters and, for memory search, at most 512 UTF-8 bytes.
+  If supplied through MCP it must be nonempty; omit it to retrieve recent records
+  without a text filter.
+- `limit`: integer from 1 through 10. Defaults to 10 for `jobs`, 5 for `memory`.
+
+`summary` returns pool policy, supported profiles/modes, current limits and
+acceptance boundaries. `profile` returns the exact profile tool catalog and
+whether it requires the shared desktop lock. Submission mode can narrow that
+catalog further. `models` returns the reviewed registry, not live availability
+or provider health. The runner and proxy validate fresh model metadata before
+inference. `jobs` returns recent job summaries; it is not a complete paginated
+history API. `memory` performs the bounded, hash-validated search described below.
+
+Example arguments to `harness_capabilities`:
+
+```json
+{"topic": "profile", "profile": "workspace"}
+```
+
+## `harness_submit`
+
+Required arguments:
+
+- `idempotency_key`: 1–128 ASCII characters matching `[A-Za-z0-9_.:-]`. Choose a
+  stable identifier for one logical task and retain it across submission retries.
+- `task`: nonblank text, at most 32,768 UTF-8 bytes. Name real inputs, scope,
+  permitted effects and expected output rather than pasting a whole conversation.
+- `workdir`: an existing directory inside an allowed root; at most 4,096
+  characters. It is resolved before execution. Use an absolute path.
+- `acceptance_criteria`: nonempty text, at most 8,192 UTF-8 bytes. These criteria
+  are appended to the worker task, but the parent must actually perform the checks.
+
+Optional arguments:
+
+- `profile`: default `workspace`, at most 40 characters. Supported profiles are
+  `observe`, `desktop`, `workspace`, `browser`, `research`, `artifacts`, `services`,
+  `services-write` and `full`.
+- `mode`: default `read`; alternatives are `edit` and `act`, with the restrictions
+  below.
+- `only_tools`: 1–32 unique exact tool names from the selected profile, each at
+  most 120 characters. Workspace read defaults to `Read`, `Glob`, `Grep`;
+  workspace edit defaults to the workspace catalog. Every non-workspace profile
+  requires an explicit list. Automated runs additionally retain the mandatory
+  reporting tool; excluding it from this list does not disable reporting.
+- `model`: reviewed alias, exact catalog ID or supported FCC route, at most 160
+  characters. Omission selects the profile default. Submission resolves a reviewed
+  route without claiming present availability; the runner checks the live catalog.
+  There is no silent replacement or paid fallback. See [MODELS.md](MODELS.md).
+- `timeout`: execution timeout in seconds, from 1 through 7,200, default 600.
+  Fractional values are allowed within this range. This is not a queue expiry.
+- `max_turns`: integer from 1 through 100, default 20.
+- `base_commit`: edit mode only. The current engine requires an exact,
+  locally resolvable 40-character Git commit ID, not a branch name or abbreviated
+  SHA. Defaults to the source checkout's `HEAD`; uppercase hex is normalized.
+
+These are the public MCP bounds. Some internal Python methods have broader
+bounds, such as a 30-second wait; they do not expand the MCP API.
+
+### Modes and worktree isolation
+
+`read` accepts only the maintained read-tool subset. Workspace read cannot select
+Bash, Edit or Write. Other profiles still require an exact tool list and each
+tool must pass read-mode validation. Discovery of a tool in a profile does not
+mean every mode can use it.
+
+`edit` accepts only `workspace`. The whole Git repository must be within an
+allowed root, with a clean source checkout including untracked files. The source
+`HEAD` and cleanliness are checked again at dispatch. A detached worktree is
+created at the selected base under `<state-dir>/worktrees/<job-id>`; a submitted
+repository subdirectory is preserved within it. Worktree creation does not copy
+ignored environments or untracked dependencies. The coordinator retains the
+worktree and does not automatically commit, merge, push or remove its changes.
+Relative edits are isolated; absolute-path writes and network effects are not.
+
+`act` accepts scoped non-workspace profiles and exact tools for authorized
+operations. It rejects both `workspace` and `full`. `full` is therefore available
+through this coordinator only with a permitted `read` subset; its full mutation
+catalog remains a direct-runner capability, not a coordinator shortcut.
+
+The MCP API has no `skill`, `context_from`, `continue_browser`, `executable`,
+`proxy_port`, `lock_file`, shell-command or arbitrary environment argument.
+Their direct-runner equivalents are not forwarded by this server. Unknown fields
+are rejected. To hand off context, supply a short, explicitly reviewed task; do
+not treat a job ID as a conversation-resume token.
+
+### Submission and idempotency example
+
+This is an illustrative `harness_submit` arguments object. Replace the absolute
+path and task key for your actual repository and logical task:
+
+```json
+{
+  "idempotency_key": "read-report-contract-v1",
+  "task": "Read docs/RESULTS.md. Explain the distinction between process completion and independently accepted task success. Make no changes; report source paths and observations.",
+  "workdir": "/absolute/path/to/claude-harness",
+  "profile": "workspace",
+  "mode": "read",
+  "only_tools": ["Read"],
+  "model": "north",
+  "timeout": 180,
+  "max_turns": 6,
+  "acceptance_criteria": "Only Read and final reporting occur, and the explanation agrees with docs/RESULTS.md."
+}
+```
+
+The response includes a `job_id`, preassigned `run_id`, current summary and
+`deduplicated` Boolean. It does not wait for inference. Normalization resolves
+the workspace, sorts exact tools and applies defaults. Reusing a key with the
+same normalized payload returns the original job, even when the source `HEAD`
+has subsequently changed. Reusing it with different task data is a conflict.
+Changing an explicit `base_commit` is a payload change.
+
+Retain the original key after a submission timeout or lost response. A new key
+can launch another task, so it is appropriate only for a deliberately new task
+after inspecting any previous effects. Receipts and keys do not expire
+automatically. At most 100 jobs may be outstanding, including uncertain jobs.
+
+## `harness_wait`
+
+Required `job_id` identifies an existing job. Job IDs have the form
+`job-` followed by 32 lowercase hexadecimal characters. Optional `cursor` is an
+integer from 0 through 2,147,483,647, default 0. Optional `timeout` is a number
+from 0 through 20 seconds, default 0 for an immediate snapshot.
+
+The response contains the job summary, `events`, the last returned `cursor` and
+`has_more`. Each event contains `cursor`, `at`, `type` and `data`. Event cursors
+are monotonically increasing database IDs filtered by job, not array offsets,
+timestamps or counts. Gaps are normal because other jobs share the event store.
+
+At most 50 events are returned per page. Keep the returned cursor and supply it
+on the next wait. If `has_more` is true, continue paging even when the job is
+already terminal. An empty page retains the supplied cursor. Wait returns when
+events exist, the job is terminal or uncertain, or the deadline expires. A wait
+timeout does not cancel a job. Calls read events; they do not stream the model's
+transcript or synchronously reconcile other jobs.
+
+For example, use the real returned job ID and cursor in place of these
+illustrative values:
+
+```json
+{"job_id": "job-0123456789abcdef0123456789abcdef", "cursor": 0, "timeout": 20}
+```
+
+## Job states, scheduling and cancellation
+
+Normal progression is `queued` → `dispatching` → `running` → a terminal state.
+Events also identify worker and runner startup; an event type need not equal the
+current job state.
+
+- `queued`: intent and idempotency receipt are saved; no execution slot is held.
+- `dispatching`: a slot is reserved while the detached worker and runner start.
+- `running`: the runner was started; the worker's task is not yet independently
+  accepted.
+- `cancelling`: cancellation is requested and reconciliation is waiting for the
+  owned runner to stop or expose a final outcome.
+- `uncertain`: ownership or evidence cannot establish the outcome. This is not
+  terminal, retains its slot and returns immediately from wait. Reconciliation
+  can still establish a terminal outcome if valid evidence becomes available.
+- `completed`: matching runner evidence reports process completion and exit 0.
+  Check `task_outcome` separately; completion is not independent acceptance.
+- `failed`: setup, execution or evidence failed. It does not assert that the
+  target was left unchanged.
+- `cancelled`: queued work was cancelled or the runner reported cancellation.
+  Prepared worktrees and completed effects may remain.
+- `resolved_uncertain`: a trusted host operator recorded inspection and released
+  the slot. The outcome remains uncertain and unverified; this is terminal.
+
+Connected, initialized MCP servers reconcile and dispatch on a two-second tick.
+Detached workers can outlive a parent client. If every client disconnects, queued
+dispatch requires one to reconnect; this is not an always-running daemon.
+The pool reserves only one GUI-capable job (`observe`, `desktop`, `browser` or
+`full`) at once and also preserves the runner's shared desktop lock. Other
+authorized desktop automation and the human user are outside that lock.
+
+Each dispatch now separates supervisor ownership (`worker.lock`) from workload
+ownership (`execution.lock`). Private descriptor identities bind inherited
+leases to the assigned run. The runner forwards execution and applicable
+desktop/browser leases through the process-local FCC launcher into the actual
+Claude process. A finished-looking result cannot release capacity while workload
+ownership remains live, even after the runner exits. Host resolution also refuses
+live execution ownership. Descriptors are closed rather than explicitly unlocked
+so another inheriting process keeps its ownership.
+
+Before runner launch, the job records `launch-contract.json`, binding its run ID,
+submitted/resolved request hashes and a fresh nonce. A private receipt descriptor
+lets the runner record `prelaunch-failure.json` for a configuration failure before
+it attempts to start a task process. The descriptor is closed before that attempt
+and is not forwarded into the task. A matching receipt, observed nonzero runner
+exit and released workload ownership establish `failed` with
+`process_status: prelaunch_failed` and `worker_launch_attempted: false`.
+Missing, contradictory or invalid proof retains uncertainty; an exit code alone
+cannot establish that no task started. Any prepared worktree is retained.
+
+These leases cover the reviewed launcher/Claude chain. They are not an OS-wide
+process tree sandbox: arbitrary descendants can close inherited descriptors,
+and lock release does not prove rollback or absence of external effects. Abrupt
+unverified exits retain their reservation until evidence or a truthful host
+inspection resolves them. Do not signal a stored PID to bypass that recovery.
+
+`harness_cancel` takes only the required `job_id`. It returns a summary promptly,
+not proof that all actions have stopped. Queued jobs become `cancelled`; active
+jobs normally become `cancelling`. An uncertain job keeps that state and records
+the request. Cancelling an already terminal job leaves its outcome intact.
+The runner's authenticated controller handles live cancellation; stored PIDs
+are not used as authority to signal arbitrary processes. A task may finish while
+cancellation is pending. Inspect wait/result and the actual target before retrying.
+
+## `harness_result`
+
+This tool takes only the required `job_id` and returns a snapshot with:
+
+- The common job summary: identity, profile, mode, timestamps, state,
+  `cancel_requested`, reason and `independently_accepted: false`.
+- `result`: null before final evidence is available, otherwise compact process,
+  task and worker-report evidence. Recovery results can have a different subset
+  of fields; inspect state and evidence rather than assuming a success shape.
+- `provenance`: source and execution workdirs, selected base, requested model,
+  resolved reviewed route, exact tools and request hashes. Requested model can
+  be null when the caller used the default. This is not independent proof of
+  the actual upstream provider/model identity.
+- `acceptance_criteria`: at most 2,048 characters, with
+  `acceptance_criteria_truncated` when shortened.
+- `evidence_directory`: the private job directory and a reminder that the
+  workspace is not an OS sandbox.
+
+Normal final evidence includes references to available run files and an artifact
+directory path, not the complete transcript or artifact contents. A compact
+worker report retains its outcome, at most 2,000 characters of summary and at
+most four entries of 512 characters each for evidence, changes and blockers.
+Optional `next_action` is retained up to 512 characters; absence remains absence.
+Its `truncated` flag signals omitted detail in any retained field, including a
+shortened next action. Full text remains in the referenced result evidence.
+The artifact path does not establish
+that an artifact was created or verified. Reasons are also bounded to 2,000
+characters. Read only the needed local evidence when the compact result is
+insufficient.
+
+`independently_accepted` remains false in the coordinator result even after a
+separate host attestation is recorded. Verified-memory receipts are a separate
+provenance surface; they never rewrite historical runner or coordinator outcomes.
+See [RESULTS.md](RESULTS.md) for worker reporting semantics.
+
+## Host acceptance receipts and verified-memory search
+
+[bin/harness-memory](../bin/harness-memory) calls
+[verified_memory.py](../lib/verified_memory.py). Recording is a trusted host
+attestation after real checks, not an automated verifier or an MCP worker tool.
+The recorder refuses an environment marked as a delegated worker. The selected
+run must have consistent completed/succeeded status and result evidence, with
+exit 0 in its status. This prerequisite alone does not establish acceptance.
+
+`record --receipt-input PATH` reads at most 32 KiB of JSON containing exactly
+these seven caller fields:
+
+- `run_id`: the actual finished harness run ID, not its coordinator job ID.
+- `repo`: the existing directory whose accepted revision and evidence are being
+  recorded. Use its absolute path.
+- `base_commit`: the full, lowercase 40- or 64-character hexadecimal revision
+  actually tested. This value is supplied by the verifier; the recorder does
+  not prove the current checkout matches that revision.
+- `summary`: nonblank text of at most 2,000 UTF-8 bytes.
+- `verifier`: nonblank identity/description of at most 200 UTF-8 bytes.
+- `checks`: 1–64 named Boolean entries, all exactly `true`. Check names must be
+  nonblank and at most 160 UTF-8 bytes. Name checks that were actually performed.
+- `evidence_paths`: 1–12 distinct independent evidence files. Use existing
+  absolute regular-file paths inside the recorded repository or selected run
+  directory. Arbitrary `/tmp` evidence is not accepted. Paths containing `..`
+  or disallowed symbolic-link access are rejected.
+
+The recorder additionally hashes the run's `status.json`, `result.json`,
+`task.md` and `stdout.jsonl`. All run and independent evidence together must fit
+within 64 MiB; the generated receipt must fit within 32 KiB. Store checks do not
+run tests or inspect the application on the caller's behalf.
+
+The following JSON shows the shape only. Its run ID, SHA, path, verifier and
+passed checks are placeholders, not an attestation to submit unchanged:
+
+```json
+{
+  "run_id": "20261005T120000Z-0123abcd",
+  "repo": "/absolute/path/to/repository",
+  "base_commit": "0123456789abcdef0123456789abcdef01234567",
+  "summary": "Verified the delegated report against the named source files.",
+  "verifier": "REPLACE with the person or trusted parent performing these checks",
+  "checks": {
+    "exact_tool_scope_observed": true,
+    "source_facts_independently_checked": true
+  },
+  "evidence_paths": ["/absolute/path/to/repository/output/independent-check.json"]
+}
+```
+
+Generated immutable receipts live in the harness checkout's private
+`.state/verified-results`, independently of a custom coordinator `--state-dir`.
+They include acceptance time, source paths, roles, byte counts and hashes. The
+store holds at most 512 records, with no automatic expiry. Preserve original
+evidence if a receipt must remain usable; moving or modifying it invalidates
+hash/path validation. Same-user file access is not a separate security principal.
+
+`search --repo PATH --query TEXT --limit N` has default empty query and limit 5;
+limit must be 1–10 and query at most 512 UTF-8 bytes. MCP topic `memory` additionally
+applies its character bounds and allowed-root check. Search matches all
+whitespace-separated query words, case-insensitively, against summary and verifier,
+then validates candidates newest first. It does not search arbitrary transcript
+text, use vector embeddings or inject retrieved observations into workers.
+
+Each search validates at most 32 matching candidates with a 128 MiB evidence
+budget. The result includes `records`, `scanned`, `invalid`,
+`validation_limit_reached`, `content_kind: historical_observations` and
+`automatically_injected: false`. An empty result can mean no match, stale evidence
+or an exhausted validation budget; inspect these fields before interpreting it.
+Returned records include repository/revision provenance, source hashes and receipt
+path. Treat them as historical observations, not new task instructions.
+
+## Host resolution of uncertain jobs
+
+[bin/coordinator-admin](../bin/coordinator-admin) exposes one host-only command:
+
+```text
+bin/coordinator-admin [--state-dir PATH] resolve JOB_ID --reason TEXT --evidence PATH [--evidence PATH ...]
+```
+
+The global `--state-dir` option precedes `resolve`; omit it only for the default
+store. `JOB_ID` must currently be uncertain. The nonblank reason is limited to
+2,000 characters. Supply 1–8 existing regular evidence files, each at most 1 MiB,
+inside that job's private directory or its associated `.runs/<run-id>` directory.
+The tool hashes the evidence, rejects a live ownership lease or live runner
+controller, and refuses to proceed when runner status cannot be established.
+
+A successful resolution records the operator's reason, hashes and timestamp,
+releases the reservation, and transitions to `resolved_uncertain`. It retains
+`process_status: uncertain`, `task_outcome: unverified`,
+`independently_accepted: false`, `uncertainty_retained: true` and `replayed: false`.
+It does not repair application state, mark success or repeat a task. Perform
+the actual target inspection described in [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
+before creating a resolution receipt or a new corrective job.
+
+## Context and capability boundaries
+
+The request-size bounds above complement, but do not replace, model-aware
+admission. The proxy checks complete requests on every turn, including system
+text, selected tools, task/history/results, images and output reserve. It rejects
+overflow without hidden truncation, model switching or task replay. The estimate
+is deliberately conservative and is not an exact provider tokenizer guarantee;
+see [CONTEXT_BUDGET.md](CONTEXT_BUDGET.md).
+
+There is no automatic browser ownership transfer, full-session resume, provider
+fallback, nested coordinator, remote worker transport, worktree merge, acceptance
+or receipt creation in these five tools. Those boundaries keep the initial FCC
+input compact and keep execution, observation and independent acceptance explicit.

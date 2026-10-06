@@ -7,6 +7,12 @@ guide for ordinary app, browser, research, artifact or workspace tasks. Keep all
 project documentation, comments and docstrings in English; preserve exact source
 identifiers and historical evidence.
 
+Use the [documentation index](INDEX.md) to find component references.
+[Installation](INSTALLATION.md) covers fresh setup, client environments,
+upgrades and backups; [troubleshooting](TROUBLESHOOTING.md) covers failure
+recovery; [development and publishing](DEVELOPMENT.md) covers checks, signed
+commits and push. Record operational changes in the [changelog](../CHANGELOG.md).
+
 ## How to operate this project
 
 Run commands from `~/victron/claude-harness`, or use absolute paths.
@@ -19,9 +25,13 @@ stay outside version control. If an existing Chrome native-host launcher still
 refers to the old directory, preserve that path until the launcher is reinstalled
 from the new checkout and the bridge reconnects. The native-host identifier
 `com.victron.claude_harness` is stable and does not change with the directory name.
+Regeneration does not migrate coordinator policy or historical evidence: an
+existing pool records absolute checkout and interpreter paths. Follow the
+[relocation procedure](INSTALLATION.md#backups-relocation-and-rollback) before
+moving an installation with durable jobs or worktrees.
 
 1. Check the environment with `bin/proxy status` and
-   `bin/doctor --profile <profile>`. Start the dedicated proxy with
+   `bin/doctor --profile <profile> --model <reviewed-alias>`. Start the dedicated proxy with
    `bin/proxy start` if needed. Setup and native-host installation are one-time
    operations; do not reinstall or reset permissions on every task.
 2. Choose a profile for the task. Use `workspace` for file/code work,
@@ -45,7 +55,7 @@ from the new checkout and the bridge reconnects. The native-host identifier
    relevant pack with repeatable `--skill <name>`. Skill instructions are user
    context, preserve the current task's scope, and cannot grant additional tools.
 4. For a person working directly in iTerm2, use
-   `bin/harness interactive --profile full --workdir ~/victron/inverter-desktop`.
+   `bin/harness interactive --profile full --model omni --workdir ~/victron/inverter-desktop`.
    The runner passes the explicit model and holds the appropriate lock. A plain
    `fcc-claude` invocation does not reproduce this configuration.
 5. Inspect `.runs/<run-id>/result.json`, the tool evidence, and the application's
@@ -60,6 +70,19 @@ from the new checkout and the bridge reconnects. The native-host identifier
 
 These launch commands are for the orchestrator or an interactive user. A delegated
 worker must not recursively launch another worker unless expressly requested.
+
+For durable delegation from Codex, OpenCode, agy or Claude CLI, use the separate
+[shared MCP coordinator](COORDINATOR.md). Keep its server in the parent's client
+configuration, never in generated worker MCP profiles. `bin/coordinator-config`
+prints the correct client format. Shared clients must use identical startup
+roots, state directory, pool limits and runner Python executable. A lost dispatch is uncertain, not a
+reason to replay mutations. Inspect result evidence before independent acceptance.
+
+The proxy now enforces model-aware admission on initial and continued requests.
+After an upgrade, finish active runs before `bin/proxy stop` / `bin/proxy start`.
+`doctor` and runner preflight require `context_admission_policy: 1`. Budget
+rejections need a narrower task/tool selection or bounded handoff; do not bypass
+the policy, change routes silently or count UTF-8 bytes as exact model tokens.
 
 ## How to change the harness
 
@@ -102,6 +125,12 @@ worker must not recursively launch another worker unless expressly requested.
 - Structured reports belong in `reporting/` and `lib/run_reports.py`. Preserve
   run identity, strict schema, exclusive writes, and separation of self-report
   from independent acceptance. A report must never override a process failure.
+- Coordinator jobs belong in `lib/coordinator_jobs.py`, the stdio protocol in
+  `lib/coordinator_mcp.py`, and context admission in `lib/context_budget.py`.
+  Preserve transactional idempotency, unique preassigned run IDs, no replay after
+  uncertain dispatch, shared desktop ownership and independently checked result
+  semantics. Verified memory is an explicit host attestation/retrieval API in
+  `lib/verified_memory.py`; never turn worker reports into accepted receipts.
 - Public web tools belong in `web/`. Preserve public-address checks, DNS pinning,
   redirect validation, bounded responses, source fingerprints, and explicit
   provider failure reporting. Do not add saved cookies, credentials, or paid

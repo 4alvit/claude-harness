@@ -1,0 +1,384 @@
+"""Offline coordinator lifecycle tests with a separate fake harness process."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import coordinator_jobs as jobs
+
+FAKE_RUNNER = r'''
+import argparse, json, os, pathlib, sys, time
+root = pathlib.Path(__file__).parent
+parser = argparse.ArgumentParser()
+parser.add_argument('command')
+parser.add_argument('id', nargs='?')
+parser.add_argument('--run-id')
+parser.add_argument('--task-file')
+parser.add_argument('--workdir')
+parser.add_argument('--profile')
+parser.add_argument('--only-tools')
+parser.add_argument('--timeout')
+parser.add_argument('--max-turns')
+parser.add_argument('--model')
+parser.add_argument('--wait')
+a = parser.parse_args()
+run = root / '.runs' / (a.run_id or a.id)
+if a.command == 'stop':
+    (run / 'cancel').touch()
+    sys.exit(0)
+if a.command == 'status':
+    value = json.loads((run / 'status.json').read_text())
+    try:
+        os.kill(value['controller_pid'], 0)
+        value['controller_live'] = True
+    except OSError:
+        value['controller_live'] = False
+    print(json.dumps(value))
+    sys.exit(0)
+run.mkdir(parents=True)
+task = pathlib.Path(a.task_file).read_text()
+(run / 'task.md').write_text(task)
+status = {'run_id': a.run_id, 'workdir': a.workdir, 'profile': a.profile,
+          'controller_pid': os.getpid(), 'status': 'running', 'permitted_tools': a.only_tools.split(','),
+          'model': a.model, 'max_turns': int(a.max_turns), 'timeout_seconds': float(a.timeout)}
+def write(name, value):
+    temporary = run / (name + '.tmp')
+    temporary.write_text(json.dumps(value))
+    temporary.replace(run / name)
+write('status.json', status)
+with (root / 'launches').open('a') as stream:
+    stream.write(a.run_id + '\n')
+if 'mutate' in task:
+    pathlib.Path(a.workdir, 'changed.txt').write_text('isolated change')
+finish = time.monotonic() + (1.0 if 'slow' in task else 0.1)
+while time.monotonic() < finish and not (run / 'cancel').exists():
+    time.sleep(.02)
+state = 'cancelled' if (run / 'cancel').exists() else 'failed' if 'failure' in task else 'completed'
+status.update(status=state, exit_code=0 if state == 'completed' else 1)
+write('status.json', status)
+write('result.json', {'status': state, 'task_outcome': 'succeeded', 'reason': 'fake runner finished',
+                     'worker_report': {'outcome': 'succeeded', 'summary': 'fixture',
+                                       'evidence': ['observed'], 'changes': [], 'blockers': []}})
+print(json.dumps(status))
+if 'late-exit' in task:
+    sys.exit(7)
+'''
+
+
+class CoordinatorJobsTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name).resolve()
+        self.harness = self.root / "harness"
+        self.harness.mkdir()
+        self.workspace = self.root / "workspace"
+        self.workspace.mkdir()
+        self.runner = self.harness / "fake.py"
+        self.runner.write_text(FAKE_RUNNER)
+        self.state = self.root / "state"
+        self.store = self.make_store()
+
+    def make_store(self, max_running=2):
+        return jobs.Store(self.state, harness_root=self.harness, allowed_roots=[self.workspace],
+                          max_running=max_running, runner_command=[sys.executable, str(self.runner)])
+
+    def tearDown(self):
+        # Cancel known jobs and wait for owned workers before removing fixtures.
+        for row in self.store.list():
+            self.store.cancel(row["job_id"])
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            rows = self.store.list()
+            if all(row["state"] in jobs.TERMINAL or row["state"] == "uncertain" for row in rows):
+                held = [jobs._lease_held(self.store._directory(row["job_id"]) / "worker.lock") for row in rows]
+                if not any(held):
+                    break
+            self.store.tick()
+            time.sleep(.05)
+        self.temp.cleanup()
+
+    def submit(self, task="read fixture", key="one", **kwargs):
+        return self.store.submit(task=task, workdir=self.workspace, idempotency_key=key, **kwargs)
+
+    def finished(self, job_id, timeout=8):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self.store.tick()
+            result = self.store.result(job_id)
+            if result["state"] in jobs.TERMINAL:
+                return result
+            time.sleep(.05)
+        self.fail(f"Job failed to finish: {result}")
+
+    def started(self, job_id):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            row = self.store._job(job_id)
+            if row["runner_pid"] and (self.harness / ".runs" / row["run_id"] / "status.json").exists():
+                return row
+            time.sleep(.02)
+        self.fail("Runner never started")
+
+    def test_durable_idempotent_result_and_cursor(self):
+        submitted = self.submit()
+        self.store = self.make_store()
+        duplicate = self.submit()
+        self.assertEqual(submitted["job_id"], duplicate["job_id"])
+        self.assertTrue(duplicate["deduplicated"])
+        with self.assertRaisesRegex(ValueError, "different task"):
+            self.submit(task="different")
+        result = self.finished(submitted["job_id"])
+        self.assertEqual(result["state"], "completed")
+        self.assertFalse(result["result"]["independently_accepted"])
+        self.assertEqual(result["result"]["worker_report"]["summary"], "fixture")
+        first = self.store.wait(submitted["job_id"])
+        self.assertGreater(first["cursor"], 0)
+        self.assertEqual(self.store.wait(submitted["job_id"], cursor=first["cursor"])["events"], [])
+        self.assertEqual(len((self.harness / "launches").read_text().splitlines()), 1)
+
+    def test_concurrent_clients_share_capacity_and_idempotency(self):
+        # Every submission runs an independent Store/SQLite connection.
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            values = list(pool.map(lambda _: self.make_store().submit(task="slow", workdir=self.workspace,
+                                                                    idempotency_key="same"), range(8)))
+        self.assertEqual(len({value["job_id"] for value in values}), 1)
+        second = self.submit(task="slow", key="second")
+        third = self.submit(task="slow", key="third")
+        self.assertEqual(third["state"], "queued")
+        self.assertEqual(sum(row["state"] in jobs.ACTIVE for row in self.store.list()), 2)
+        for value in [values[0], second, third]:
+            self.finished(value["job_id"])
+        self.assertEqual(len((self.harness / "launches").read_text().splitlines()), 3)
+
+    def test_cancel_running_and_queued(self):
+        first = self.submit(task="slow", key="one")
+        second = self.submit(task="slow", key="two")
+        third = self.submit(task="slow", key="three")
+        self.assertEqual(self.store.cancel(third["job_id"])["state"], "cancelled")
+        self.started(first["job_id"])
+        self.store.cancel(first["job_id"])
+        self.assertEqual(self.finished(first["job_id"])["state"], "cancelled")
+        self.finished(second["job_id"])
+        self.assertEqual(len((self.harness / "launches").read_text().splitlines()), 2)
+
+    def test_cancel_during_dispatch_prevents_launch(self):
+        with mock.patch.object(self.store, "_launch"):
+            value = self.submit()
+        # Simulate the detached worker starting after cancellation arrived.
+        self.store.cancel(value["job_id"])
+        self.store.work(value["job_id"])
+        self.assertEqual(self.store.result(value["job_id"])["state"], "cancelled")
+        self.assertFalse((self.harness / "launches").exists())
+
+    def test_lost_dispatch_is_uncertain_and_never_replayed(self):
+        with mock.patch.object(self.store, "_launch"):
+            value = self.submit()
+        with self.store._db() as db:
+            db.execute("UPDATE jobs SET dispatch_time=0 WHERE job_id=?", (value["job_id"],))
+        for _ in range(3):
+            self.store.tick()
+        result = self.store.result(value["job_id"])
+        self.assertEqual(result["state"], "uncertain")
+        self.assertEqual(self.submit()["job_id"], value["job_id"])
+        self.assertFalse((self.harness / "launches").exists())
+
+    def test_detached_runner_survives_worker_crash_and_is_reconciled(self):
+        value = self.submit(task="slow")
+        row = self.started(value["job_id"])
+        os.kill(row["worker_pid"], signal.SIGKILL)
+        self.store = self.make_store()
+        result = self.finished(value["job_id"])
+        self.assertEqual(result["state"], "completed")
+        self.assertEqual(len((self.harness / "launches").read_text().splitlines()), 1)
+
+    def test_runner_keeps_lease_after_supervisor_death(self):
+        job = self.submit(task="slow")
+        row = self.started(job["job_id"])
+        os.kill(row["worker_pid"], signal.SIGKILL)
+        self.store._uncertain(job["job_id"], "Supervisor died while runner remained active")
+        evidence = self.store._directory(job["job_id"]) / "inspection.txt"
+        evidence.write_text("Runner is still alive")
+        with self.assertRaisesRegex(ValueError, "lease"):
+            self.store.resolve_uncertain(job["job_id"], reason="must fail while runner is alive", evidence_paths=[evidence])
+        self.assertEqual(self.finished(job["job_id"])["state"], "completed")
+
+    def test_failed_process_never_becomes_accepted_by_report(self):
+        value = self.submit(task="failure")
+        result = self.finished(value["job_id"])
+        self.assertEqual(result["state"], "failed")
+        self.assertEqual(result["result"]["worker_report"]["outcome"], "succeeded")
+        self.assertFalse(result["independently_accepted"])
+
+    def test_scope_tools_and_state_configuration_are_validated(self):
+        with self.assertRaisesRegex(ValueError, "allowed workspace"):
+            self.store.submit(task="read", workdir=self.root, idempotency_key="outside")
+        with self.assertRaisesRegex(ValueError, "mutation-capable"):
+            self.submit(only_tools=["Bash"])
+        with self.assertRaisesRegex(ValueError, "explicit exact"):
+            self.submit(profile="browser")
+        with self.assertRaisesRegex(ValueError, "mutation-capable"):
+            self.submit(profile="browser", only_tools=["mcp__chrome__browser_click"])
+        with self.assertRaisesRegex(ValueError, "different coordinator"):
+            self.make_store(max_running=1)
+        with self.assertRaisesRegex(ValueError, "byte limit"):
+            self.submit(task="a" * (jobs.MAX_TASK_BYTES + 1))
+        for invalid in (True, float("nan"), 7201):
+            with self.assertRaises(ValueError):
+                self.submit(timeout=invalid)
+
+    def test_read_workspace_symlink_escape_rejected(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        (self.workspace / "link").symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "allowed workspace"):
+            self.store.submit(task="read", workdir=self.workspace / "link", idempotency_key="symlink")
+
+    def git_repo(self):
+        subprocess.run(["git", "init", "-q", str(self.workspace)], check=True)
+        (self.workspace / "original.txt").write_text("base\n")
+        subprocess.run(["git", "-C", str(self.workspace), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(self.workspace), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                        "-c", "commit.gpgsign=false", "commit", "-qm", "fixture"], check=True)
+
+    def test_edit_isolated_worktree_retains_source_and_provenance(self):
+        self.git_repo()
+        value = self.submit(task="mutate", mode="edit")
+        result = self.finished(value["job_id"])
+        self.assertEqual(result["state"], "completed")
+        worktree = Path(result["provenance"]["execution_workdir"])
+        self.assertEqual((worktree / "changed.txt").read_text(), "isolated change")
+        self.assertFalse((self.workspace / "changed.txt").exists())
+        self.assertRegex(result["provenance"]["base_commit"], r"^[0-9a-f]{40}$")
+
+
+    def test_edit_retry_after_source_change_returns_original_job(self):
+        self.git_repo()
+        with mock.patch.object(self.store, "_launch"):
+            original = self.submit(mode="edit")
+        (self.workspace / "original.txt").write_text("late change\n")
+        retry = self.submit(mode="edit")
+        self.assertEqual(retry["job_id"], original["job_id"])
+        self.assertTrue(retry["deduplicated"])
+
+    def test_desktop_jobs_queue_behind_shared_owner(self):
+        first = self.submit(task="slow", profile="browser", mode="act",
+                            only_tools=["mcp__chrome__browser_open"])
+        second = self.submit(task="slow", key="second", profile="observe",
+                             only_tools=["mcp__peekaboo__see"])
+        self.assertEqual(second["state"], "queued")
+        ordinary = self.submit(task="slow", key="ordinary")
+        self.assertIn(ordinary["state"], jobs.ACTIVE)
+        for job in [first, second, ordinary]:
+            self.finished(job["job_id"])
+
+    def test_outstanding_jobs_are_bounded(self):
+        with mock.patch.object(self.store, "_launch"), mock.patch.object(jobs, "MAX_OUTSTANDING", 2):
+            original = self.submit(key="one")
+            self.submit(key="two")
+            with self.assertRaisesRegex(ValueError, "outstanding job limit"):
+                self.submit(key="three")
+            self.assertEqual(self.submit(key="one")["job_id"], original["job_id"])
+
+    def test_mismatched_task_evidence_never_completes_job(self):
+        job = self.submit(task="slow")
+        row = self.started(job["job_id"])
+        run = self.harness / ".runs" / row["run_id"]
+        (run / "task.md").write_text("another task")
+        self.store.tick()
+        self.assertEqual(self.store.result(job["job_id"])["state"], "uncertain")
+        # Restore fixture evidence to let normal cancellation/cleanup finish.
+        (run / "task.md").write_text("slow")
+        self.finished(job["job_id"])
+
+    def test_host_resolution_preserves_uncertainty_and_never_replays(self):
+        with mock.patch.object(self.store, "_launch"):
+            job = self.submit()
+        with self.store._db() as db:
+            db.execute("UPDATE jobs SET dispatch_time=0 WHERE job_id=?", (job["job_id"],))
+        self.store.tick()
+        evidence = self.store._directory(job["job_id"]) / "inspection.txt"
+        evidence.write_text("Inspected reserved run path and worker lease; no process or action remains.")
+        resolved = self.store.resolve_uncertain(job["job_id"], reason="Host inspected the interrupted dispatch", evidence_paths=[evidence])
+        self.assertEqual(resolved["state"], "resolved_uncertain")
+        result = self.store.result(job["job_id"])["result"]
+        self.assertTrue(result["uncertainty_retained"])
+        self.assertFalse(result["independently_accepted"])
+        self.assertFalse(result["replayed"])
+        self.assertEqual(self.submit()["job_id"], job["job_id"])
+        self.assertFalse((self.harness / "launches").exists())
+        with self.assertRaisesRegex(ValueError, "Only uncertain"):
+            self.store.resolve_uncertain(job["job_id"], reason="repeat", evidence_paths=[evidence])
+
+    def test_host_resolution_rejects_live_worker_and_outside_evidence(self):
+        job = self.submit(task="slow")
+        self.started(job["job_id"])
+        self.store._uncertain(job["job_id"], "Simulated supervision uncertainty")
+        evidence = self.store._directory(job["job_id"]) / "inspection.txt"
+        evidence.write_text("inspection")
+        with self.assertRaisesRegex(ValueError, "lease"):
+            self.store.resolve_uncertain(job["job_id"], reason="must fail", evidence_paths=[evidence])
+        with self.assertRaisesRegex(ValueError, "within this job"):
+            self.store.resolve_uncertain(job["job_id"], reason="must fail", evidence_paths=[self.runner])
+        self.finished(job["job_id"])
+
+    def test_wait_result_cancel_do_not_reconcile_unrelated_jobs(self):
+        with mock.patch.object(self.store, "_launch"):
+            job = self.submit()
+        with mock.patch.object(self.store, "tick", side_effect=AssertionError("slow global reconciliation")):
+            observed = self.store.wait(job["job_id"])
+            start = time.monotonic()
+            self.store.wait(job["job_id"], cursor=observed["cursor"], timeout=.05)
+            self.assertLess(time.monotonic() - start, .3)
+            self.store.result(job["job_id"])
+            self.store.cancel(job["job_id"])
+
+    def test_wrong_route_or_limits_in_evidence_stays_uncertain(self):
+        job = self.submit(task="slow", model="north", max_turns=3, timeout=10)
+        row = self.started(job["job_id"])
+        status_path = self.harness / ".runs" / row["run_id"] / "status.json"
+        original = json.loads(status_path.read_text())
+        for field, wrong in (("model", "unreviewed-model"), ("max_turns", 100), ("timeout_seconds", 7000)):
+            altered = dict(original, **{field: wrong})
+            status_path.write_text(json.dumps(altered))
+            with self.assertRaisesRegex(ValueError, "route or execution limits"):
+                self.store._run_evidence(self.store._job(job["job_id"]))
+        status_path.write_text(json.dumps(original))
+        result = self.finished(job["job_id"])
+        self.assertEqual(result["result"]["runner_model"], result["provenance"]["selected_model"])
+        self.assertIsNone(result["result"]["resolved_upstream_model"])
+
+    def test_published_completion_does_not_override_observed_exit_failure(self):
+        job = self.submit(task="late-exit")
+        result = self.finished(job["job_id"])
+        self.assertEqual(result["state"], "failed")
+        self.assertEqual(result["result"]["process_status"], "completed")
+        self.assertEqual(result["result"]["runner_exit_code"], 7)
+        self.assertTrue(result["result"]["runner_exit_observed"])
+        self.assertFalse(result["independently_accepted"])
+
+    def test_dirty_edit_source_rejected(self):
+        self.git_repo()
+        (self.workspace / "original.txt").write_text("uncommitted\n")
+        with self.assertRaisesRegex(ValueError, "dirty"):
+            self.submit(mode="edit")
+
+    def test_edit_rechecks_source_before_dispatch(self):
+        self.git_repo()
+        with mock.patch.object(self.store, "_launch"):
+            value = self.submit(mode="edit")
+        (self.workspace / "original.txt").write_text("late edit\n")
+        self.store.work(value["job_id"])
+        self.assertEqual(self.store.result(value["job_id"])["state"], "failed")
+        self.assertFalse((self.harness / "launches").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

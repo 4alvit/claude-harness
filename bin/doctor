@@ -36,7 +36,7 @@ def profile_readiness(checks):
     permissions = checks.get('permissions', {})
     base = bool(checks.get('fcc_executable') and checks.get('fcc_launcher', {}).get('compatible')
                 and checks.get('vision_adapter', {}).get('compatible')
-                and checks.get('proxy_running') and checks.get('free_model_routing')
+                and checks.get('proxy_running') and checks.get('free_model_routing') and checks.get('context_admission')
                 and checks.get('reporting_available'))
     native = base and 'mcp' in checks
     valid = {name: item.get('valid', False) for name, item in checks.get('profile_configs', {}).items()}
@@ -123,6 +123,8 @@ def main():
         checks['free_model_routing'] = (status.get('model_routing_protocol') == 1 and status.get('configured_fallbacks') == []
                                          and status.get('routing_headers') == [model_policy.MODEL_HEADER, model_policy.RUN_HEADER])
         checks['model_routing_protocol'] = status.get('model_routing_protocol')
+        checks['context_admission'] = status.get('context_admission_policy') == 1
+        checks['context_admission_policy'] = status.get('context_admission_policy')
     except Exception:
         checks['proxy_running'] = False
         checks['free_model_routing'] = False

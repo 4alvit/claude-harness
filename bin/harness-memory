@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Record an independent host acceptance or retrieve verified observations explicitly."""
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+import verified_memory
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="operation", required=True)
+    search = commands.add_parser("search", help="Read bounded, hash-validated observations")
+    search.add_argument("--repo", type=Path, required=True)
+    search.add_argument("--query", default="")
+    search.add_argument("--limit", type=int, default=5)
+    record = commands.add_parser("record", help="Attest checks actually performed outside the worker; never auto-accept a report")
+    record.add_argument("--receipt-input", type=Path, required=True, help="JSON with run_id, repo, base_commit, summary, verifier, checks and evidence_paths")
+    args = parser.parse_args()
+    if args.operation == "record":
+        if os.environ.get("HARNESS_RUN_DIR") or os.environ.get("CLAUDE_HARNESS_CURRENT_RUN_ID"):
+            parser.error("A worker cannot attest its own independent acceptance")
+        if args.receipt_input.stat().st_size > 32768:
+            parser.error("Receipt input exceeds 32 KiB")
+        payload = json.loads(args.receipt_input.read_text(encoding="utf-8"))
+        allowed = {"run_id", "repo", "base_commit", "summary", "verifier", "checks", "evidence_paths"}
+        if not isinstance(payload, dict) or set(payload) != allowed:
+            parser.error("Receipt input must contain exactly the documented fields")
+        result = verified_memory.record_acceptance(ROOT, **payload)
+    else:
+        result = verified_memory.search(ROOT, repo=args.repo.expanduser().resolve(), query=args.query, limit=args.limit)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
