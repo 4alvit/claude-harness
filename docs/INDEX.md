@@ -28,6 +28,8 @@ remain the worker's default guidance.
   checks from the North/Nemotron comparison.
 - [Coordinator architecture](COORDINATOR.md): shared pool, modes, delegation,
   persistence, context and independent acceptance.
+- [Durable code workflows](CODE_WORKFLOWS.md): immutable code candidates,
+  bounded implementation/review/repair, host checks and restart recovery.
 - [Coordinator API](COORDINATOR_API.md): exact fields/defaults/bounds, state
   machine, browser continuation, compact handoffs, event cursors, memory and recovery.
 - [Results](RESULTS.md): structured reports, process status and acceptance.

@@ -22,6 +22,12 @@ event pagination and host receipt schemas. [Installation](INSTALLATION.md)
 covers fresh setup, environments and upgrades; [troubleshooting](TROUBLESHOOTING.md)
 provides symptom-specific recovery.
 
+For code delivery across multiple stages, use the host-only
+[durable workflow CLI](CODE_WORKFLOWS.md). It preserves the actual candidate
+code, runs explicit host checks, collects bounded independent reviews and
+tracks repair rounds in SQLite. It does not add a new worker tool catalog or
+turn a successful self-report into acceptance.
+
 ```mermaid
 flowchart TD
   C[Codex / OpenCode / agy / Claude CLI] --> M[Five stdio MCP tools]
