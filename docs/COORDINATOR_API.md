@@ -395,6 +395,13 @@ that an artifact was created or verified. Reasons are also bounded to 2,000
 characters. Read only the needed local evidence when the compact result is
 insufficient.
 
+Newly reconciled final results include `result.diagnostic`: null or a compact
+`code`, `source`, `retryable_unchanged: false`, and `next_action`. Known codes are
+`context_budget_exceeded`, `max_turns_exceeded`, `invalid_worker_report`, and
+`missing_worker_report`; see [result semantics](RESULTS.md). These observations
+do not authorize replay, acceptance or publication. Older finalized database
+results may lack this field; inspect their retained run evidence as needed.
+
 `independently_accepted` remains false in the coordinator result even after a
 separate host attestation is recorded. Verified-memory receipts are a separate
 provenance surface; they never rewrite historical runner or coordinator outcomes.

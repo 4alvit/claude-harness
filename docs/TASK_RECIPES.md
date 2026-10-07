@@ -70,6 +70,36 @@ or authorization. Project instructions and auto-memory are not automatically
 loaded; a task working in a real project must explicitly read the relevant
 project instructions within its authorized scope.
 
+## Bounded source review after a failed audit
+
+First inspect the previous job's result, tool calls and any effects. An admission
+failure is not a verdict on the model's reasoning; a completed report is not a
+verdict on correctness. Split an audit by concrete question and source spans.
+If the parent already knows the locations, select only Read instead of adding
+discovery tools. Do not submit this example until its path and source ranges
+have been replaced with real, independently identified inputs:
+
+```json
+{
+  "idempotency_key": "budget-publication-review-002",
+  "task": "Read only config/runtime-budget.json lines 1-80 and src/publish.py lines 10-100, using explicit offset/limit. Identify the configured raw/gzip limits and the condition authorizing publication. Distinguish historical size deltas from current measurements and remaining allowance. If a current measurement or authorization evidence is absent, say unknown. Do not infer permission from training, a passing test or preflight. Report at most three findings with file:line evidence, uncertainty and checks not run. Finish through report_result.",
+  "workdir": "/absolute/path/to/project",
+  "profile": "workspace",
+  "mode": "read",
+  "only_tools": ["Read"],
+  "model": "nemotron",
+  "timeout": 180,
+  "max_turns": 6,
+  "acceptance_criteria": "Only the specified ranges are read; numeric claims use the correct fields and units; publication claims follow the actual gate; no changes or invented test execution. Parent checks each finding against source."
+}
+```
+
+Keep the new key when reconnecting to this submission. Use `harness_wait` with
+its returned cursor, then `harness_result`. Do not attach an unsuccessful audit
+as `handoff_from`, copy its full transcript, or treat this prompt as a guarantee
+of truth. The parent must verify the reported budget fields, calculations and
+authorization path; accept or reject each finding on that evidence.
+
 ## CLI recipes
 
 Run from the harness checkout after setup:

@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import unittest
+from unittest import mock
 
 from claude_catalog_fixture import check_catalog
 
@@ -45,6 +46,33 @@ class InstalledClaudeCatalogTests(unittest.TestCase):
     def test_bare_catalog_also_omits_glob_and_grep(self):
         result = self.check(["Read", "Edit", "Write", "Glob", "Grep", "Bash"], bare=True)
         self.assertEqual(set(result["init_tools"]), {"Read", "Edit", "Bash"}, result)
+
+    def test_native_read_bounds_large_results_and_preserves_explicit_ranges(self):
+        import fcc_harness_client as client
+        legacy = {key: value for key, value in client.ISOLATION_ENVIRONMENT.items()
+                  if key != "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"}
+        # Positive control: without the override, the identical fixture admits
+        # a much larger result. This check detects an ineffective environment cap.
+        with mock.patch.object(client, "ISOLATION_ENVIRONMENT", legacy):
+            control = self.check(["Read"], bare=False, isolated_context=True, bounded_read=True)
+        self.assertGreater(len(control["tool_results"][0]["content"]), 40000)
+        for bare in (True, False):
+            for explicit in (True, False):
+                with self.subTest(bare=bare, explicit_limit=explicit):
+                    result = self.check(["Read"], bare=bare, isolated_context=True,
+                                        bounded_read=True, explicit_read_limit=explicit)
+                    self.assertEqual(result["init_tools"], ["Read"])
+                    self.assertEqual(len(result["tool_results"]), 2, result)
+                    oversized, bounded = result["tool_results"]
+                    # Installed CLI may return a bounded prefix or a size error;
+                    # neither may transport the full 600-line input to the model.
+                    self.assertLess(len(oversized["content"]), 20000)
+                    self.assertNotIn("row_0599", oversized["content"])
+                    self.assertFalse(bounded["is_error"], result)
+                    self.assertIn("row_0020", bounded["content"])
+                    self.assertIn("row_0024", bounded["content"])
+                    self.assertNotIn("row_0025", bounded["content"])
+                    self.assertLess(len(bounded["content"]), 2500)
 
     def test_standard_mode_exposes_and_executes_exact_glob_and_grep_subsets(self):
         for selected in ("Glob", "Grep"):

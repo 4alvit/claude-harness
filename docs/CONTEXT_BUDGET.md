@@ -319,6 +319,15 @@ Keep a separate concurrency and rate-limit budget. A request can fit the window 
 
 ## Prevent growth after launch
 
+- The FCC launcher sets `CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=4096` after
+  environment sanitization, replacing inherited values. Installed Claude 2.1.267
+  can return a bounded prefix instead of a complete file, or a size error.
+  Request explicit `offset`/`limit` ranges and inspect only what was returned;
+  a prefix does not prove that the rest of the file lacks a condition. This is
+  the CLI's per-read token calculation, not an exact provider measurement,
+  universal byte ceiling, or aggregate conversation budget. It does not cap
+  Grep, Bash, images, or other MCP results. Complete-request admission still
+  checks accumulated history and remains unchanged.
 - Read exact files and bounded line ranges; search first when the target is unknown. Return filenames/counts before full content where practical.
 - Keep full logs and artifacts on disk. Return a bounded diagnostic summary, exit status and evidence paths; retain a way to inspect omitted failure detail.
 - For public web/document extraction, request only the necessary `max_chars`. Current tools default to 12,000 characters and permit 24,000; neither is a token count.

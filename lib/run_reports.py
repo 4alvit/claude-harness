@@ -46,6 +46,36 @@ class ReportError(ValueError):
         self.code = code
 
 
+def result_diagnostic(status: str, event: dict | None, report: dict | None,
+                      report_error: str | None = None) -> dict | None:
+    """Classify known terminal evidence without forwarding arbitrary error text.
+
+    This is recovery guidance, not model-quality scoring or independent
+    acceptance. Unknown provider errors remain unknown; never infer a safe replay.
+    """
+    event = event if isinstance(event, dict) else {}
+    text = event.get("result")
+    if (status == "failed" and event.get("is_error") is True
+            and event.get("api_error_status") == 400 and isinstance(text, str)
+            and text.startswith("API Error: 400 Complete request exceeds the harness context budget;")):
+        return {"code": "context_budget_exceeded", "source": "claude_terminal_event",
+                "retryable_unchanged": False,
+                "next_action": "Inspect prior actions; split the task into bounded file ranges and start a new job with a new idempotency key. This is harness admission, not proof of provider context exhaustion."}
+    if status == "failed" and event.get("subtype") == "error_max_turns":
+        return {"code": "max_turns_exceeded", "source": "claude_terminal_event",
+                "retryable_unchanged": False,
+                "next_action": "Inspect prior actions and partial evidence; narrow the remaining task before starting another job."}
+    if status == "invalid_output" and report_error:
+        return {"code": "invalid_worker_report", "source": "runner_report_validation",
+                "retryable_unchanged": False,
+                "next_action": "Inspect retained evidence. Do not repeat task actions merely to repair the report."}
+    if status == "completed" and report is None:
+        return {"code": "missing_worker_report", "source": "runner_report_validation",
+                "retryable_unchanged": False,
+                "next_action": "Process completed without a valid structured report; task remains unverified. Inspect the transcript and verify claims before acceptance."}
+    return None
+
+
 def server_config(root: Path) -> dict:
     """Return the reviewed local MCP server entry (server name: reporting)."""
     return {"command": str(Path(root).resolve() / "reporting" / "reporting-mcp"), "args": []}
