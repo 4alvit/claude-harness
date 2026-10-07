@@ -81,9 +81,14 @@ else:
         result["permission_denials"] = [{"tool_name": "Bash", "tool_input": {"command": "example"}}]
     elif task == "max_turns":
         result.update(subtype="error_max_turns", is_error=True)
+    elif task == "context_budget":
+        result.update(is_error=True, api_error_status=400,
+                      result="API Error: 400 Complete request exceeds the harness context budget; narrow tools/skills, shorten the task or tool results, or start a fresh bounded handoff")
     elif task.startswith("report:"):
         result["result"] = task[len("report:"):]
     print(json.dumps(result), flush=True)
+    if task == "context_budget":
+        sys.exit(1)
 '''
 
 
@@ -719,6 +724,24 @@ class RunnerTests(unittest.TestCase):
                 process, result = self.run_task(task)
                 self.assertEqual(process.returncode, 1)
                 self.assertEqual(result["status"], status)
+
+    def test_context_budget_failure_survives_nonzero_exit_in_compact_metadata(self):
+        process, result = self.run_task("context_budget")
+        self.assertEqual(process.returncode, 1)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["task_outcome"], "unverified")
+        self.assertEqual(result["diagnostic"]["code"], "context_budget_exceeded")
+        self.assertIn("context admission", result["reason"])
+        self.assertFalse(result["independently_accepted"])
+        saved = json.loads((Path(result["artifacts"]) / "result.json").read_text())
+        self.assertEqual(saved["diagnostic"], result["diagnostic"])
+
+    def test_completed_prose_has_actionable_missing_report_diagnostic(self):
+        process, result = self.run_task("plain prose")
+        self.assertEqual(process.returncode, 0)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["task_outcome"], "unverified")
+        self.assertEqual(result["diagnostic"]["code"], "missing_worker_report")
 
     def test_permission_denial_is_blocked(self):
         process, result = self.run_task("denied")

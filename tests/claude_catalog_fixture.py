@@ -20,7 +20,8 @@ import threading
 def check_catalog(cli: str, selected: list[str], *, deny: list[str] | None = None,
                   bare: bool = True, isolated_context: bool = False,
                   setting_sources: str | None = "", nested_read: bool = False,
-                  forced_tool: str = "Write", thinking_before_tool: bool = False) -> dict:
+                  forced_tool: str = "Write", thinking_before_tool: bool = False,
+                  bounded_read: bool = False, explicit_read_limit: bool = False) -> dict:
     if forced_tool not in {"Write", "Glob", "Grep"}:
         raise ValueError("Only the bounded Write, Glob, and Grep fixtures are supported")
     with tempfile.TemporaryDirectory(prefix="claude-tool-catalog-") as temporary:
@@ -38,6 +39,9 @@ def check_catalog(cli: str, selected: list[str], *, deny: list[str] | None = Non
         nested.mkdir()
         (nested / "CLAUDE.md").write_text(canaries["nested"])
         (nested / "input.txt").write_text("Synthetic nested Read fixture.\n")
+        large_input = nested / "large.txt"
+        large_input.write_text("".join(f"row_{number:04d}: " + "bounded_source_fixture " * 8 + "\n"
+                                       for number in range(600)))
         memory = root / "memory"
         memory.mkdir()
         (memory / "MEMORY.md").write_text(canaries["memory"])
@@ -66,8 +70,11 @@ def check_catalog(cli: str, selected: list[str], *, deny: list[str] | None = Non
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
-                if self.path.endswith("/count_tokens"):
-                    response = json.dumps({"input_tokens": 1}).encode()
+                if self.path.split("?", 1)[0].endswith("/count_tokens"):
+                    # Synthetic size-dependent counter for the bounded Read
+                    # check. It is not a provider tokenizer measurement.
+                    count = max(1, len(json.dumps(body)) // 3) if bounded_read else 1
+                    response = json.dumps({"input_tokens": count}).encode()
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(response)))
@@ -83,11 +90,20 @@ def check_catalog(cli: str, selected: list[str], *, deny: list[str] | None = Non
                                              for block in message.get("content", []) if isinstance(block, dict)]}
                                   for message in body.get("messages", [])]})
                 write_turn = 2 if nested_read else 1
-                if nested_read and len(calls) == 1:
+                if bounded_read and len(calls) <= 2:
+                    read_input = {"file_path": str(large_input)}
+                    if explicit_read_limit:
+                        read_input.update(offset=1, limit=600)
+                    if len(calls) == 2:
+                        read_input.update(offset=21, limit=5)
+                    content = [{"type": "tool_use", "id": f"toolu_read_{len(calls)}", "name": "Read",
+                                "input": read_input}]
+                    reason = "tool_use"
+                elif nested_read and len(calls) == 1:
                     content = [{"type": "tool_use", "id": "toolu_read_fixture", "name": "Read",
                                 "input": {"file_path": str(nested / "input.txt")}}]
                     reason = "tool_use"
-                elif len(calls) == write_turn:
+                elif not bounded_read and len(calls) == write_turn:
                     fixture_input = {
                         "Write": {"file_path": str(output), "content": '{"synthetic":true}\n'},
                         "Glob": {"pattern": "nested/*.txt", "path": str(root)},
@@ -148,6 +164,17 @@ def check_catalog(cli: str, selected: list[str], *, deny: list[str] | None = Non
             env.update(CLAUDE_CODE_DISABLE_CLAUDE_MDS="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1",
                        CLAUDE_CODE_DISABLE_BACKGROUND_TASKS="1", CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS="1",
                        CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL="1")
+        if bounded_read:
+            # Exercise the real installed FCC environment adapter, including
+            # replacement of an inherited oversized Read setting.
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+            from fcc_harness_client import build_harness_env
+            env.update(CLAUDE_HARNESS_MODEL="open_router/cohere/north-mini-code:free",
+                       CLAUDE_HARNESS_CURRENT_RUN_ID="read-limit-fixture",
+                       CLAUDE_HARNESS_CLI_MODE="bare" if bare else "standard",
+                       CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS="25000")
+            env = build_harness_env(proxy_root_url=f"http://127.0.0.1:{server.server_port}",
+                                    auth_token="synthetic-local-token", base_env=env)
         settings = {"disableAllHooks": True, "autoMemoryEnabled": True, "autoMemoryDirectory": str(memory)}
         args = [cli, "--print", "--verbose", "--output-format", "stream-json",
                 "--no-chrome", "--disable-slash-commands",
@@ -184,6 +211,7 @@ def check_catalog(cli: str, selected: list[str], *, deny: list[str] | None = Non
         return {"requested_tools": selected, "bare": bare, "isolated_context": isolated_context,
                 "setting_sources": setting_sources, "nested_read": nested_read,
                 "forced_tool": forced_tool, "thinking_before_tool": thinking_before_tool,
+                "bounded_read": bounded_read,
                 "explicit_denials": deny or [], "init_tools": init.get("tools"),
                 "cli_version": init.get("claude_code_version"), "provider_calls": calls,
                 "write_created": output.exists(), "write_content": output.read_text() if output.exists() else None,

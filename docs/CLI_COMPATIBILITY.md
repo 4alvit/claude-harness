@@ -33,6 +33,16 @@ does not expand the profile or authorize an omitted action.
 
 ## Standard-mode isolation evidence
 
+The FCC environment adapter also overrides inherited
+`CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS` with `4096`. The installed-CLI fixture
+forces a large synthetic Read followed by a five-line range in both bare and
+standard mode, with and without an explicit oversized line limit. The full
+600-line source must never enter a tool result; the five requested lines must
+remain available. CLI behavior may return a bounded prefix or a size error.
+The fixture uses a synthetic size-dependent count response, not a model tokenizer
+or a live inference call. This per-read ceiling does not bound all tools or
+guarantee that an entire conversation fits. See [context policy](CONTEXT_BUDGET.md).
+
 The fixture uses a temporary `CLAUDE_CONFIG_DIR`, temporary workdir, dummy token,
 minimal child environment, and disabled nonessential traffic. It plants distinct
 synthetic canaries in personal and project `CLAUDE.md`, a nested `CLAUDE.md`, and

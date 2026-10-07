@@ -6,6 +6,19 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — bounded reads and actionable review failures
+
+- The FCC launcher pins native Read to a 4,096 CLI-token ceiling, overriding
+  inherited settings. Large reads return bounded excerpts or size errors;
+  workers are instructed to use explicit ranges and bounded searches.
+- Runner and newly reconciled coordinator results distinguish harness context
+  admission, exhausted turns, invalid reports and missing reports with bounded
+  recovery diagnostics. Diagnostics never authorize unchanged retries or imply
+  independent acceptance; unknown provider errors remain unclassified.
+- Workspace review guidance distinguishes historical size deltas from limits,
+  observations from proposals, and preflight checks from publication permission.
+  English recovery examples explain the three reported FCC outcomes and limits.
+
 ## Unreleased — installation and workflow documentation
 
 - Align the English operator guides with the deployed PR #4 revision and

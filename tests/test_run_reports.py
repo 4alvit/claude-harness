@@ -20,6 +20,35 @@ def sample(outcome="succeeded"):
             "changes": ["Updated fixture"], "blockers": [] if outcome in {"succeeded", "partial"} else ["Input missing"]}
 
 
+class DiagnosticTests(unittest.TestCase):
+    def test_context_admission_is_distinct_from_provider_and_prose_errors(self):
+        event = {"is_error": True, "api_error_status": 400,
+                 "result": "API Error: 400 Complete request exceeds the harness context budget; private text must not be copied"}
+        diagnostic = reports.result_diagnostic("failed", event, sample())
+        self.assertEqual(diagnostic["code"], "context_budget_exceeded")
+        self.assertFalse(diagnostic["retryable_unchanged"])
+        self.assertNotIn("private text", json.dumps(diagnostic))
+        for changed in ({"is_error": False}, {"api_error_status": 429},
+                        {"result": "provider context length exceeded"},
+                        {"result": "I saw an API Error: 400 Complete request exceeds the harness context budget;"}):
+            self.assertIsNone(reports.result_diagnostic("failed", {**event, **changed}, None))
+        for status in ("completed", "cancelled", "timeout", "dry_run"):
+            self.assertIsNone(reports.result_diagnostic(status, event, sample()))
+
+    def test_completed_prose_is_unverified_without_automatic_replay(self):
+        diagnostic = reports.result_diagnostic("completed", {"result": "Everything passed"}, None)
+        self.assertEqual(diagnostic["code"], "missing_worker_report")
+        self.assertFalse(diagnostic["retryable_unchanged"])
+        self.assertIsNone(reports.result_diagnostic("completed", {}, sample()))
+        self.assertIsNone(reports.result_diagnostic("failed", None, None))
+
+    def test_turn_limit_and_invalid_report_have_distinct_recovery(self):
+        diagnostic = reports.result_diagnostic("failed", {"subtype": "error_max_turns"}, None)
+        self.assertEqual(diagnostic["code"], "max_turns_exceeded")
+        diagnostic = reports.result_diagnostic("invalid_output", {}, None, "invalid signature")
+        self.assertEqual(diagnostic["code"], "invalid_worker_report")
+
+
 class ReportTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
