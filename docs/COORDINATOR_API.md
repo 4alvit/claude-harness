@@ -96,6 +96,13 @@ or provider health. The runner and proxy validate fresh model metadata before
 inference. `jobs` returns recent job summaries; it is not a complete paginated
 history API. `memory` performs the bounded, hash-validated search described below.
 
+After upgrading, use `{"topic":"summary"}` from the actual parent chat. The
+deployed feature descriptors include `continue_browser_from`, `handoff_from`,
+`max_handoff_utf8_bytes: 12288`, `candidate_id` and `workflow`. The latter points
+to the host CLI; it is not a sixth MCP tool or permission to submit a workflow
+manifest through `harness_submit`. See [client reconnection](INSTALLATION.md#reconnect-the-parent-mcp-client)
+and the [complete connection/read check](examples/post-upgrade/README.md).
+
 Example arguments to `harness_capabilities`:
 
 ```json
@@ -182,6 +189,12 @@ are rejected. Use `handoff_from` for compact observations and
 model conversation; submit an explicit, independently scoped new task.
 
 ### Stage transitions and compact evidence
+
+The two job references below carry browser ownership and bounded observations.
+For actual code changes, use the separately captured `candidate_id`; an old
+worker's textual description is not a code snapshot. The
+[code workflow example](examples/code-workflow/README.md) shows capture, fresh
+candidate worktrees, host checks and read-only review as one bounded sequence.
 
 Both references must identify jobs from this store with completed/succeeded,
 matching final runner evidence and released execution, worker and controller

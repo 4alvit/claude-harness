@@ -16,6 +16,10 @@ commits and push. Record operational changes in the [changelog](../CHANGELOG.md)
 ## How to operate this project
 
 Run commands from `~/victron/claude-harness`, or use absolute paths.
+The `claude-harness-staged-context` sibling is a development worktree. Check
+`pwd -P` and `git log -1 --oneline` before an upgrade. A merged commit, a changed
+checkout and a refreshed process are separate facts; the
+[upgrade procedure](INSTALLATION.md#upgrade-an-existing-installation) covers all three.
 
 After moving a checkout, run `bin/setup` to regenerate the ignored `mcp*.json`
 files and the local Peekaboo path record. These contain absolute installation
@@ -86,6 +90,12 @@ After an upgrade, finish active runs before `bin/proxy stop` / `bin/proxy start`
 `doctor` and runner preflight require `context_admission_policy: 1`. Budget
 rejections need a narrower task/tool selection or bounded handoff; do not bypass
 the policy, change routes silently or count UTF-8 bytes as exact model tokens.
+
+Refresh each parent MCP connection after upgrading its server. On the verified
+desktop app, switch the existing `fcc-harness` entry off and on. Keep its pool
+and interpreter policy. Confirm discovery from the same chat, then follow the
+[post-upgrade acceptance walkthrough](examples/post-upgrade/README.md). A healthy
+proxy or a successful standalone MCP test does not prove that chat reconnected.
 
 ## How to change the harness
 

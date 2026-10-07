@@ -1,5 +1,115 @@
 # Validation on this Mac
 
+## 2026-10-06: documentation and executable-example follow-up
+
+The documentation update reconciles the deployed state below with installation,
+recovery, context and workflow guides. Validation covered all 65 Markdown files:
+358 local links, including 48 anchor targets; 189 balanced fences; 139 shell
+blocks checked with `bash -n`; 40 parsed JSON blocks; eight parsed embedded
+Python programs; and the new portable workflow JSON template. CLI commands and
+flags were compared with source/help. Added prose is English and whitespace
+checks passed.
+
+In disposable offline directories, the documented fixture and request generators
+produced the intended three-row read and a schema-valid MCP payload. The exact
+documented host verifier passed copied synthetic evidence shaped from the
+retained live run, then rejected a wrong sum, changed input, tool error and extra
+tool. The workflow generator resolved all placeholder paths and passed the real
+manifest validator. Its pristine code fixture failed the four expected overnight
+subcases and external midnight oracle assertion. No workflow or model was
+launched by these checks, and historical evidence was not modified.
+
+Private check records are in the documentation worktree's
+`.state/docs-upgrade-review/`. Runtime source, skills and worker instructions
+were unchanged: five parent tools, 3,756 catalog bytes and 3,020 `CLAUDE.md` bytes.
+Installation, login, publishing and mutation examples were syntax-checked, not
+executed as documentation tests. The 526-test implementation suite below and
+the prior live acceptance remain separately dated evidence, not new runs from
+this documentation pass.
+
+## 2026-10-06: working installation and MCP reconnection
+
+PR #4 was merged at 22:30 UTC as
+`4f5c723666d5511740664ab07df5d3753622f487`; its PR and main CI runs passed.
+The primary installation at `/Users/vmedvedev/victron/claude-harness` was then
+updated to that revision on `main`, tracking `origin/main`. The sibling
+`claude-harness-staged-context` remained a development worktree. The legacy
+`claude_harness` symlink was preserved. This deployment occurred after the
+source-only checks below; their earlier statements about not updating the
+primary installation describe those earlier checks.
+
+### Preserved installation and process state
+
+- Existing jobs were inspected, idle parent MCP processes retired and the
+  dedicated proxy stopped before backup/update. Main-pool jobs were completed;
+  no active job lease was reused or reset. Historical stale standalone-run
+  evidence was retained without rewriting its outcome or replaying it.
+- The quiescent backup is private at
+  `/Users/vmedvedev/.local/state/claude-harness/backups/20261006T223352Z`.
+  It retains Git metadata, coordinator/run state, generated MCP configuration,
+  committed source and a manifest. It is local evidence, not a repository asset.
+- The existing pool policy kept root `/Users/vmedvedev/victron`, `max_running: 2`
+  and runner Python `/opt/homebrew/opt/python@3.14/bin/python3.14`.
+  FCC remained in its existing uv interpreter at
+  `/Users/vmedvedev/.local/share/uv/tools/free-claude-code/bin/python`.
+  The two executable identities were deliberately preserved.
+- `bin/setup` regenerated nine ignored MCP configurations. Peekaboo stayed at
+  4.5.0, Claude at 2.1.267 and FCC at 5.15.2. Both FCC compatibility checks passed
+  and the reviewed installed FCC source fingerprints were unchanged.
+- The optional `tokenizers==0.22.2` backend was added after reviewing the uv dry
+  run: seven packages were added and no existing package version was replaced.
+  Both reviewed North/Nemotron assets were copied from the validated local
+  cache and checked against their pinned lengths and SHA-256 hashes.
+- A new owned proxy process on 18082 advertised routing protocol 1, context
+  admission policy 1 and the vision adapter. Workspace/North readiness passed.
+  Readiness did not establish GUI, browser or service-account acceptance.
+
+### Live bounded read and independent inspection
+
+Job `job-63b7770cbb21404aae1aa1f94a5203a4` ran as
+`20261006T223708Z-0c243a40`. North read one synthetic JSON file with three rows
+containing 17, 23 and 41 units. The observed structured summary was:
+
+```json
+{"deployment": "4f5c723", "row_count": 3, "units_total": 81}
+```
+
+Host inspection confirmed exactly one `Read` and one
+`mcp__reporting__report_result`, no tool errors, completed/succeeded evidence,
+released execution ownership and a clean source checkout. The input retained
+SHA-256 `8d6f180e16ee2156a10f53d30fdb4a5208443a71c3760f2c1b9f816bc619c846`.
+The main pool then held six completed jobs. The new workflow CLI opened the
+store schema and returned an empty workflow list; this was not another live
+code-workflow campaign.
+
+Six matching proxy health events represented dispatch/response pairs for three
+requests. All reported tokenizer status `ready` and exact-request `false`.
+Incoming/converted JSON counts were respectively 2,194/2,040, 2,431/2,271 and
+2,929/2,790. These measure the serialized strings and do not establish hosted
+provider usage, chat/image encoding or billing.
+
+### Actual parent reconnection
+
+A fresh standalone MCP check discovered the new fields, but the existing chat
+still returned `Transport closed`. The initial instruction to use a Restart
+button did not match this interface: **no Restart button was present**. The
+user disabled and re-enabled the existing `fcc-harness` entry.
+
+At 23:00 UTC, calls from the actual chat successfully returned summary
+capabilities with `continue_browser_from`, `handoff_from`,
+`max_handoff_utf8_bytes: 12288`, `candidate_id` and `workflow`, then retrieved
+the completed live acceptance job. No pool recreation, interpreter change or
+submission replay was needed. Native computer control had refused access to
+the parent application, so the user performed the switch; that restriction was
+not bypassed.
+
+Private evidence is in the primary checkout's `.state/upgrade-4f5c723/`, including
+`deployment.json`, `acceptance.json`, `discovery.json` and the retained job/result.
+Use the [post-upgrade walkthrough](examples/post-upgrade/README.md) for a new
+bounded attempt. This deployment did not repeat GUI/browser actions or the
+earlier code workflow; it verified the installed read route, diagnostics and
+the current chat connection.
+
 ## 2026-10-06: durable code candidates and review workflows
 
 This follow-up extends the `codex/staged-context` branch from `91a2d49` in

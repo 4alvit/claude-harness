@@ -13,6 +13,12 @@ live runs from the portable reproduction; publishing an example is not another
 successful model run. The [delivery review](DELIVERY_REVIEW.md) records results
 and the subsequent disposition of confirmed coordinator defects.
 
+For a complete sequence with expected results, start with
+[post-upgrade MCP acceptance](examples/post-upgrade/README.md) or the
+[bounded code workflow](examples/code-workflow/README.md). They include file
+preparation, submission, evidence inspection and recovery. Command preparation,
+model execution and host acceptance are separate steps.
+
 ## Choose the smallest useful interface
 
 - **Direct `bin/harness run`:** exact tools, optional skills, task files/stdin,
@@ -23,6 +29,11 @@ and the subsequent disposition of confirmed coordinator defects.
   API supports compact `handoff_from` and ownership-only
   `continue_browser_from` job references; it does not load direct-runner skills
   or full conversation history.
+- **Host `bin/coordinator-workflow`:** a saved implementation → checks → review
+  → repair loop with explicit budgets, candidate versions and recovery. Its
+  manifest stays outside worker prompts and parent MCP schemas. Use
+  `candidate_id` for an individual MCP stage that needs the captured code;
+  `handoff_from` alone carries observations, not edited files.
 - **`bin/harness interactive`:** a person works in a terminal with selected
   tools/skills. It has different reporting semantics from automated runs.
 

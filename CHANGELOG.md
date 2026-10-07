@@ -6,7 +6,27 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
-## Unreleased — durable code workflows and explicit stage transitions
+## Unreleased — installation and workflow documentation
+
+- Align the English operator guides with the deployed PR #4 revision and
+  distinguish the primary installation, development worktree and live processes.
+- Add a step-by-step parent MCP acceptance example with a private three-row
+  fixture, stable job IDs and independent checks of calls, arithmetic and input
+  integrity. Document the verified server off/on reconnection; no Restart
+  button was present in that desktop interface.
+- Expand the code workflow example into baseline → manifest → execution →
+  candidate/receipt inspection → recovery, with a portable JSON template.
+- Document preserved coordinator/FCC interpreter identities, coherent backups,
+  additive tokenizer setup and evidence boundaries. Detailed manuals remain
+  outside worker startup context; no runtime code or default instructions change.
+
+## 2026-10-06 — durable code workflows and explicit stage transitions
+
+Merged in [PR #4](https://github.com/4alvit/claude-harness/pull/4) as
+`4f5c723666d5511740664ab07df5d3753622f487`. The primary Mac installation was
+updated and its current parent MCP chat reconnected; see the
+[deployment and acceptance record](docs/VALIDATION.md#2026-10-06-working-installation-and-mcp-reconnection).
+This is not a claim about another installation or a package/tag release.
 
 - Host-only `bin/coordinator-workflow` creates and drives bounded code delivery
   workflows, retains SQLite checkpoints across parent restarts, and reuses job

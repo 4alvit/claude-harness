@@ -22,6 +22,16 @@ The symlink lives outside the repository. Current commands use the new path;
 all nine generated MCP configurations were regenerated for it. Keep the stable
 Chrome native-host identifier `com.victron.claude_harness` unchanged.
 
+On 2026-10-06, the primary installation was updated to `main` at merged PR #4,
+commit `4f5c723666d5511740664ab07df5d3753622f487`. The sibling
+`~/victron/claude-harness-staged-context` is a development worktree; it is not
+the installed MCP/proxy path. The dedicated proxy was restarted and the actual
+parent chat reconnected through the existing server's off/on switch. See the
+[dated deployment record](VALIDATION.md#2026-10-06-working-installation-and-mcp-reconnection)
+for preserved state, live acceptance and limits. Follow
+[installation and upgrades](INSTALLATION.md#upgrade-an-existing-installation)
+for subsequent changes; a Git merge alone does not refresh running processes.
+
 On another Apple Silicon Mac, follow the [complete installation guide](INSTALLATION.md)
 for source revision selection, reviewed FCC/Claude/Python versions, credentials,
 client environments and first acceptance. The [quick start](../README.md#quick-start)
