@@ -748,13 +748,19 @@ def run_task(args: argparse.Namespace) -> int:
         if report_error is not None and status == "completed":
             status, exit_code, reason = "invalid_output", 1, "structured report failed validation; no legacy fallback accepted"
         outcome = report["outcome"] if status == "completed" and report else "unverified"
+        diagnostic = run_reports.result_diagnostic(status, event, report, report_error)
+        if diagnostic and diagnostic["code"] == "context_budget_exceeded":
+            reason = "harness context admission rejected accumulated input; inspect evidence and narrow the next task"
+        elif diagnostic and diagnostic["code"] == "missing_worker_report":
+            reason = "Claude finished without a valid structured report; task outcome remains unverified"
         metadata.update(status=status, task_outcome=outcome, report_source=report_source,
-                        report_error=report_error, independently_accepted=False,
+                        report_error=report_error, diagnostic=diagnostic, independently_accepted=False,
                         finished_at=now(), exit_code=exit_code, reason=reason)
         write_json(directory / "status.json", metadata)
         write_json(directory / "result.json", {"status": status, "task_outcome": outcome,
                                                "reason": reason, "worker_report": report, "claude_result": event,
                                                "report_source": report_source, "report_error": report_error,
+                                               "diagnostic": diagnostic,
                                                "independently_accepted": False})
         emit(metadata)
         return exit_code

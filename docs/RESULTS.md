@@ -88,6 +88,30 @@ process completed normally; otherwise it remains `unverified`.
 `independently_accepted` remains false. A normal exit with ordinary prose and no
 valid report is `completed` with an `unverified` task outcome.
 
+New runner results also include `diagnostic`, either null or a bounded object
+with `code`, `source`, `retryable_unchanged: false`, and `next_action`:
+
+- `context_budget_exceeded`: the CLI's error event identifies the harness's
+  complete-request admission rejection. It is not proof of provider overflow.
+- `max_turns_exceeded`: the CLI reports its turn limit.
+- `invalid_worker_report`: stored report validation failed.
+- `missing_worker_report`: normal process completion supplied neither a valid
+  stored report nor valid legacy final JSON; task outcome stays `unverified`.
+
+These codes use terminal/report evidence, never a keyword in successful prose.
+Unknown provider errors remain unclassified. Diagnostic text does not echo raw
+provider errors or task contents. Timeout, cancellation and uncertain execution
+retain their existing semantics. There is no automatic retry or model switch.
+The coordinator includes the diagnostic when reconciling new final results,
+including runs whose runner predates this field. Already finalized database
+results and historical run files are not migrated or rewritten.
+
+Structured reporting validates format and run identity, not factual correctness.
+A cited historical size increase is not a future allowance; independently read
+the configured limits and measured build output. Likewise, a model training or
+preflight result is not authorization to publish. Verify the actual gate and
+negative paths. Correct formatting cannot replace these source-specific checks.
+
 Review the original task, tool observations, resulting files or application
 state, and concrete acceptance checks before accepting a run. For example,
 creating a document is separate from verifying its contents and rendered pages;

@@ -766,6 +766,10 @@ class Store:
             return {"finished": True, "process_status": status["status"], "exit_code": status.get("exit_code"),
                     "runner_model": status["model"], "resolved_upstream_model": None,
                     "task_outcome": result.get("task_outcome", "unverified"), "worker_report": compact,
+                    # Derive from terminal evidence, including older runs that
+                    # predate diagnostics. Do not trust an arbitrary stored blob.
+                    "diagnostic": run_reports.result_diagnostic(status["status"], result.get("claude_result"),
+                                                                 report, result.get("report_error")),
                     "independently_accepted": False, "reason": str(result.get("reason", ""))[:2000],
                     "references": {name: str(directory / name) for name in
                                    ("status.json", "result.json", "stdout.jsonl", "worker-report.json") if (directory / name).exists()},
