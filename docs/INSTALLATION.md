@@ -40,13 +40,40 @@ git log -1 --format='%H %s'
 ```
 
 The coordinator was introduced by [PR #3](https://github.com/4alvit/claude-harness/pull/3).
-PR #3 is merged; use the approved `main` revision or explicitly check out the
-feature PR being evaluated, and record its full commit SHA. A pushed branch is not an installed release. See the
+[PR #4](https://github.com/4alvit/claude-harness/pull/4) added durable code
+workflows, explicit stage handoffs and optional tokenizer diagnostics. Both are
+merged; use the approved `main` revision, or explicitly select a reviewed
+feature revision for evaluation. A pushed branch is not an installed release. See the
 [changelog](../CHANGELOG.md) and [publishing workflow](DEVELOPMENT.md).
 
 Keep the checkout at a stable path. Generated profiles, coordinator policy,
 worktrees and historical evidence contain absolute paths. Moving an existing
 installation needs the migration precautions below.
+
+### Installation and development directories
+
+On the maintained Mac, the working installation is
+`/Users/vmedvedev/victron/claude-harness` (`~/victron/claude-harness`). It tracks
+`main`. The old `~/victron/claude_harness` name is a compatibility symlink to the
+same directory. `~/victron/claude-harness-staged-context` is a development
+worktree, not the working installation. Other Macs may use another stable path.
+
+Run operator commands from the working installation unless deliberately testing
+a separate checkout. Confirm the path, branch and revision before an upgrade:
+
+```bash
+cd "$HOME/victron/claude-harness"
+pwd -P
+git status --short --branch
+git log -1 --format='%H %s'
+bin/proxy status
+```
+
+Merging a PR changes GitHub. Updating this checkout changes source files.
+Restarting its proxy and reconnecting parent MCP clients loads those files into
+their processes. All three are separate steps. See the
+[October 6 deployment record](VALIDATION.md#2026-10-06-working-installation-and-mcp-reconnection)
+for the verified revision and limits of that deployment.
 
 ## 2. Provision Python, FCC and Claude Code
 
@@ -136,6 +163,24 @@ measure serialized request text, not provider usage or image tokens. See the
 [accounting contract and preview](CONTEXT_BUDGET.md#pinned-tokenizer-diagnostics-and-offline-preview).
 Finish active work before restarting the proxy with a changed interpreter; all
 clients sharing a coordinator pool must retain a consistent runner identity.
+
+When deliberately preserving an existing uv-managed FCC environment, inspect
+an additive dependency plan before installing the optional backend:
+
+```bash
+uv pip install --python "$FCC_PYTHON" --dry-run -r requirements-tokenizers.txt
+uv pip install --python "$FCC_PYTHON" -r requirements-tokenizers.txt
+bin/fcc-harness-client --harness-check
+bin/fcc-vision-server check
+```
+
+Run the second command only after inspecting the plan. The verified October 6
+upgrade added the pinned backend and six missing dependencies without replacing
+existing package versions; both FCC fingerprint checks still passed. This is
+an observed additive installation, not permission to upgrade FCC or ignore a
+different dependency plan. Follow the explicit asset fetch/status commands above
+and restart the drained proxy afterward. Both tokenizer statuses should be
+`ready`, with `tokenizer_exact_request: false`.
 
 ## 3. Generate profiles and check the dedicated proxy
 
@@ -260,6 +305,16 @@ followed by the generated pool arguments. In OpenCode these all form one command
 array. Preserve the pool's recorded interpreter when updating an existing pool;
 switching interpreters is a policy change, not a transparent reconnect.
 
+Keep the two Python roles distinct. `FCC_PYTHON` selects the installed FCC
+package for the worker launcher/proxy. The Python that starts `harness-mcp`
+becomes part of the coordinator's recorded runner command. They may be
+different executables. `COORDINATOR_PYTHON` in these guides is only a shell
+variable naming that recorded executable; the harness does not read it as an
+environment setting. Use it explicitly when invoking host coordinator CLIs.
+Inspect the existing [pool policy](TROUBLESHOOTING.md#shared-clients-report-a-different-startup-policy)
+before choosing it. Do not run a fresh `init` against an existing pool to change
+its interpreter or erase a mismatch.
+
 Also set these non-secret environment values in each entry:
 
 - `FCC_PYTHON`: absolute path to the reviewed FCC interpreter.
@@ -281,6 +336,44 @@ After reloading the parent MCP connection, inspect the definition/status with
 `bin/harness-mcp --allow-root "$PWD" --check` only inspects the static catalog;
 it does not establish a connection, validate persisted pool policy or run a task.
 
+### Reconnect the parent MCP client
+
+Use this sequence after installing the server, changing its source or seeing
+`Transport closed`. First let active work finish or inspect/cancel it explicitly;
+disconnecting a parent does not stop detached workers.
+
+1. In the Codex desktop app, open **Settings → MCP servers** and locate
+   the existing **fcc-harness** entry.
+2. Switch that entry **off**, then **on**. Keep its command, allowed roots,
+   state directory and interpreter unchanged. Do not delete and re-add it.
+3. In the same chat, call `harness_capabilities` with this argument object:
+
+   ```json
+   {"topic": "summary"}
+   ```
+
+4. Confirm a successful tool reply containing `continue_browser_from`,
+   `handoff_from`, `max_handoff_utf8_bytes: 12288`, `candidate_id` and `workflow`.
+   These fields distinguish this implementation from the earlier catalog;
+   the unchanged server version string alone does not prove a refresh.
+5. If a job already exists, call `harness_result` with its saved job ID before
+   considering another submission. The job/result should remain available.
+   For first-use acceptance, follow the [three-row MCP walkthrough](examples/post-upgrade/README.md).
+
+The off/on sequence was verified on this Mac on 2026-10-06. Its interface had
+**no Restart button**. Some app versions or
+[official configuration instructions](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+mention Restart; do not require that label when the server toggle is available.
+Success is the new tool response, not the switch position or an assumed menu.
+
+For Claude CLI, agy and OpenCode, reconnect the server using that client's
+available controls or reopen the parent CLI session, then perform the same
+discovery/result checks. This deployment did not establish their GUI labels.
+If the tool controlling the desktop refuses access to the parent application,
+ask the user to perform the off/on step; do not try another UI channel to bypass
+the restriction. A fresh standalone MCP test proves server readiness, but does
+not prove that an already-open chat has reconnected.
+
 ## 6. Run a bounded acceptance check
 
 Start with a small, explicitly authorized read of this repository:
@@ -288,7 +381,7 @@ Start with a small, explicitly authorized read of this repository:
 ```bash
 bin/harness run --profile workspace --model north --workdir "$PWD" \
   --only-tools Read \
-  --prompt 'Read README.md. Report the distinction between worker success and independent acceptance, citing the file. Do not modify files.' \
+  --prompt 'Read README.md. Explain worker success versus independent acceptance, citing the file. Do not modify files. Finish by calling mcp__reporting__report_result with the observed outcome, evidence, changes and blockers.' \
   --timeout 180 --max-turns 6
 ```
 
@@ -299,6 +392,8 @@ does not validate live model behavior. To test a parent's full integration, use
 the [MCP submission example](COORDINATOR.md#task-contract-and-modes), retain its
 job ID and idempotency key, wait with cursors, read the result, and perform the
 same independent checks. Successful discovery alone is not this acceptance test.
+For a small result the host can calculate independently, use the
+[step-by-step post-upgrade MCP example](examples/post-upgrade/README.md).
 
 Only record verified memory after performing actual checks. Its
 [receipt contract](COORDINATOR_API.md#host-acceptance-receipts-and-verified-memory-search) is a host
@@ -306,31 +401,93 @@ attestation, not an automatic verifier. Keep logs/receipts private.
 
 ## Upgrade an existing installation
 
-1. Record the installed Git SHA, CLI/FCC versions and parent pool configuration.
-   Inspect `harness_capabilities` topic `jobs` and `bin/harness list --limit 10`.
-   Stop submitting new work. Cancel queued work explicitly or let it drain;
-   wait for live workers to finish. Disconnecting all parents does not cancel
-   workers and leaves queued work waiting for a future connection.
-2. Resolve any uncertain jobs by inspecting their targets/evidence using the
-   [recovery procedure](TROUBLESHOOTING.md). Do not erase state to free a slot.
-   Disconnect parent MCP processes and prevent client auto-reconnection while
-   changing shared startup policy or backing up a quiescent installation.
-3. Back up private state as described below. Stop the dedicated harness proxy
-   with `bin/proxy stop` after runs finish; leave other FCC services alone.
-4. Review `git status --short --branch` and preserve local changes. On a clean
-   installation tracking approved `main`, use `git fetch origin` then
-   `git pull --ff-only origin main`. Do not use this recipe on a feature branch
-   to simulate merging its PR. Select the explicitly reviewed branch/revision
-   when testing an unmerged build.
-5. Recreate/update isolated dependencies only if their reviewed requirements
-   changed. Run `bin/setup` to regenerate local paths/configurations. Repeat
-   both FCC compatibility checks, start the proxy and run `doctor` for the
-   selected profile/model. An old running proxy does not acquire new admission
-   code merely because files changed.
-6. Reload parent MCP connections with their existing matching pool policy.
-   Verify discovery, one bounded task and its independent acceptance. Check
-   queued jobs before allowing new submissions. Record new validation separately
-   from historical results; do not rewrite `.runs`.
+### Step 1: record identity and finish existing work
+
+Use the working installation path above. Record its Git SHA, CLI/FCC versions
+and [recorded pool policy](TROUBLESHOOTING.md#shared-clients-report-a-different-startup-policy).
+Inspect `harness_capabilities` topic `jobs` and `bin/harness list --limit 10`.
+These are bounded recent lists, not proof that the whole store is idle: inspect
+all active/queued work in each configured pool before maintenance. Stop new
+submissions and wait for workers to finish, or explicitly cancel and inspect
+them. Resolve uncertainty through the documented recovery procedure.
+
+If a workflow driver is active, retain its workflow ID, stop driving new stages
+and inspect `execution_may_be_live` and `host_checks_may_be_live`. A driver
+interrupt is not worker cancellation. Never infer that a missing process means
+an external action did not happen, or rewrite historical evidence to mark it done.
+
+### Step 2: disconnect, stop and back up
+
+Disable `fcc-harness` in every connected parent and prevent automatic
+reconnection during maintenance. Only after work is quiescent:
+
+```bash
+bin/proxy stop
+```
+
+This stops only the owned proxy on 18082. Follow the
+[backup procedure](#backups-relocation-and-rollback) for state, evidence and
+Git/worktree relationships. Keep the backup outside the checkout and private.
+Do not copy a live SQLite database as if it were a coherent backup.
+
+### Step 3: install the approved main revision
+
+Confirm that local source is clean and the intended PR is merged. For a clean
+checkout on `main`:
+
+```bash
+git status --short --branch
+git fetch origin
+git merge --ff-only origin/main
+git log -1 --format='%H %s'
+```
+
+Stop if the branch has diverged; do not force-reset it. If this installation is
+still on an old feature branch whose PR has merged, preserve its branch and
+private state, verify `git status` is clean, then select `main` with
+`git switch main` before the fast-forward. If `main` does not yet exist locally,
+use `git switch --track -c main origin/main`. If another worktree owns `main`,
+inspect that checkout rather than overriding the ownership guard. The October 6
+upgrade moved from the merged coordinator feature branch to `main` this way.
+
+### Step 4: prepare dependencies and restart the proxy
+
+Review changed requirements. Preserve the coordinator's interpreter identity.
+Install only the intended optional tokenizer backend/assets using the
+[tokenizer setup](#optional-offline-model-tokenizers), if desired. Reusing an
+already configured FCC installation does not require replacing its package,
+credentials or unrelated routing.
+
+```bash
+bin/setup
+bin/fcc-harness-client --harness-check
+bin/fcc-vision-server check
+bin/tokenizers status north
+bin/tokenizers status nemotron
+bin/proxy start
+bin/proxy status
+bin/doctor --profile workspace --model north
+```
+
+The tokenizer status commands apply when that optional feature was installed;
+otherwise record the explicit fallback. Both FCC checks must remain compatible.
+`proxy start` preserves an already-running owned process, so it cannot replace
+the preceding stop/start sequence. `doctor` must report `profile_ready: true`
+for the selected profile. Readiness of unrelated default profiles is separate.
+
+### Step 5: reconnect and verify actual execution
+
+Re-enable each parent entry and follow [off/on reconnection](#reconnect-the-parent-mcp-client).
+Verify the new capability fields in the actual parent, retrieve retained jobs,
+then perform the [three-row acceptance example](examples/post-upgrade/README.md).
+Inspect the observed reads, structured report, arithmetic and unchanged input.
+For code delivery, follow the [complete workflow example](examples/code-workflow/README.md).
+Neither example is run merely by upgrading source.
+
+Record the installed SHA, preserved pool policy, proxy readiness, current-chat
+discovery and acceptance evidence separately from historical `.runs`. A passing
+standalone server check followed by `Transport closed` in the chat means the
+installation is ready but that chat still needs reconnection.
 
 ## Backups, relocation and rollback
 
@@ -349,6 +506,36 @@ SQLite's backup API or `.backup`, not a plain copy of a live `jobs.sqlite3`.
 That database snapshot alone is not a restorable installation: worktree changes
 and referenced evidence also need a coherent backup. Inspect the actual store
 filenames before invoking external SQLite commands.
+
+For a quiescent, clean primary clone with a real `.git` directory, this Bash example
+archives its local state and Git metadata plus committed source. It does not
+stop clients or workers for you. Preserve any uncommitted/untracked source
+separately first; the example refuses a dirty checkout. Run it only after Step 2
+above is complete:
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  test -d .git
+  test -z "$(git status --porcelain)"
+  mkdir -p "$HOME/.local/state/claude-harness/backups"
+  backup_dir="$(mktemp -d "$HOME/.local/state/claude-harness/backups/upgrade.XXXXXX")"
+  paths=()
+  for item in .git .state .runs runs mcp*.json; do
+    if test -e "$item"; then paths+=("$item"); fi
+  done
+  tar -czf "$backup_dir/private-state.tar.gz" "${paths[@]}"
+  git archive --output="$backup_dir/source.tar" HEAD
+  git rev-parse HEAD > "$backup_dir/source-commit.txt"
+  printf 'Private backup: %s\n' "$backup_dir"
+)
+```
+
+An external pool, external source repository or linked worktree needs its
+referenced files and common Git directory backed up too. A worktree's `.git`
+file alone is insufficient. Credentials outside this checkout remain subject
+to their own private backup process; do not print them or add them to source.
 
 There is no automatic relocation, policy migration or state downgrade command.
 The store binds the original harness path and runner interpreter; evidence also

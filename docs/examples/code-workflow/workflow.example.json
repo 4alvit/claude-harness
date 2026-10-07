@@ -1,0 +1,28 @@
+{
+  "task": "Read tariff.py and test_tariff.py. Fix contains_minute so [start,end) works within a day and across midnight; equal endpoints mean an empty interval. Inputs are integer minutes 0..1439. Modify only tariff.py. Do not change tests or Git history, install dependencies, access network or leave this workdir. Run the existing unittest suite and report observed evidence.",
+  "workdir": "/ABSOLUTE/SOURCE",
+  "acceptance_criteria": "Preserve the fixture tests; correct half-open interval semantics including midnight and equal endpoints. Host checks and review must inspect the same candidate.",
+  "implement_model": "north",
+  "implement_tools": ["Read", "Edit", "Bash"],
+  "review_model": "nemotron",
+  "review_tools": ["Read"],
+  "max_rounds": 3,
+  "max_jobs": 6,
+  "total_timeout": 900,
+  "per_job_timeout": 180,
+  "max_turns": 20,
+  "checks": [
+    {
+      "id": "visible-tests",
+      "kind": "unit",
+      "argv": ["/ABSOLUTE/PYTHON", "-B", "-m", "unittest", "-v"],
+      "timeout_seconds": 20
+    },
+    {
+      "id": "independent-interval-oracle",
+      "kind": "integration",
+      "argv": ["/ABSOLUTE/PYTHON", "-B", "/ABSOLUTE/ORACLE"],
+      "timeout_seconds": 20
+    }
+  ]
+}
