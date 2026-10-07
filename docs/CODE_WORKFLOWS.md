@@ -18,20 +18,26 @@ controls, not a sandbox against programs running as the same OS user.
 Use a clean Git checkout and the reviewed Python interpreter. Replace every
 example path with an existing absolute path. The commands below assume the
 harness is installed and its dedicated proxy is ready. They do not provision
-accounts or install services.
+accounts or install services. The complete [seven-step walkthrough](examples/code-workflow/README.md)
+resolves a checked-in manifest template, establishes an expected failure, and
+shows the exact evidence to inspect after a live run.
 
 ```bash
-FCC_PYTHON="$HOME/.local/share/uv/tools/free-claude-code/bin/python"
-"$FCC_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool init \
+COORDINATOR_PYTHON="$(command -v python3)"
+"$COORDINATOR_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool init \
   --allow-root /absolute/project
-"$FCC_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool create \
+"$COORDINATOR_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool create \
   --spec /absolute/private/workflow.json --key fix-intervals-v1
 ```
 
 `init` records the pool's absolute harness/interpreter paths and workspace roots.
-An existing pool must match that policy; never delete its state to bypass a
-configuration mismatch. `create` saves the specification without starting a
-worker. Identical retries reuse the same workflow ID; a different specification
+The shell variable `COORDINATOR_PYTHON` selects an executable for the new pool;
+it is not a harness environment setting. For an existing pool, use its recorded
+runner interpreter, which can differ from the FCC environment selected by
+`FCC_PYTHON`. Never delete state or reinitialize with a different Python to
+bypass a configuration mismatch; inspect the [startup policy](TROUBLESHOOTING.md#shared-clients-report-a-different-startup-policy).
+`create` saves the specification without starting a worker. Identical retries
+reuse the same workflow ID; a different specification
 under the same key is rejected.
 
 The JSON object requires `task` (up to 16 KiB UTF-8), `workdir`,
@@ -67,8 +73,8 @@ oracle and an expected failing baseline.
 Use the returned ID in place of `WORKFLOW_ID`:
 
 ```bash
-"$FCC_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool run WORKFLOW_ID
-"$FCC_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool status WORKFLOW_ID
+"$COORDINATOR_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool run WORKFLOW_ID
+"$COORDINATOR_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool status WORKFLOW_ID
 ```
 
 `run` drives transitions and prints compact progress to stderr and its final
@@ -148,9 +154,9 @@ pushed as delivery history. Integrate the reviewed file changes explicitly and
 create normal signed commits through the project's publishing procedure.
 
 ```bash
-"$FCC_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool list
-"$FCC_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool advance WORKFLOW_ID
-"$FCC_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool cancel WORKFLOW_ID
+"$COORDINATOR_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool list
+"$COORDINATOR_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool advance WORKFLOW_ID
+"$COORDINATOR_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool cancel WORKFLOW_ID
 ```
 
 `advance` performs one durable transition. After a parent or driver restart,

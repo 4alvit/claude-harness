@@ -1,6 +1,36 @@
 # Workflows for the orchestrator and Claude
 
-The [README](../README.md) describes launch commands, MCP configuration, and environment checks. This document defines the workflow contract: Codex specifies a bounded task; Claude observes the target application, performs actions, and returns a verifiable result. A template's existence does not start an installation or change settings.
+The [README](../README.md) describes launch commands, MCP configuration and
+environment checks. The parent specifies a bounded task; an explicitly selected
+FCC worker inspects the permitted files or application, performs the scoped
+work and returns a verifiable result. A template's existence does not start an
+installation or change settings.
+
+## Choose and follow a complete example
+
+1. **Check an updated installation:** follow the [MCP acceptance walkthrough](examples/post-upgrade/README.md).
+   Prepare a private three-row fixture, reconnect the current parent, submit
+   North with only `Read`, retain the job/run IDs and independently check the
+   arithmetic and actual calls. Preparation/discovery makes no model request;
+   submission does.
+2. **Deliver a bounded code fix:** follow the [code workflow walkthrough](examples/code-workflow/README.md).
+   Establish the failing baseline, resolve and review the host manifest, create
+   the workflow and run North → host checks → Nemotron. Inspect the candidate
+   diff, receipts and original checkout. `ready` is a checkpoint for host
+   acceptance, not a merge or deployment.
+3. **Continue a browser task:** follow the [MCP stage recipes](TASK_RECIPES.md#continue-a-completed-stage-through-mcp).
+   Inspect the successful source job and current browser ownership, then submit
+   a fresh bounded task with `continue_browser_from`. Add `handoff_from` only
+   when compact prior observations help. Preserve job IDs/cursors after a
+   disconnect and inspect partial effects before any deliberate retry.
+
+Choose a current reviewed free route with `bin/models list` and check the
+selected profile with `bin/doctor`. The visual examples below explicitly select
+Omni because the default Qwen route was unavailable in the dated catalog check;
+availability still needs verification at launch. North's code result and Omni's
+UI result demonstrate different workloads. Neither model replaces Peekaboo's
+macOS observation/action tools; the model chooses actions and the tool executes
+and verifies them. See [native access](NATIVE_ACCESS.md).
 
 ## Specifying a task
 
@@ -11,13 +41,13 @@ Do not put passwords, tokens, secret URLs, or a complete settings export in the 
 After completing the README setup, run a short check from the harness directory:
 
 ```bash
-bin/harness run --profile observe --prompt 'List available applications. Return their names without opening or changing anything.' --timeout 180 --max-turns 8
+bin/harness run --profile observe --model omni --prompt 'List available applications. Return their names without opening or changing anything.' --timeout 180 --max-turns 8
 bin/harness status
 ```
 
 `observe` is the default profile. Opening an application, switching windows, clicking, and typing require `--profile desktop` or `full`. For a real task, pass `--task-file` with the complete template text and concrete inputs, or supply the full text through `--stdin`. Built-in file tools are disabled in observe/desktop/browser, so merely mentioning a path is insufficient: the runner reads the file and passes its contents to the model. In workspace/full, Read/Edit/Write/Glob/Grep/Bash and `--workdir` are available; this is not a filesystem sandbox. The runner adds the root `CLAUDE.md` automatically, while the worker reads the selected project's instructions explicitly. Choose exactly one of `--task-file`, `--prompt`, and `--stdin`. `--dry-run` checks command preparation without calling the model; it does not verify interface operation.
 
-For a direct conversation in iTerm2, use `bin/harness interactive --profile full --workdir ~/victron/inverter-desktop`. For automation, Codex uses `run`, reads `.runs/<run-id>/result.json`, and independently checks the artifact or target application. [Browser smoke](../tasks/browser-smoke.md) checks task-owned tabs and a group without DOM access; [browser DOM smoke](../tasks/browser-dom-smoke.md) exercises a disposable local form; the [workspace template](../tasks/workspace-task.md) defines repository work. Chrome setup is documented in [browser/README.md](../browser/README.md).
+For a direct conversation in iTerm2, use `bin/harness interactive --profile full --model omni --workdir ~/victron/inverter-desktop`. For automation, Codex uses `run`, reads `.runs/<run-id>/result.json`, and independently checks the artifact or target application. [Browser smoke](../tasks/browser-smoke.md) checks task-owned tabs and a group without DOM access; [browser DOM smoke](../tasks/browser-dom-smoke.md) exercises a disposable local form; the [workspace template](../tasks/workspace-task.md) defines repository work. Chrome setup is documented in [browser/README.md](../browser/README.md).
 
 For a follow-up, use `--continue-browser RUN_ID` to reuse a finished browser/full
 run's ownership namespace. Add `--context-from RUN_ID` to include bounded previous
