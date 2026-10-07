@@ -36,6 +36,9 @@ ISOLATION_ENVIRONMENT = {
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     "CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS": "1",
     "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
+    # Native Read bounds large excerpts or returns a recoverable size error.
+    # This CLI token limit is not a provider-token count or a whole-run budget.
+    "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS": "4096",
 }
 INHERITED_CUSTOMIZATION_VARIABLES = (
     "CLAUDE_CODE_SIMPLE",

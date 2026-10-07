@@ -18,6 +18,23 @@ coordinator reserves a job, the runner prepares a worker, the dedicated proxy
 admits each model request, and the selected tools perform the task. Success at
 one boundary does not prove success at the next.
 
+For `context_budget_exceeded`, inspect `result.json` and the run's entries in
+`.state/models/health.jsonl`. A harness admission rejection measures conservative
+input units; it does not establish provider context exhaustion. Do not label
+byte-based `input_token_estimate` as actual tokens. Optional tokenizer fields
+measure serialized JSON, also not exact provider usage. Never raise the guard
+just to replay a failed job. Identify the last large read/search, inspect prior
+effects, and submit a deliberately narrower task with a new idempotency key.
+Reserve the old key for reconnecting to the original unchanged submission.
+
+For `missing_worker_report`, normal process completion supplied only prose or
+invalid legacy output. Inspect the saved transcript, independently check its
+claims, and keep the result unverified unless those checks establish acceptance.
+Do not replay changes solely to obtain a report. Failed or unverified jobs are
+not eligible `handoff_from` sources: prepare a new task from independently checked
+facts and exact remaining ranges instead. See the
+[bounded review recipe](TASK_RECIPES.md#bounded-source-review-after-a-failed-audit).
+
 Begin with these diagnostics:
 
 ```bash

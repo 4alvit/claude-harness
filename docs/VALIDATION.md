@@ -1,5 +1,56 @@
 # Validation on this Mac
 
+## 2026-10-06: bounded source reads and FCC review feedback
+
+Three retained jobs motivated this change; their tasks and historical evidence
+were inspected without rewriting or reexecuting them:
+
+- `job-ed24cd3de16c449aa1dfe638cd8ecefa` read five files without explicit ranges
+  and made three Glob calls. The final request was rejected by the harness's
+  own admission guard: 208,503 conservative input units against 190,822 allowed.
+  The optional tokenizer recorded 68,777 tokens for the converted JSON. These
+  are different measurements; neither proves the provider's window was exceeded.
+- `job-33b7a7cf8a954dfcba854b7d6b80bffa` completed but omitted `report_result`.
+  Its outcome was already correctly retained as `unverified`. Source inspection
+  confirmed that its cited 433-byte gzip increment was historical, not the
+  configured runtime allowance, and that preflight did not grant publication.
+- `job-bfb9445e0ff341a3a7126b1ff5770e26` used three explicit Read ranges and
+  supplied a structured report. Its schema-compliant success claim still needs
+  independent acceptance. This investigation did not rerun the producer tests
+  or establish general model reliability from one narrow success.
+
+The new diagnostic classifier maps the first two saved results to
+`context_budget_exceeded` and `missing_worker_report`, and leaves the third
+without a failure diagnostic. Private source fingerprints and classification
+evidence are retained in `.state/fcc-feedback-evidence.json` in the development
+checkout. No database migration or historical result mutation is performed.
+
+Installed Claude 2.1.267 was tested with the FCC 5.15.2 environment adapter and a
+synthetic loopback provider. A 600-line fixture yielded a 64,566-character result
+under the inherited 25,000-token setting; the 4,096 override reduced the same
+default read to 10,484 characters. Both settings preserved the requested five
+lines in a subsequent 989-character result. Checks cover bare/standard modes
+and explicit/omitted oversized line limits. These are observed fixture character
+counts, not universal byte limits or actual provider token usage. The synthetic
+counter is size-dependent; no live model was called.
+
+Workspace-only instructions add 824 UTF-8 bytes. The shared `CLAUDE.md`, MCP
+catalog, dependency set, and complete-request admission policy are unchanged.
+Review instructions and the English bounded-review recipe improve task scope;
+they do not mechanically prove arithmetic, source interpretation or permission.
+The parent remains responsible for independent acceptance. Source verification
+does not update the primary installation or reload its running coordinator.
+
+The full offline suite passed **533 tests in 196.119 seconds, with no skips**,
+using FCC Python, the non-loopback socket guard, bundled artifact Python, and
+the installed Claude catalog checks. Log: `.state/fcc-feedback-tests.log`.
+The strengthened installed-CLI Read test was then rerun successfully with the
+25,000-token positive control. Coverage includes nonzero CLI exits, known versus
+unknown terminal errors, missing reports, preservation of independent-acceptance
+boundaries, and coordinator diagnostics derived from retained evidence rather
+than a stored diagnostic override. Markdown links, code examples, Python syntax
+and whitespace checks also passed; no installer example was executed.
+
 ## 2026-10-06: documentation and executable-example follow-up
 
 The documentation update reconciles the deployed state below with installation,

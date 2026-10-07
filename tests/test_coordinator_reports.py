@@ -79,6 +79,29 @@ class CoordinatorReportTests(unittest.TestCase):
                 self.assertTrue(compact["truncated"])
                 self.assertEqual(compact["next_action"], "Provide input.")
 
+    def test_historical_failure_diagnostic_reaches_coordinator_without_rewriting_evidence(self):
+        for status, event, expected in (
+            ("failed", {"is_error": True, "api_error_status": 400,
+                        "result": "API Error: 400 Complete request exceeds the harness context budget; narrow the task"},
+             "context_budget_exceeded"),
+            ("completed", {"is_error": False, "result": "Unstructured findings"}, "missing_worker_report"),
+        ):
+            with self.subTest(status=status):
+                status_path = self.directory / "status.json"
+                record = json.loads(status_path.read_text())
+                record.update(status=status, exit_code=1 if status == "failed" else 0)
+                status_path.write_text(json.dumps(record))
+                result = {"status": status, "task_outcome": "unverified", "worker_report": None,
+                          "claude_result": event, "diagnostic": {"code": "untrusted_stored_override"}}
+                result_path = self.directory / "result.json"
+                raw = json.dumps(result).encode()
+                result_path.write_bytes(raw)
+                evidence = self.store._run_evidence(self.row)
+                self.assertEqual(evidence["diagnostic"]["code"], expected)
+                self.assertFalse(evidence["independently_accepted"])
+                self.assertFalse(evidence["diagnostic"]["retryable_unchanged"])
+                self.assertEqual(result_path.read_bytes(), raw)
+
 
 if __name__ == "__main__":
     unittest.main()
