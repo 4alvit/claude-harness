@@ -24,10 +24,18 @@ truncation. See [the current API](COORDINATOR_API.md),
 [implementation decisions](COORDINATOR_REVIEW.md) and
 [follow-up validation](VALIDATION.md) for the supported behavior and its limits.
 
-The broader proposals in sections 4–7, generalized report recovery and optional
-artifact-verification receipts remain proposals. Closing the reproduced defects
-does not establish model parity, all-descendant sandboxing or a general task
-success rate.
+PR #4 subsequently implemented the staged composition proposed in section 7:
+explicit MCP browser continuation, bounded hash-bound observation handoffs and
+host-driven code workflows with immutable candidates. It was merged and deployed
+on 2026-10-06; see [the deployment record](VALIDATION.md#2026-10-06-working-installation-and-mcp-reconnection)
+and [code workflow walkthrough](examples/code-workflow/README.md).
+
+The broader evaluation, tool-metadata and output-budget proposals in sections
+4–6, generalized report recovery and optional artifact-verification receipts
+remain proposals. The published synthetic examples and one successful live
+code workflow are not a repeated frozen-corpus benchmark. Closing the reproduced
+defects does not establish model parity, all-descendant sandboxing or a general
+task success rate.
 
 The goal is more independently accepted useful work per task and less parent
 supervision. A larger tool catalog, more simultaneous workers, or more initial
@@ -126,8 +134,9 @@ class needs repeated, frozen-corpus comparisons rather than these isolated times
 Second-route evidence is under the private `nemotron/` subdirectory. Runs:
 `20261005T225852Z-42d20cc8`, `20261005T225852Z-fa418319`, and
 `20261005T225852Z-95509659`. `validate-evaluation.py` preserves the independent
-checks and hashes for each route. The five-tool parent catalog remains
-**3,540 serialized JSON bytes**; this review adds no worker startup instructions.
+checks and hashes for each route. At this review's baseline, the five-tool parent
+catalog was **3,540 serialized JSON bytes**. It is 3,756 bytes after PR #4;
+the shared worker contract remains 3,020 bytes. See [current accounting](CONTEXT_BUDGET.md#pinned-tokenizer-diagnostics-and-offline-preview).
 
 ## 1. Preserve job ownership through runner failure — P1
 
@@ -298,6 +307,11 @@ not proof that reducing output improves task quality. Verify end-to-end launcher
 and FCC propagation and complete-report rates before exposing such an option.
 
 ## 7. Compose longer work from verified stages
+
+This section preserves the original proposal. Its supported implementation is
+now described in [MCP stage transitions](COORDINATOR_API.md#stage-transitions-and-compact-evidence)
+and [durable code workflows](CODE_WORKFLOWS.md). Provenance-bound handoffs still
+contain untrusted worker observations; they are not independent acceptance.
 
 The direct runner already implements browser ownership continuation; MCP does
 not expose it. A useful extension is an optional previous-job reference resolved

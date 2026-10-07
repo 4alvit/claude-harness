@@ -83,9 +83,10 @@ error, or still shows the pre-upgrade tool catalog.
    settings. OpenCode requires a `mcp` entry with `type: "local"` and a command
    array. Claude/agy use `mcpServers`; Codex uses TOML. These formats are not
    interchangeable. `--output PATH` refuses to overwrite an existing file.
-4. Reload that MCP server or restart the parent CLI session. Updating a config
-   file or checking the executable does not refresh an existing session's
-   cached catalog.
+4. Reconnect that MCP server. In the verified desktop interface, switch the
+   existing `fcc-harness` entry off and on; there was no Restart button. Other
+   clients may require reopening the parent CLI session. Updating a config
+   file or checking the executable does not refresh the current connection.
 5. Request `harness_capabilities` with `{"topic":"summary"}` from the parent.
    Then request `{"topic":"profile","profile":"workspace"}` to discover
    exact worker tools. This establishes connection and discovery, not execution.
@@ -103,6 +104,23 @@ a saturated group rejects excess requests instead of queueing them. Keep
 `harness_wait` at or below 20 seconds and the client timeout above that interval
 (generated OpenCode/Codex configurations use 30 seconds). Preserve the returned
 cursor. A timed-out wait or disconnected client does not cancel its worker.
+
+### The current chat reports `Transport closed` after an upgrade
+
+Check the connection from the **same chat** after toggling the existing entry.
+`harness_capabilities` with `{"topic":"summary"}` should expose `candidate_id`,
+`workflow`, `handoff_from`, `continue_browser_from` and the 12,288-byte handoff
+limit. Then retrieve the original `job_id` with `harness_result`. Keep its saved
+event cursor when waiting again. Do not delete/re-add the pool or change the
+idempotency key to repair a closed transport.
+
+Separate the evidence: `bin/proxy status` verifies the proxy; `--check` describes
+the static MCP catalog; a separately launched client verifies its own transport;
+only a successful tool call in the original chat verifies that connection.
+See the [reconnection steps](INSTALLATION.md#reconnect-the-parent-mcp-client) and
+[complete read example](examples/post-upgrade/README.md). If UI automation is
+blocked from controlling the parent app, the user must perform its switch;
+do not route around the application restriction.
 
 ## Shared clients report a different startup policy
 
@@ -486,6 +504,40 @@ Do not edit receipt hashes to make a stale result valid. Reperform the relevant
 checks against the intended revision and record new acceptance. Search results
 are historical observations, never a claim that today's checkout still matches
 the tested commit; they are not injected automatically into worker context.
+
+## A code workflow stopped or says ready without host acceptance
+
+Use the saved workflow ID, state directory and recorded coordinator Python.
+Start with `bin/coordinator-workflow --state-dir PATH status WORKFLOW_ID`.
+See the [complete recovery example](examples/code-workflow/README.md#7-resume-cancel-or-investigate-an-interrupted-workflow)
+for executable commands with those variables.
+
+- **No driver is running:** there is no workflow daemon. After inspecting the
+  nonterminal checkpoint, `run WORKFLOW_ID` continues the same workflow. A
+  disconnected parent or stopped driver does not imply its workers stopped.
+- **Driver wait expired:** inspect the checkpoint. `--wait-timeout` bounds the
+  local driver only; it neither cancels work nor renews the persisted deadline.
+- **Checks failed:** inspect the candidate-bound receipt and referenced log.
+  A missing executable/setup error is different from detecting the target bug.
+  Required manual/skipped checks cannot stand in for passing executed checks.
+- **Review failed or reporting is missing:** inspect the retained report and
+  job evidence. A completed review can request changes; a model's prose without
+  the required structured report cannot approve a candidate. Preserve failed
+  attempts rather than rewriting their evidence.
+- **Cancellation is pending:** inspect `execution_may_be_live` and
+  `host_checks_may_be_live`; reconcile with `advance` or `run` and inspect actual
+  partial effects. Do not delete a worktree while its check/worker may own it.
+- **Outcome is uncertain or deadline exhausted:** inspect evidence before any
+  deliberately new campaign. Reconnecting cannot reset the deadline or justify
+  replaying a check launch with an unknown outcome.
+- **State is ready:** the configured checks passed and candidate-bound review
+  approved. `independently_accepted: false` remains correct. Inspect the whole
+  candidate diff, check coverage and receipts before accepting or publishing.
+
+If startup policy differs, use the interpreter recorded by that pool; the FCC
+package interpreter can be different. The examples' `COORDINATOR_PYTHON` is a
+shell variable used as the command, not an environment override read by the
+harness. Do not change the production pool to match a disposable example.
 
 ## Installed CLI or FCC compatibility changed
 

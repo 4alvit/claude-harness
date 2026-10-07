@@ -8,7 +8,8 @@ remain the worker's default guidance.
 ## Install, operate and publish
 
 - [Installation](INSTALLATION.md): supported versions, fresh checkout, Python/FCC
-  setup, permissions, all four clients, acceptance, upgrades, backups and removal.
+  setup, permissions, all four clients, installation paths, acceptance, coherent
+  backups, upgrades, MCP reconnection and removal.
 - [Troubleshooting](TROUBLESHOOTING.md): symptoms, diagnostics and recovery by
   layer, including uncertain dispatch, context failures and missing evidence.
 - [Maintenance](MAINTENANCE.md): daily operation and source ownership rules.
@@ -21,6 +22,12 @@ remain the worker's default guidance.
 
 ## Coordinate and verify workers
 
+- [Post-upgrade walkthrough](examples/post-upgrade/README.md): reconnect the
+  current chat, submit a three-row read, retain IDs and verify the real calls,
+  arithmetic, unchanged input and tokenizer evidence.
+- [Code workflow walkthrough](examples/code-workflow/README.md): establish a
+  failing baseline, resolve a portable manifest, run bounded implementation and
+  review, inspect the candidate/check receipts, and resume or cancel safely.
 - [Task recipes and context control](TASK_RECIPES.md): CLI/MCP prompts, exact
   tools, optional skills, dry runs, measured request size and explicit stage handoffs.
 - [Portable delivery evaluations](examples/delivery-evaluation/README.md): the

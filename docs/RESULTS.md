@@ -118,6 +118,14 @@ creating a document is separate from verifying its contents and rendered pages;
 clicking Submit is separate from observing a server's accepted result. Keep
 independent acceptance evidence separate from the worker's assertions.
 
+For a complete read/report/host-check sequence, follow the
+[post-upgrade walkthrough](examples/post-upgrade/README.md). For multi-stage
+code delivery, the [code example](examples/code-workflow/README.md) shows
+candidate-bound checks and review. A workflow's `ready` means those configured
+contracts passed; `independently_accepted: false` remains intentional until the
+host assesses the actual diff and evidence. Neither readiness nor the walkthrough
+automatically publishes an accepted-memory receipt.
+
 Interactive sessions retain their existing terminal workflow. They do not
 receive this single-assignment control tool: one interactive session may contain
 multiple user tasks, and the runner does not capture its terminal transcript or

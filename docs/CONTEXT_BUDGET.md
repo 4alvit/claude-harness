@@ -10,7 +10,7 @@ host-side size inspection, see [task recipes](TASK_RECIPES.md). The
 [portable evaluation prompts](examples/delivery-evaluation/README.md) provide
 small repeatable tasks without loading this audit into worker context.
 
-Audit date: 2026-10-02; capability-scoping update: 2026-10-03 UTC (October 2 locally). Target: the installed Claude Code 2.1.267 runner and FCC 5.15.2, not a generic Claude subscription. Worker-context reductions below are implemented. The October 5 admission update added conservative model-aware request checks. The subsequent staged-context update adds optional pinned tokenizer diagnostics and an offline preview, described below.
+Audit date: 2026-10-02; capability-scoping update: 2026-10-03 UTC (October 2 locally). Target: the installed Claude Code 2.1.267 runner and FCC 5.15.2, not a generic Claude subscription. Worker-context reductions below are implemented. The October 5 admission update added conservative model-aware request checks. Merged PR #4 added optional pinned tokenizer diagnostics and an offline preview, deployed on October 6 and described below.
 
 The subsequent [native Grok review and critical assessment](CONTEXT_REVIEW.md)
 corroborate the implementation and measurements, correct the review's initial
@@ -96,6 +96,13 @@ launcher-generated preview and exact hosted-provider accounting remain future wo
 
 ## Pinned tokenizer diagnostics and offline preview
 
+The primary installation was updated to merged PR #4 on 2026-10-06. Its optional
+backend and both reviewed assets were installed, and six health events for one
+bounded North read reported `tokenizer_status: ready`. These were dispatch and
+response records for three requests, not six independent tasks. See the
+[deployment evidence](VALIDATION.md#2026-10-06-working-installation-and-mcp-reconnection)
+and [step-by-step measurement example](examples/post-upgrade/README.md).
+
 `lib/token_accounting.py` measures the complete canonical, image-redacted JSON
 strings already used by admission: incoming Anthropic request and, when present,
 the installed FCC OpenRouter projection. It uses `tokenizers==0.22.2` and official
@@ -145,8 +152,14 @@ Claude CLI's complete startup request from a task file.
 A coordinator `handoff_from` additionally bounds injected prior observations to
 12 KiB and avoids copying the full previous conversation. Hashes bind provenance,
 not truth; reports remain untrusted and the new stage must independently verify
-material claims. Neither the two new parent submission fields nor these local
-accounting tools add worker MCP catalogs or shared startup instructions.
+material claims. Candidate transport adds a separate `candidate_id` field;
+text handoff alone cannot deliver code changes. In merged PR #4, the five-tool
+parent metadata grew from 3,540 to 3,756 bytes overall (+216); the last candidate
+addition contributed 69 bytes over the intermediate 3,687-byte catalog.
+`CLAUDE.md` stayed at 3,020 bytes. These sizes are UTF-8 bytes, not token counts.
+Workflow manifests load through the host CLI on demand. None of these features
+adds worker MCP catalogs or shared startup instructions; keep the long operator
+manuals out of task prompts.
 
 ## Applied capability-scoped instructions
 
