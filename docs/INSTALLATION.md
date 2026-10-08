@@ -562,3 +562,10 @@ If no longer needed, remove the Chrome extension/native-host registration using
 its documented client/OS procedures, preserving unrelated native hosts and FCC
 applications. Archive the private state and retained worktrees before deleting
 a checkout; no harness uninstall command cleans up these dependencies for you.
+
+## Optional browser interface
+
+After installing the harness, see [Harness Workbench](WORKBENCH.md) for persistent
+browser terminals, separate Git workspaces, supervised native CLI jobs and the
+optional macOS background service. This interface is separate from the MCP
+coordinator; installing it does not reconnect or replace an existing MCP server.
