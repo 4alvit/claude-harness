@@ -146,8 +146,11 @@ class WorkbenchWebSocketTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(asyncio.gather(self.client.server.close(), drain_closed()), 4)
         self.assertTrue(websocket.closed)
         restarted, client = await self.start_server()
-        csrf = await self.login(restarted, client)
+        # Restore the browser cookie rather than logging in again after restart.
+        cookie = next(item.value for item in self.client.session.cookie_jar if item.key == "harness_workbench")
+        client.session.cookie_jar.update_cookies({"harness_workbench": cookie})
         state = await (await client.get("/api/state")).json()
+        self.assertEqual(state["csrf_token"], csrf)
         self.assertEqual(state["terminals"], [terminal])
         websocket = await self.connect(terminal, csrf, client)
         await websocket.send_json({"type": "input", "data":
