@@ -6,6 +6,21 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — convenient local access
+
+- Remember trusted browsers for 30 days across HTTP service restarts. Keep an
+  optional 12-hour, non-persistent session, durable logout, owner-token rotation
+  revocation, bounded session storage and terminal authentication checks.
+- Add `bin/workbench open`: a local owner-authenticated exchange opens the
+  browser with a single-use, 60-second fragment ticket. The permanent owner
+  token stays off URLs, browser storage and command arguments.
+- Add optional HTTPS LAN access on an explicit private IPv4 address and client
+  subnet. Separate Secure cookies and audience-bound tickets prevent sharing a
+  LAN session with the loopback HTTP endpoint. Keep LAN disabled by default;
+  certificate trust on a client device remains an explicit owner step.
+- Document local opening, remembered browsers, LAN setup, client certificate
+  trust, disconnection and recovery in the English access guide.
+
 ## Unreleased — reviewed plans and virtual environments
 
 - Add bounded task decomposition: one planning job produces a strict dependency

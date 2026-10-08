@@ -1,4 +1,4 @@
-"""Loopback-only authenticated HTTP and WebSocket control plane."""
+"""Owner-authenticated local control plane with optional private-LAN HTTPS."""
 from __future__ import annotations
 
 import argparse
@@ -12,11 +12,14 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import signal
 import subprocess
 import time
 
 from aiohttp import web, WSMsgType
 
+from .auth import OwnerAuth, fingerprint
+from .network import read_lan, setup_lan
 from .config import identifier, initialize, private_dir, read_config, write_private
 from .jobs import JobManager
 from .environments import EnvironmentManager, guest_provider
@@ -28,7 +31,6 @@ from .workspaces import create_worktree
 
 ROOT = Path(__file__).resolve().parents[1]
 COOKIE = "harness_workbench"
-SESSION_SECONDS = 12 * 60 * 60
 
 
 async def object_body(request):
@@ -69,6 +71,7 @@ class Workbench:
         self.config = copy.deepcopy(config)
         self.config["providers"]["vm-opencode"] = guest_provider()
         self.port = port
+        self.lan = read_lan(self.state)
         self.projects = {key: Path(value["path"]) for key, value in config["projects"].items()}
         self.project_info = {key: dict(value) for key, value in config["projects"].items()}
         self.registry = self.state / "workspaces.json"
@@ -96,7 +99,8 @@ class Workbench:
         self.token = token_path.read_text().strip()
         if len(self.token) < 32 or len(self.token) > 256:
             raise ValueError("Login token must contain 32..256 characters")
-        self.sessions = {}
+        self.auth = OwnerAuth(self.state, self.token)
+        self.sessions = self.auth.sessions
         self.login_attempts = deque(maxlen=30)
         self.websockets = set()
         self.pending_sockets = 0
@@ -115,22 +119,34 @@ class Workbench:
         self.project_info[environment_id] = info
         self.projects[environment_id] = Path(info["path"])
 
-    def valid_origin(self, origin):
+    def valid_origin(self, origin, request=None):
+        if request is not None and request.secure:
+            return self.lan is not None and origin == self.lan.origin
         return origin in {f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}"}
 
+    def cookie_name(self, request):
+        return "__Host-harness_workbench" if request.secure else COOKIE
+
+    def audience(self, request):
+        return self.lan.origin if request.secure and self.lan else "local"
+
     def session(self, request):
-        session = self.sessions.get(request.cookies.get(COOKIE, ""))
-        if not session or session["expires"] < time.time():
+        session = self.sessions.get(fingerprint(request.cookies.get(self.cookie_name(request), "")))
+        if not session or session["expires"] < time.time() or session["audience"] != self.audience(request):
             raise web.HTTPUnauthorized(text="Sign in to Workbench")
         return session
 
     @web.middleware
     async def security(self, request, handler):
-        if request.headers.get("Host") not in {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}:
+        if request.secure:
+            if (not self.lan or request.headers.get("Host") != f"{self.lan.host}:{self.lan.port}"
+                    or not self.lan.accepts_peer(request.remote)):
+                raise web.HTTPForbidden(text="Unrecognized LAN host or client subnet")
+        elif request.headers.get("Host") not in {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}:
             raise web.HTTPForbidden(text="Unrecognized host")
-        if request.headers.get("Origin") and not self.valid_origin(request.headers["Origin"]):
+        if request.headers.get("Origin") and not self.valid_origin(request.headers["Origin"], request):
             raise web.HTTPForbidden(text="Unrecognized origin")
-        if request.path.startswith("/api/") and request.path != "/api/login":
+        if request.path.startswith("/api/") and request.path not in {"/api/login", "/api/connect", "/api/open-ticket"}:
             session = self.session(request)
             if request.method not in {"GET", "HEAD"}:
                 if not hmac.compare_digest(request.headers.get("X-CSRF-Token", ""), session["csrf"]):
@@ -146,38 +162,66 @@ class Workbench:
             "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"})
         return response
 
-    async def login(self, request):
-        # Applies to all clients together: this service is only a local single-owner endpoint.
+    def login_rate_limit(self):
+        # Applies to all clients together: this remains a single-owner service.
         now = time.monotonic()
         while self.login_attempts and self.login_attempts[0] < now - 60:
             self.login_attempts.popleft()
         if len(self.login_attempts) >= 20:
             raise web.HTTPTooManyRequests(text="Wait before trying again")
         self.login_attempts.append(now)
+
+    async def login(self, request):
+        self.login_rate_limit()
         data = await object_body(request)
         token = data.get("token")
         if not isinstance(token, str) or not hmac.compare_digest(token, self.token):
             raise web.HTTPUnauthorized(text="Invalid login token")
-        self.sessions = {key: value for key, value in self.sessions.items() if value["expires"] > time.time()}
-        if len(self.sessions) >= 16:
-            oldest = next(iter(self.sessions))
-            self.sessions.pop(oldest)
-            for socket, owner in list(self.websockets):
-                if owner == oldest:
-                    await socket.close(code=1008, message=b"Session replaced")
-        key = secrets.token_urlsafe(32)
-        self.sessions[key] = {"csrf": secrets.token_urlsafe(32), "expires": time.time() + SESSION_SECONDS}
+        return await self.login_response(request, data.get("remember", True))
+
+    async def login_response(self, request, remember):
+        key, seconds = self.auth.create_session(remember, self.audience(request))
+        for socket, owner in list(self.websockets):
+            if owner not in self.sessions:
+                await socket.close(code=1008, message=b"Session replaced")
         response = web.json_response({"ok": True})
-        response.set_cookie(COOKIE, key, httponly=True, samesite="Strict", max_age=SESSION_SECONDS, path="/")
+        response.set_cookie(self.cookie_name(request), key, httponly=True, secure=request.secure,
+                            samesite="Strict", max_age=seconds, path="/")
         return response
 
+    async def open_ticket(self, request):
+        self.login_rate_limit()
+        data = await object_body(request)
+        if request.secure or request.remote not in {"127.0.0.1", "::1"}:
+            raise web.HTTPForbidden(text="Open Workbench from the host computer")
+        if not isinstance(data.get("token"), str) or not hmac.compare_digest(data["token"], self.token):
+            raise web.HTTPUnauthorized(text="Invalid owner token")
+        target = data.get("target", "local")
+        if target == "lan" and not self.lan:
+            raise ValueError("LAN access is not configured")
+        if target not in {"local", "lan"}:
+            raise ValueError("Unknown connection target")
+        audience = self.lan.origin if target == "lan" else "local"
+        return web.json_response({"ticket": self.auth.issue_ticket(audience), "expires_in": 60})
+
+    async def connect_browser(self, request):
+        self.login_rate_limit()
+        data = await object_body(request)
+        remember = data.get("remember", True)
+        if type(remember) is not bool:
+            raise ValueError("remember must be a boolean")
+        if not self.auth.consume_ticket(data.get("ticket"), self.audience(request)):
+            raise web.HTTPUnauthorized(text="This connection link expired or was already used. Run bin/workbench open again.")
+        return await self.login_response(request, remember)
+
     async def logout(self, request):
-        self.sessions.pop(request.cookies.get(COOKIE, ""), None)
+        key = fingerprint(request.cookies.get(self.cookie_name(request), ""))
+        self.auth.revoke(request.cookies.get(self.cookie_name(request), ""))
         for socket in list(self.websockets):
-            if socket[1] == request.cookies.get(COOKIE):
+            if socket[1] == key:
                 await socket[0].close(code=1008, message=b"Signed out")
         response = web.json_response({"ok": True})
-        response.del_cookie(COOKIE)
+        response.del_cookie(self.cookie_name(request), secure=request.secure, httponly=True, samesite="Strict")
         return response
 
     async def state_view(self, request):
@@ -192,7 +236,7 @@ class Workbench:
             item["readiness"] = ("Provision a VM to use its anonymous free route; quota not probed" if key == "vm-opencode"
                 else "Executable found; account and quota not probed" if item["available"] else "Executable missing")
             providers.append(item)
-        return web.json_response({"version": "0.2", "csrf_token": self.session(request)["csrf"],
+        return web.json_response({"version": "0.3", "csrf_token": self.session(request)["csrf"],
             "projects": [{"id": key, "name": item.get("name", key), "path": str(self.projects[key]),
                 "environment_id": item.get("environment_id"), "guest_path": item.get("guest_path"),
                 "isolation": "virtual-machine" if item.get("environment_id") else "git-worktree" if item.get("managed") else "host-directory"}
@@ -238,7 +282,7 @@ class Workbench:
 
     async def terminal_socket(self, request):
         session = self.session(request)
-        if not self.valid_origin(request.headers.get("Origin")) or not hmac.compare_digest(request.query.get("csrf", ""), session["csrf"]):
+        if not self.valid_origin(request.headers.get("Origin"), request) or not hmac.compare_digest(request.query.get("csrf", ""), session["csrf"]):
             raise web.HTTPForbidden(text="WebSocket requires same-origin session and CSRF token")
         if self.pending_sockets >= 16:
             raise web.HTTPTooManyRequests(text="Too many terminal connections")
@@ -259,7 +303,7 @@ class Workbench:
                 await dispose_attachment(fd, process)
             raise
         socket = web.WebSocketResponse(heartbeat=20, max_msg_size=32768, compress=False)
-        key = request.cookies[COOKIE]
+        key = fingerprint(request.cookies[self.cookie_name(request)])
         loop = asyncio.get_running_loop()
         outbound = asyncio.Queue(maxsize=128)
 
@@ -505,6 +549,7 @@ class Workbench:
         app.cleanup_ctx.append(self.lifecycle)
         app.on_shutdown.append(self.shutdown)
         app.add_routes([web.post("/api/login", self.login), web.post("/api/logout", self.logout),
+            web.post("/api/open-ticket", self.open_ticket), web.post("/api/connect", self.connect_browser),
             web.get("/api/state", self.state_view), web.post("/api/projects", self.create_project),
             web.post("/api/terminals", self.create_terminal), web.delete("/api/terminals/{id}", self.close_terminal),
             web.get("/api/terminals/{id}/ws", self.terminal_socket), web.post("/api/jobs", self.submit_job),
@@ -521,14 +566,66 @@ class Workbench:
         return app
 
 
+async def serve(owner):
+    tls = owner.lan.ssl_context() if owner.lan else None
+    runner = web.AppRunner(owner.application(), access_log=None)
+    stopped = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for name in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(name, stopped.set)
+    try:
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", owner.port).start()
+        if owner.lan:
+            await web.TCPSite(runner, owner.lan.host, owner.lan.port, ssl_context=tls).start()
+        print(f"Workbench ready at http://127.0.0.1:{owner.port}. Use bin/workbench open.", flush=True)
+        if owner.lan:
+            print(f"LAN ready at {owner.lan.origin}; allowed subnet {owner.lan.subnet}", flush=True)
+        await stopped.wait()
+    finally:
+        await runner.cleanup()
+        for name in (signal.SIGINT, signal.SIGTERM):
+            loop.remove_signal_handler(name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["init", "serve", "token"], nargs="?", default="serve")
+    parser.add_argument("command", choices=["init", "serve", "token", "open", "lan-setup", "lan-disable"], nargs="?", default="serve")
     parser.add_argument("--state-dir", type=Path, default=Path.home() / ".local/state/harness-workbench")
     parser.add_argument("--config", type=Path)
     parser.add_argument("--harness-root", type=Path, default=ROOT)
     parser.add_argument("--port", type=int, default=18787)
+    parser.add_argument("--lan", action="store_true", help="Open the configured HTTPS LAN URL")
+    parser.add_argument("--print-url", action="store_true", help="Print a private, one-use connection URL instead of opening it")
+    parser.add_argument("--lan-host", help="This Mac's private IPv4 address")
+    parser.add_argument("--lan-subnet", help="Allowed client IPv4 subnet in CIDR notation")
+    parser.add_argument("--lan-port", type=int, default=18788)
     args = parser.parse_args()
+    if not 1024 <= args.port <= 65535:
+        parser.error("Port must be 1024..65535")
+    if args.command == "open":
+        from .access import open_browser
+        try:
+            open_browser(args.state_dir.expanduser(), args.port, lan=args.lan, print_url=args.print_url)
+        except (OSError, RuntimeError, ValueError) as error:
+            parser.error(str(error))
+        return
+    if args.command == "lan-setup":
+        if not args.lan_host or not args.lan_subnet:
+            parser.error("lan-setup requires --lan-host and --lan-subnet")
+        if args.lan_port == args.port:
+            parser.error("Choose a separate LAN port")
+        try:
+            ca, origin = setup_lan(args.state_dir, args.lan_host, args.lan_subnet, args.lan_port)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            parser.error(str(error))
+        print(f"Prepared {origin}. Trust only this public CA certificate on your client device: {ca}")
+        print("Restart Workbench to enable LAN access. Private .key files must stay on this Mac.")
+        return
+    if args.command == "lan-disable":
+        (args.state_dir.expanduser() / "lan.json").unlink(missing_ok=True)
+        print("LAN configuration disabled; restart Workbench. Certificates are retained for reuse.")
+        return
     if args.command == "init":
         print(initialize(args.state_dir, args.harness_root))
         return
@@ -538,13 +635,9 @@ def main():
             parser.error("Start Workbench once to generate its login token")
         print(token.read_text().strip())
         return
-    if not 1024 <= args.port <= 65535:
-        parser.error("Port must be 1024..65535")
     config = read_config(args.config or args.state_dir / "config.json")
     owner = Workbench(args.state_dir, config, args.port)
-    print(f"Open http://127.0.0.1:{args.port}. Login token: {owner.state / 'login-token'}", flush=True)
-    # Disable access logging: request URLs include short-lived WebSocket CSRF tokens.
-    web.run_app(owner.application(), host="127.0.0.1", port=args.port, access_log=None, print=None)
+    asyncio.run(serve(owner))
 
 
 if __name__ == "__main__":

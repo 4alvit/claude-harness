@@ -124,6 +124,47 @@ class WorkbenchHTTPTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post("/api/terminals", json={"project_id": "../../tmp", "command_id": "shell"}, headers={"X-CSRF-Token": state["csrf_token"]})
         self.assertEqual(response.status, 400)
 
+    async def test_remembered_login_survives_restart_and_logout_revokes_on_disk(self):
+        state = await self.login()
+        from workbench.auth import OwnerAuth
+        restored = OwnerAuth(self.owner.state, self.owner.token)
+        self.owner.auth = restored
+        self.owner.sessions = restored.sessions
+        self.assertEqual((await self.client.get("/api/state")).status, 200)
+        await self.client.post("/api/logout", headers={"X-CSRF-Token": state["csrf_token"]})
+        self.assertFalse(OwnerAuth(self.owner.state, self.owner.token).sessions)
+
+    async def test_browser_handoff_requires_owner_token_and_cannot_be_replayed(self):
+        self.assertEqual((await self.client.post("/api/open-ticket", json={})).status, 401)
+        response = await self.client.post("/api/open-ticket", json={"token": self.owner.token})
+        self.assertEqual(response.status, 200)
+        ticket = (await response.json())["ticket"]
+        self.assertEqual((await self.client.post("/api/connect", json={"ticket": ticket},
+                                               headers={"Origin": "https://evil.example"})).status, 403)
+        self.assertEqual((await self.client.post("/api/connect", json={"ticket": ticket})).status, 200)
+        self.assertEqual((await self.client.get("/api/state")).status, 200)
+        self.assertEqual((await self.client.post("/api/connect", json={"ticket": ticket})).status, 401)
+
+    async def test_remember_requires_boolean(self):
+        response = await self.client.post("/api/login", json={"token": self.owner.token, "remember": "false"})
+        self.assertEqual(response.status, 400)
+
+    async def test_cli_opener_gets_single_use_link_without_printing_owner_token(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+        from workbench.access import open_browser
+        output = io.StringIO()
+        with patch("workbench.access.webbrowser.open", return_value=True) as browser, contextlib.redirect_stdout(output):
+            await asyncio.to_thread(open_browser, self.owner.state, self.owner.port)
+        url = browser.call_args.args[0]
+        self.assertTrue(url.startswith(self.origin + "/#connect="))
+        self.assertNotIn(self.owner.token, url)
+        self.assertNotIn(url, output.getvalue())
+        ticket = url.split("#connect=")[1]
+        self.assertEqual((await self.client.post("/api/connect", json={"ticket": ticket})).status, 200)
+        self.assertEqual((await self.client.post("/api/connect", json={"ticket": ticket})).status, 401)
+
 
 class WorkbenchConfigTests(unittest.TestCase):
     def test_no_paid_provider_configuration_and_private_storage(self):

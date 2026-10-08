@@ -41,7 +41,9 @@
     <form id="login-form">
       <label for="login-token">Access token</label>
       <input id="login-token" name="token" type="password" placeholder="Paste your workbench token" required autocomplete="off" spellcheck="false" autofocus>
-      <p class="field-help">Use the token printed when you started the workbench.</p>
+      <p class="field-help">On the Workbench host, run <code>bin/workbench open</code> to connect automatically. For manual sign-in, use <code>bin/workbench token</code>.</p>
+      <label class="remember-browser"><input id="login-remember" type="checkbox" checked> Remember this browser for 30 days</label>
+      <p class="field-help">Remembered browsers stay connected after a service restart. Sign out to forget this browser.</p>
       <p id="login-error" class="form-error" role="alert" hidden></p>
       <button class="button primary login-submit" type="submit"><span>Open workbench</span><svg class="icon"><use href="#i-arrow"/></svg></button>
     </form>
