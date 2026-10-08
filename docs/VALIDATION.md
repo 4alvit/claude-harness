@@ -35,6 +35,18 @@ fixtures also cover quoted paths, malformed plists and a private fallback error
 report. UI syntax/build and documentation link, fence and example checks passed.
 No live model inference or provider quota request was needed.
 
+On implementation commit `dcaf4e1`, Linux CI completed **725 tests in 176.803
+seconds, with 10 explicit skips** for unavailable optional integrations such as
+the installed proprietary Claude CLI. All 192 Workbench tests also passed in
+the initial full Mac run. That Mac run completed 725 tests in 548.997 seconds
+with four failures in existing coordinator/desktop fixtures: a heartbeat wait,
+a two-round workflow wait, and two native-proxy exit waits. System load was high;
+all four passed together on retry in 25.857 seconds, and the two desktop cases
+passed 11 isolated runs. No policy or timeout was changed to hide these failures.
+The original failures remain in `full.log`; reruns and their outcomes are kept
+in `failed-retry.log` and `full-final.log`. CI is fixture evidence, not proof of
+provider quota, physical mobile-device trust or unattended real-agent success.
+
 Private evidence is under `.state/access-center-review/`: `qa-report.json`,
 `production-upgrade.json`, `production-doctor.json`, `production-access.png`
 and desktop/mobile fixture screenshots. Session backups and fixture credentials
