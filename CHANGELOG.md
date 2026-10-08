@@ -8,6 +8,27 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 
 ## Unreleased — convenient local access
 
+- Workbench v0.4 adds an **Access** panel with browser labels, transport and
+  expiry details, individual revocation, sign-out of other browsers, and current
+  browser sign-out. Revocation detaches affected WebSockets while terminals and
+  jobs continue. Existing remembered sessions migrate with their cookies and
+  expiry intact; session changes persist atomically before live access changes.
+- Add `bin/workbench-service install-app` to create
+  `~/Applications/Harness Workbench.app`, plus `launch` to start a stopped
+  matching installed service and open the browser without restarting an active
+  service. The shortcut uses the existing checkout, interpreter and state.
+- Add read-only `bin/workbench doctor [--json]` for configuration, built assets,
+  loopback health, state-owner PID matching and LAN diagnostics. Provider
+  account readiness and remaining quota are not probed.
+- Add `lan-status` and CA-preserving `lan-renew`, staged TLS generation,
+  serialized configuration changes and recovery of missing or damaged leaves
+  when the original CA pair is intact. Reject unsafe files and validate TLS
+  identity, key matching and certificate dates before listening. Loading new
+  certificates still requires an operator-controlled service restart.
+- Enforce one HTTP owner per state directory and reserve all configured
+  listeners before starting job or plan recovery and dispatch. A duplicate
+  process or bind failure cannot dispatch queued work behind a failed startup.
+
 - Remember trusted browsers for 30 days across HTTP service restarts. Keep an
   optional 12-hour, non-persistent session, durable logout, owner-token rotation
   revocation, bounded session storage and terminal authentication checks.

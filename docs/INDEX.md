@@ -8,9 +8,11 @@ remain the worker's default guidance.
 ## Install, operate and publish
 
 - [Harness Workbench](WORKBENCH.md): browser terminals, local Git workspaces,
-  bounded jobs, provider limits, macOS background service and Linux SSH deployment.
+  bounded jobs, provider limits, macOS service/app shortcut, read-only diagnostics
+  and Linux SSH deployment.
 - [Workbench access](WORKBENCH_ACCESS.md): open without copying a token,
-  remember browsers across restarts, revoke access and configure optional LAN HTTPS.
+  inspect and revoke browser sessions, remember access across restarts, and
+  configure, diagnose and renew optional LAN HTTPS without replacing its CA.
 - [Workbench plans](WORKBENCH_PLANS.md): generated task graphs, explicit Run and
   acceptance, fresh contexts, bounded handoffs, budgets and recovery examples.
 - [Workbench virtual environments](WORKBENCH_VM.md): optional Lima VZ setup,
@@ -19,7 +21,8 @@ remain the worker's default guidance.
   setup, permissions, all four clients, installation paths, acceptance, coherent
   backups, upgrades, MCP reconnection and removal.
 - [Troubleshooting](TROUBLESHOOTING.md): symptoms, diagnostics and recovery by
-  layer, including uncertain dispatch, context failures and missing evidence.
+  layer, including Workbench launch/access/TLS errors, uncertain dispatch,
+  context failures and missing evidence.
 - [Maintenance](MAINTENANCE.md): daily operation and source ownership rules.
 - [Development and publishing](DEVELOPMENT.md): verification, signed commits,
   push, PR updates, CI and the boundary between source and deployment.

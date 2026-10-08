@@ -14,11 +14,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["install", "start", "stop", "status", "uninstall"])
+    parser.add_argument("command", choices=["install", "start", "stop", "status", "uninstall", "install-app", "launch"])
     parser.add_argument("--state-dir", type=Path, default=Path.home() / ".local/state/harness-workbench")
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("This helper manages macOS launchd; see docs/WORKBENCH.md for Linux systemd")
+    if args.command == "install-app":
+        from .launcher import install_application
+        try:
+            print(install_application(ROOT, args.state_dir))
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        return
+    if args.command == "launch":
+        from .launcher import launch, show_launch_error
+        try:
+            launch(ROOT, args.state_dir)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            show_launch_error(args.state_dir, error)
+            raise SystemExit(1)
+        return
     domain = f"gui/{os.getuid()}"
     target = domain + "/" + LABEL
     plist = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")

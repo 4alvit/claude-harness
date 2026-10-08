@@ -132,7 +132,7 @@ class Workbench:
 
     def session(self, request):
         session = self.sessions.get(fingerprint(request.cookies.get(self.cookie_name(request), "")))
-        if not session or session["expires"] < time.time() or session["audience"] != self.audience(request):
+        if not session or session["expires"] <= time.time() or session["audience"] != self.audience(request):
             raise web.HTTPUnauthorized(text="Sign in to Workbench")
         return session
 
@@ -180,10 +180,10 @@ class Workbench:
         return await self.login_response(request, data.get("remember", True))
 
     async def login_response(self, request, remember):
-        key, seconds = self.auth.create_session(remember, self.audience(request))
-        for socket, owner in list(self.websockets):
-            if owner not in self.sessions:
-                await socket.close(code=1008, message=b"Session replaced")
+        key, seconds = self.auth.create_session(remember, self.audience(request),
+            user_agent=request.headers.get("User-Agent", ""),
+            replace_cookie=request.cookies.get(self.cookie_name(request), ""))
+        await self.close_revoked_sockets(b"Session replaced")
         response = web.json_response({"ok": True})
         response.set_cookie(self.cookie_name(request), key, httponly=True, secure=request.secure,
                             samesite="Strict", max_age=seconds, path="/")
@@ -215,14 +215,42 @@ class Workbench:
         return await self.login_response(request, remember)
 
     async def logout(self, request):
-        key = fingerprint(request.cookies.get(self.cookie_name(request), ""))
         self.auth.revoke(request.cookies.get(self.cookie_name(request), ""))
-        for socket in list(self.websockets):
-            if socket[1] == key:
-                await socket[0].close(code=1008, message=b"Signed out")
+        await self.close_revoked_sockets(b"Signed out")
         response = web.json_response({"ok": True})
         response.del_cookie(self.cookie_name(request), secure=request.secure, httponly=True, samesite="Strict")
         return response
+
+    async def close_revoked_sockets(self, message=b"Session revoked"):
+        await asyncio.gather(*(socket.close(code=1008, message=message)
+            for socket, key in list(self.websockets) if key not in self.sessions))
+
+    async def access_view(self, request):
+        current_id = self.session(request)["id"]
+        lan = {"configured": self.lan is not None}
+        if self.lan:
+            lan.update(url=self.lan.origin, allowed_subnet=str(self.lan.subnet))
+        return web.json_response({"current_session_id": current_id,
+            "sessions": self.auth.list_sessions(current_id),
+            "local_url": f"http://127.0.0.1:{self.port}", "lan": lan})
+
+    async def health_view(self, request):
+        return web.json_response({"service": "harness-workbench", "version": "0.4", "status": "ready", "pid": os.getpid()})
+
+    async def revoke_session(self, request):
+        current = self.session(request)["id"] == request.match_info["id"]
+        if not self.auth.revoke_id(request.match_info["id"]):
+            raise web.HTTPNotFound(text="Browser session not found")
+        await self.close_revoked_sockets()
+        response = web.json_response({"ok": True, "current": current})
+        if current:
+            response.del_cookie(self.cookie_name(request), secure=request.secure, httponly=True, samesite="Strict")
+        return response
+
+    async def revoke_other_sessions(self, request):
+        count = self.auth.revoke_others(self.session(request)["id"])
+        await self.close_revoked_sockets()
+        return web.json_response({"ok": True, "revoked": count})
 
     async def state_view(self, request):
         providers = []
@@ -236,7 +264,7 @@ class Workbench:
             item["readiness"] = ("Provision a VM to use its anonymous free route; quota not probed" if key == "vm-opencode"
                 else "Executable found; account and quota not probed" if item["available"] else "Executable missing")
             providers.append(item)
-        return web.json_response({"version": "0.3", "csrf_token": self.session(request)["csrf"],
+        return web.json_response({"version": "0.4", "csrf_token": self.session(request)["csrf"],
             "projects": [{"id": key, "name": item.get("name", key), "path": str(self.projects[key]),
                 "environment_id": item.get("environment_id"), "guest_path": item.get("guest_path"),
                 "isolation": "virtual-machine" if item.get("environment_id") else "git-worktree" if item.get("managed") else "host-directory"}
@@ -325,6 +353,9 @@ class Workbench:
         async def output():
             while True:
                 data = await outbound.get()
+                if self.sessions.get(key) is not session or session["expires"] <= time.time():
+                    await socket.close(code=1008, message=b"Session no longer valid")
+                    return
                 if not data:
                     await socket.close()
                     return
@@ -344,7 +375,7 @@ class Workbench:
             self.websockets.add((socket, key))
             # prepare() can also yield after sending the upgrade headers. Close
             # without emitting PTY bytes if authorization changed in that gap.
-            if self.sessions.get(key) is not session or session["expires"] < time.time():
+            if self.sessions.get(key) is not session or session["expires"] <= time.time():
                 await socket.close(code=1008, message=b"Session no longer valid")
                 return socket
             os.set_blocking(fd, False)
@@ -352,7 +383,7 @@ class Workbench:
             sender = asyncio.create_task(output())
             timer = asyncio.create_task(expire())
             async for message in socket:
-                if key not in self.sessions:
+                if self.sessions.get(key) is not session or session["expires"] <= time.time():
                     await socket.close(code=1008)
                     break
                 if message.type != WSMsgType.TEXT:
@@ -372,6 +403,8 @@ class Workbench:
                         # Backpressure: do not silently drop partially written terminal input.
                         deadline = time.monotonic() + 5
                         while data:
+                            if self.sessions.get(key) is not session or session["expires"] <= time.time():
+                                raise ValueError("Session no longer valid")
                             try:
                                 written = os.write(fd, data)
                                 data = data[written:]
@@ -549,7 +582,11 @@ class Workbench:
         app.cleanup_ctx.append(self.lifecycle)
         app.on_shutdown.append(self.shutdown)
         app.add_routes([web.post("/api/login", self.login), web.post("/api/logout", self.logout),
+            web.get("/healthz", self.health_view),
             web.post("/api/open-ticket", self.open_ticket), web.post("/api/connect", self.connect_browser),
+            web.get("/api/access", self.access_view),
+            web.delete("/api/access/sessions/{id}", self.revoke_session),
+            web.post("/api/access/revoke-others", self.revoke_other_sessions),
             web.get("/api/state", self.state_view), web.post("/api/projects", self.create_project),
             web.post("/api/terminals", self.create_terminal), web.delete("/api/terminals/{id}", self.close_terminal),
             web.get("/api/terminals/{id}/ws", self.terminal_socket), web.post("/api/jobs", self.submit_job),
@@ -567,30 +604,49 @@ class Workbench:
 
 
 async def serve(owner):
+    import socket
+
     tls = owner.lan.ssl_context() if owner.lan else None
-    runner = web.AppRunner(owner.application(), access_log=None)
-    stopped = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for name in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(name, stopped.set)
-    try:
-        await runner.setup()
-        await web.TCPSite(runner, "127.0.0.1", owner.port).start()
-        if owner.lan:
-            await web.TCPSite(runner, owner.lan.host, owner.lan.port, ssl_context=tls).start()
-        print(f"Workbench ready at http://127.0.0.1:{owner.port}. Use bin/workbench open.", flush=True)
-        if owner.lan:
-            print(f"LAN ready at {owner.lan.origin}; allowed subnet {owner.lan.subnet}", flush=True)
-        await stopped.wait()
-    finally:
-        await runner.cleanup()
-        for name in (signal.SIGINT, signal.SIGTERM):
-            loop.remove_signal_handler(name)
+    endpoints = [("127.0.0.1", owner.port, None)]
+    if owner.lan:
+        endpoints.append((owner.lan.host, owner.lan.port, tls))
+    # Reserve every listener before the application lifecycle can recover or
+    # dispatch work. A bind failure must leave both the jobs and plans idle.
+    with contextlib.ExitStack() as resources:
+        listeners = []
+        for host, port, context in endpoints:
+            listener = resources.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind((host, port))
+            listener.listen(socket.SOMAXCONN)
+            listener.setblocking(False)
+            listeners.append((listener, context))
+        runner = web.AppRunner(owner.application(), access_log=None)
+        stopped = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        registered_signals = []
+        try:
+            for name in (signal.SIGINT, signal.SIGTERM):
+                loop.add_signal_handler(name, stopped.set)
+                registered_signals.append(name)
+            await runner.setup()
+            for listener, context in listeners:
+                await web.SockSite(runner, listener, ssl_context=context).start()
+            print(f"Workbench ready at http://127.0.0.1:{owner.port}. Use bin/workbench open.", flush=True)
+            if owner.lan:
+                print(f"LAN ready at {owner.lan.origin}; allowed subnet {owner.lan.subnet}", flush=True)
+            await stopped.wait()
+        finally:
+            try:
+                await runner.cleanup()
+            finally:
+                for name in registered_signals:
+                    loop.remove_signal_handler(name)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["init", "serve", "token", "open", "lan-setup", "lan-disable"], nargs="?", default="serve")
+    parser.add_argument("command", choices=["init", "serve", "token", "open", "doctor", "lan-setup", "lan-disable", "lan-status", "lan-renew"], nargs="?", default="serve")
     parser.add_argument("--state-dir", type=Path, default=Path.home() / ".local/state/harness-workbench")
     parser.add_argument("--config", type=Path)
     parser.add_argument("--harness-root", type=Path, default=ROOT)
@@ -600,9 +656,29 @@ def main():
     parser.add_argument("--lan-host", help="This Mac's private IPv4 address")
     parser.add_argument("--lan-subnet", help="Allowed client IPv4 subnet in CIDR notation")
     parser.add_argument("--lan-port", type=int, default=18788)
+    parser.add_argument("--json", action="store_true", help="Print structured diagnostics")
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("Port must be 1024..65535")
+    if args.command == "doctor":
+        from .diagnostics import diagnose, summary
+        report = diagnose(args.state_dir, args.port, config=args.config)
+        print(json.dumps(report, indent=2) if args.json else summary(report))
+        raise SystemExit(0 if report["healthy"] else 1)
+    if args.command == "lan-status":
+        from .network import lan_status
+        report = lan_status(args.state_dir.expanduser())
+        print(json.dumps(report, indent=2))
+        raise SystemExit(0 if report["healthy"] else 1)
+    if args.command == "lan-renew":
+        from .network import renew_lan
+        try:
+            ca, origin = renew_lan(args.state_dir.expanduser())
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            parser.error(str(error))
+        print(f"Renewed {origin}; the trusted CA is unchanged: {ca}")
+        print("Restart Workbench after active work finishes to load the renewed certificate.")
+        return
     if args.command == "open":
         from .access import open_browser
         try:
@@ -617,13 +693,17 @@ def main():
             parser.error("Choose a separate LAN port")
         try:
             ca, origin = setup_lan(args.state_dir, args.lan_host, args.lan_subnet, args.lan_port)
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
             parser.error(str(error))
         print(f"Prepared {origin}. Trust only this public CA certificate on your client device: {ca}")
         print("Restart Workbench to enable LAN access. Private .key files must stay on this Mac.")
         return
     if args.command == "lan-disable":
-        (args.state_dir.expanduser() / "lan.json").unlink(missing_ok=True)
+        from .network import disable_lan
+        try:
+            disable_lan(args.state_dir.expanduser())
+        except (OSError, ValueError, RuntimeError) as error:
+            parser.error(str(error))
         print("LAN configuration disabled; restart Workbench. Certificates are retained for reuse.")
         return
     if args.command == "init":
@@ -635,9 +715,14 @@ def main():
             parser.error("Start Workbench once to generate its login token")
         print(token.read_text().strip())
         return
-    config = read_config(args.config or args.state_dir / "config.json")
-    owner = Workbench(args.state_dir, config, args.port)
-    asyncio.run(serve(owner))
+    from .runtime import instance_lock
+    try:
+        with instance_lock(args.state_dir):
+            config = read_config(args.config or args.state_dir / "config.json")
+            owner = Workbench(args.state_dir, config, args.port)
+            asyncio.run(serve(owner))
+    except (OSError, ValueError, RuntimeError) as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":
