@@ -1,0 +1,551 @@
+"""Loopback-only authenticated HTTP and WebSocket control plane."""
+from __future__ import annotations
+
+import argparse
+import asyncio
+from collections import deque
+import contextlib
+import copy
+import hmac
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import time
+
+from aiohttp import web, WSMsgType
+
+from .config import identifier, initialize, private_dir, read_config, write_private
+from .jobs import JobManager
+from .environments import EnvironmentManager, guest_provider
+from .execution import ExecutionRouter
+from .plans import PlanManager
+from .results import read_result
+from .terminals import TerminalManager
+from .workspaces import create_worktree
+
+ROOT = Path(__file__).resolve().parents[1]
+COOKIE = "harness_workbench"
+SESSION_SECONDS = 12 * 60 * 60
+
+
+async def object_body(request):
+    value = await request.json()
+    if not isinstance(value, dict):
+        raise ValueError("Expected a JSON object")
+    return value
+
+
+async def dispose_attachment(fd, process):
+    with contextlib.suppress(OSError):
+        os.close(fd)
+    if process.poll() is None:
+        with contextlib.suppress(ProcessLookupError):
+            process.terminate()
+    try:
+        await asyncio.to_thread(process.wait, timeout=3)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        await asyncio.to_thread(process.wait)
+
+
+def job_view(job, detail=False):
+    value = {k: v for k, v in job.items() if k not in {"stdout", "stderr", "output"}}
+    value["error"] = (job.get("reason") or job.get("error_code")) if job.get("status") in {"failed", "timed_out", "uncertain"} else None
+    if detail:
+        value["output"] = job.get("stdout", "") + ("\n" + job["stderr"] if job.get("stderr") else "")
+    elif isinstance(value.get("task"), str) and len(value["task"].encode("utf-8")) > 400:
+        value["task"] = value["task"].encode("utf-8")[:400].decode("utf-8", "ignore") + "…"
+        value["task_truncated"] = True
+    return value
+
+
+class Workbench:
+    def __init__(self, state_dir, config, port, *, terminals=None, jobs=None, environments=None, plans=None):
+        self.state = private_dir(state_dir)
+        self.config = copy.deepcopy(config)
+        self.config["providers"]["vm-opencode"] = guest_provider()
+        self.port = port
+        self.projects = {key: Path(value["path"]) for key, value in config["projects"].items()}
+        self.project_info = {key: dict(value) for key, value in config["projects"].items()}
+        self.registry = self.state / "workspaces.json"
+        if self.registry.exists():
+            if self.registry.is_symlink() or self.registry.stat().st_size > 128 * 1024:
+                raise ValueError("Invalid workspace registry")
+            for key, value in json.loads(self.registry.read_text()).items():
+                identifier(key)
+                path = Path(value["path"]).resolve(strict=True)
+                if path.parent != (self.state / "workspaces").resolve():
+                    raise ValueError("Invalid persisted workspace path")
+                self.projects[key] = path
+                self.project_info[key] = value
+        self.environments = environments or EnvironmentManager(self.state / "environments")
+        for row in self.environments.list():
+            self.register_environment(row["id"])
+        self.executor = ExecutionRouter(self.environments, self.project_info)
+        self.environment_tasks = {}
+        token_path = self.state / "login-token"
+        if token_path.is_symlink():
+            raise ValueError("Login token must not be a symlink")
+        if not token_path.exists():
+            write_private(token_path, secrets.token_urlsafe(32) + "\n")
+        token_path.chmod(0o600)
+        self.token = token_path.read_text().strip()
+        if len(self.token) < 32 or len(self.token) > 256:
+            raise ValueError("Login token must contain 32..256 characters")
+        self.sessions = {}
+        self.login_attempts = deque(maxlen=30)
+        self.websockets = set()
+        self.pending_sockets = 0
+        self.project_lock = asyncio.Lock()
+        self.terminals = terminals or TerminalManager(self.state / "terminals", self.projects,
+            {key: item["argv"] for key, item in config["commands"].items()}, command_resolver=self.executor.terminal)
+        self.jobs = jobs or JobManager(self.state / "jobs", self.projects, self.config["providers"],
+            max_running=config.get("max_running", 2), executor=self.executor)
+        self.plans = plans or PlanManager(self.state / "plans", self.jobs,
+            result_reader=lambda job: read_result(job, self.config["providers"]))
+
+    def register_environment(self, environment_id):
+        info = self.environments.project(environment_id)
+        if environment_id in self.project_info and not self.project_info[environment_id].get("environment_id"):
+            raise ValueError("VM project conflicts with a configured host project")
+        self.project_info[environment_id] = info
+        self.projects[environment_id] = Path(info["path"])
+
+    def valid_origin(self, origin):
+        return origin in {f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}"}
+
+    def session(self, request):
+        session = self.sessions.get(request.cookies.get(COOKIE, ""))
+        if not session or session["expires"] < time.time():
+            raise web.HTTPUnauthorized(text="Sign in to Workbench")
+        return session
+
+    @web.middleware
+    async def security(self, request, handler):
+        if request.headers.get("Host") not in {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}:
+            raise web.HTTPForbidden(text="Unrecognized host")
+        if request.headers.get("Origin") and not self.valid_origin(request.headers["Origin"]):
+            raise web.HTTPForbidden(text="Unrecognized origin")
+        if request.path.startswith("/api/") and request.path != "/api/login":
+            session = self.session(request)
+            if request.method not in {"GET", "HEAD"}:
+                if not hmac.compare_digest(request.headers.get("X-CSRF-Token", ""), session["csrf"]):
+                    raise web.HTTPForbidden(text="Invalid CSRF token")
+        try:
+            response = await handler(request)
+        except (ValueError, KeyError, TypeError) as error:
+            response = web.json_response({"error": str(error)}, status=400)
+        except RuntimeError as error:
+            response = web.json_response({"error": str(error)}, status=409)
+        response.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
+            "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"})
+        return response
+
+    async def login(self, request):
+        # Applies to all clients together: this service is only a local single-owner endpoint.
+        now = time.monotonic()
+        while self.login_attempts and self.login_attempts[0] < now - 60:
+            self.login_attempts.popleft()
+        if len(self.login_attempts) >= 20:
+            raise web.HTTPTooManyRequests(text="Wait before trying again")
+        self.login_attempts.append(now)
+        data = await object_body(request)
+        token = data.get("token")
+        if not isinstance(token, str) or not hmac.compare_digest(token, self.token):
+            raise web.HTTPUnauthorized(text="Invalid login token")
+        self.sessions = {key: value for key, value in self.sessions.items() if value["expires"] > time.time()}
+        if len(self.sessions) >= 16:
+            oldest = next(iter(self.sessions))
+            self.sessions.pop(oldest)
+            for socket, owner in list(self.websockets):
+                if owner == oldest:
+                    await socket.close(code=1008, message=b"Session replaced")
+        key = secrets.token_urlsafe(32)
+        self.sessions[key] = {"csrf": secrets.token_urlsafe(32), "expires": time.time() + SESSION_SECONDS}
+        response = web.json_response({"ok": True})
+        response.set_cookie(COOKIE, key, httponly=True, samesite="Strict", max_age=SESSION_SECONDS, path="/")
+        return response
+
+    async def logout(self, request):
+        self.sessions.pop(request.cookies.get(COOKIE, ""), None)
+        for socket in list(self.websockets):
+            if socket[1] == request.cookies.get(COOKIE):
+                await socket[0].close(code=1008, message=b"Signed out")
+        response = web.json_response({"ok": True})
+        response.del_cookie(COOKIE)
+        return response
+
+    async def state_view(self, request):
+        providers = []
+        capability = self.environments.capability()
+        for key, state in self.jobs.provider_states().items():
+            item = dict(state)
+            item["id"] = key
+            argv = self.config["providers"][key]["argv"]
+            item["project_types"] = ["vm"] if key == "vm-opencode" else ["host"]
+            item["available"] = capability["available"] if key == "vm-opencode" else bool(shutil.which(argv[0]))
+            item["readiness"] = ("Provision a VM to use its anonymous free route; quota not probed" if key == "vm-opencode"
+                else "Executable found; account and quota not probed" if item["available"] else "Executable missing")
+            providers.append(item)
+        return web.json_response({"version": "0.2", "csrf_token": self.session(request)["csrf"],
+            "projects": [{"id": key, "name": item.get("name", key), "path": str(self.projects[key]),
+                "environment_id": item.get("environment_id"), "guest_path": item.get("guest_path"),
+                "isolation": "virtual-machine" if item.get("environment_id") else "git-worktree" if item.get("managed") else "host-directory"}
+                for key, item in self.project_info.items()],
+            "providers": providers, "commands": [{"id": key, "name": item.get("name", key),
+                "project_types": ["host", "vm"] if key == "shell" else ["host"]} for key, item in self.config["commands"].items()],
+            "terminals": await asyncio.to_thread(self.terminals.list), "jobs": [job_view(job) for job in self.jobs.summaries()],
+            "plans": self.plans.summaries(), "environments": await asyncio.to_thread(self.environments.list),
+            "environment_capability": capability})
+
+    async def create_project(self, request):
+        data = await object_body(request)
+        source = identifier(data["source_id"])
+        name = data["name"]
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 64:
+            raise ValueError("Workspace name must contain 1..64 characters")
+        async with self.project_lock:
+            if len(self.projects) >= 32:
+                raise ValueError("At most 32 workspaces may be registered")
+            root = self.projects[source]
+            if self.executor.environment_id(source):
+                raise ValueError("Choose a host project as the worktree source")
+            key = "ws-" + secrets.token_hex(6)
+            target = private_dir(self.state / "workspaces") / key
+            await create_worktree(root, target)
+            info = {"name": name.strip(), "path": str(target), "managed": True, "source_id": source}
+            managed = {k: v for k, v in self.project_info.items() if v.get("managed")}
+            managed[key] = info
+            write_private(self.registry, json.dumps(managed, indent=2))
+            self.project_info[key] = info
+            self.projects[key] = target
+            return web.json_response({"id": key, **info, "isolation": "git-worktree"}, status=201)
+
+    async def create_terminal(self, request):
+        data = await object_body(request)
+        async with self.project_lock:
+            value = await asyncio.to_thread(self.terminals.create, data["project_id"], data.get("command_id", "shell"))
+        return web.json_response(value, status=201)
+
+    async def close_terminal(self, request):
+        await asyncio.to_thread(self.terminals.close, request.match_info["id"])
+        return web.json_response({"ok": True})
+
+    async def terminal_socket(self, request):
+        session = self.session(request)
+        if not self.valid_origin(request.headers.get("Origin")) or not hmac.compare_digest(request.query.get("csrf", ""), session["csrf"]):
+            raise web.HTTPForbidden(text="WebSocket requires same-origin session and CSRF token")
+        if self.pending_sockets >= 16:
+            raise web.HTTPTooManyRequests(text="Too many terminal connections")
+        self.pending_sockets += 1
+        try:
+            return await self._terminal_socket(request, session)
+        finally:
+            self.pending_sockets -= 1
+
+    async def _terminal_socket(self, request, session):
+        attachment = asyncio.create_task(asyncio.to_thread(self.terminals.attach, request.match_info["id"]))
+        try:
+            fd, process = await asyncio.shield(attachment)
+        except asyncio.CancelledError:
+            # to_thread keeps running after its caller is cancelled; collect its resources.
+            with contextlib.suppress(Exception):
+                fd, process = await attachment
+                await dispose_attachment(fd, process)
+            raise
+        socket = web.WebSocketResponse(heartbeat=20, max_msg_size=32768, compress=False)
+        key = request.cookies[COOKIE]
+        loop = asyncio.get_running_loop()
+        outbound = asyncio.Queue(maxsize=128)
+
+        def readable():
+            try:
+                data = os.read(fd, 16384)
+            except BlockingIOError:
+                return
+            except OSError:
+                data = b""
+            if not data:
+                loop.remove_reader(fd)
+            try:
+                outbound.put_nowait(data)
+            except asyncio.QueueFull:
+                loop.remove_reader(fd)
+                asyncio.create_task(socket.close(code=1013, message=b"Terminal output exceeded client speed; reconnect"))
+
+        async def output():
+            while True:
+                data = await outbound.get()
+                if not data:
+                    await socket.close()
+                    return
+                await socket.send_bytes(data)
+
+        async def expire():
+            await asyncio.sleep(max(0, session["expires"] - time.time()))
+            await socket.close(code=1008, message=b"Session expired")
+
+        sender = timer = None
+        try:
+            # Attachment runs in a worker thread. A logout, eviction or expiry
+            # during that wait must revoke this pending upgrade as well.
+            if self.session(request) is not session:
+                raise web.HTTPUnauthorized(text="Sign in to Workbench")
+            await socket.prepare(request)
+            self.websockets.add((socket, key))
+            # prepare() can also yield after sending the upgrade headers. Close
+            # without emitting PTY bytes if authorization changed in that gap.
+            if self.sessions.get(key) is not session or session["expires"] < time.time():
+                await socket.close(code=1008, message=b"Session no longer valid")
+                return socket
+            os.set_blocking(fd, False)
+            loop.add_reader(fd, readable)
+            sender = asyncio.create_task(output())
+            timer = asyncio.create_task(expire())
+            async for message in socket:
+                if key not in self.sessions:
+                    await socket.close(code=1008)
+                    break
+                if message.type != WSMsgType.TEXT:
+                    if message.type == WSMsgType.ERROR:
+                        break
+                    continue
+                try:
+                    value = json.loads(message.data)
+                    if not isinstance(value, dict):
+                        raise ValueError("Expected a JSON object")
+                    if value.get("type") == "resize":
+                        self.terminals.resize(fd, value["cols"], value["rows"])
+                    elif value.get("type") == "input" and isinstance(value.get("data"), str):
+                        data = value["data"].encode()
+                        if len(data) > 16384:
+                            raise ValueError("Input frame exceeds 16 KiB")
+                        # Backpressure: do not silently drop partially written terminal input.
+                        deadline = time.monotonic() + 5
+                        while data:
+                            try:
+                                written = os.write(fd, data)
+                                data = data[written:]
+                            except BlockingIOError:
+                                if time.monotonic() >= deadline:
+                                    raise ValueError("Terminal is not consuming input")
+                                await asyncio.sleep(0.01)
+                    else:
+                        raise ValueError("Unknown terminal message")
+                except (ValueError, KeyError, TypeError, OSError):
+                    await socket.close(code=1008, message=b"Invalid terminal input")
+                    break
+        finally:
+            loop.remove_reader(fd)
+            self.websockets.discard((socket, key))
+            for task in (sender, timer):
+                if task:
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await task
+            await dispose_attachment(fd, process)
+        return socket
+
+    async def submit_job(self, request):
+        data = await object_body(request)
+        async with self.project_lock:
+            value = await self.jobs.submit(data["project_id"], data["provider_id"], data["task"],
+                timeout_seconds=data.get("timeout_seconds", 600), idempotency_key=data.get("idempotency_key"))
+        return web.json_response(job_view(value, True), status=201)
+
+    async def list_plans(self, request):
+        return web.json_response(self.plans.summaries())
+
+    async def create_plan(self, request):
+        data = await object_body(request)
+        allowed = {"project_id", "provider_id", "objective", "planner_provider_id", "max_steps", "max_jobs",
+                   "timeout_seconds", "total_timeout_seconds", "idempotency_key"}
+        if set(data) - allowed:
+            raise ValueError("Unknown plan fields")
+        async with self.project_lock:
+            value = await self.plans.create(**data)
+        return web.json_response(value, status=202)
+
+    async def get_plan(self, request):
+        return web.json_response(self.plans.get(request.match_info["id"]))
+
+    async def run_plan(self, request):
+        async with self.project_lock:
+            value = await self.plans.run(request.match_info["id"])
+        return web.json_response(value)
+
+    async def cancel_plan(self, request):
+        return web.json_response(await self.plans.cancel(request.match_info["id"]))
+
+    async def accept_plan(self, request):
+        return web.json_response(self.plans.accept(request.match_info["id"]))
+
+    def environment_operation(self, environment_id, operation):
+        if environment_id in self.environment_tasks:
+            raise ValueError("Wait for the current environment operation to finish")
+        self.executor.busy.add(environment_id)
+
+        async def perform():
+            try:
+                await asyncio.to_thread(self.environments._change, environment_id, last_operation_error=None)
+                await asyncio.to_thread(operation, environment_id)
+            except Exception as error:
+                # Lease/validation failures can occur before the manager changes
+                # its lifecycle state. Preserve those too, without clobbering a
+                # separate owner's in-progress operation.
+                await asyncio.to_thread(self.environments._change, environment_id,
+                    last_operation_error=str(error)[:2000])
+            finally:
+                self.executor.busy.discard(environment_id)
+                self.environment_tasks.pop(environment_id, None)
+
+        self.environment_tasks[environment_id] = asyncio.create_task(perform(), name=environment_id)
+
+    async def create_environment(self, request):
+        data = await object_body(request)
+        source = identifier(data["source_id"])
+        async with self.project_lock:
+            if self.executor.environment_id(source):
+                raise ValueError("Choose a host Git project as the VM snapshot source")
+            existing = any(row.get("idempotency_key") == data.get("idempotency_key")
+                for row in self.environments.list()) if data.get("idempotency_key") else False
+            if len(self.projects) >= 32 and not existing:
+                raise ValueError("At most 32 projects may be registered")
+            row = await asyncio.to_thread(self.environments.reserve, self.projects[source], data["name"],
+                idempotency_key=data.get("idempotency_key"))
+            self.register_environment(row["id"])
+            if row["status"] == "creating" and row["id"] not in self.environment_tasks:
+                self.environment_operation(row["id"], self.environments.provision)
+        return web.json_response(row, status=202)
+
+    async def get_environment(self, request):
+        return web.json_response(await asyncio.to_thread(self.environments.status, request.match_info["id"]))
+
+    async def change_environment(self, request):
+        environment_id = request.match_info["id"]
+        action = request.match_info["action"]
+        if action not in {"start", "stop"}:
+            raise ValueError("Unknown environment action")
+        async with self.project_lock:
+            self.environments.project(environment_id)
+            row = next(item for item in self.environments.list() if item["id"] == environment_id)
+            if row["status"] in {"creating", "starting"}:
+                raise ValueError("Wait for the current environment operation to finish")
+            if action == "start" and not row.get("provisioned"):
+                raise ValueError("Provisioning did not complete; inspect the VM's recorded error")
+            if any(job.get("project_id") == environment_id and job["status"] in {"queued", "running", "uncertain"}
+                   for job in self.jobs.summaries()):
+                raise ValueError("Cancel jobs and resolve uncertain effects before changing VM power state")
+            if any(plan["project_id"] == environment_id and plan["status"] in {"planning", "running"}
+                   for plan in self.plans.summaries()):
+                raise ValueError("Cancel the active plan before changing VM power state")
+            if any(item["project_id"] == environment_id and item["state"] != "exited"
+                   for item in await asyncio.to_thread(self.terminals.list)):
+                raise ValueError("End this VM's terminal sessions before changing its power state")
+            self.environment_operation(environment_id, getattr(self.environments, action))
+        return web.json_response({"id": environment_id, "operation": action}, status=202)
+
+    async def environment_file(self, request):
+        path = request.query.get("path", "")
+        content = await asyncio.to_thread(self.environments.read_file, request.match_info["id"], path)
+        return web.json_response({"path": path, "text": content.decode("utf-8", "replace")})
+
+    async def get_job(self, request):
+        return web.json_response(job_view(self.jobs.get(request.match_info["id"]), True))
+
+    async def cancel_job(self, request):
+        await self.jobs.cancel(request.match_info["id"])
+        return web.json_response(job_view(self.jobs.get(request.match_info["id"]), True))
+
+    async def accept_job(self, request):
+        return web.json_response(job_view(self.jobs.accept(request.match_info["id"]), True))
+
+    async def resolve_job(self, request):
+        data = await object_body(request)
+        return web.json_response(job_view(await self.jobs.resolve(request.match_info["id"], data.get("note")), True))
+
+    async def asset(self, request):
+        name = request.match_info.get("name", "index.html")
+        if name not in {"index.html", "app.js", "app.css"}:
+            raise web.HTTPNotFound()
+        path = ROOT / "workbench" / "ui" / "dist" / name
+        if not path.is_file():
+            return web.Response(status=503, text="Build the UI: cd workbench/ui && npm ci && npm run build")
+        return web.FileResponse(path)
+
+    async def lifecycle(self, app):
+        await self.jobs.start()
+        try:
+            if hasattr(self.environments, "recover_interrupted"):
+                await asyncio.to_thread(self.environments.recover_interrupted)
+            await self.plans.start()
+            try:
+                yield
+            finally:
+                await self.plans.stop()
+        finally:
+            try:
+                # Stop scheduling jobs before waiting for slow provisioning.
+                await self.jobs.stop()
+            finally:
+                # Do not drop a thread while it is creating or stopping a VM.
+                await asyncio.gather(*list(self.environment_tasks.values()), return_exceptions=True)
+
+    async def shutdown(self, app):
+        for socket, _ in list(self.websockets):
+            await socket.close(code=1001, message=b"Server restarting; terminal session persists")
+
+    def application(self):
+        app = web.Application(middlewares=[self.security], client_max_size=32768)
+        app.cleanup_ctx.append(self.lifecycle)
+        app.on_shutdown.append(self.shutdown)
+        app.add_routes([web.post("/api/login", self.login), web.post("/api/logout", self.logout),
+            web.get("/api/state", self.state_view), web.post("/api/projects", self.create_project),
+            web.post("/api/terminals", self.create_terminal), web.delete("/api/terminals/{id}", self.close_terminal),
+            web.get("/api/terminals/{id}/ws", self.terminal_socket), web.post("/api/jobs", self.submit_job),
+            web.get("/api/jobs/{id}", self.get_job), web.post("/api/jobs/{id}/cancel", self.cancel_job),
+            web.post("/api/jobs/{id}/accept", self.accept_job), web.post("/api/jobs/{id}/resolve", self.resolve_job),
+            web.get("/api/plans", self.list_plans), web.post("/api/plans", self.create_plan),
+            web.get("/api/plans/{id}", self.get_plan), web.post("/api/plans/{id}/run", self.run_plan),
+            web.post("/api/plans/{id}/cancel", self.cancel_plan), web.post("/api/plans/{id}/accept", self.accept_plan),
+            web.post("/api/environments", self.create_environment),
+            web.get("/api/environments/{id}", self.get_environment),
+            web.get("/api/environments/{id}/file", self.environment_file),
+            web.post("/api/environments/{id}/{action}", self.change_environment),
+            web.get("/", self.asset), web.get("/{name}", self.asset)])
+        return app
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["init", "serve", "token"], nargs="?", default="serve")
+    parser.add_argument("--state-dir", type=Path, default=Path.home() / ".local/state/harness-workbench")
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--harness-root", type=Path, default=ROOT)
+    parser.add_argument("--port", type=int, default=18787)
+    args = parser.parse_args()
+    if args.command == "init":
+        print(initialize(args.state_dir, args.harness_root))
+        return
+    if args.command == "token":
+        token = args.state_dir / "login-token"
+        if token.is_symlink() or not token.is_file():
+            parser.error("Start Workbench once to generate its login token")
+        print(token.read_text().strip())
+        return
+    if not 1024 <= args.port <= 65535:
+        parser.error("Port must be 1024..65535")
+    config = read_config(args.config or args.state_dir / "config.json")
+    owner = Workbench(args.state_dir, config, args.port)
+    print(f"Open http://127.0.0.1:{args.port}. Login token: {owner.state / 'login-token'}", flush=True)
+    # Disable access logging: request URLs include short-lived WebSocket CSRF tokens.
+    web.run_app(owner.application(), host="127.0.0.1", port=args.port, access_log=None, print=None)
+
+
+if __name__ == "__main__":
+    main()

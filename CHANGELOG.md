@@ -6,6 +6,47 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — reviewed plans and virtual environments
+
+- Add bounded task decomposition: one planning job produces a strict dependency
+  graph, reviewed before execution. Fresh CLI jobs carry the original objective
+  and compact direct-dependency reports; final acceptance is a separate action.
+- Offer an explicit free Nemotron planner preset with native Read only and the
+  reporting tool; keep the selected implementation provider separate.
+- Persist plan state, immutable policy and dispatch identity, with root job/time
+  limits, no automatic replay of uncertain work, and cancellation of remaining
+  work when a required step or result fails. Compact dashboard records omit
+  objectives, task prompts and report bodies.
+- Add optional macOS Lima VZ environments with pinned Ubuntu/OpenCode downloads,
+  two-VM and resource limits, and a bounded committed-source import. Do not mount
+  host directories or copy host provider credentials. Guest networking remains
+  enabled, and changes are not automatically synchronized to the host.
+- Route VM jobs only to the dedicated anonymous free OpenCode configuration.
+  Guest job identities, time limits and cancellation persist beyond an SSH
+  client disconnect. Host FCC/agy execution stays on the host.
+- Add English step-by-step plan and VM guides, limits, API/CLI examples and
+  recovery procedures. No automatic replanning, paid fallback, deployment or
+  multi-tenant hosting is introduced.
+
+## Unreleased — local agent workbench
+
+- Add an authenticated loopback web UI with persistent tmux terminals,
+  reconnect, mobile controls and owner-configured Git worktree creation.
+- Add bounded, persistent FCC/OpenCode/agy jobs, idempotent submission,
+  per-workspace serialization, provider cooldowns, cancellation and explicit
+  acceptance. Uncertain launches require owner inspection before the workspace
+  queue resumes; failed jobs are never automatically replayed.
+- Pin OpenCode auxiliary model routes as well as its main model. Keep native
+  credentials in the owner's CLI setup and report unknown remaining quota.
+- Add macOS service management, English installation/use/recovery examples,
+  Linux SSH deployment guidance and a sourced review of the Detachbox claims.
+- Add real tmux and WebSocket fixtures and build the terminal UI in CI.
+- Preserve process-group cleanup failures as actionable uncertain jobs instead
+  of leaving an unowned running record or accepting an ambiguous exit.
+- Allow bounded confirmation of delayed native process termination on macOS,
+  recheck authentication during terminal attachment, and isolate the anonymous
+  OpenCode profile from owner/project MCP configuration.
+
 ## Unreleased — bounded reads and actionable review failures
 
 - The FCC launcher pins native Read to a 4,096 CLI-token ceiling, overriding

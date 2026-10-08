@@ -7,6 +7,12 @@ remain the worker's default guidance.
 
 ## Install, operate and publish
 
+- [Harness Workbench](WORKBENCH.md): browser terminals, local Git workspaces,
+  bounded jobs, provider limits, macOS background service and Linux SSH deployment.
+- [Workbench plans](WORKBENCH_PLANS.md): generated task graphs, explicit Run and
+  acceptance, fresh contexts, bounded handoffs, budgets and recovery examples.
+- [Workbench virtual environments](WORKBENCH_VM.md): optional Lima VZ setup,
+  committed-source snapshots, guest terminals, free OpenCode jobs and limits.
 - [Installation](INSTALLATION.md): supported versions, fresh checkout, Python/FCC
   setup, permissions, all four clients, installation paths, acceptance, coherent
   backups, upgrades, MCP reconnection and removal.

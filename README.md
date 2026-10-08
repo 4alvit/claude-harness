@@ -11,6 +11,14 @@ Start with [installation and upgrades](docs/INSTALLATION.md),
 [development and publishing](docs/DEVELOPMENT.md) covers signed commits, push
 and PR verification.
 
+[Harness Workbench](docs/WORKBENCH.md) adds a local browser interface with
+persistent tmux terminals, separate Git workspaces and bounded FCC/OpenCode/agy
+jobs. [Reviewed plans](docs/WORKBENCH_PLANS.md) automatically run small steps with
+fresh contexts and compact handoffs. Optional [Lima VMs](docs/WORKBENCH_VM.md)
+provide separate Linux environments with an anonymous free OpenCode route.
+Ordinary host worktrees still share the host account. The guide covers local
+installation, background operation and an SSH-based Linux deployment.
+
 [Task recipes and context control](docs/TASK_RECIPES.md) provides copyable CLI
 and MCP calls with exact tool subsets and optional skills. The
 [portable evaluation examples](docs/examples/delivery-evaluation/README.md)
@@ -34,7 +42,7 @@ bounded page retrieval without borrowing a browser login.
 An artifact MCP reads and creates PDF, DOCX, XLSX, and PPTX files. Local skill
 packs supply reusable workflows selected explicitly with `--skill`.
 
-**Every launch explicitly pins a reviewed free model for the selected profile.**
+**Every FCC harness launch explicitly pins a reviewed free model for the selected profile.**
 Qwen handles visual tasks, North handles workspace and browser DOM tasks, and
 Nemotron handles research and service diagnostics. Use `--model ALIAS` to select
 another reviewed route. The public catalog must show current availability,
