@@ -93,11 +93,12 @@ def _tmux_argument(value: str) -> str:
 
 class TerminalManager:
     def __init__(self, state_dir: Path, projects: dict[str, Path],
-                 commands: dict[str, list[str]], max_sessions: int = 12):
+                 commands: dict[str, list[str]], max_sessions: int = 12, *, command_resolver=None):
         if (isinstance(max_sessions, bool) or not isinstance(max_sessions, int)
                 or not 1 <= max_sessions <= 100):
             raise ValueError("max_sessions must be between 1 and 100")
         self.projects = projects  # Worktree projects can be registered at runtime.
+        self.command_resolver = command_resolver
         self.commands = {}
         for command_id, argv in commands.items():
             _identifier(command_id, "command")
@@ -251,6 +252,8 @@ class TerminalManager:
         if not project.is_dir() or not os.access(project, os.R_OK | os.X_OK):
             raise ValueError("Terminal project path must be an accessible directory")
         argv = list(self.commands[command_id])
+        if self.command_resolver:
+            argv = self.command_resolver(project_id, command_id) or argv
         executable = shutil.which(argv[0], path=self._environment["PATH"])
         if executable is None:
             raise TerminalError(f"Executable for terminal command '{command_id}' is unavailable")

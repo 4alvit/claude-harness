@@ -42,6 +42,15 @@ def write_private(path, data):
         temporary.unlink(missing_ok=True)
 
 
+def planner_provider(harness_root):
+    """Explicit free planner route with no file-writing or shell tool catalog."""
+    return {"name": "FCC planner · Nemotron free (read-only)",
+            "argv": [str(Path(harness_root).resolve() / "bin/harness"), "run", "--profile", "workspace",
+                     "--model", "nemotron", "--max-turns", "6", "--only-tools", "Read"],
+            "prompt_style": "fcc", "cost_class": "free",
+            "model": "nvidia/nemotron-3-super-120b-a12b:free", "cooldown_seconds": 900}
+
+
 def read_config(path):
     path = Path(path).expanduser().resolve(strict=True)
     if path.stat().st_size > 128 * 1024:
@@ -113,6 +122,7 @@ def initialize(state_dir, harness_root):
     })
     providers = {
         "fcc": {"name": "Free Claude · North", "argv": [harness, "run", "--profile", "workspace", "--model", "north", "--max-turns", "12"], "prompt_style": "fcc", "cost_class": "free", "model": "cohere/north-mini-code:free", "cooldown_seconds": 900},
+        "fcc-planner": planner_provider(harness_root),
         "opencode": {"name": "OpenCode · MiMo free", "argv": [executable("opencode"), "run", "--pure", "--format", "json", "--title", "Workbench task", "--model", "opencode/mimo-v2.6-flash-free"], "prompt_style": "opencode", "cost_class": "free", "model": "opencode/mimo-v2.6-flash-free", "cooldown_seconds": 900,
                      "env": opencode_env},
         "agy": {"name": "agy · existing account", "argv": [executable("agy"), "--model", "gemini-3.8-flash-low", "--mode", "accept-edits", "--output-format", "json", "--print-timeout", "600s"], "prompt_style": "agy", "cost_class": "subscription", "model": "gemini-3.8-flash-low", "cooldown_seconds": 900, "env": {"AGY_CLI_DISABLE_AUTO_UPDATE": "true"}},

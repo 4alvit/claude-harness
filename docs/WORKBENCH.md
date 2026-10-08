@@ -16,6 +16,12 @@ loopback service behind an SSH tunnel.
   store; they are not containers or virtual machines.
 - Explicit FCC, OpenCode and agy routes, with durable job records, cancellation,
   bounded output, provider cooldowns and separate human acceptance.
+- [Bounded plans](WORKBENCH_PLANS.md): one planning call proposes a small task
+  graph; after owner review, its steps run automatically with fresh contexts and
+  compact dependency reports. Final acceptance remains a separate owner action.
+- Optional [Lima virtual environments](WORKBENCH_VM.md) on macOS, with a bounded
+  committed-source snapshot, no host-directory mounts, and a dedicated anonymous
+  OpenCode route. Host FCC and agy authentication remains on the host.
 - At most two supervised jobs by default, and one supervised job per workspace.
   Interactive terminals are independent; avoid editing a workspace in a terminal
   while a supervised job is editing it.
@@ -27,12 +33,13 @@ The idle supervisor is ordinary Python code. It does not periodically send an
 LLM a wake-up prompt, add MCP tools to worker startup, or spend model tokens while
 waiting for work. Model calls begin only when a submitted job is dispatched.
 
-This version does not provide multi-tenant hosting, per-project OS sandboxes,
-Sallyport-style credential custody, billing, public HTTPS previews, automatic
-account rotation, or an autonomous product-spec-to-deployment agent. It exposes
-the existing CLI tools and a reliable queue for explicitly submitted small tasks.
-The existing [candidate review workflows](CODE_WORKFLOWS.md) remain the mechanism
-for structured implementation, host checks, review and repair.
+This version does not provide multi-tenant hosting, Sallyport-style credential
+custody, billing, public HTTPS previews, automatic account rotation, or an
+autonomous product-spec-to-deployment agent. Host worktrees share the owner's OS
+account; optional virtual environments provide a separate Linux filesystem and
+kernel, with networking still enabled. The existing
+[candidate review workflows](CODE_WORKFLOWS.md) remain available for immutable
+candidate transport, host checks, review and repair.
 
 ## Install on macOS
 
@@ -155,6 +162,10 @@ The generated configuration explicitly selects:
 
 - **FCC:** North's free route through `bin/harness`, the workspace profile, and
   12 turns. It retains the harness's admission guard and report semantics.
+- **FCC planner:** an additional free Nemotron preset, six turns, and native
+  `Read` only plus the reporting tool. New plan forms prefer this route for
+  planning while keeping the selected worker separate. Existing instances can
+  [add the preset explicitly](WORKBENCH_PLANS.md#add-the-planner-preset-to-an-existing-instance).
 - **OpenCode:** a reviewed free Zen model for the primary task, `small_model`,
   title, summary and compaction agents, with its own anonymous profile. `--pure`
   disables external plugins and sharing is disabled. A free primary model alone
@@ -252,8 +263,10 @@ Create a separate worktree and submit one concrete task at a time. For example:
 
 Pass a concise factual handoff to the next task: objective, constraints, changed
 files, verified results and remaining work. Do not paste the whole transcript.
-Each new supervised job starts a fresh native session. The queue does not yet
-automatically decompose a large objective or join arbitrary agent reports.
+Each new supervised job starts a fresh native session. To automate this sequence,
+use [New plan](WORKBENCH_PLANS.md): review a generated dependency graph, then run
+its bounded steps. Plans carry only compact direct-dependency reports and stop
+on failed or uncertain work; they do not automatically retry or replan it.
 
 ## Budgets, failures and recovery
 
@@ -360,12 +373,12 @@ Host/Origin checks intentionally use this exact port. Do not bind the app to
 tunnel client or a separately designed authenticated gateway; a responsive UI
 alone does not establish secure remote access.
 
-For stronger project isolation, provision separate OS users or VMs. A future
-container backend must explicitly handle filesystem mounts, process ownership,
-resource limits, credential access and egress. Worktree labels do not claim any
-of those protections. This release never imports subscription refresh tokens
-into a web credential vault; native CLIs run as the owner and can access that
-owner's credentials.
+The optional [Lima VZ backend](WORKBENCH_VM.md) provides VM projects on macOS.
+It is separate from this Linux deployment procedure; provision separate users
+or VMs on a Linux host when needed. Host worktree labels do not imply OS
+isolation. This release never imports subscription refresh tokens into a web
+credential vault. Host FCC and agy run as the owner, while VM jobs use a separate
+anonymous OpenCode profile without copied host credentials.
 
 ## What the Detachbox story establishes
 

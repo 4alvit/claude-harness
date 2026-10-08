@@ -1,5 +1,89 @@
 # Validation on this Mac
 
+## 2026-10-07: Workbench plans and dedicated Linux VMs
+
+The follow-up implementation in [PR #7](https://github.com/4alvit/claude-harness/pull/7)
+adds bounded plans and optional Lima environments. The local service uses
+`~/victron/claude-harness-workbench`, with version `0.2` returned by its
+authenticated state endpoint. Existing host projects, job history and the
+retained tmux terminal were preserved during the upgrade.
+
+The final source passed **660 tests in 188.592 seconds, with no skips**, using
+the installed Claude 2.1.267 synthetic-provider checks, FCC Python and the
+bundled artifact Python (`.state/workbench-v02-full-final.log`). The 127
+Workbench tests also passed separately in 24.610 seconds. UI syntax/build and
+documentation link/fence checks passed. An earlier full run hit the existing
+five-second nonregular-instruction fixture deadline. Focused diagnostics and
+the final full run passed without changing that timeout or production loader;
+the intermittent earlier failure remains recorded, not treated as a fixed bug.
+
+The real environment `env-4cdd4d27446e` was created with Lima 2.2.0 on this
+Apple Silicon Mac, using Ubuntu 24.04, two CPUs, 2 GiB RAM and a 10 GiB disk.
+Its private Lima namespace is separate from the owner's existing Lima/Colima
+instances. Checks inside the guest confirmed absence of the host home and
+forwarded SSH agent, `NoNewPrivileges` for queued jobs, and rejected sudo
+escalation from those jobs. Interactive guest shells retain Lima's normal
+administrative facilities; this is not containment against hostile same-user
+cgroup manipulation or network access.
+
+Real process and persistence checks passed:
+
+- A guest shell received an interactive PTY and reported the requested 24×80
+  terminal size.
+- Cancelling a running job terminated its child even after that child created
+  a separate session with `setsid`. A delayed effect did not appear.
+- Cancellation before launch left a durable marker; both a late launch request
+  and a delayed service execution refused to start the child.
+- After disconnecting the host SSH client, the guest's own execution deadline
+  stopped the job before its delayed effect. Output was capped at 256 KiB per
+  stream; overflow failed rather than being reported as success.
+- A legitimate child that closed both output streams and computed for another
+  1.2 seconds completed normally. Review had found and fixed an early one-second
+  wait that incorrectly killed this case.
+- Stopping and starting the VM preserved `answer.txt`. Installed guest helper
+  hashes matched the final source after the update.
+
+A real anonymous OpenCode 1.18.35 plan used
+`opencode/mimo-v2.6-flash-free` for planning, creation and verification. All three
+jobs completed in approximately 104 seconds; the nine emitted cost events
+reported zero. Independent host-side retrieval confirmed `answer.txt` contained
+exactly the two bytes `42`, with all four preexisting fixture files unchanged
+and no additional project files. Only then was plan
+`plan-403de838e6d7452795540a8fe8ccc5b9` accepted. Its evidence is retained privately
+in `.state/workbench-review/vm-plan-e2e/accepted.json`. An earlier 60-second
+OpenCode probe timed out with confirmed cleanup; successful later work does not
+erase that availability limit. The VM planner executed a directory listing
+despite its plan-only instruction, demonstrating why that prompt is not a
+read-only security boundary.
+
+The updated production HTTP service was also exercised directly: authenticated
+file retrieval returned the exact guest `answer.txt`; a terminal created through
+the HTTP API connected over the normal WebSocket endpoint, printed `Linux`,
+and confirmed a guest TTY. The temporary terminal was then closed, preserving
+the owner's existing terminal.
+
+Separate FCC tests exercised failure handling. Two North planning attempts
+lacked a valid required report and stopped without launching steps. A narrow
+Nemotron plan produced a valid report and ran two steps, but independent byte
+inspection found a missing required newline despite both workers claiming
+success. That plan remained `needs_review`, unaccepted. The new dedicated
+Nemotron planner preset exposes native `Read` and the reporting tool only;
+an initial live proposal using it returned an array for the string acceptance
+field and was rejected. The prompt now includes explicit field types and a
+complete schema example. These observations establish tested control flow,
+not a claim that any free model reliably verifies its own work.
+A subsequent read-only FCC proposal still omitted its required report and was
+blocked. The preset's narrow catalog is verified; consistent model compliance
+with the planning contract is not established.
+
+Browser testing used the actual HTTP server, queue and plan engine with a
+deterministic fixture provider. It covered proposal, separate Run, two dependent
+jobs, independent file inspection and explicit acceptance, plus desktop and
+390×844 layouts, UTF-8 objective limits, VM selectors and plain-text file
+preview. Simulated VM cards in that browser fixture are distinct from the real
+VM checks above. Supporting logs and screenshots remain private under
+`.state/workbench-review/` and `.state/workbench-ui-review/`.
+
 ## 2026-10-07: local Workbench, persistent terminals and bounded jobs
 
 The Workbench implementation in [PR #7](https://github.com/4alvit/claude-harness/pull/7)
