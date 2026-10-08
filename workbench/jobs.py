@@ -148,12 +148,13 @@ class JobManager:
     """
 
     def __init__(self, state_dir: Path, projects: dict[str, Path],
-                 providers: dict[str, dict], max_running=2):
+                 providers: dict[str, dict], max_running=2, *, executor=None):
         if type(max_running) is not int or not 1 <= max_running <= 8:
             raise ValueError("max_running must be an integer between 1 and 8")
         self.state_dir = Path(state_dir).expanduser().absolute()
         self.db_path = self.state_dir / "jobs.sqlite3"
         self.projects = projects
+        self.executor = executor
         self.providers = copy.deepcopy(providers)
         for key, cfg in self.providers.items():
             argv = cfg.get("argv")
@@ -328,9 +329,6 @@ class JobManager:
         if idempotency_key is not None and (not isinstance(idempotency_key, str)
                 or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", idempotency_key)):
             raise ValueError("idempotency_key must contain 1 to 128 ASCII letters, numbers, or ._:-")
-        workdir = Path(self.projects[project_id]).resolve(strict=True)
-        if not workdir.is_dir():
-            raise ValueError("Project must be an existing directory")
         async with self._mutex:
             self._require_started()
             if idempotency_key is not None:
@@ -340,6 +338,10 @@ class JobManager:
                                 project_id, provider_id, task, timeout_seconds):
                             raise ValueError("idempotency_key already identifies a different request")
                         return copy.deepcopy(existing)
+            workdir = Path(self.projects[project_id]).resolve(strict=True)
+            if not workdir.is_dir():
+                raise ValueError("Project must be an existing directory")
+            environment_id = self.executor.validate(project_id, provider_id) if self.executor else None
             if sum(row["status"] in {"queued", "running", "uncertain"} for row in self._jobs.values()) >= MAX_OUTSTANDING:
                 raise ValueError("Outstanding job limit reached")
             if len(self._jobs) >= MAX_HISTORY:
@@ -352,6 +354,7 @@ class JobManager:
                    "reason": "Waiting for a worker and the selected provider.", "accepted_at": None,
                    "independently_accepted": False, "idempotency_key": idempotency_key}
             row["provider_policy_sha256"] = policy_hash(self.providers[provider_id])
+            row["environment_id"] = environment_id
             await self._persist(row)
             self._wake.set()
             return copy.deepcopy(row)
@@ -430,6 +433,12 @@ class JobManager:
         workdir = Path(self.projects[row["project_id"]]).resolve(strict=True)
         if str(workdir) != row["workdir"] or not workdir.is_dir():
             raise ValueError("Project directory changed after submission")
+        if row.get("environment_id") and not self.executor:
+            raise ValueError("VM job requires its original execution router")
+        if self.executor:
+            remote = self.executor.launch(row, cfg)
+            if remote is not None:
+                return remote
         argv = list(cfg["argv"])
         style = cfg.get("prompt_style", "arg")
         if style == "fcc":
@@ -532,10 +541,18 @@ class JobManager:
             # Record the attempt before signalling: an exception must not cause
             # the finally block to repeat it and skip the rest of cleanup.
             terminated = True
+            if row.get("environment_id"):
+                try:
+                    confirmed = bool(self.executor) and await self.executor.cancel(row)
+                except Exception:
+                    confirmed = False
+                if not confirmed:
+                    termination_error = {"operation": "terminate_guest_group", "errno": errno.EBUSY,
+                                         "code": "GUEST_TERMINATION_UNCONFIRMED"}
             try:
                 await self._terminate(process)
             except OSError as error:
-                termination_error = {
+                termination_error = termination_error or {
                     "operation": "terminate_process_group", "errno": error.errno,
                     "code": errno.errorcode.get(error.errno, type(error).__name__),
                 }

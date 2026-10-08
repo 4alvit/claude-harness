@@ -122,6 +122,16 @@ class WorkbenchProfileTests(unittest.TestCase):
         for file, content in self.owner_before.items():
             self.assertEqual(file.read_bytes(), content)
 
+    def test_planner_has_explicit_free_route_and_read_only_catalog(self):
+        _, config = self.initialize()
+        planner = config["providers"]["fcc-planner"]
+        self.assertEqual(planner["cost_class"], "free")
+        self.assertEqual(planner["model"], "nvidia/nemotron-3-super-120b-a12b:free")
+        argv = planner["argv"]
+        self.assertEqual(argv[argv.index("--only-tools") + 1], "Read")
+        self.assertEqual(argv[argv.index("--model") + 1], "nemotron")
+        self.assertNotIn("fcc-planner", config["commands"])
+
 
 if __name__ == "__main__":
     unittest.main()

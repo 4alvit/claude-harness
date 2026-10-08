@@ -569,3 +569,24 @@ After installing the harness, see [Harness Workbench](WORKBENCH.md) for persiste
 browser terminals, separate Git workspaces, supervised native CLI jobs and the
 optional macOS background service. This interface is separate from the MCP
 coordinator; installing it does not reconnect or replace an existing MCP server.
+
+The optional [plan workflow](WORKBENCH_PLANS.md) uses the existing configured
+providers; it does not add an MCP server to worker startup. After installing
+these source changes, rebuild the browser assets and restart the Workbench
+HTTP service. Existing native jobs must finish or be cancelled and inspected
+before upgrading; restarting this UI does not refresh the separate harness
+proxy or a parent's MCP connection.
+
+For [virtual environments](WORKBENCH_VM.md), install Lima separately on macOS:
+
+```bash
+brew install lima
+limactl --version
+```
+
+The reviewed local version is 2.2.0. Creating the first VM downloads a pinned
+Ubuntu image, guest packages and OpenCode; installing Lima alone does not create
+one. VMs use a private Workbench namespace, not existing Lima/Colima instances,
+and do not receive the owner's FCC/agy credentials. The source repository must
+have a committed `HEAD` and pass the 20 MiB snapshot limits. The Linux SSH
+procedure remains a host deployment and does not install the Mac VZ backend.

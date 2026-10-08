@@ -5,6 +5,7 @@ import argparse
 import asyncio
 from collections import deque
 import contextlib
+import copy
 import hmac
 import json
 import os
@@ -18,6 +19,10 @@ from aiohttp import web, WSMsgType
 
 from .config import identifier, initialize, private_dir, read_config, write_private
 from .jobs import JobManager
+from .environments import EnvironmentManager, guest_provider
+from .execution import ExecutionRouter
+from .plans import PlanManager
+from .results import read_result
 from .terminals import TerminalManager
 from .workspaces import create_worktree
 
@@ -52,13 +57,17 @@ def job_view(job, detail=False):
     value["error"] = (job.get("reason") or job.get("error_code")) if job.get("status") in {"failed", "timed_out", "uncertain"} else None
     if detail:
         value["output"] = job.get("stdout", "") + ("\n" + job["stderr"] if job.get("stderr") else "")
+    elif isinstance(value.get("task"), str) and len(value["task"].encode("utf-8")) > 400:
+        value["task"] = value["task"].encode("utf-8")[:400].decode("utf-8", "ignore") + "…"
+        value["task_truncated"] = True
     return value
 
 
 class Workbench:
-    def __init__(self, state_dir, config, port, *, terminals=None, jobs=None):
+    def __init__(self, state_dir, config, port, *, terminals=None, jobs=None, environments=None, plans=None):
         self.state = private_dir(state_dir)
-        self.config = config
+        self.config = copy.deepcopy(config)
+        self.config["providers"]["vm-opencode"] = guest_provider()
         self.port = port
         self.projects = {key: Path(value["path"]) for key, value in config["projects"].items()}
         self.project_info = {key: dict(value) for key, value in config["projects"].items()}
@@ -73,6 +82,11 @@ class Workbench:
                     raise ValueError("Invalid persisted workspace path")
                 self.projects[key] = path
                 self.project_info[key] = value
+        self.environments = environments or EnvironmentManager(self.state / "environments")
+        for row in self.environments.list():
+            self.register_environment(row["id"])
+        self.executor = ExecutionRouter(self.environments, self.project_info)
+        self.environment_tasks = {}
         token_path = self.state / "login-token"
         if token_path.is_symlink():
             raise ValueError("Login token must not be a symlink")
@@ -88,8 +102,18 @@ class Workbench:
         self.pending_sockets = 0
         self.project_lock = asyncio.Lock()
         self.terminals = terminals or TerminalManager(self.state / "terminals", self.projects,
-            {key: item["argv"] for key, item in config["commands"].items()})
-        self.jobs = jobs or JobManager(self.state / "jobs", self.projects, config["providers"], max_running=config.get("max_running", 2))
+            {key: item["argv"] for key, item in config["commands"].items()}, command_resolver=self.executor.terminal)
+        self.jobs = jobs or JobManager(self.state / "jobs", self.projects, self.config["providers"],
+            max_running=config.get("max_running", 2), executor=self.executor)
+        self.plans = plans or PlanManager(self.state / "plans", self.jobs,
+            result_reader=lambda job: read_result(job, self.config["providers"]))
+
+    def register_environment(self, environment_id):
+        info = self.environments.project(environment_id)
+        if environment_id in self.project_info and not self.project_info[environment_id].get("environment_id"):
+            raise ValueError("VM project conflicts with a configured host project")
+        self.project_info[environment_id] = info
+        self.projects[environment_id] = Path(info["path"])
 
     def valid_origin(self, origin):
         return origin in {f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}"}
@@ -158,17 +182,26 @@ class Workbench:
 
     async def state_view(self, request):
         providers = []
+        capability = self.environments.capability()
         for key, state in self.jobs.provider_states().items():
             item = dict(state)
             item["id"] = key
             argv = self.config["providers"][key]["argv"]
-            item["available"] = bool(shutil.which(argv[0]))
-            item["readiness"] = "Executable found; account and quota not probed" if item["available"] else "Executable missing"
+            item["project_types"] = ["vm"] if key == "vm-opencode" else ["host"]
+            item["available"] = capability["available"] if key == "vm-opencode" else bool(shutil.which(argv[0]))
+            item["readiness"] = ("Provision a VM to use its anonymous free route; quota not probed" if key == "vm-opencode"
+                else "Executable found; account and quota not probed" if item["available"] else "Executable missing")
             providers.append(item)
-        return web.json_response({"version": "0.1", "csrf_token": self.session(request)["csrf"],
-            "projects": [{"id": key, "name": item.get("name", key), "path": str(self.projects[key]), "isolation": "git-worktree" if item.get("managed") else "host-directory"} for key, item in self.project_info.items()],
-            "providers": providers, "commands": [{"id": key, "name": item.get("name", key)} for key, item in self.config["commands"].items()],
-            "terminals": await asyncio.to_thread(self.terminals.list), "jobs": [job_view(job) for job in self.jobs.summaries()]})
+        return web.json_response({"version": "0.2", "csrf_token": self.session(request)["csrf"],
+            "projects": [{"id": key, "name": item.get("name", key), "path": str(self.projects[key]),
+                "environment_id": item.get("environment_id"), "guest_path": item.get("guest_path"),
+                "isolation": "virtual-machine" if item.get("environment_id") else "git-worktree" if item.get("managed") else "host-directory"}
+                for key, item in self.project_info.items()],
+            "providers": providers, "commands": [{"id": key, "name": item.get("name", key),
+                "project_types": ["host", "vm"] if key == "shell" else ["host"]} for key, item in self.config["commands"].items()],
+            "terminals": await asyncio.to_thread(self.terminals.list), "jobs": [job_view(job) for job in self.jobs.summaries()],
+            "plans": self.plans.summaries(), "environments": await asyncio.to_thread(self.environments.list),
+            "environment_capability": capability})
 
     async def create_project(self, request):
         data = await object_body(request)
@@ -180,6 +213,8 @@ class Workbench:
             if len(self.projects) >= 32:
                 raise ValueError("At most 32 workspaces may be registered")
             root = self.projects[source]
+            if self.executor.environment_id(source):
+                raise ValueError("Choose a host project as the worktree source")
             key = "ws-" + secrets.token_hex(6)
             target = private_dir(self.state / "workspaces") / key
             await create_worktree(root, target)
@@ -193,7 +228,8 @@ class Workbench:
 
     async def create_terminal(self, request):
         data = await object_body(request)
-        value = await asyncio.to_thread(self.terminals.create, data["project_id"], data.get("command_id", "shell"))
+        async with self.project_lock:
+            value = await asyncio.to_thread(self.terminals.create, data["project_id"], data.get("command_id", "shell"))
         return web.json_response(value, status=201)
 
     async def close_terminal(self, request):
@@ -317,9 +353,107 @@ class Workbench:
 
     async def submit_job(self, request):
         data = await object_body(request)
-        value = await self.jobs.submit(data["project_id"], data["provider_id"], data["task"],
-            timeout_seconds=data.get("timeout_seconds", 600), idempotency_key=data.get("idempotency_key"))
+        async with self.project_lock:
+            value = await self.jobs.submit(data["project_id"], data["provider_id"], data["task"],
+                timeout_seconds=data.get("timeout_seconds", 600), idempotency_key=data.get("idempotency_key"))
         return web.json_response(job_view(value, True), status=201)
+
+    async def list_plans(self, request):
+        return web.json_response(self.plans.summaries())
+
+    async def create_plan(self, request):
+        data = await object_body(request)
+        allowed = {"project_id", "provider_id", "objective", "planner_provider_id", "max_steps", "max_jobs",
+                   "timeout_seconds", "total_timeout_seconds", "idempotency_key"}
+        if set(data) - allowed:
+            raise ValueError("Unknown plan fields")
+        async with self.project_lock:
+            value = await self.plans.create(**data)
+        return web.json_response(value, status=202)
+
+    async def get_plan(self, request):
+        return web.json_response(self.plans.get(request.match_info["id"]))
+
+    async def run_plan(self, request):
+        async with self.project_lock:
+            value = await self.plans.run(request.match_info["id"])
+        return web.json_response(value)
+
+    async def cancel_plan(self, request):
+        return web.json_response(await self.plans.cancel(request.match_info["id"]))
+
+    async def accept_plan(self, request):
+        return web.json_response(self.plans.accept(request.match_info["id"]))
+
+    def environment_operation(self, environment_id, operation):
+        if environment_id in self.environment_tasks:
+            raise ValueError("Wait for the current environment operation to finish")
+        self.executor.busy.add(environment_id)
+
+        async def perform():
+            try:
+                await asyncio.to_thread(self.environments._change, environment_id, last_operation_error=None)
+                await asyncio.to_thread(operation, environment_id)
+            except Exception as error:
+                # Lease/validation failures can occur before the manager changes
+                # its lifecycle state. Preserve those too, without clobbering a
+                # separate owner's in-progress operation.
+                await asyncio.to_thread(self.environments._change, environment_id,
+                    last_operation_error=str(error)[:2000])
+            finally:
+                self.executor.busy.discard(environment_id)
+                self.environment_tasks.pop(environment_id, None)
+
+        self.environment_tasks[environment_id] = asyncio.create_task(perform(), name=environment_id)
+
+    async def create_environment(self, request):
+        data = await object_body(request)
+        source = identifier(data["source_id"])
+        async with self.project_lock:
+            if self.executor.environment_id(source):
+                raise ValueError("Choose a host Git project as the VM snapshot source")
+            existing = any(row.get("idempotency_key") == data.get("idempotency_key")
+                for row in self.environments.list()) if data.get("idempotency_key") else False
+            if len(self.projects) >= 32 and not existing:
+                raise ValueError("At most 32 projects may be registered")
+            row = await asyncio.to_thread(self.environments.reserve, self.projects[source], data["name"],
+                idempotency_key=data.get("idempotency_key"))
+            self.register_environment(row["id"])
+            if row["status"] == "creating" and row["id"] not in self.environment_tasks:
+                self.environment_operation(row["id"], self.environments.provision)
+        return web.json_response(row, status=202)
+
+    async def get_environment(self, request):
+        return web.json_response(await asyncio.to_thread(self.environments.status, request.match_info["id"]))
+
+    async def change_environment(self, request):
+        environment_id = request.match_info["id"]
+        action = request.match_info["action"]
+        if action not in {"start", "stop"}:
+            raise ValueError("Unknown environment action")
+        async with self.project_lock:
+            self.environments.project(environment_id)
+            row = next(item for item in self.environments.list() if item["id"] == environment_id)
+            if row["status"] in {"creating", "starting"}:
+                raise ValueError("Wait for the current environment operation to finish")
+            if action == "start" and not row.get("provisioned"):
+                raise ValueError("Provisioning did not complete; inspect the VM's recorded error")
+            if any(job.get("project_id") == environment_id and job["status"] in {"queued", "running", "uncertain"}
+                   for job in self.jobs.summaries()):
+                raise ValueError("Cancel jobs and resolve uncertain effects before changing VM power state")
+            if any(plan["project_id"] == environment_id and plan["status"] in {"planning", "running"}
+                   for plan in self.plans.summaries()):
+                raise ValueError("Cancel the active plan before changing VM power state")
+            if any(item["project_id"] == environment_id and item["state"] != "exited"
+                   for item in await asyncio.to_thread(self.terminals.list)):
+                raise ValueError("End this VM's terminal sessions before changing its power state")
+            self.environment_operation(environment_id, getattr(self.environments, action))
+        return web.json_response({"id": environment_id, "operation": action}, status=202)
+
+    async def environment_file(self, request):
+        path = request.query.get("path", "")
+        content = await asyncio.to_thread(self.environments.read_file, request.match_info["id"], path)
+        return web.json_response({"path": path, "text": content.decode("utf-8", "replace")})
 
     async def get_job(self, request):
         return web.json_response(job_view(self.jobs.get(request.match_info["id"]), True))
@@ -346,8 +480,21 @@ class Workbench:
 
     async def lifecycle(self, app):
         await self.jobs.start()
-        yield
-        await self.jobs.stop()
+        try:
+            if hasattr(self.environments, "recover_interrupted"):
+                await asyncio.to_thread(self.environments.recover_interrupted)
+            await self.plans.start()
+            try:
+                yield
+            finally:
+                await self.plans.stop()
+        finally:
+            try:
+                # Stop scheduling jobs before waiting for slow provisioning.
+                await self.jobs.stop()
+            finally:
+                # Do not drop a thread while it is creating or stopping a VM.
+                await asyncio.gather(*list(self.environment_tasks.values()), return_exceptions=True)
 
     async def shutdown(self, app):
         for socket, _ in list(self.websockets):
@@ -363,6 +510,13 @@ class Workbench:
             web.get("/api/terminals/{id}/ws", self.terminal_socket), web.post("/api/jobs", self.submit_job),
             web.get("/api/jobs/{id}", self.get_job), web.post("/api/jobs/{id}/cancel", self.cancel_job),
             web.post("/api/jobs/{id}/accept", self.accept_job), web.post("/api/jobs/{id}/resolve", self.resolve_job),
+            web.get("/api/plans", self.list_plans), web.post("/api/plans", self.create_plan),
+            web.get("/api/plans/{id}", self.get_plan), web.post("/api/plans/{id}/run", self.run_plan),
+            web.post("/api/plans/{id}/cancel", self.cancel_plan), web.post("/api/plans/{id}/accept", self.accept_plan),
+            web.post("/api/environments", self.create_environment),
+            web.get("/api/environments/{id}", self.get_environment),
+            web.get("/api/environments/{id}/file", self.environment_file),
+            web.post("/api/environments/{id}/{action}", self.change_environment),
             web.get("/", self.asset), web.get("/{name}", self.asset)])
         return app
 

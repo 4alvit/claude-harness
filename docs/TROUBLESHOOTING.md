@@ -628,3 +628,59 @@ only `jobs.sqlite3` while it is live is not a complete backup. Preserve job/run
 identity, worktrees and immutable acceptance evidence together when recovering.
 Historical evidence must remain distinguishable from a new run or a new
 independent check.
+
+
+## A Workbench plan stops, waits or lacks a result
+
+Open the [plan details](WORKBENCH_PLANS.md) and the linked original job first.
+`ready` means the proposed steps are waiting for **Run reviewed plan**; it is not
+an execution failure. `needs_review` means the step processes completed and the
+owner must inspect files and checks before accepting the result.
+
+- `invalid_plan`: the planner returned malformed JSON, unknown fields, invalid
+  dependencies, too many steps, or an oversized prompt. No execution steps are
+  launched. Create a narrower objective after inspecting the planner job.
+- `invalid_step_result`: a process completed but its report is missing, empty or
+  invalid. A placeholder report cannot advance the graph. Inspect the original
+  job and output; do not accept an exit code as evidence of correctness.
+- `budget_exhausted`: the root job or active wall-clock allowance was consumed.
+  Queue and cooldown time count, while the owner's ready-plan review wait does
+  not. Failed attempts do not replenish the allowance.
+- `configuration_changed`: the reviewed provider, project or execution target
+  no longer matches. Inspect the change and create a new reviewed plan instead
+  of forcing old steps onto a different route.
+- `dispatch_uncertain`, `missing_job`, or an uncertain step: inspect the original
+  process and project effects. Resolve an uncertain job only after that
+  inspection. Resolution releases the project queue; it never resumes the
+  blocked plan or replays its step.
+
+A blocked plan is terminal. Narrow the remaining objective and create a new
+plan only after understanding any partial effects. There is no automatic
+recursive splitting, retry loop or continuation from an unverified result.
+Full transcripts are retained in jobs rather than copied into every dashboard
+refresh or subsequent agent context.
+
+## A Workbench virtual environment is unavailable
+
+See [the VM guide](WORKBENCH_VM.md) for setup and the exact isolation boundary.
+The backend needs macOS VZ and a `limactl` executable visible to the Workbench
+service. Restart the service after installing Lima if its PATH did not include
+that executable. A long state directory can exceed macOS's Unix-socket path
+limit; choose a shorter path for a new instance instead of moving a running VM
+registry without its matching private Lima namespace.
+
+A source import uses committed `HEAD`, not current uncommitted files. It rejects
+snapshots over 20 MiB or 10,000 entries, all symlinks and special files, unsafe
+paths and `.git` entries. Reduce the committed source or select a smaller
+repository; do not remove those checks to get past an import failure.
+
+During `creating` or `starting`, allow the existing operation to finish. A
+server interruption or failed first provisioning needs inspection of the
+stored error and actual private Lima state. **Start VM** is for an already
+provisioned guest; it does not recreate or repair failed provisioning.
+
+Before **Stop VM**, finish or cancel queued/running work, inspect and resolve
+uncertain jobs, and end the VM's terminals. A failed SSH connection does not
+prove guest code stopped: the original job remains uncertain until termination
+can be confirmed. An ordinary stopped VM retains its disk but loses live shell
+and job processes. Guest files are not automatically copied to the host.

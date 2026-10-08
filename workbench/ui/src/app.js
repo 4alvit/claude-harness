@@ -4,18 +4,23 @@ import '@xterm/xterm/css/xterm.css';
 import './style.css';
 
 const $ = (id) => document.getElementById(id);
-const state = { projects: [], providers: [], terminals: [], jobs: [], commands: [], csrf_token: '' };
+const state = { projects: [], providers: [], terminals: [], jobs: [], commands: [], plans: [], environments: [], environment_capability: {}, csrf_token: '' };
 let projectId = null, authenticated = false, refreshing = false, refreshAgain = false;
 let activeTerminal = null, socket = null, terminal = null, fitAddon = null, terminalObserver = null;
 let reconnectTimer = null, retryCount = 0, terminalGeneration = 0;
 let selectedJob = null, jobDetailBusy = false, closeTerminalId = null, jobAttempt = null, signatures = {};
+let selectedPlan = null, planDetailBusy = false, planActionBusy = false, planAttempt = null, planFormProject = null, environmentFormProject = null, environmentAttempt = null;
+let fileEnvironmentId = null;
+const environmentActions = new Set();
 const selectedTerminals = new Map();
 const taskEncoder = new TextEncoder();
 const TASK_MAX_BYTES = 12000;
+const OBJECTIVE_MAX_BYTES = 4096;
 const stoppedTerminalStates = new Set(['closed', 'exited', 'failed', 'terminated', 'stopped']);
 const runningJobStates = new Set(['queued', 'pending', 'running', 'starting', 'cancelling', 'canceling']);
 const completeJobStates = new Set(['completed', 'complete', 'succeeded', 'success', 'process_complete', 'process-complete']);
 const statusLabels = { queued: 'Queued', pending: 'Pending', running: 'Running', starting: 'Starting', cancelling: 'Cancelling', canceling: 'Cancelling', completed: 'Needs review', complete: 'Needs review', succeeded: 'Needs review', success: 'Needs review', process_complete: 'Needs review', 'process-complete': 'Needs review', accepted: 'Accepted', failed: 'Failed', error: 'Failed', cancelled: 'Cancelled', canceled: 'Cancelled', timed_out: 'Timed out', timeout: 'Timed out', uncertain: 'Needs inspection' };
+Object.assign(statusLabels, { planning: 'Planning', ready: 'Ready to run', needs_review: 'Needs review', blocked: 'Blocked', creating: 'Creating', stopped: 'Stopped', missing: 'Missing' });
 
 function el(tag, className, text) {
   const element = document.createElement(tag);
@@ -38,6 +43,13 @@ function formError(id, error) { $(id).textContent = error ? String(error.message
 function project() { return state.projects.find((item) => String(item.id) === String(projectId)); }
 function projectTerminals() { return state.terminals.filter((item) => String(item.project_id) === String(projectId)); }
 function projectJobs() { return state.jobs.filter((item) => String(item.project_id) === String(projectId)); }
+function projectPlans() { return state.plans.filter((item) => String(item.project_id) === String(projectId)); }
+function projectById(id) { return state.projects.find((item) => String(item.id) === String(id)); }
+function projectType(item = project()) { return item?.environment_id || item?.isolation === 'virtual-machine' ? 'vm' : 'host'; }
+function projectReady(item = project()) { return !!item && (projectType(item) === 'host' || state.environments.some((environment) => String(environment.id) === String(item.environment_id || item.id) && environment.status === 'running' && environment.provisioned === true)); }
+function allowedForProject(item, target = project()) { return item.project_types ? item.project_types.includes(projectType(target)) : projectType(target) === 'host'; }
+function projectProviders(target = project()) { return state.providers.filter((item) => allowedForProject(item, target)); }
+function projectCommands(target = project()) { return state.commands.filter((item) => allowedForProject(item, target)); }
 function jobStatus(job) { return String(job.status || job.state || 'unknown').toLowerCase(); }
 function timestamp(value) {
   if (!value) return null;
@@ -58,7 +70,7 @@ function cooldown(provider) {
 function providerReady(provider) { return provider.available === true && !cooldown(provider); }
 function providerDescription(provider) {
   const seconds = cooldown(provider);
-  const status = seconds ? `Cooldown · ${seconds < 60 ? `${seconds}s` : `${Math.ceil(seconds / 60)}m`}` : provider.available ? 'Installed' : (provider.status || 'Unavailable');
+  const status = seconds ? `Cooldown · ${seconds < 60 ? `${seconds}s` : `${Math.ceil(seconds / 60)}m`}` : provider.available ? (provider.project_types?.includes('vm') ? 'Guest route configured' : 'Installed') : (provider.status || 'Unavailable');
   return `${status} · ${String(provider.cost_class || 'cost not reported').replaceAll('_', ' ')}`;
 }
 function changed(key, value) {
@@ -102,11 +114,13 @@ async function refreshState() {
   if (refreshing) { refreshAgain = true; return; } refreshing = true;
   try {
     const data = await api('/api/state');
-    for (const key of ['projects', 'providers', 'terminals', 'jobs', 'commands']) state[key] = Array.isArray(data[key]) ? data[key] : [];
+    for (const key of ['projects', 'providers', 'terminals', 'jobs', 'commands', 'plans', 'environments']) state[key] = Array.isArray(data[key]) ? data[key] : [];
+    state.environment_capability = data.environment_capability || {};
     state.csrf_token = data.csrf_token || ''; state.version = data.version || ''; authenticated = true;
     $('app').hidden = false; $('boot-screen').hidden = true; $('login-screen').hidden = true; connectionHealth(true);
     if (!project()) { projectId = state.projects[0]?.id ?? null; signatures = {}; }
     render(); if ($('job-detail-dialog').open && selectedJob) refreshJobDetail();
+    if ($('plan-detail-dialog').open && selectedPlan) refreshPlanDetail();
   } catch (error) {
     if (error.status !== 401) {
       connectionHealth(false);
@@ -117,20 +131,24 @@ async function refreshState() {
 function render() {
   const current = project(), terminals = projectTerminals(), jobs = projectJobs(), name = current?.name || 'No workspace configured';
   $('project-name').textContent = name; $('breadcrumb-project').textContent = name;
-  $('project-path').querySelector('span').textContent = current?.path || 'Add an allowed workspace in the host configuration.';
-  $('project-path').disabled = !current?.path;
+  $('project-path').querySelector('span').textContent = current?.guest_path || current?.path || 'Add an allowed workspace in the host configuration.';
+  $('project-path').disabled = !current?.path && !current?.guest_path;
   $('isolation-badge').textContent = current ? String(current.isolation || 'host directory').replaceAll('_', ' ').replaceAll('-', ' ') : '';
   $('isolation-badge').hidden = !current;
   $('app-version').textContent = state.version ? `v${String(state.version).replace(/^v/, '')}` : '';
-  for (const id of ['new-terminal', 'terminal-add', 'terminal-empty-start']) $(id).disabled = !current || !state.commands.length;
-  for (const id of ['new-job', 'job-add']) $(id).disabled = !current;
-  for (const id of ['new-project', 'sidebar-new-project']) $(id).disabled = !state.projects.length;
+  for (const id of ['new-terminal', 'terminal-add', 'terminal-empty-start']) $(id).disabled = !projectReady() || !projectCommands().length;
+  for (const id of ['new-job', 'job-add']) $(id).disabled = !projectReady();
+  for (const id of ['new-project', 'sidebar-new-project']) $(id).disabled = !state.projects.some((item) => projectType(item) === 'host');
+  $('new-plan').disabled = !projectReady() || !projectProviders().some(providerReady);
+  $('new-environment').disabled = !current || projectType() === 'vm' || state.environment_capability.available === false;
+  const hostNotice = document.querySelector('.host-notice span');
+  hostNotice.replaceChildren(el('strong', '', projectType() === 'vm' ? 'Linux virtual machine. ' : 'Local host workspace. '), document.createTextNode(projectType() === 'vm' ? 'Commands run inside the guest. The host home directory and credentials are not mounted.' : 'A worktree separates files, not permissions. Commands are not sandboxed.'));
   for (const id of ['terminal-count', 'mobile-terminal-count']) $(id).textContent = terminals.length;
   for (const id of ['job-count', 'mobile-job-count']) $(id).textContent = jobs.length;
   const activeJobs = jobs.filter((item) => runningJobStates.has(jobStatus(item))).length;
   $('workspace-totals').textContent = `${terminals.length} terminal${terminals.length === 1 ? '' : 's'} · ${activeJobs} active job${activeJobs === 1 ? '' : 's'}`;
   document.title = current ? `${name} · Harness Workbench` : 'Harness Workbench';
-  renderProjects(); renderProviders(); renderTerminals(); renderJobs();
+  renderProjects(); renderProviders(); renderTerminals(); renderJobs(); renderPlans(); renderEnvironments();
 }
 function renderProjects() {
   if (!changed('projects', [projectId, state.projects, state.terminals.map((item) => item.project_id)])) return;
@@ -138,7 +156,7 @@ function renderProjects() {
     const button = el('button', `project-item${String(item.id) === String(projectId) ? ' selected' : ''}`);
     button.type = 'button'; button.title = item.path || item.name;
     button.setAttribute('aria-current', String(item.id) === String(projectId) ? 'page' : 'false');
-    button.append(icon(String(item.isolation).includes('worktree') ? 'branch' : 'folder'), el('span', 'project-item-name', item.name));
+    button.append(icon(projectType(item) === 'vm' ? 'shield' : String(item.isolation).includes('worktree') ? 'branch' : 'folder'), el('span', 'project-item-name', item.name));
     const count = state.terminals.filter((session) => String(session.project_id) === String(item.id)).length;
     if (count) button.append(el('span', 'session-number', count));
     button.addEventListener('click', () => { projectId = item.id; setSidebar(false); render(); }); return button;
@@ -147,15 +165,17 @@ function renderProjects() {
   $('project-list').replaceChildren(...elements);
 }
 function renderProviders() {
-  $('provider-count').textContent = state.providers.filter(providerReady).length;
-  if (!changed('providers', state.providers.map((item) => [item.id, item.name, providerDescription(item)]))) return;
-  const elements = state.providers.map((provider) => {
+  const providers = projectProviders();
+  $('provider-count').textContent = providers.filter(providerReady).length;
+  if (!changed('providers', [projectId, providers.map((item) => [item.id, item.name, providerDescription(item)])])) return;
+  const elements = providers.map((provider) => {
     const row = el('div', 'provider-row'); row.title = providerDescription(provider);
     const copy = el('div', 'provider-copy'); copy.append(el('div', 'provider-name', provider.name), el('div', 'provider-detail', providerDescription(provider)));
     row.append(el('div', 'provider-monogram', String(provider.name || provider.id).slice(0, 1).toUpperCase()), copy, dot(providerReady(provider) ? '' : cooldown(provider) ? 'amber' : 'muted')); return row;
   });
   if (!elements.length) elements.push(el('p', 'provider-note', 'No providers configured.'));
   $('provider-list').replaceChildren(...elements); if ($('job-dialog').open) updateProviderOptions();
+  if ($('plan-dialog').open) updatePlanProviders();
 }
 function renderTerminals() {
   const terminals = projectTerminals(); let selectedId = selectedTerminals.get(String(projectId));
@@ -178,23 +198,129 @@ function renderTerminals() {
   if (!activeTerminal) { setTerminalStatus('No active session', 'muted'); $('terminal-dimensions').textContent = ''; }
   else if (stoppedTerminalStates.has(activeTerminal.state)) { setTerminalStatus('Session ended', 'muted'); clearTimeout(reconnectTimer); socket?.close(); }
 }
-function statusBadge(status) {
-  const badge = el('span', `job-status ${status.replace(/[^a-z0-9-]/g, '-')}`); badge.append(dot(), document.createTextNode(statusLabels[status] || status.replaceAll('_', ' '))); return badge;
+function statusBadge(status, label) {
+  const badge = el('span', `job-status ${status.replace(/[^a-z0-9-]/g, '-')}`); badge.append(dot(), document.createTextNode(label || statusLabels[status] || status.replaceAll('_', ' '))); return badge;
+}
+function jobCardTitle(job) {
+  for (const plan of state.plans) {
+    if (plan.planner_job_id === job.id) return `Plan proposal: ${plan.title || 'Preparing steps'}`;
+    const step = planSteps(plan).find((item) => item.job_id === job.id);
+    if (step) return step.title || step.id;
+  }
+  return job.task || 'Untitled task';
 }
 function renderJobs() {
   const jobs = projectJobs().slice().sort((a, b) => (timestamp(b.created_at)?.getTime() || 0) - (timestamp(a.created_at)?.getTime() || 0));
-  if (!changed('jobs', [projectId, jobs, Math.floor(Date.now() / 60000), state.providers.map((item) => [item.id, item.name])])) return;
+  if (!changed('jobs', [projectId, projectReady(), jobs, state.plans, Math.floor(Date.now() / 60000), state.providers.map((item) => [item.id, item.name])])) return;
   const elements = jobs.map((job) => {
     const status = jobStatus(job), card = el('button', 'job-card'), head = el('div', 'job-card-head'), footer = el('div', 'job-card-foot');
     card.type = 'button'; head.append(statusBadge(status), el('span', 'job-age', age(job.created_at))); footer.append(el('span', '', providerName(job.provider_id)), icon('arrow'));
-    card.append(head, el('p', 'job-task', job.task || 'Untitled task'), footer); card.setAttribute('aria-label', `${statusLabels[status] || status}: ${job.task || 'Untitled task'}`);
+    const title = jobCardTitle(job);
+    card.append(head, el('p', 'job-task', title), footer); card.setAttribute('aria-label', `${statusLabels[status] || status}: ${title}`);
     card.addEventListener('click', () => openJob(job)); return card;
   });
   if (!elements.length) {
-    const empty = el('div', 'jobs-empty'), button = el('button', 'text-button', 'Start your first job'); button.append(icon('arrow')); button.disabled = !project(); button.addEventListener('click', openJobForm);
+    const empty = el('div', 'jobs-empty'), button = el('button', 'text-button', 'Start your first job'); button.append(icon('arrow')); button.disabled = !projectReady(); button.addEventListener('click', openJobForm);
     empty.append(icon('bolt'), el('h3', '', 'A little help goes a long way.'), el('p', '', 'Hand off a focused task to an available provider. Review the output here.'), button); elements.push(empty);
   }
   $('job-list').replaceChildren(...elements);
+}
+function planSteps(plan) { return Array.isArray(plan.steps) ? plan.steps : []; }
+function planProgress(plan) {
+  const steps = planSteps(plan), completed = steps.filter((step) => ['completed', 'accepted'].includes(step.status)).length;
+  return { total: steps.length, completed };
+}
+function renderPlans() {
+  const plans = projectPlans().slice().sort((a, b) => (timestamp(b.created_at)?.getTime() || 0) - (timestamp(a.created_at)?.getTime() || 0));
+  $('plan-count').textContent = plans.length;
+  if (!changed('plans', [projectId, plans, Math.floor(Date.now() / 60000)])) return;
+  const cards = plans.map((plan) => {
+    const card = el('button', 'plan-card'), head = el('div', 'job-card-head'), footer = el('div', 'job-card-foot'), progress = planProgress(plan), bar = el('div', 'plan-progress'), fill = el('span');
+    card.type = 'button'; head.append(statusBadge(plan.status), el('span', 'job-age', age(plan.created_at)));
+    fill.style.width = `${progress.total ? progress.completed / progress.total * 100 : 0}%`; bar.append(fill); bar.setAttribute('aria-hidden', 'true');
+    const budget = plan.budgets || {};
+    footer.append(el('span', '', `${progress.completed}/${progress.total} steps complete · ${budget.jobs_submitted ?? 0}/${budget.max_jobs ?? '—'} jobs`), icon('arrow'));
+    card.append(head, el('h3', '', plan.title || plan.objective || 'Plan'), bar, footer);
+    card.setAttribute('aria-label', `${statusLabels[plan.status] || plan.status}: ${plan.title || plan.objective || 'Plan'}`);
+    card.addEventListener('click', () => openPlan(plan)); return card;
+  });
+  if (!cards.length) cards.push(el('p', 'workflow-empty', 'Start with an objective. The planner proposes a dependency map; you decide when the workers begin.'));
+  $('plan-list').replaceChildren(...cards);
+}
+function openPlan(plan) { selectedPlan = plan.id || plan.plan_id; formError('plan-detail-error', ''); renderPlanDetail(plan); $('plan-detail-dialog').showModal(); refreshPlanDetail(); }
+async function refreshPlanDetail() {
+  if (planDetailBusy || !selectedPlan) return; const id = selectedPlan; planDetailBusy = true;
+  try { const payload = await api(`/api/plans/${encodeURIComponent(id)}`); if (selectedPlan === id && $('plan-detail-dialog').open) renderPlanDetail(payload.plan || payload); }
+  catch (error) { if (selectedPlan === id) formError('plan-detail-error', error); } finally { planDetailBusy = false; }
+}
+function jobLink(id, label) {
+  const button = el('button', 'text-button', label); button.type = 'button'; button.append(icon('arrow'));
+  button.addEventListener('click', () => openJob(state.jobs.find((job) => String(job.id) === String(id)) || { id, task: 'Loading job…' })); return button;
+}
+function renderPlanDetail(plan) {
+  if (!changed('plan-detail', [selectedPlan, plan, planActionBusy])) return;
+  const status = plan.status || 'unknown', budget = plan.budgets || {}, steps = planSteps(plan), progress = planProgress(plan);
+  $('plan-detail-meta').replaceChildren(statusBadge(status), el('span', '', `${providerName(plan.planner_provider_id)} → ${providerName(plan.provider_id)}`), el('span', '', timestamp(plan.created_at)?.toLocaleString() || ''));
+  $('plan-detail-objective').textContent = plan.objective || '';
+  const budgetParts = [`${progress.completed}/${progress.total} steps complete`, `${budget.jobs_submitted ?? 0}/${budget.max_jobs ?? '—'} jobs used`, `${budget.max_steps ?? '—'} step maximum`];
+  if (budget.timeout_seconds) budgetParts.push(`${Math.ceil(budget.timeout_seconds / 60)} min per job`);
+  if (plan.deadline) budgetParts.push(`Deadline ${timestamp(plan.deadline)?.toLocaleTimeString() || plan.deadline}`);
+  else if (budget.total_timeout_seconds) budgetParts.push(`${Math.ceil(budget.total_timeout_seconds / 60)} min total budget`);
+  $('plan-detail-budget').replaceChildren(...budgetParts.map((part) => el('span', '', part)));
+  const notes = {
+    planning: 'The planner is proposing steps. Workers do not start until you review and run the plan.',
+    ready: 'Review every step, its dependencies, and acceptance criteria. Run only when the proposal matches your objective.',
+    running: 'The coordinator starts eligible steps with fresh contexts and compact dependency results. You can close this view while it runs.',
+    needs_review: 'The planned jobs completed. Review the changed files, tests, and linked job output before accepting the whole result.',
+    accepted: 'You marked this plan’s result as reviewed and accepted.',
+    blocked: 'The plan stopped before completing its objective. Inspect the step and job details before deciding what to do next.',
+    cancelled: 'The plan is cancelled. Check job details and workspace changes for work that completed before cancellation.'
+  };
+  $('plan-detail-note').textContent = notes[status] || 'Review the plan state and linked job output.';
+  $('plan-detail-jobs').replaceChildren(...(plan.planner_job_id ? [jobLink(plan.planner_job_id, 'Inspect planner job')] : []));
+  $('plan-detail-steps').replaceChildren(...steps.map((step, index) => {
+    const item = el('li', 'plan-step'), head = el('div', 'plan-step-heading');
+    const number = el('span', 'plan-step-number', index + 1); number.setAttribute('aria-hidden', 'true');
+    head.append(number, el('h3', '', step.title || step.id || 'Step'), statusBadge(step.status || 'pending', step.status === 'completed' ? 'Completed' : undefined)); item.append(head, el('p', 'plan-step-copy', step.task || ''));
+    const dependencies = el('p', 'field-help'), acceptance = el('p', 'field-help');
+    dependencies.append(el('strong', '', 'Depends on: '), document.createTextNode(Array.isArray(step.depends_on) && step.depends_on.length ? step.depends_on.join(', ') : 'No prior step'));
+    acceptance.append(el('strong', '', 'Acceptance: '), document.createTextNode(step.acceptance || 'Not provided')); item.append(dependencies, acceptance);
+    if (step.summary) {
+      item.append(el('p', 'field-help', 'Worker report · not independently verified'));
+      item.append(el('p', 'plan-step-evidence', typeof step.summary === 'string' ? step.summary : JSON.stringify(step.summary, null, 2)));
+    }
+    if (step.error_code) item.append(el('p', 'environment-error', step.error_code));
+    if (step.job_id) item.append(jobLink(step.job_id, 'Inspect step job')); return item;
+  }));
+  $('plan-run').hidden = status !== 'ready'; $('plan-accept').hidden = status !== 'needs_review'; $('plan-cancel').hidden = !['planning', 'ready', 'running', 'blocked'].includes(status);
+  for (const action of ['run', 'accept', 'cancel']) $(`plan-${action}`).disabled = planActionBusy;
+  formError('plan-detail-error', ['blocked', 'failed', 'uncertain'].includes(status) ? plan.reason || plan.error_code || '' : '');
+}
+function renderEnvironments() {
+  $('environment-count').textContent = state.environments.length;
+  const capability = state.environment_capability;
+  $('environment-capability').textContent = capability.available === false ? capability.reason || 'Virtual machines are unavailable. Check the host setup in the Workbench guide.' : 'Dedicated Linux guests. No host home or credential mounts. Create from a host workspace’s committed HEAD.';
+  if (!changed('environments', [projectId, state.environments, [...environmentActions]])) return;
+  const cards = state.environments.map((environment) => {
+    const card = el('article', 'environment-card'), head = el('div', 'job-card-head'), actions = el('div', 'environment-actions'), environmentProject = projectById(environment.project_id || environment.id);
+    head.append(statusBadge(environment.status || 'unknown'), el('span', 'job-age', age(environment.created_at))); card.append(head, el('h3', '', environment.name || environment.id));
+    card.append(el('p', 'environment-resources', `${environment.cpus ?? 2} CPUs · ${environment.memory_gib ?? 2} GiB RAM · ${environment.disk_gib ?? 10} GiB disk`));
+    if (environment.source_commit) card.append(el('p', 'environment-resources', `Committed snapshot ${String(environment.source_commit).slice(0, 12)}`));
+    if (environment.last_operation_error || environment.error) card.append(el('p', 'environment-error', environment.last_operation_error || environment.error));
+    const open = el('button', 'button secondary', 'Open workspace'); open.type = 'button'; open.disabled = !environmentProject;
+    open.addEventListener('click', () => { projectId = environmentProject.id; render(); document.querySelector('.workspace-heading').scrollIntoView({ block: 'start', behavior: 'instant' }); }); actions.append(open);
+    const read = el('button', 'button secondary', 'Read file'); read.type = 'button'; read.disabled = environment.status !== 'running' || environment.provisioned !== true || environmentActions.has(environment.id);
+    read.addEventListener('click', () => { fileEnvironmentId = environment.id; $('read-file-environment').textContent = `Read from ${environment.name || environment.id}: ${environment.guest_path || '/home/workbench/workspace'}`; $('read-file-path').value = ''; $('read-file-output').textContent = ''; $('read-file-copy').disabled = true; formError('read-file-error', ''); $('read-file-dialog').showModal(); }); actions.append(read);
+    const action = environment.status === 'running' ? 'stop' : 'start', control = el('button', 'button secondary', action === 'stop' ? 'Stop VM' : 'Start VM'); control.type = 'button';
+    control.disabled = environmentActions.has(environment.id) || !['running', 'stopped', 'error'].includes(environment.status) || (action === 'start' && environment.provisioned !== true);
+    control.addEventListener('click', async () => {
+      environmentActions.add(environment.id); renderEnvironments();
+      try { await api(`/api/environments/${encodeURIComponent(environment.id)}/${action}`, { method: 'POST', body: {} }); await refreshState(); toast(action === 'stop' ? 'VM stop requested.' : 'VM start requested.'); }
+      catch (error) { toast(error.message, true); } finally { environmentActions.delete(environment.id); renderEnvironments(); }
+    }); actions.append(control); card.append(actions); return card;
+  });
+  if (!cards.length) cards.push(el('p', 'workflow-empty', 'No virtual machines yet. Create one to work on a committed snapshot in a separate Linux guest.'));
+  $('environment-list').replaceChildren(...cards);
 }
 function setTerminalStatus(message, kind = '') { $('terminal-status').textContent = message; $('terminal-dot').className = `status-dot ${kind}`; }
 function fitTerminal() {
@@ -262,14 +388,21 @@ function sendInput(data, focus = true) {
 }
 function options(items, label) { return items.map((item) => { const option = el('option', '', label(item)); option.value = item.id; return option; }); }
 function openTerminalForm() {
-  if (!project()) return; $('terminal-command').replaceChildren(...options(state.commands, (command) => command.name || command.id));
-  $('terminal-submit').disabled = !state.commands.length; $('terminal-project-label').textContent = project().name; formError('terminal-form-error', ''); $('terminal-dialog').showModal();
+  if (!project()) return;
+  $('terminal-environment').replaceChildren(...state.projects.map((item) => { const option = el('option', '', `${item.name} · ${projectType(item) === 'vm' ? 'Linux VM' : 'Host'}`); option.value = item.id; option.disabled = !projectReady(item); return option; }));
+  $('terminal-environment').value = String(projectId); updateTerminalTarget(); formError('terminal-form-error', ''); $('terminal-dialog').showModal();
+}
+function updateTerminalTarget() {
+  const target = projectById($('terminal-environment').value), commands = projectCommands(target);
+  $('terminal-command').replaceChildren(...options(commands, (command) => command.name || command.id));
+  $('terminal-submit').disabled = !projectReady(target) || !commands.length;
+  $('terminal-environment-note').textContent = projectType(target) === 'vm' ? 'Runs inside the Linux guest. Host credentials and home files are not mounted.' : `Runs in ${target?.name || 'the workspace'} with your host permissions.`;
 }
 function updateProviderOptions() {
-  const prior = $('job-provider').value;
-  $('job-provider').replaceChildren(...state.providers.map((provider) => { const option = el('option', '', `${provider.name} — ${providerDescription(provider)}`); option.value = provider.id; option.disabled = !providerReady(provider); return option; }));
-  $('job-provider').value = state.providers.some((item) => String(item.id) === prior && providerReady(item)) ? prior : String(state.providers.find(providerReady)?.id || '');
-  $('job-submit').disabled = $('job-form').dataset.submitting === 'true' || !state.providers.some(providerReady); updateProviderNote();
+  const prior = $('job-provider').value, providers = projectProviders();
+  $('job-provider').replaceChildren(...providers.map((provider) => { const option = el('option', '', `${provider.name} — ${providerDescription(provider)}`); option.value = provider.id; option.disabled = !providerReady(provider); return option; }));
+  $('job-provider').value = providers.some((item) => String(item.id) === prior && providerReady(item)) ? prior : String(providers.find(providerReady)?.id || '');
+  $('job-submit').disabled = $('job-form').dataset.submitting === 'true' || !projectReady() || !providers.some(providerReady); updateProviderNote();
 }
 function updateProviderNote() {
   const provider = state.providers.find((item) => String(item.id) === $('job-provider').value);
@@ -284,8 +417,30 @@ function updateTaskCount() {
   $('job-task').setAttribute('aria-invalid', String(tooLong));
   return bytes;
 }
-function openJobForm() { if (!project()) return; updateProviderOptions(); updateTaskCount(); $('job-project-label').textContent = project().name; formError('job-form-error', ''); $('job-dialog').showModal(); }
-function openProjectForm() { setSidebar(false); $('project-source').replaceChildren(...options(state.projects, (item) => item.name)); $('project-source').value = String(projectId); formError('project-form-error', ''); $('project-dialog').showModal(); }
+function openJobForm() { if (!projectReady()) return; updateProviderOptions(); updateTaskCount(); $('job-project-label').textContent = project().name; formError('job-form-error', ''); $('job-dialog').showModal(); }
+function openProjectForm() { setSidebar(false); const projects = state.projects.filter((item) => projectType(item) === 'host'); $('project-source').replaceChildren(...options(projects, (item) => item.name)); $('project-source').value = String(projects.some((item) => String(item.id) === String(projectId)) ? projectId : projects[0]?.id || ''); formError('project-form-error', ''); $('project-dialog').showModal(); }
+function updatePlanCount() {
+  const bytes = taskEncoder.encode($('plan-objective').value).byteLength, tooLong = bytes > OBJECTIVE_MAX_BYTES;
+  $('plan-objective-count').textContent = `${bytes.toLocaleString()} / 4,096 bytes`; $('plan-objective-count').classList.toggle('over-limit', tooLong);
+  $('plan-objective').setCustomValidity(tooLong ? 'Objective must be at most 4,096 UTF-8 bytes.' : ''); $('plan-objective').setAttribute('aria-invalid', String(tooLong)); return bytes;
+}
+function updatePlanProviders() {
+  const target = projectById(planFormProject), providers = projectProviders(target);
+  for (const id of ['plan-planner', 'plan-worker']) {
+    const prior = $(id).value;
+    $(id).replaceChildren(...providers.map((provider) => { const option = el('option', '', `${provider.name} — ${providerDescription(provider)}`); option.value = provider.id; option.disabled = !providerReady(provider); return option; }));
+    const preferred = id === 'plan-planner' ? 'fcc-planner' : 'fcc';
+    const fallback = providers.find((item) => String(item.id) === preferred && providerReady(item)) || providers.find(providerReady);
+    $(id).value = providers.some((item) => String(item.id) === prior && providerReady(item)) ? prior : String(fallback?.id || '');
+  }
+  $('plan-submit').disabled = $('plan-form').dataset.submitting === 'true' || !projectReady(target) || !providers.some(providerReady); updatePlanProviderNote();
+}
+function updatePlanProviderNote() {
+  const planner = state.providers.find((item) => String(item.id) === $('plan-planner').value), worker = state.providers.find((item) => String(item.id) === $('plan-worker').value);
+  $('plan-provider-note').textContent = planner && worker ? `Planner: ${providerDescription(planner)}. Worker: ${providerDescription(worker)}. Check account limits before starting.` : 'No provider is available for this workspace.';
+}
+function openPlanForm() { if (!projectReady()) return; planFormProject = projectId; updatePlanProviders(); updatePlanCount(); formError('plan-form-error', ''); $('plan-dialog').showModal(); }
+function openEnvironmentForm() { if (!project() || projectType() === 'vm') return; environmentFormProject = projectId; $('environment-project-label').textContent = `Source: ${project().name}. Only files in the committed HEAD are copied.`; formError('environment-form-error', ''); $('environment-dialog').showModal(); }
 function openJob(job) { selectedJob = job.id; formError('job-detail-error', ''); renderJobDetail(job); $('job-detail-dialog').showModal(); refreshJobDetail(); }
 async function refreshJobDetail() {
   if (jobDetailBusy || !selectedJob) return; const id = selectedJob; jobDetailBusy = true;
@@ -318,19 +473,26 @@ function setSidebar(open) { $('sidebar').classList.toggle('open', open); $('side
 function setMobileView(view) { $('workspace-grid').dataset.mobileView = view; $('mobile-terminal-tab').setAttribute('aria-selected', String(view === 'terminal')); $('mobile-jobs-tab').setAttribute('aria-selected', String(view === 'jobs')); if (view === 'terminal') requestAnimationFrame(fitTerminal); }
 function actionForm(id, errorId, action) {
   $(id).addEventListener('submit', async (event) => { event.preventDefault(); const submit = $(id).querySelector('[type=submit]'); if (submit.disabled) return; submit.disabled = true; $(id).dataset.submitting = 'true'; formError(errorId, '');
-    try { await action(); } catch (error) { formError(errorId, error); } finally { $(id).dataset.submitting = 'false'; submit.disabled = id === 'job-form' ? !state.providers.some(providerReady) : false; }
+    try { await action(); } catch (error) { formError(errorId, error); } finally {
+      $(id).dataset.submitting = 'false'; submit.disabled = false;
+      if (id === 'job-form') updateProviderOptions();
+      if (id === 'plan-form') updatePlanProviders();
+      if (id === 'terminal-form') updateTerminalTarget();
+    }
   });
 }
 actionForm('login-form', 'login-error', async () => { await api('/api/login', { method: 'POST', body: { token: $('login-token').value.trim() } }); $('login-token').value = ''; signatures = {}; await refreshState(); });
 actionForm('terminal-form', 'terminal-form-error', async () => {
-  const payload = await api('/api/terminals', { method: 'POST', body: { project_id: projectId, command_id: $('terminal-command').value } }); selectedTerminals.set(String(projectId), (payload.terminal || payload).id);
-  $('terminal-dialog').close(); setMobileView('terminal'); await refreshState(); toast('Terminal started on the host.');
+  const targetId = $('terminal-environment').value, target = projectById(targetId);
+  if (!projectReady(target)) throw new Error('Start this environment before opening a terminal.');
+  const payload = await api('/api/terminals', { method: 'POST', body: { project_id: targetId, command_id: $('terminal-command').value } }); projectId = targetId; selectedTerminals.set(String(projectId), (payload.terminal || payload).id);
+  $('terminal-dialog').close(); setMobileView('terminal'); await refreshState(); toast(projectType(target) === 'vm' ? 'Terminal started in the Linux guest.' : 'Terminal started on the host.');
 });
 actionForm('job-form', 'job-form-error', async () => {
   const bytes = updateTaskCount();
   if (bytes > TASK_MAX_BYTES) throw new Error('Task must be at most 12,000 UTF-8 bytes. Shorten the task to continue.');
   const task = $('job-task').value.trim(); if (!task) throw new Error('Describe the task before starting a job.');
-  const providerId = $('job-provider').value, provider = state.providers.find((item) => String(item.id) === providerId); if (!provider || !providerReady(provider)) throw new Error('Choose an available provider.');
+  const providerId = $('job-provider').value, provider = projectProviders().find((item) => String(item.id) === providerId); if (!projectReady() || !provider || !providerReady(provider)) throw new Error('Choose an available provider in a running environment.');
   const signature = JSON.stringify([projectId, providerId, task]); if (!jobAttempt || jobAttempt.signature !== signature) jobAttempt = { signature, key: crypto.randomUUID() };
   await api('/api/jobs', { method: 'POST', body: { project_id: projectId, provider_id: providerId, task, timeout_seconds: 600, idempotency_key: jobAttempt.key } });
   jobAttempt = null; $('job-task').value = ''; updateTaskCount(); $('job-dialog').close(); setMobileView('jobs'); await refreshState(); toast('Job submitted. Review its result when the process completes.');
@@ -339,14 +501,50 @@ actionForm('project-form', 'project-form-error', async () => {
   const payload = await api('/api/projects', { method: 'POST', body: { source_id: $('project-source').value, name: $('project-label').value.trim() } }); projectId = (payload.project || payload).id;
   $('project-label').value = ''; $('project-dialog').close(); await refreshState(); toast('Worktree created. Its commands still use host permissions.');
 });
+actionForm('plan-form', 'plan-form-error', async () => {
+  if (updatePlanCount() > OBJECTIVE_MAX_BYTES) throw new Error('Objective must be at most 4,096 UTF-8 bytes.');
+  const objective = $('plan-objective').value.trim(), target = projectById(planFormProject), providers = projectProviders(target);
+  if (!objective) throw new Error('Describe the objective and acceptance criteria.');
+  if (!projectReady(target)) throw new Error('Start this environment before planning.');
+  const providerId = $('plan-worker').value, plannerProviderId = $('plan-planner').value;
+  if (![providerId, plannerProviderId].every((id) => providers.some((provider) => String(provider.id) === id && providerReady(provider)))) throw new Error('Choose available planner and worker providers.');
+  const maxSteps = Number($('plan-max-steps').value), maxJobs = Number($('plan-max-jobs').value), minutes = Number($('plan-deadline').value);
+  if (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 8) throw new Error('Choose 1 to 8 steps.');
+  if (!Number.isInteger(maxJobs) || maxJobs < 2 || maxJobs > 9) throw new Error('Choose 2 to 9 jobs, including the planner.');
+  if (maxJobs < maxSteps + 1) throw new Error('Allow at least one planner job plus one job for each step.');
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 480) throw new Error('Choose a time budget from 1 to 480 minutes.');
+  const body = { project_id: planFormProject, provider_id: providerId, planner_provider_id: plannerProviderId, objective, max_steps: maxSteps, max_jobs: maxJobs, timeout_seconds: Math.min(600, minutes * 60), total_timeout_seconds: minutes * 60 };
+  const signature = JSON.stringify(body); if (!planAttempt || planAttempt.signature !== signature) planAttempt = { signature, key: crypto.randomUUID() };
+  const payload = await api('/api/plans', { method: 'POST', body: { ...body, idempotency_key: planAttempt.key } });
+  planAttempt = null; $('plan-objective').value = ''; updatePlanCount(); $('plan-dialog').close(); await refreshState(); openPlan(payload.plan || payload); toast('Planner started. Review its proposed steps before running the plan.');
+});
+actionForm('environment-form', 'environment-form-error', async () => {
+  const body = { source_id: environmentFormProject, name: $('environment-name').value.trim() }, signature = JSON.stringify(body);
+  if (!environmentAttempt || environmentAttempt.signature !== signature) environmentAttempt = { signature, key: crypto.randomUUID() };
+  await api('/api/environments', { method: 'POST', body: { ...body, idempotency_key: environmentAttempt.key } });
+  environmentAttempt = null; $('environment-name').value = ''; $('environment-dialog').close(); await refreshState(); toast('VM creation started. Its status will update here.');
+});
+actionForm('read-file-form', 'read-file-error', async () => {
+  const path = $('read-file-path').value.trim(), environmentId = fileEnvironmentId;
+  if (!path || path.startsWith('/') || path.split('/').includes('..')) throw new Error('Use a relative path inside the VM workspace.');
+  $('read-file-output').textContent = ''; $('read-file-copy').disabled = true;
+  const payload = await api(`/api/environments/${encodeURIComponent(environmentId)}/file?path=${encodeURIComponent(path)}`);
+  if (environmentId === fileEnvironmentId && $('read-file-dialog').open) { $('read-file-output').textContent = payload.text || '(Empty file)'; $('read-file-copy').disabled = !payload.text; }
+});
 actionForm('close-terminal-form', 'close-terminal-error', async () => { await api(`/api/terminals/${encodeURIComponent(closeTerminalId)}`, { method: 'DELETE' }); $('close-terminal-dialog').close(); await refreshState(); toast('Host terminal session ended.'); });
 for (const id of ['new-terminal', 'terminal-add', 'terminal-empty-start']) $(id).addEventListener('click', openTerminalForm);
 for (const id of ['new-job', 'job-add']) $(id).addEventListener('click', openJobForm);
 for (const id of ['new-project', 'sidebar-new-project']) $(id).addEventListener('click', openProjectForm);
+$('new-plan').addEventListener('click', openPlanForm);
+$('new-environment').addEventListener('click', openEnvironmentForm);
 for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', () => $(button.dataset.close).close());
+$('terminal-environment').addEventListener('change', updateTerminalTarget);
 $('job-provider').addEventListener('change', updateProviderNote);
 $('job-task').addEventListener('input', updateTaskCount);
-$('project-path').addEventListener('click', () => copyText(project()?.path, 'Workspace path copied.'));
+$('plan-objective').addEventListener('input', updatePlanCount);
+$('read-file-copy').addEventListener('click', () => copyText($('read-file-output').textContent, 'File content copied.'));
+for (const id of ['plan-planner', 'plan-worker']) $(id).addEventListener('change', updatePlanProviderNote);
+$('project-path').addEventListener('click', () => copyText(project()?.guest_path || project()?.path, 'Workspace path copied.'));
 $('menu-button').addEventListener('click', () => setSidebar(!$('sidebar').classList.contains('open'))); $('sidebar-scrim').addEventListener('click', () => setSidebar(false));
 $('mobile-terminal-tab').addEventListener('click', () => setMobileView('terminal')); $('mobile-jobs-tab').addEventListener('click', () => setMobileView('jobs'));
 $('terminal-copy').addEventListener('click', () => copyText(terminal?.getSelection()));
@@ -371,6 +569,16 @@ actionForm('resolve-form', 'resolve-form-error', async () => {
   $('resolve-dialog').close(); await refreshJobDetail(); await refreshState(); toast('Inspection recorded. The workspace queue is released.');
 });
 $('job-detail-dialog').addEventListener('close', () => { selectedJob = null; });
+$('plan-detail-dialog').addEventListener('close', () => { selectedPlan = null; });
+for (const action of ['run', 'cancel', 'accept']) $(`plan-${action}`).addEventListener('click', async () => {
+  if (!selectedPlan || planActionBusy) return; const id = selectedPlan; planActionBusy = true;
+  for (const name of ['run', 'cancel', 'accept']) $(`plan-${name}`).disabled = true; formError('plan-detail-error', '');
+  try {
+    await api(`/api/plans/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: {} });
+    await refreshPlanDetail(); await refreshState(); toast(action === 'run' ? 'Plan started. Each step receives a fresh bounded context.' : action === 'accept' ? 'Plan result marked as reviewed and accepted.' : 'Plan cancellation requested.');
+  } catch (error) { if (selectedPlan === id) formError('plan-detail-error', error); }
+  finally { planActionBusy = false; for (const name of ['run', 'cancel', 'accept']) $(`plan-${name}`).disabled = false; }
+});
 window.addEventListener('online', () => { refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); });
 window.addEventListener('offline', () => { connectionHealth(false); setTerminalStatus('Offline · waiting to reconnect', 'amber'); });
 window.addEventListener('pageshow', (event) => { if (event.persisted) { refreshState(); if (terminal) connectTerminal(); } });
