@@ -18,6 +18,8 @@ fresh contexts and compact handoffs. Optional [Lima VMs](docs/WORKBENCH_VM.md)
 provide separate Linux environments with an anonymous free OpenCode route.
 Ordinary host worktrees still share the host account. The guide covers local
 installation, background operation and an SSH-based Linux deployment.
+The [access guide](docs/WORKBENCH_ACCESS.md) covers opening without copying a
+token, remembering browsers across restarts and optional HTTPS access on a LAN.
 
 [Task recipes and context control](docs/TASK_RECIPES.md) provides copyable CLI
 and MCP calls with exact tool subsets and optional skills. The

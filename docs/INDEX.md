@@ -9,6 +9,8 @@ remain the worker's default guidance.
 
 - [Harness Workbench](WORKBENCH.md): browser terminals, local Git workspaces,
   bounded jobs, provider limits, macOS background service and Linux SSH deployment.
+- [Workbench access](WORKBENCH_ACCESS.md): open without copying a token,
+  remember browsers across restarts, revoke access and configure optional LAN HTTPS.
 - [Workbench plans](WORKBENCH_PLANS.md): generated task graphs, explicit Run and
   acceptance, fresh contexts, bounded handoffs, budgets and recovery examples.
 - [Workbench virtual environments](WORKBENCH_VM.md): optional Lima VZ setup,
