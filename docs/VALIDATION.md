@@ -1,5 +1,41 @@
 # Validation on this Mac
 
+## 2026-10-08: remembered browser access and optional LAN HTTPS
+
+The Workbench service in `~/victron/claude-harness-workbench` was upgraded to
+UI/API version `0.3`. The owner token was preserved. The existing in-app browser
+connected through a single-use URL produced by the CLI's local exchange; the
+URL fragment disappeared after login. After stopping and starting the actual
+launchd service again, reloading that same browser opened the workspace without
+asking for a token. Its retained tmux terminal reconnected, and the existing
+Lima VM remained running. No model inference was needed for these checks.
+
+A separate disposable server exercised both real listeners: HTTP on loopback
+and HTTPS on the Mac's private IPv4 address. The client verified the generated
+CA and the server hostname without disabling certificate validation. Local and
+LAN cookies survived a process restart; secure-cookie attributes, logout,
+one-use ticket replay rejection, cross-transport ticket rejection and Origin
+checks passed. SIGTERM stopped the fixture process cleanly. Private evidence:
+`.state/access-review/runtime.json` and `runtime.log`.
+
+The final full run passed **675 tests in 221.229 seconds, with no skips**, using
+the installed Claude synthetic-provider checks and bundled artifact Python
+(`.state/workbench-access-full.log`). All 142 Workbench tests passed separately
+in 25.974 seconds. UI syntax/build, Markdown links/anchors/fences and whitespace
+checks also passed.
+
+The automated fixtures cover remembered versus temporary sessions, token
+rotation, expired/tampered stores, bounded storage, CLI handoff, actual TLS,
+subnet restrictions and continued WebSocket revocation. The terminal restart
+fixture now reuses its original cookie instead of logging in a second time.
+
+The production service remains loopback-only. LAN setup is implemented and
+documented, but no client device was selected and no OS trust store was changed.
+The HTTPS acceptance client was this Mac, not a second physical device. iPhone,
+iPad and other-client certificate trust steps are documented, not claimed as
+executed. Screenshot evidence of the connected production browser is private
+at `.state/workbench-access-connected.png`.
+
 ## 2026-10-07: Workbench plans and dedicated Linux VMs
 
 The follow-up implementation in [PR #7](https://github.com/4alvit/claude-harness/pull/7)

@@ -684,3 +684,13 @@ uncertain jobs, and end the VM's terminals. A failed SSH connection does not
 prove guest code stopped: the original job remains uncertain until termination
 can be confirmed. An ordinary stopped VM retains its disk but loses live shell
 and job processes. Guest files are not automatically copied to the host.
+
+## Workbench asks for an access token again
+
+Run `bin/workbench open` from the Workbench checkout to connect the host's browser
+without copying the token. A remembered login lasts 30 days and survives service
+restarts; temporary logins last at most 12 hours and do not survive restart.
+After upgrading from Workbench 0.2, reconnect once: its in-memory sessions could
+not be migrated. Clearing cookies, signing out, rotating the owner token or
+exceeding the 16-session limit also requires a new connection. Preserve the job
+and terminal databases. See [access and LAN recovery](WORKBENCH_ACCESS.md).

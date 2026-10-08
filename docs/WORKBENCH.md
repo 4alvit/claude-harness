@@ -25,8 +25,9 @@ loopback service behind an SSH tunnel.
 - At most two supervised jobs by default, and one supervised job per workspace.
   Interactive terminals are independent; avoid editing a workspace in a terminal
   while a supervised job is editing it.
-- Random-token login, HttpOnly SameSite cookies, CSRF checks, WebSocket Origin
-  validation, Host validation and loopback-only listening. No external CDN is
+- Owner login, remembered HttpOnly SameSite cookies, CSRF checks, WebSocket Origin
+  validation, Host validation and loopback listening by default. Optional LAN
+  access requires HTTPS and an explicit private address/subnet. No external CDN is
   needed after the UI build.
 
 The idle supervisor is ordinary Python code. It does not periodically send an
@@ -76,17 +77,17 @@ candidate transport, host checks, review and repair.
    `~/.local/state/harness-workbench/config.json`. Existing configuration is not
    overwritten. `--state-dir /absolute/path` selects another instance. Keep this
    path short: tmux's Unix socket pathname must fit 103 bytes.
-4. Open `http://127.0.0.1:18787`. In another terminal, display the login token:
+4. Open and connect your browser automatically from another terminal:
 
    ```bash
-   bin/workbench token
+   bin/workbench open
    ```
 
-   Paste it into the login form. The token file is readable only by the owner;
-   do not place it in a URL, repository, screenshot or chat. Login sessions last
-   12 hours and are invalidated by an HTTP service restart. The persistent login
-   token can be rotated by stopping the service and removing its `login-token`
-   file; the next start generates a new one.
+   Remembered browsers stay signed in for 30 days across service restarts.
+   Bookmark `http://127.0.0.1:18787/` afterward. Manual sign-in remains available
+   using `bin/workbench token`; clear the remember checkbox for a 12-hour session
+   that does not survive restart. See [access and LAN setup](WORKBENCH_ACCESS.md)
+   for other browsers, revocation, token rotation and optional private HTTPS.
 5. Select **Welcome workspace**, open **Shell**, and run:
 
    ```bash
@@ -369,9 +370,11 @@ ssh -N -L 127.0.0.1:18787:127.0.0.1:18787 agent@your-server
 
 Open `http://127.0.0.1:18787` and use the **server's** login token. The configured
 Host/Origin checks intentionally use this exact port. Do not bind the app to
-`0.0.0.0` or expose it through a public port-forward. A phone requires an SSH
-tunnel client or a separately designed authenticated gateway; a responsive UI
-alone does not establish secure remote access.
+`0.0.0.0` or expose it through a public port-forward. A phone outside the local
+network requires an SSH tunnel client or a separately designed authenticated
+gateway. For devices on the same private network, the optional
+[LAN HTTPS setup](WORKBENCH_ACCESS.md#3-prepare-access-from-another-device-on-your-lan)
+provides a separate listener with client certificate-trust instructions.
 
 The optional [Lima VZ backend](WORKBENCH_VM.md) provides VM projects on macOS.
 It is separate from this Linux deployment procedure; provision separate users

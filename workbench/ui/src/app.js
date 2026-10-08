@@ -481,7 +481,7 @@ function actionForm(id, errorId, action) {
     }
   });
 }
-actionForm('login-form', 'login-error', async () => { await api('/api/login', { method: 'POST', body: { token: $('login-token').value.trim() } }); $('login-token').value = ''; signatures = {}; await refreshState(); });
+actionForm('login-form', 'login-error', async () => { await api('/api/login', { method: 'POST', body: { token: $('login-token').value.trim(), remember: $('login-remember').checked } }); $('login-token').value = ''; signatures = {}; await refreshState(); });
 actionForm('terminal-form', 'terminal-form-error', async () => {
   const targetId = $('terminal-environment').value, target = projectById(targetId);
   if (!projectReady(target)) throw new Error('Start this environment before opening a terminal.');
@@ -586,4 +586,16 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 window.visualViewport?.addEventListener('resize', fitTerminal); window.addEventListener('resize', fitTerminal);
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape') setSidebar(false); });
 setInterval(() => { if (authenticated && document.visibilityState === 'visible') refreshState(); }, 3000);
-refreshState();
+async function connectOnOpen() {
+  let ticket = new URLSearchParams(location.hash.slice(1)).get('connect');
+  if (ticket !== null) {
+    // Remove the one-use capability before awaiting anything or rendering it.
+    history.replaceState(null, '', location.pathname + location.search);
+    try { await api('/api/connect', { method: 'POST', body: { ticket, remember: true } }); }
+    catch (error) { showLogin(error.message); return; }
+    finally { ticket = null; }
+  }
+  await refreshState();
+}
+window.addEventListener('hashchange', connectOnOpen);
+connectOnOpen();
