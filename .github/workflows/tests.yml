@@ -30,8 +30,14 @@ jobs:
       - name: Install fixture dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends poppler-utils fonts-dejavu-core
+          sudo apt-get install -y --no-install-recommends poppler-utils fonts-dejavu-core tmux
           python -m pip install -r requirements-test.txt
+      - name: Build workbench terminal UI
+        working-directory: workbench/ui
+        run: |
+          npm ci --ignore-scripts
+          npm run check
+          npm run build
       - name: Run offline fixtures
         run: |
           FCC_PYTHON="$(command -v python)"

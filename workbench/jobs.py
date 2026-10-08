@@ -1,0 +1,564 @@
+"""Durable, bounded jobs for the single-owner local Workbench.
+
+Provider argv/environment are trusted startup policy, never browser inputs.
+Completion records an observed process result; ``accept`` is a separate host
+attestation. A lost launch is uncertain and is never automatically replayed.
+"""
+from __future__ import annotations
+
+import asyncio
+import copy
+from contextlib import closing
+import fcntl
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import signal
+import sqlite3
+import threading
+import time
+import uuid
+
+
+MAX_TASK_BYTES = 12_000
+MAX_OUTPUT_BYTES = 256 * 1024
+MAX_OUTSTANDING = 100
+MAX_HISTORY = 500
+TERMINAL = frozenset({"completed", "failed", "timed_out", "cancelled", "uncertain", "accepted"})
+ENV_ALLOWLIST = ("PATH", "HOME", "USER", "LANG", "TMPDIR")
+_QUOTA_CODES = frozenset({"quota_exhausted", "insufficient_quota", "resource_exhausted",
+                          "rate_limit_exceeded", "rate_limit_error", "ratelimiterror",
+                          "credits_exhausted", "usage_limit_reached"})
+_QUOTA_MESSAGES = frozenset({"quota exhausted", "insufficient quota", "rate limit exceeded",
+                             "quota exceeded", "usage limit exceeded", "resource exhausted", "rate limit reached",
+                             "usage limit reached", "you have exceeded your quota",
+                             "you have exhausted your quota"})
+_FAILED_STATES = frozenset({"failed", "error", "blocked", "partial", "needs_input", "invalid_output",
+                            "timeout", "timed_out", "cancelled", "interrupted", "busy"})
+
+
+def _text(data: bytes | bytearray) -> str:
+    # Invalid UTF-8 must not expand a bounded byte stream into unbounded output.
+    return data.decode("utf-8", "replace").encode("utf-8")[:MAX_OUTPUT_BYTES].decode("utf-8", "ignore")
+
+
+def policy_hash(config):
+    return hashlib.sha256(json.dumps(config, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _quota_message(value):
+    return isinstance(value, str) and value.strip().lower().rstrip(".!") in _QUOTA_MESSAGES
+
+
+def _failed_state(value):
+    return isinstance(value, str) and value.lower() in _FAILED_STATES
+
+
+def _quota_signal(key, value):
+    if key in {"code", "type", "name", "status"} and isinstance(value, str):
+        if value.lower().replace("-", "_") in _QUOTA_CODES:
+            return True
+    return key in {"code", "status", "status_code", "statusCode"} and value in (429, "429")
+
+
+def _quota_error(value):
+    """Inspect an error envelope, not arbitrary text produced by an assistant."""
+    pending = [value]
+    for _ in range(10_000):
+        if not pending:
+            return False
+        item = pending.pop()
+        if isinstance(item, dict):
+            for key, val in item.items():
+                if _quota_signal(key, val):
+                    return True
+                pending.append(val)
+        elif isinstance(item, list):
+            pending.extend(item)
+        elif _quota_message(item):
+            return True
+    return False
+
+
+def classify_output(stdout: str, stderr: str, exit_code: int) -> tuple[str, str | None, str]:
+    """Recognize FCC summaries, agy result JSON, and OpenCode JSONL errors."""
+    failed = False
+    quota = False
+    empty_result = False
+    denied = False
+    for stream in (stdout, stderr):
+        stripped = stream.strip()
+        try:
+            parsed = json.loads(stripped)
+            events = parsed if isinstance(parsed, list) else [parsed]
+        except (ValueError, RecursionError):
+            events = []
+            for line in stripped.splitlines():
+                if _quota_message(line):
+                    quota = True
+                try:
+                    events.append(json.loads(line))
+                except (ValueError, RecursionError):
+                    pass
+        for event in events:
+            if not isinstance(event, dict):
+                continue
+            denied = denied or bool(event.get("denied_actions"))
+            if isinstance(event.get("status"), str) and event["status"].lower() == "success" and "response" in event:
+                empty_result = not isinstance(event["response"], str) or not event["response"].strip()
+            is_error = (event.get("is_error") is True or bool(event.get("error"))
+                        or bool(event.get("errors")) or event.get("type") == "error"
+                        or _failed_state(event.get("status"))
+                        or _failed_state(event.get("task_outcome"))
+                        or _failed_state(event.get("outcome"))
+                        or any(_quota_signal(key, value) for key, value in event.items())
+                        or (isinstance(event.get("subtype"), str)
+                            and event["subtype"].startswith("error")))
+            if is_error:
+                failed = True
+                quota = quota or _quota_error(event)
+    if quota:
+        return "failed", "quota_exhausted", "Provider reported a quota or rate limit; this job will not retry."
+    if denied:
+        return "failed", "permission_denied", "A required native tool was denied; inspect permissions and effects before submitting again."
+    if exit_code != 0:
+        return "failed", "process_failed", "Provider process exited unsuccessfully."
+    if failed:
+        return "failed", "provider_error", "Provider output reported an unsuccessful result."
+    if not stdout.strip() or empty_result:
+        return "failed", "empty_output", "Provider exited without a result on stdout."
+    return "completed", None, "Process completed; independent acceptance is still required."
+
+
+class JobManager:
+    """One event-loop owner per state directory; use start/stop for its lifetime.
+
+    start, stop, submit and cancel are async. list, get, accept and
+    provider_states are synchronous and return detached JSON-compatible values.
+    Calls must originate on the owner's event loop. ``projects`` is retained by
+    reference so newly created server-owned worktrees can be registered.
+    """
+
+    def __init__(self, state_dir: Path, projects: dict[str, Path],
+                 providers: dict[str, dict], max_running=2):
+        if type(max_running) is not int or not 1 <= max_running <= 8:
+            raise ValueError("max_running must be an integer between 1 and 8")
+        self.state_dir = Path(state_dir).expanduser().absolute()
+        self.db_path = self.state_dir / "jobs.sqlite3"
+        self.projects = projects
+        self.providers = copy.deepcopy(providers)
+        for key, cfg in self.providers.items():
+            argv = cfg.get("argv")
+            if not isinstance(key, str) or not key or not isinstance(argv, list) or not argv:
+                raise ValueError("Each provider requires an ID and a nonempty argv list")
+            if any(not isinstance(arg, str) or not arg or "\0" in arg for arg in argv):
+                raise ValueError("Provider argv must contain nonempty strings without NUL")
+            if cfg.get("cost_class") not in {"free", "subscription"}:
+                raise ValueError("Provider cost_class must be free or subscription")
+            if cfg.get("prompt_style", "arg") not in {"arg", "stdin", "fcc", "opencode", "agy"}:
+                raise ValueError("Unsupported provider prompt_style")
+            cooldown = cfg.get("cooldown_seconds", 900)
+            if (isinstance(cooldown, bool) or not isinstance(cooldown, (int, float))
+                    or not math.isfinite(cooldown) or not 0 <= cooldown <= 86400):
+                raise ValueError("Provider cooldown_seconds must be between 0 and 86400")
+            env = cfg.get("env", {})
+            if not isinstance(env, dict) or any(
+                not isinstance(k, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k)
+                or not isinstance(v, str) or "\0" in v for k, v in env.items()
+            ):
+                raise ValueError("Provider env must contain explicit string environment entries")
+        self.max_running = max_running
+        self._jobs = {}
+        self._cooldowns = {}
+        self._tasks = {}
+        self._cancel_events = {}
+        self._mutex = asyncio.Lock()
+        self._db_mutex = threading.Lock()
+        self._wake = asyncio.Event()
+        self._scheduler = None
+        self._lease = None
+        self._started = False
+        self._closing = False
+
+    def _open_store(self):
+        self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if self.state_dir.is_symlink() or self.state_dir.stat().st_uid != os.getuid():
+            raise ValueError("Job state must be an owned real directory")
+        self.state_dir.chmod(0o700)
+        fd = os.open(self.state_dir / "owner.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        lease = os.fdopen(fd, "a+")
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                if Path(str(self.db_path) + suffix).is_symlink():
+                    raise ValueError("Job database files must not be symlinks")
+            fd = os.open(self.db_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            os.close(fd)
+            self.db_path.chmod(0o600)
+            with closing(sqlite3.connect(self.db_path)) as db, db:
+                db.execute("CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, data TEXT NOT NULL, request_key TEXT)")
+                if "request_key" not in {row[1] for row in db.execute("PRAGMA table_info(jobs)")}:
+                    db.execute("ALTER TABLE jobs ADD COLUMN request_key TEXT")
+                db.execute("CREATE UNIQUE INDEX IF NOT EXISTS job_request_key ON jobs(request_key) WHERE request_key IS NOT NULL")
+                db.execute("CREATE TABLE IF NOT EXISTS cooldowns (provider_id TEXT PRIMARY KEY, until REAL NOT NULL)")
+                rows = {key: json.loads(data) for key, data in db.execute("SELECT id, data FROM jobs")}
+                cooldowns = dict(db.execute("SELECT provider_id, until FROM cooldowns"))
+                for row in rows.values():
+                    if row["status"] == "running":
+                        row.update(status="uncertain", finished_at=time.time(),
+                                   error_code="interrupted", reason="Previous owner stopped during execution; inspect effects before submitting again.")
+                        db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(row), row["id"]))
+                    elif row["status"] == "completed":
+                        status, code, reason = classify_output(row.get("stdout", ""), row.get("stderr", ""), row.get("exit_code", 0))
+                        if status == "failed":
+                            row.update(status=status, error_code=code, reason=reason)
+                            db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(row), row["id"]))
+            return lease, rows, cooldowns
+        except BaseException:
+            lease.close()
+            raise
+
+    def _write(self, row, cooldown=None):
+        # Disk I/O runs off the event loop, except the small explicit accept write.
+        with self._db_mutex, closing(sqlite3.connect(self.db_path, timeout=5)) as db, db:
+            db.execute("INSERT INTO jobs(id,data,request_key) VALUES(?,?,?) "
+                       "ON CONFLICT(id) DO UPDATE SET data=excluded.data, request_key=excluded.request_key",
+                       (row["id"], json.dumps(row, ensure_ascii=False, allow_nan=False), row.get("idempotency_key")))
+            if cooldown is not None:
+                db.execute("INSERT OR REPLACE INTO cooldowns(provider_id,until) VALUES(?,?)", cooldown)
+
+    async def _persist(self, row, cooldown=None):
+        operation = asyncio.create_task(asyncio.to_thread(self._write, row, cooldown))
+        cancelled = False
+        try:
+            await asyncio.shield(operation)
+        except asyncio.CancelledError:
+            # A disconnected submitter must not leave a committed request out of
+            # the in-memory idempotency index and accidentally launch it twice.
+            await operation
+            cancelled = True
+        self._jobs[row["id"]] = row
+        if cooldown is not None:
+            self._cooldowns[cooldown[0]] = cooldown[1]
+        if cancelled:
+            self._wake.set()
+            raise asyncio.CancelledError
+
+    async def start(self):
+        if self._started:
+            return
+        async with self._mutex:
+            if self._started:
+                return
+            self._lease, self._jobs, self._cooldowns = await asyncio.to_thread(self._open_store)
+            self._closing = False
+            self._started = True
+            self._scheduler = asyncio.create_task(self._schedule(), name="workbench-jobs")
+
+    async def stop(self):
+        if not self._started:
+            return
+        self._closing = True
+        self._wake.set()
+        await self._scheduler
+        tasks = list(self._tasks.values())
+        for event in self._cancel_events.values():
+            event.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self._lease.close()
+        self._lease = None
+        self._started = False
+
+    def _require_started(self):
+        if not self._started or self._closing:
+            raise RuntimeError("Job manager is not running")
+
+    def list(self):
+        return copy.deepcopy(sorted(self._jobs.values(), key=lambda row: row["created_at"], reverse=True))
+
+    def summaries(self):
+        """Do not copy transcript buffers on each dashboard refresh."""
+        ordered = sorted(self._jobs.values(), key=lambda row: row["created_at"], reverse=True)
+        active = [row for row in ordered if row["status"] in {"queued", "running", "uncertain"}]
+        history = [row for row in ordered if row["status"] not in {"queued", "running", "uncertain"}][:100]
+        return [{k: copy.deepcopy(v) for k, v in row.items() if k not in {"stdout", "stderr"}}
+                for row in active + history]
+
+    def get(self, job_id):
+        if job_id not in self._jobs:
+            raise KeyError("Unknown job")
+        return copy.deepcopy(self._jobs[job_id])
+
+    def provider_states(self):
+        now = time.time()
+        return {key: {"id": key, "name": cfg.get("name", key), "cost_class": cfg["cost_class"],
+                      "model": cfg.get("model"), "status": "cooldown" if self._cooldowns.get(key, 0) > now else "ready",
+                      "cooldown_until": self._cooldowns.get(key),
+                      "cooldown_remaining_seconds": max(0, self._cooldowns.get(key, 0) - now),
+                      "quota_remaining": None}
+                for key, cfg in self.providers.items()}
+
+    async def submit(self, project_id, provider_id, task, timeout_seconds=600, *, idempotency_key=None):
+        self._require_started()
+        if not isinstance(project_id, str) or project_id not in self.projects:
+            raise ValueError("Unknown project")
+        if not isinstance(provider_id, str) or provider_id not in self.providers:
+            raise ValueError("Unknown provider; select an explicitly configured route")
+        if not isinstance(task, str) or not task.strip() or "\0" in task:
+            raise ValueError("Task must be nonempty text without NUL")
+        if self.providers[provider_id].get("prompt_style", "arg") == "arg" and task.lstrip().startswith("-"):
+            raise ValueError("Generic argument providers cannot accept option-like tasks; use an explicit provider adapter")
+        try:
+            task_size = len(task.encode("utf-8"))
+        except UnicodeError as exc:
+            raise ValueError("Task must be valid UTF-8 text") from exc
+        if task_size > MAX_TASK_BYTES:
+            raise ValueError(f"Task exceeds {MAX_TASK_BYTES} byte limit")
+        if (isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float))
+                or not math.isfinite(timeout_seconds) or not 1 <= timeout_seconds <= 3600):
+            raise ValueError("timeout_seconds must be between 1 and 3600")
+        if idempotency_key is not None and (not isinstance(idempotency_key, str)
+                or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", idempotency_key)):
+            raise ValueError("idempotency_key must contain 1 to 128 ASCII letters, numbers, or ._:-")
+        workdir = Path(self.projects[project_id]).resolve(strict=True)
+        if not workdir.is_dir():
+            raise ValueError("Project must be an existing directory")
+        async with self._mutex:
+            self._require_started()
+            if idempotency_key is not None:
+                for existing in self._jobs.values():
+                    if existing.get("idempotency_key") == idempotency_key:
+                        if (existing["project_id"], existing["provider_id"], existing["task"], existing["timeout_seconds"]) != (
+                                project_id, provider_id, task, timeout_seconds):
+                            raise ValueError("idempotency_key already identifies a different request")
+                        return copy.deepcopy(existing)
+            if sum(row["status"] in {"queued", "running", "uncertain"} for row in self._jobs.values()) >= MAX_OUTSTANDING:
+                raise ValueError("Outstanding job limit reached")
+            if len(self._jobs) >= MAX_HISTORY:
+                raise ValueError("Job history limit reached; archive this state and initialize a new instance")
+            job_id = "job-" + uuid.uuid4().hex
+            row = {"id": job_id, "job_id": job_id, "project_id": project_id, "provider_id": provider_id,
+                   "task": task, "workdir": str(workdir), "timeout_seconds": timeout_seconds,
+                   "status": "queued", "created_at": time.time(), "started_at": None, "finished_at": None,
+                   "stdout": "", "stderr": "", "exit_code": None, "error_code": None,
+                   "reason": "Waiting for a worker and the selected provider.", "accepted_at": None,
+                   "independently_accepted": False, "idempotency_key": idempotency_key}
+            row["provider_policy_sha256"] = policy_hash(self.providers[provider_id])
+            await self._persist(row)
+            self._wake.set()
+            return copy.deepcopy(row)
+
+    async def cancel(self, job_id):
+        self._require_started()
+        async with self._mutex:
+            row = self.get(job_id)
+            if row["status"] == "queued":
+                row.update(status="cancelled", finished_at=time.time(), reason="Cancelled before launch.")
+                await self._persist(row)
+            active = self._tasks.get(job_id)
+            if active is not None:
+                self._cancel_events[job_id].set()
+        if active is not None:
+            await asyncio.gather(active, return_exceptions=True)
+        self._wake.set()
+        return self.get(job_id)
+
+    async def resolve(self, job_id, note):
+        """Owner attests that ambiguous effects were inspected; never replays the job."""
+        self._require_started()
+        if not isinstance(note, str) or not 10 <= len(note.strip()) <= 2000:
+            raise ValueError("Record a 10..2000 character inspection note")
+        async with self._mutex:
+            row = self.get(job_id)
+            if row["status"] != "uncertain":
+                raise ValueError("Only an uncertain job can be resolved")
+            row.update(status="failed", error_code="operator_resolved", resolved_at=time.time(),
+                       resolution_note=note.strip(), reason="Owner inspected ambiguous effects; original job was not replayed.")
+            await self._persist(row)
+        self._wake.set()
+        return self.get(job_id)
+
+    def accept(self, job_id):
+        """Record the authenticated host's explicit acceptance, never a worker claim."""
+        self._require_started()
+        row = self.get(job_id)
+        if row["status"] != "completed":
+            raise ValueError("Only completed jobs can be accepted")
+        row.update(status="accepted", accepted_at=time.time(), independently_accepted=True,
+                   reason="Explicitly accepted by the host after independent inspection.")
+        self._write(row)
+        self._jobs[job_id] = row
+        return copy.deepcopy(row)
+
+    async def _schedule(self):
+        while not self._closing:
+            self._wake.clear()
+            async with self._mutex:
+                for row in list(self._jobs.values()):
+                    if self._closing or len(self._tasks) >= self.max_running:
+                        break
+                    if row["status"] != "queued" or self._cooldowns.get(row["provider_id"], 0) > time.time():
+                        continue
+                    if any(other["project_id"] == row["project_id"] and other["status"] in {"running", "uncertain"}
+                           for other in self._jobs.values()):
+                        continue
+                    running = dict(row, status="running", started_at=time.time(), reason="Provider process is running.")
+                    # Persist launch intent before any process can be created.
+                    await self._persist(running)
+                    self._cancel_events[row["id"]] = asyncio.Event()
+                    self._tasks[row["id"]] = asyncio.create_task(self._run(row["id"]), name=row["id"])
+            delays = [until - time.time() for provider, until in self._cooldowns.items()
+                      if until > time.time() and any(row["status"] == "queued" and row["provider_id"] == provider
+                                                     for row in self._jobs.values())]
+            try:
+                await asyncio.wait_for(self._wake.wait(), timeout=min(delays) if delays else None)
+            except asyncio.TimeoutError:
+                pass
+
+    def _launch(self, row):
+        cfg = self.providers[row["provider_id"]]
+        if row.get("provider_policy_sha256") != policy_hash(cfg):
+            raise ValueError("Provider configuration changed after submission; submit a new reviewed task")
+        workdir = Path(self.projects[row["project_id"]]).resolve(strict=True)
+        if str(workdir) != row["workdir"] or not workdir.is_dir():
+            raise ValueError("Project directory changed after submission")
+        argv = list(cfg["argv"])
+        style = cfg.get("prompt_style", "arg")
+        if style == "fcc":
+            argv.extend(["--workdir", str(workdir), "--timeout", str(row["timeout_seconds"]), "--prompt=" + row["task"]])
+        elif style == "opencode":
+            argv.extend(["--", row["task"]])
+        elif style == "agy":
+            # The fixed prefix also prevents a prompt beginning with / from
+            # becoming a native slash command when accept-edits mode is active.
+            argv.extend(["--add-dir", str(workdir), "--print=Complete this bounded Workbench task in the current workspace:\n\n" + row["task"]])
+        elif style == "arg":
+            argv.append(row["task"])
+        env = {key: os.environ[key] for key in ENV_ALLOWLIST if key in os.environ}
+        env.update(cfg.get("env", {}))
+        return argv, env, workdir, style
+
+    async def _terminate(self, process):
+        # Only the process group created by this live owner is ever signalled.
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        await asyncio.sleep(0.15)
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    async def _run(self, job_id):
+        row = self._jobs[job_id]
+        process = None
+        spawn = None
+        streams = []
+        completion = None
+        overflow_wait = None
+        leader_wait = None
+        terminated = False
+        cancellation = asyncio.create_task(self._cancel_events[job_id].wait())
+        buffers = {"stdout": bytearray(), "stderr": bytearray()}
+        overflow = asyncio.Event()
+        status, error_code, reason = "failed", "launch_failed", "Provider process could not be launched."
+
+        async def read_stream(name, reader):
+            while True:
+                chunk = await reader.read(8192)
+                if not chunk:
+                    return
+                available = MAX_OUTPUT_BYTES - len(buffers[name])
+                buffers[name].extend(chunk[:available])
+                row[name] = _text(buffers[name])
+                if len(chunk) > available:
+                    overflow.set()
+
+        async def wait_for_leader():
+            # Process.wait also waits for pipe EOF, which a surviving grandchild
+            # can hold open. Observe the leader separately so its group is reaped.
+            while process.returncode is None:
+                await asyncio.sleep(0.025)
+            return process.returncode
+
+        async def write_input(text):
+            try:
+                process.stdin.write(text.encode("utf-8"))
+                await process.stdin.drain()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                process.stdin.close()
+
+        try:
+            if self._cancel_events[job_id].is_set():
+                raise asyncio.CancelledError
+            argv, env, workdir, style = self._launch(row)
+            spawn = asyncio.create_task(asyncio.create_subprocess_exec(
+                *argv, cwd=workdir, env=env, start_new_session=True,
+                stdin=asyncio.subprocess.PIPE if style == "stdin" else asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, limit=16384))
+            # Cancellation must still collect and terminate a child whose spawn is in flight.
+            process = await asyncio.shield(spawn)
+            streams = [asyncio.create_task(read_stream(name, getattr(process, name))) for name in buffers]
+            if style == "stdin":
+                streams.append(asyncio.create_task(write_input(row["task"])))
+            completion = asyncio.gather(process.wait(), *streams)
+            overflow_wait = asyncio.create_task(overflow.wait())
+            leader_wait = asyncio.create_task(wait_for_leader())
+            done, _ = await asyncio.wait((leader_wait, overflow_wait, cancellation), timeout=row["timeout_seconds"],
+                                         return_when=asyncio.FIRST_COMPLETED)
+            if cancellation in done:
+                raise asyncio.CancelledError
+            if overflow.is_set():
+                status, error_code, reason = "failed", "output_limit", "Provider exceeded the per-stream output byte limit."
+            elif leader_wait not in done:
+                status, error_code, reason = "timed_out", "timeout", "Provider exceeded the execution timeout."
+            else:
+                await self._terminate(process)
+                terminated = True
+                await asyncio.wait_for(asyncio.shield(completion), timeout=2)
+                if overflow.is_set():
+                    status, error_code, reason = "failed", "output_limit", "Provider exceeded the per-stream output byte limit."
+                else:
+                    status, error_code, reason = classify_output(_text(buffers["stdout"]), _text(buffers["stderr"]), process.returncode)
+        except asyncio.CancelledError:
+            status, error_code, reason = "cancelled", "cancelled", "Execution cancelled; inspect any effects already performed."
+            if process is None and spawn is not None:
+                try:
+                    process = await spawn
+                except Exception:
+                    pass
+        except ValueError as error:
+            status, error_code, reason = "failed", "configuration_changed", str(error)
+        except Exception:
+            status, error_code, reason = "failed", "launch_failed", "Provider launch or output collection failed."
+        finally:
+            if process is not None:
+                if not terminated:
+                    await self._terminate(process)
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=2)
+                except asyncio.TimeoutError:
+                    status, error_code, reason = "uncertain", "termination_unconfirmed", "Could not confirm provider termination; inspect effects before retrying."
+            for future in [completion, overflow_wait, leader_wait, cancellation, *streams]:
+                if future is not None and not future.done():
+                    future.cancel()
+            await asyncio.gather(*(future for future in [completion, overflow_wait, leader_wait, cancellation, *streams] if future is not None), return_exceptions=True)
+            async with self._mutex:
+                finished = dict(row, status=status, error_code=error_code, reason=reason,
+                                stdout=_text(buffers["stdout"]), stderr=_text(buffers["stderr"]),
+                                exit_code=process.returncode if process else None, finished_at=time.time())
+                cooldown = None
+                if error_code == "quota_exhausted":
+                    until = time.time() + self.providers[row["provider_id"]].get("cooldown_seconds", 900)
+                    until = max(until, self._cooldowns.get(row["provider_id"], 0))
+                    cooldown = row["provider_id"], until
+                await self._persist(finished, cooldown)
+                self._tasks.pop(job_id, None)
+                self._cancel_events.pop(job_id, None)
+                self._wake.set()

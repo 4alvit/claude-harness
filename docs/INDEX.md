@@ -7,6 +7,8 @@ remain the worker's default guidance.
 
 ## Install, operate and publish
 
+- [Harness Workbench](WORKBENCH.md): browser terminals, local Git workspaces,
+  bounded jobs, provider limits, macOS background service and Linux SSH deployment.
 - [Installation](INSTALLATION.md): supported versions, fresh checkout, Python/FCC
   setup, permissions, all four clients, installation paths, acceptance, coherent
   backups, upgrades, MCP reconnection and removal.
