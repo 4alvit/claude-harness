@@ -409,3 +409,104 @@ select:disabled{opacity:.5}
 .form-grid.three>div:last-child{grid-column:1/-1}
 .plan-budget{gap:7px 13px;font-size:9px}
 }
+
+.sidebar{overflow-y:auto}
+.sidebar-access{display:flex;align-items:center;gap:10px;width:100%;background:transparent;color:#c7d7ce;text-align:left;padding:6px 0 18px;font-size:12px;line-height:1.5}
+.sidebar-access>.icon{color:var(--accent);width:17px;height:17px}
+.sidebar-access .chevron{width:12px;height:12px;margin-left:auto;color:var(--subtle)}
+.sidebar-access-note{display:block;font-size:10px;color:#81958a;margin-top:2px}
+.sidebar-access:hover{color:var(--accent)}
+.access-trigger{min-height:34px}
+.topbar-meta{flex:none}
+.access-dialog{width:min(710px,calc(100% - 32px));padding:27px}
+.access-dialog .dialog-header{margin-bottom:10px}
+.access-dialog .dialog-description{margin-bottom:14px}
+.access-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:34px;margin-bottom:12px}
+.access-toolbar>.text-button{flex:none;min-height:34px;padding-right:0}
+.access-status{font-size:11px;line-height:1.6;color:#a9c3b6;overflow-wrap:anywhere}
+.access-dialog>.form-error{margin:0 0 14px}
+#access-content{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+.access-connection,.access-lan{min-width:0;padding:17px;border:1px solid #37473f;border-radius:8px;background:#19231f}
+.access-lan{background:#1c2423;border-color:#37413e}
+.access-section-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+.access-section-heading h3{font-size:13px;font-weight:600;color:#d7e3dd}
+.access-section-heading .count-badge{vertical-align:middle;margin-left:4px}
+.access-badge,.access-current{display:inline-flex;align-items:center;font-size:10px;line-height:1.6;padding:2px 6px;border-radius:4px;border:1px solid #45544d;background:#2b3631;color:#b6c9bd;white-space:nowrap}
+.access-current,.access-badge.configured{color:#ade2cf;background:#284236;border-color:#426653}
+.access-connection>p,.access-lan>p{font-size:11px;line-height:1.8;color:#9db2a7}
+.access-details{margin:15px 0 0;font-size:11px}
+.access-details>div+div{margin-top:10px}
+.access-details dt{color:#7f988a;font-size:10px;margin-bottom:4px}
+.access-details dd{margin:0;color:#d0e1d6;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;overflow-wrap:anywhere}
+.access-lan>.access-small-note{margin-top:14px;font-size:10px;color:#80968a}
+.access-browsers{grid-column:1/-1;margin-top:9px}
+.access-small-note{font-size:11px;line-height:1.8;color:#8ea79a}
+.access-sessions{list-style:none;padding:0;margin:14px 0;display:flex;flex-direction:column;gap:9px}
+.access-session{border:1px solid #39453f;background:#1b2220;padding:14px 15px;border-radius:7px;min-width:0}
+.access-session.current{border-color:#426252;background:#203027}
+.access-session-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.access-session-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.access-session h4{font-size:12px;font-weight:550;line-height:1.7;margin:0;color:#d4e1d9;overflow-wrap:anywhere}
+.access-revoke{color:#d4b4a8;font-size:11px;min-height:30px;margin-top:-5px;padding-right:0}
+.access-revoke:hover{color:#f1c7b6}
+.access-session-meta{display:flex;align-items:center;gap:14px;font-size:10px;color:#a5bcad;margin-top:5px}
+.access-session-meta>span+span{border-left:1px solid #496051;padding-left:14px}
+.access-session-dates{display:flex;gap:12px 27px;flex-wrap:wrap;margin:12px 0 0;font-size:10px;line-height:1.7}
+.access-session-dates>div{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.access-session-dates dt{color:#80998a}
+.access-session-dates dd{margin:0;color:#afc2b5;font-variant-numeric:tabular-nums}
+.access-empty{font-size:12px;line-height:1.8;color:#9ab3a4;background:#1a221e;border:1px dashed #405347;padding:24px 18px;border-radius:7px;text-align:center;margin-bottom:14px}
+.access-revoke-all{display:flex;align-items:center;justify-content:space-between;gap:20px}
+.access-revoke-all>.button{flex:none}
+.access-footer{display:flex;align-items:center;justify-content:space-between;gap:20px;border-top:1px solid #39453e;margin-top:23px;padding-top:20px}
+.access-footer p{font-size:10px;line-height:1.8;color:#879f91;max-width:330px}
+.access-footer>.button{flex:none}
+.access-confirm-dialog h2{overflow-wrap:anywhere}
+.access-confirm-dialog .dialog-description{margin-bottom:14px}
+.login-help{font-size:11px;line-height:1.8;color:#90a99a;margin:15px 0 21px}
+.login-help>p{margin:12px 0}
+.login-help strong{display:block;color:#bfd2c5;font-weight:550;margin-bottom:3px}
+.login-help span{display:block}
+.login-help code{color:#c7e0d0;background:#25392c;border:1px solid #3a5142;border-radius:4px;padding:1px 4px;font-size:.95em;overflow-wrap:anywhere}
+.login-help details{margin-top:15px;border-top:1px solid #324438;padding-top:12px}
+.login-help summary{cursor:pointer;color:#b8d0c0;line-height:1.8}
+.login-help summary:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+.login-help details p{margin-top:9px}
+.login-watermark{position:static;margin:0 16px 22px}
+
+@media(max-width:640px){
+.access-trigger{font-size:10px;padding:7px 10px;min-height:36px}
+.access-dialog{width:calc(100% - 20px);padding:20px;max-height:calc(100dvh - 20px)}
+#access-content{grid-template-columns:minmax(0,1fr);gap:12px}
+.access-connection,.access-lan{padding:15px}
+.access-dialog .dialog-description,.access-connection>p,.access-lan>p,.access-small-note{font-size:12px}
+.access-toolbar{align-items:flex-start;gap:10px;margin-bottom:10px}
+.access-toolbar>.text-button{min-height:40px;padding-top:0;font-size:12px}
+.access-status{font-size:11px;padding-top:3px}
+.access-section-heading h3{font-size:14px}
+.access-badge,.access-current{font-size:10px}
+.access-browsers{margin-top:7px}
+.access-session{padding:14px}
+.access-session h4{font-size:13px}
+.access-session-title{gap:5px 8px}
+.access-session-meta{font-size:11px;margin-top:7px;gap:10px}
+.access-session-meta>span+span{padding-left:10px}
+.access-revoke{font-size:12px;min-height:44px;padding:0 0 0 6px;align-items:flex-start;padding-top:8px}
+.access-session-dates{gap:4px;font-size:11px;flex-direction:column;margin-top:11px}
+.access-revoke-all,.access-footer{align-items:stretch;flex-direction:column;gap:12px}
+.access-revoke-all>.button,.access-footer>.button,.access-confirm-dialog .button{font-size:12px;min-height:44px}
+.access-footer{margin-top:20px;padding-top:17px}
+.access-footer p{font-size:11px;max-width:none}
+.access-confirm-dialog .dialog-description{font-size:12px}
+.access-confirm-dialog .dialog-actions{flex-direction:column-reverse}
+.access-dialog .dialog-header>.icon-button,.access-confirm-dialog .dialog-header>.icon-button{width:36px;height:36px;margin-top:-5px;margin-right:-7px}
+.sidebar-access{min-height:60px;font-size:13px}
+.sidebar-access-note{font-size:11px}
+.login-card{width:calc(100% - 40px)}
+.login-card input{font-size:16px}
+.login-help{font-size:12px}
+.login-card .field-help{font-size:11px}
+.login-card .remember-browser{font-size:12px}
+.login-card .remember-browser input{width:18px;height:18px;flex:none}
+.login-submit{font-size:13px;min-height:46px}
+}

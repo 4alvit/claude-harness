@@ -11,6 +11,7 @@ let reconnectTimer = null, retryCount = 0, terminalGeneration = 0;
 let selectedJob = null, jobDetailBusy = false, closeTerminalId = null, jobAttempt = null, signatures = {};
 let selectedPlan = null, planDetailBusy = false, planActionBusy = false, planAttempt = null, planFormProject = null, environmentFormProject = null, environmentAttempt = null;
 let fileEnvironmentId = null;
+let authGeneration = 0, accessGeneration = 0, accessData = null, accessLoading = false, accessActionBusy = false, accessConfirmation = null;
 const environmentActions = new Set();
 const selectedTerminals = new Map();
 const taskEncoder = new TextEncoder();
@@ -106,14 +107,17 @@ function connectionHealth(connected) {
   if (!connected) $('connection-banner').textContent = 'Connection interrupted. Reconnecting to the host; existing sessions may still be running.';
 }
 function showLogin(message = '') {
+  authGeneration++; state.csrf_token = ''; accessData = null;
   authenticated = false; disposeTerminal(); $('app').hidden = true; $('boot-screen').hidden = true; $('login-screen').hidden = false;
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   formError('login-error', message); setTimeout(() => $('login-token').focus(), 0);
 }
 async function refreshState() {
   if (refreshing) { refreshAgain = true; return; } refreshing = true;
+  const generation = authGeneration;
   try {
     const data = await api('/api/state');
+    if (generation !== authGeneration) return;
     for (const key of ['projects', 'providers', 'terminals', 'jobs', 'commands', 'plans', 'environments']) state[key] = Array.isArray(data[key]) ? data[key] : [];
     state.environment_capability = data.environment_capability || {};
     state.csrf_token = data.csrf_token || ''; state.version = data.version || ''; authenticated = true;
@@ -470,6 +474,111 @@ async function copyText(text, success) {
   catch { toast('Clipboard access was blocked. Use your browser’s copy command on the selected text.', true); }
 }
 function setSidebar(open) { $('sidebar').classList.toggle('open', open); $('sidebar-scrim').hidden = !open; $('menu-button').setAttribute('aria-expanded', String(open)); }
+function currentAccessSession(session) { return session.current === true || session.id === accessData?.current_session_id; }
+function otherAccessSessions() { return (accessData?.sessions || []).filter((session) => !currentAccessSession(session)); }
+function accessTime(value) { return timestamp(value)?.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) || 'Not available'; }
+function updateAccessButtons() {
+  $('access-refresh').disabled = accessLoading || accessActionBusy;
+  $('access-revoke-others').disabled = accessLoading || accessActionBusy || !otherAccessSessions().length;
+  $('access-sign-out').disabled = accessActionBusy;
+  $('access-sign-out').textContent = accessActionBusy && accessConfirmation?.kind === 'current' ? 'Signing out…' : 'Sign out this browser';
+  for (const button of $('access-sessions').querySelectorAll('button')) button.disabled = accessLoading || accessActionBusy;
+}
+function renderAccess() {
+  const sessions = accessData.sessions || [], current = sessions.find(currentAccessSession), others = otherAccessSessions();
+  const local = current?.transport === 'local', lan = accessData.lan || {};
+  $('access-transport').textContent = current ? (local ? 'Local · HTTP' : 'LAN · HTTPS') : 'Not available';
+  $('access-connection-note').textContent = current ? (local ? 'Connected through the host’s local listener. This local address works on the host or through an SSH tunnel.' : 'Connected through the configured HTTPS listener on your local network.') : 'This browser’s session was not included in the response. Refresh to check its connection.';
+  $('access-local-url').textContent = accessData.local_url || 'Not available';
+  $('access-lan-state').textContent = lan.configured ? 'Configured' : 'Off';
+  $('access-lan-state').classList.toggle('configured', lan.configured === true);
+  $('access-lan-note').textContent = lan.configured ? 'Use the configured HTTPS address on a trusted device that has the host’s certificate installed. Anyone signed in has the owner’s Workbench permissions.' : 'Other devices cannot connect directly over your local network. Local access on the host remains available.';
+  const details = [];
+  for (const [label, value] of [['HTTPS address', lan.url], ['Allowed subnet', lan.allowed_subnet]]) {
+    if (!lan.configured || !value) continue;
+    const row = el('div'); row.append(el('dt', '', label), el('dd', '', value)); details.push(row);
+  }
+  $('access-lan-details').replaceChildren(...details); $('access-lan-details').hidden = !details.length;
+  $('access-session-count').textContent = sessions.length;
+  $('access-sessions').replaceChildren(...sessions.slice().sort((a, b) => Number(currentAccessSession(b)) - Number(currentAccessSession(a))).map((session) => {
+    const isCurrent = currentAccessSession(session), row = el('li', `access-session${isCurrent ? ' current' : ''}`), head = el('div', 'access-session-heading'), title = el('div', 'access-session-title');
+    title.append(el('h4', '', session.label || 'Unknown browser'));
+    if (isCurrent) title.append(el('span', 'access-current', 'This browser'));
+    head.append(title);
+    if (!isCurrent) {
+      const button = el('button', 'text-button access-revoke', 'Sign out'); button.type = 'button'; button.setAttribute('aria-label', `Sign out ${session.label || 'unknown browser'}`);
+      button.addEventListener('click', () => confirmAccessAction({ kind: 'one', id: session.id, label: session.label || 'Unknown browser' })); head.append(button);
+    }
+    const meta = el('div', 'access-session-meta');
+    meta.append(el('span', '', session.remember ? 'Remembered' : 'Temporary'), el('span', '', session.transport === 'lan' ? 'LAN · HTTPS' : 'Local · HTTP'));
+    const dates = el('dl', 'access-session-dates');
+    for (const [label, value] of [['Signed in', session.created_at], ['Expires', session.expires_at]]) {
+      const pair = el('div'); pair.append(el('dt', '', label), el('dd', '', accessTime(value))); dates.append(pair);
+    }
+    row.append(head, meta, dates); return row;
+  }));
+  $('access-empty').hidden = sessions.length > 0;
+  $('access-other-note').textContent = others.length ? `${others.length} other browser session${others.length === 1 ? '' : 's'} can access this Workbench. This browser stays signed in when you remove their access.` : 'Only this browser has access. There are no other browser sessions to sign out.';
+  if (!sessions.length) $('access-other-note').textContent = 'Refresh the session list before managing other browsers.';
+  updateAccessButtons();
+}
+async function refreshAccess(message = '') {
+  if (!$('access-dialog').open) return;
+  const generation = ++accessGeneration; accessLoading = true; formError('access-error', '');
+  $('access-status').textContent = accessData ? 'Refreshing browser access…' : '';
+  $('access-loading').hidden = !!accessData; $('access-content').hidden = !accessData;
+  $('access-content').setAttribute('aria-busy', 'true'); updateAccessButtons();
+  try {
+    const data = await api('/api/access');
+    if (generation !== accessGeneration || !$('access-dialog').open) return;
+    accessData = data; renderAccess(); $('access-content').hidden = false;
+    $('access-status').textContent = message || 'Browser access is up to date.';
+  } catch (error) {
+    if (generation !== accessGeneration || !$('access-dialog').open) return;
+    formError('access-error', error); $('access-status').textContent = accessData ? 'Showing the last loaded browser access. Refresh to try again.' : 'Could not load browser access. Refresh to try again.';
+  } finally {
+    if (generation === accessGeneration) {
+      accessLoading = false; $('access-loading').hidden = true; $('access-content').setAttribute('aria-busy', 'false'); updateAccessButtons();
+    }
+  }
+}
+function openAccess() {
+  if (!authenticated) return;
+  setSidebar(false); accessData = null; $('access-dialog').showModal(); refreshAccess();
+}
+function confirmAccessAction(action) {
+  if (accessActionBusy || (accessLoading && action.kind !== 'current')) return;
+  if (action.kind === 'one' && !otherAccessSessions().some((session) => session.id === action.id)) return;
+  if (action.kind === 'others' && !otherAccessSessions().length) return;
+  accessConfirmation = action; formError('access-confirm-error', '');
+  const current = action.kind === 'current', all = action.kind === 'others';
+  $('access-confirm-title').textContent = current ? 'Sign out this browser?' : all ? 'Sign out other browsers?' : `Sign out ${action.label}?`;
+  $('access-confirm-description').textContent = current ? 'This browser will return to the sign-in screen. Your terminals and running jobs will keep running. Use a fresh connection link or your Workbench token to sign in again.' : `${all ? `All ${otherAccessSessions().length} other browser sessions` : action.label} will lose access and need a fresh connection link or the Workbench token to sign in again. This browser stays signed in. Terminals and running jobs keep running.`;
+  $('access-confirm-submit').textContent = all ? 'Sign out other browsers' : 'Sign out';
+  $('access-confirm-pending').hidden = true; $('access-confirm-dialog').showModal(); $('access-confirm-cancel').focus();
+}
+async function submitAccessAction(event) {
+  event.preventDefault(); if (accessActionBusy || !accessConfirmation) return;
+  const action = accessConfirmation; accessActionBusy = true; formError('access-confirm-error', '');
+  $('access-confirm-pending').hidden = false;
+  for (const id of ['access-confirm-submit', 'access-confirm-cancel', 'access-confirm-close']) $(id).disabled = true;
+  updateAccessButtons();
+  try {
+    if (action.kind === 'current') {
+      await api('/api/logout', { method: 'POST', body: {} }); showLogin(); toast('Signed out of this browser. Your work is still running on the host.');
+    } else {
+      const result = await api(action.kind === 'others' ? '/api/access/revoke-others' : `/api/access/sessions/${encodeURIComponent(action.id)}`, { method: action.kind === 'others' ? 'POST' : 'DELETE', ...(action.kind === 'others' ? { body: {} } : {}) });
+      $('access-confirm-dialog').close();
+      await refreshAccess(action.kind === 'others' ? `Signed out ${result.revoked ?? 'the other'} browser session${result.revoked === 1 ? '' : 's'}. This browser is still connected.` : 'Browser signed out. This browser is still connected.');
+    }
+  } catch (error) { formError('access-confirm-error', error); }
+  finally {
+    accessActionBusy = false; $('access-confirm-pending').hidden = true;
+    for (const id of ['access-confirm-submit', 'access-confirm-cancel', 'access-confirm-close']) $(id).disabled = false;
+    updateAccessButtons();
+    if (action.kind !== 'current' && $('access-dialog').open && !$('access-confirm-dialog').open) $('access-refresh').focus();
+  }
+}
 function setMobileView(view) { $('workspace-grid').dataset.mobileView = view; $('mobile-terminal-tab').setAttribute('aria-selected', String(view === 'terminal')); $('mobile-jobs-tab').setAttribute('aria-selected', String(view === 'jobs')); if (view === 'terminal') requestAnimationFrame(fitTerminal); }
 function actionForm(id, errorId, action) {
   $(id).addEventListener('submit', async (event) => { event.preventDefault(); const submit = $(id).querySelector('[type=submit]'); if (submit.disabled) return; submit.disabled = true; $(id).dataset.submitting = 'true'; formError(errorId, '');
@@ -535,6 +644,14 @@ actionForm('close-terminal-form', 'close-terminal-error', async () => { await ap
 for (const id of ['new-terminal', 'terminal-add', 'terminal-empty-start']) $(id).addEventListener('click', openTerminalForm);
 for (const id of ['new-job', 'job-add']) $(id).addEventListener('click', openJobForm);
 for (const id of ['new-project', 'sidebar-new-project']) $(id).addEventListener('click', openProjectForm);
+for (const id of ['open-access', 'sidebar-access']) $(id).addEventListener('click', openAccess);
+$('access-refresh').addEventListener('click', () => refreshAccess());
+$('access-revoke-others').addEventListener('click', () => confirmAccessAction({ kind: 'others' }));
+$('access-sign-out').addEventListener('click', () => confirmAccessAction({ kind: 'current' }));
+$('access-confirm-form').addEventListener('submit', submitAccessAction);
+$('access-confirm-dialog').addEventListener('cancel', (event) => { if (accessActionBusy) event.preventDefault(); });
+$('access-confirm-dialog').addEventListener('close', () => { accessConfirmation = null; });
+$('access-dialog').addEventListener('close', () => { accessGeneration++; accessLoading = false; accessData = null; $('access-sessions').replaceChildren(); });
 $('new-plan').addEventListener('click', openPlanForm);
 $('new-environment').addEventListener('click', openEnvironmentForm);
 for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', () => $(button.dataset.close).close());
