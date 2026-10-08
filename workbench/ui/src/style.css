@@ -350,3 +350,60 @@ select:disabled{opacity:.5}
 
 
 .task-meta .over-limit{color:var(--red)}
+
+.workflow-panel{margin-top:22px;border:1px solid var(--line);border-radius:9px;background:var(--panel);overflow:hidden}
+.workflow-heading{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:22px 23px;border-bottom:1px solid var(--line)}
+.workflow-heading h2{display:flex;align-items:center;gap:9px;font-size:19px;font-weight:550;letter-spacing:-.3px;margin:5px 0}
+.workflow-heading p:not(.eyebrow){font-size:11px;color:var(--muted);line-height:1.7;max-width:630px}
+.workflow-heading>.button{flex:none}
+.plan-list,.environment-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:14px;padding:18px 22px}
+.workflow-empty{grid-column:1/-1;color:#82958b;font-size:11px;line-height:1.8;padding:4px 0}
+.plan-card{display:flex;flex-direction:column;gap:11px;min-width:0;background:#192120;border:1px solid #35433d;border-radius:7px;padding:16px;text-align:left}
+.plan-card:hover{background:#1e2a25;border-color:#4b6457}
+.plan-card h3,.environment-card h3{font-size:12px;line-height:1.7;font-weight:550;overflow-wrap:anywhere}
+.plan-card .job-card-head{margin:0}
+.plan-card .job-card-foot{margin-top:auto;padding-top:2px}
+.plan-progress{height:3px;width:100%;background:#303e36;border-radius:3px;overflow:hidden}
+.plan-progress>span{height:100%;display:block;background:var(--accent)}
+.plan-summary{font-size:10px;color:#819a8d;line-height:1.7;overflow-wrap:anywhere}
+.job-status.planning,.job-status.starting,.job-status.creating{color:#a6c4e0;background:#263744;border-color:#334a5e}
+.job-status.ready,.job-status.needs-review{color:#dac493;background:#373326;border-color:#51472f}
+.job-status.blocked,.job-status.missing{color:#e1b985;background:#413522;border-color:#66512e}
+.plan-detail-dialog{width:min(810px,calc(100% - 32px))}
+.plan-budget{display:flex;gap:8px 16px;flex-wrap:wrap;padding:13px 0;margin-top:15px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-size:10px;color:#9fb2a8}
+.plan-job-links{display:flex;flex-wrap:wrap;gap:7px;margin-top:14px}
+.plan-job-links:empty{display:none}
+.plan-steps{list-style:none;padding:0;margin:22px 0 0}
+.plan-step{border:1px solid #35433d;border-radius:7px;padding:15px;margin-top:12px;background:#19211e}
+.plan-step-heading{display:flex;align-items:flex-start;gap:10px;flex-wrap:wrap}
+.plan-step-number{display:flex;align-items:center;justify-content:center;border:1px solid #4d6557;border-radius:50%;height:22px;width:22px;color:#9fc5af;font-size:10px;flex:none}
+.plan-step-heading h3{font-size:12px;font-weight:550;line-height:1.7;flex:1;min-width:130px;overflow-wrap:anywhere}
+.plan-step-copy{font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;color:#b5cbbd;line-height:1.8;margin-top:12px}
+.plan-step .field-help strong{color:#a7c4b1}
+.plan-step-evidence{white-space:pre-wrap;overflow-wrap:anywhere;border-left:2px solid #537a61;padding-left:11px;margin-top:13px;color:#a3bfae;font-size:11px;line-height:1.8;max-height:220px;overflow:auto}
+.plan-step-evidence:empty{display:none}
+.plan-step .text-button{margin:9px 0 0;padding-left:0}
+.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.form-grid.three{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.form-grid label{font-size:10px}
+.environment-card{min-width:0;background:#192120;border:1px solid #35433d;border-radius:7px;padding:16px}
+.environment-card .job-card-head{margin-bottom:10px}
+.environment-resources{font-size:10px;color:#829c8e;line-height:1.8;margin-top:6px;overflow-wrap:anywhere}
+.environment-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:14px}
+.environment-actions .button{font-size:10px;min-height:29px;padding:5px 10px}
+.environment-error{font-size:10px;color:#deb29d;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:10px;max-height:120px;overflow:auto}
+
+@media(max-width:640px){.workflow-panel{margin-top:17px;border-radius:7px}
+.workflow-heading{padding:17px 15px;align-items:flex-start;gap:10px}
+.workflow-heading h2{font-size:17px}
+.workflow-heading p:not(.eyebrow){font-size:10px}
+.workflow-heading>.button{font-size:10px;min-height:31px;padding:6px 9px;margin-top:16px}
+.plan-list,.environment-list{padding:14px;gap:11px}
+.plan-detail-dialog{width:calc(100% - 24px)}
+.plan-step{padding:13px}
+.plan-step-heading .job-status{margin-left:32px}
+.form-grid{gap:10px}
+.form-grid.three{grid-template-columns:repeat(2,minmax(0,1fr))}
+.form-grid.three>div:last-child{grid-column:1/-1}
+.plan-budget{gap:7px 13px;font-size:9px}
+}

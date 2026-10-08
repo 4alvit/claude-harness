@@ -13,8 +13,11 @@ and PR verification.
 
 [Harness Workbench](docs/WORKBENCH.md) adds a local browser interface with
 persistent tmux terminals, separate Git workspaces and bounded FCC/OpenCode/agy
-jobs. Its guide covers installation, background operation and an SSH-based Linux
-deployment. Workspaces share the host account; they are not OS sandboxes.
+jobs. [Reviewed plans](docs/WORKBENCH_PLANS.md) automatically run small steps with
+fresh contexts and compact handoffs. Optional [Lima VMs](docs/WORKBENCH_VM.md)
+provide separate Linux environments with an anonymous free OpenCode route.
+Ordinary host worktrees still share the host account. The guide covers local
+installation, background operation and an SSH-based Linux deployment.
 
 [Task recipes and context control](docs/TASK_RECIPES.md) provides copyable CLI
 and MCP calls with exact tool subsets and optional skills. The
