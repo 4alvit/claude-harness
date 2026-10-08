@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import copy
 from contextlib import closing
+import errno
 import fcntl
 import hashlib
 import json
@@ -27,6 +28,10 @@ MAX_TASK_BYTES = 12_000
 MAX_OUTPUT_BYTES = 256 * 1024
 MAX_OUTSTANDING = 100
 MAX_HISTORY = 500
+# Cleanup may outlast the execution budget while a native macOS exit callback
+# arrives. This grace only confirms termination after signals were attempted;
+# it never grants the provider additional execution time or proves an exit.
+TERMINATION_CONFIRMATION_SECONDS = 10
 TERMINAL = frozenset({"completed", "failed", "timed_out", "cancelled", "uncertain", "accepted"})
 ENV_ALLOWLIST = ("PATH", "HOME", "USER", "LANG", "TMPDIR")
 _QUOTA_CODES = frozenset({"quota_exhausted", "insufficient_quota", "resource_exhausted",
@@ -453,6 +458,31 @@ class JobManager:
         except ProcessLookupError:
             pass
 
+    async def _group_absent_after_reap(self, process):
+        """Confirm group disappearance after a transient macOS zombie EPERM.
+
+        Signal zero never sends another terminating signal. A known leader exit
+        and ESRCH are both required; neither elapsed time nor EPERM proves that
+        live descendants have exited.
+        """
+        if process.returncode is None:
+            return False
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 0.25
+        while True:
+            try:
+                os.killpg(process.pid, 0)
+            except ProcessLookupError:
+                return True
+            except PermissionError:
+                pass
+            except OSError:
+                return False
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return False
+            await asyncio.sleep(min(0.025, remaining))
+
     async def _run(self, job_id):
         row = self._jobs[job_id]
         process = None
@@ -462,6 +492,7 @@ class JobManager:
         overflow_wait = None
         leader_wait = None
         terminated = False
+        termination_error = None
         cancellation = asyncio.create_task(self._cancel_events[job_id].wait())
         buffers = {"stdout": bytearray(), "stderr": bytearray()}
         overflow = asyncio.Event()
@@ -494,6 +525,31 @@ class JobManager:
             finally:
                 process.stdin.close()
 
+        async def terminate_owned_process():
+            nonlocal terminated, termination_error
+            if terminated:
+                return
+            # Record the attempt before signalling: an exception must not cause
+            # the finally block to repeat it and skip the rest of cleanup.
+            terminated = True
+            try:
+                await self._terminate(process)
+            except OSError as error:
+                termination_error = {
+                    "operation": "terminate_process_group", "errno": error.errno,
+                    "code": errno.errorcode.get(error.errno, type(error).__name__),
+                }
+                # A group failure does not prove the leader has exited. Reap the
+                # owned leader if possible, while retaining uncertainty about
+                # descendants even when this narrower signal succeeds.
+                if process.returncode is None:
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
+                    except OSError as leader_error:
+                        termination_error["leader_kill_errno"] = leader_error.errno
+
         try:
             if self._cancel_events[job_id].is_set():
                 raise asyncio.CancelledError
@@ -519,8 +575,7 @@ class JobManager:
             elif leader_wait not in done:
                 status, error_code, reason = "timed_out", "timeout", "Provider exceeded the execution timeout."
             else:
-                await self._terminate(process)
-                terminated = True
+                await terminate_owned_process()
                 await asyncio.wait_for(asyncio.shield(completion), timeout=2)
                 if overflow.is_set():
                     status, error_code, reason = "failed", "output_limit", "Provider exceeded the per-stream output byte limit."
@@ -539,12 +594,27 @@ class JobManager:
             status, error_code, reason = "failed", "launch_failed", "Provider launch or output collection failed."
         finally:
             if process is not None:
-                if not terminated:
-                    await self._terminate(process)
+                await terminate_owned_process()
                 try:
-                    await asyncio.wait_for(process.wait(), timeout=2)
+                    await asyncio.wait_for(process.wait(), timeout=TERMINATION_CONFIRMATION_SECONDS)
                 except asyncio.TimeoutError:
                     status, error_code, reason = "uncertain", "termination_unconfirmed", "Could not confirm provider termination; inspect effects before retrying."
+                except OSError as error:
+                    termination_error = termination_error or {
+                        "operation": "reap_process", "errno": error.errno,
+                        "code": errno.errorcode.get(error.errno, type(error).__name__),
+                    }
+                if (termination_error is not None
+                        and termination_error["operation"] == "terminate_process_group"
+                        and termination_error["errno"] == errno.EPERM
+                        and await self._group_absent_after_reap(process)):
+                    termination_error = None
+            if termination_error is not None:
+                status, error_code = "uncertain", "termination_unconfirmed"
+                reason = (f"Could not confirm provider process-group termination "
+                          f"({termination_error['operation']}: {termination_error['code']}, "
+                          f"errno={termination_error['errno']}); descendants may remain. "
+                          "Inspect effects before resolving or submitting again.")
             for future in [completion, overflow_wait, leader_wait, cancellation, *streams]:
                 if future is not None and not future.done():
                     future.cancel()
@@ -553,12 +623,16 @@ class JobManager:
                 finished = dict(row, status=status, error_code=error_code, reason=reason,
                                 stdout=_text(buffers["stdout"]), stderr=_text(buffers["stderr"]),
                                 exit_code=process.returncode if process else None, finished_at=time.time())
+                if termination_error is not None:
+                    finished["termination_error"] = termination_error
                 cooldown = None
                 if error_code == "quota_exhausted":
                     until = time.time() + self.providers[row["provider_id"]].get("cooldown_seconds", 900)
                     until = max(until, self._cooldowns.get(row["provider_id"], 0))
                     cooldown = row["provider_id"], until
-                await self._persist(finished, cooldown)
-                self._tasks.pop(job_id, None)
-                self._cancel_events.pop(job_id, None)
-                self._wake.set()
+                try:
+                    await self._persist(finished, cooldown)
+                finally:
+                    self._tasks.pop(job_id, None)
+                    self._cancel_events.pop(job_id, None)
+                    self._wake.set()

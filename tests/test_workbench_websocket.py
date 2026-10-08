@@ -316,6 +316,77 @@ class WorkbenchWebSocketTests(unittest.IsolatedAsyncioTestCase):
             os.fstat(captured["fd"])
         self.assertEqual((await asyncio.to_thread(self.owner.terminals.list))[0]["state"], "running")
 
+    async def assert_pending_attachment_revoked(self, *, logout):
+        csrf = await self.login()
+        terminal = await self.create_terminal(csrf)
+        session = next(value for value in self.owner.sessions.values() if value["csrf"] == csrf)
+        actual_attach = self.owner.terminals.attach
+        created = threading.Event()
+        release = threading.Event()
+        captured = {}
+
+        def delayed_attach(session_id):
+            captured["fd"], captured["process"] = actual_attach(session_id)
+            created.set()
+            release.wait(timeout=5)
+            return captured["fd"], captured["process"]
+
+        with mock.patch.object(self.owner.terminals, "attach", side_effect=delayed_attach):
+            pending = asyncio.create_task(self.connect(terminal, csrf))
+            try:
+                self.assertTrue(await asyncio.to_thread(created.wait, timeout=4))
+                if logout:
+                    response = await self.client.post("/api/logout", headers={"X-CSRF-Token": csrf})
+                    self.assertEqual(response.status, 200)
+                else:
+                    session["expires"] = 0
+            finally:
+                release.set()
+            with self.assertRaises(WSServerHandshakeError) as caught:
+                await asyncio.wait_for(pending, 5)
+            self.assertEqual(caught.exception.status, 401)
+        await asyncio.to_thread(captured["process"].wait, timeout=3)
+        with self.assertRaises(OSError):
+            os.fstat(captured["fd"])
+        self.assertEqual(len(self.owner.websockets), 0)
+        self.assertEqual(self.owner.pending_sockets, 0)
+        self.assertEqual((await asyncio.to_thread(self.owner.terminals.list))[0]["state"], "running")
+
+    async def test_logout_during_attachment_rejects_upgrade_and_disposes_client(self):
+        await self.assert_pending_attachment_revoked(logout=True)
+
+    async def test_expiry_during_attachment_rejects_upgrade_and_disposes_client(self):
+        await self.assert_pending_attachment_revoked(logout=False)
+
+    async def test_logout_during_upgrade_emits_no_terminal_output(self):
+        csrf = await self.login()
+        terminal = await self.create_terminal(csrf)
+        original_prepare = web.WebSocketResponse.prepare
+        upgrading = asyncio.Event()
+        release = asyncio.Event()
+
+        async def delayed_prepare(socket, request):
+            result = await original_prepare(socket, request)
+            upgrading.set()
+            await release.wait()
+            return result
+
+        with mock.patch.object(web.WebSocketResponse, "prepare", delayed_prepare):
+            pending = asyncio.create_task(self.connect(terminal, csrf))
+            try:
+                await asyncio.wait_for(upgrading.wait(), 4)
+                response = await self.client.post("/api/logout", headers={"X-CSRF-Token": csrf})
+                self.assertEqual(response.status, 200)
+            finally:
+                release.set()
+            websocket = await asyncio.wait_for(pending, 5)
+            first_message = await websocket.receive(timeout=5)
+            self.assertEqual(first_message.type, WSMsgType.CLOSE)
+            self.assertEqual(first_message.data, 1008)
+            await websocket.close()
+        await self.wait_for_clients(0)
+        self.assertEqual((await asyncio.to_thread(self.owner.terminals.list))[0]["state"], "running")
+
 
 if __name__ == "__main__":
     unittest.main()
