@@ -1,5 +1,45 @@
 # Validation on this Mac
 
+## 2026-10-08: access management, Mac launcher and startup recovery
+
+Workbench UI/API v0.4 was loaded in the maintained local installation at
+`~/victron/claude-harness-workbench`. The original owner token, remembered
+browser cookie, CSRF value and expiration were preserved through migration.
+The existing in-app browser reloaded without a token prompt, reattached its
+retained tmux terminal, and still showed the running Lima VM. The read-only
+`doctor --json` report confirmed a healthy service and matching state-owner PID.
+Production remains loopback-only; no client trust store or LAN setting changed.
+
+The installed `~/Applications/Harness Workbench.app` opened a connected Chrome
+tab. Launching while the service was running preserved its PID. After stopping
+the service, opening the app started it again; the original in-app browser still
+connected without signing in again. The launcher is a short-lived process with
+no native window, so native AX inspection timed out after launch; the resulting
+browser, health endpoint and new service PID independently confirmed success.
+
+A disposable HTTP fixture with fake jobs, terminals, plans and environments
+exercised the real Access UI. Individual and bulk revocation returned 401 for
+the revoked cookies while preserving the current browser. Current logout
+returned to the login screen and removed its persisted session. Cancel/Escape,
+restart persistence, loading/error/empty states, keyboard focus and the mobile
+sidebar passed. No horizontal overflow was found at 1280×900, 390×844 or 320×690.
+Its configured-LAN display used synthetic metadata; it was not a physical-device
+TLS test. The fixture was stopped and its temporary tab closed.
+
+Focused checks passed: 43 authentication/server/WebSocket tests with resource
+warnings treated as errors, 25 network/certificate tests, and 12 owner-lock,
+diagnostic and launcher tests. These include no-dispatch startup failures for
+occupied local or LAN ports, actual HTTP/HTTPS listener shutdown, atomic session
+write failures, CA-preserving renewal and partial-setup recovery. The launcher
+fixtures also cover quoted paths, malformed plists and a private fallback error
+report. UI syntax/build and documentation link, fence and example checks passed.
+No live model inference or provider quota request was needed.
+
+Private evidence is under `.state/access-center-review/`: `qa-report.json`,
+`production-upgrade.json`, `production-doctor.json`, `production-access.png`
+and desktop/mobile fixture screenshots. Session backups and fixture credentials
+remain private and are excluded from source control.
+
 ## 2026-10-08: remembered browser access and optional LAN HTTPS
 
 The Workbench service in `~/victron/claude-harness-workbench` was upgraded to

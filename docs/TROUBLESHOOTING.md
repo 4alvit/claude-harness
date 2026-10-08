@@ -691,6 +691,110 @@ Run `bin/workbench open` from the Workbench checkout to connect the host's brows
 without copying the token. A remembered login lasts 30 days and survives service
 restarts; temporary logins last at most 12 hours and do not survive restart.
 After upgrading from Workbench 0.2, reconnect once: its in-memory sessions could
-not be migrated. Clearing cookies, signing out, rotating the owner token or
-exceeding the 16-session limit also requires a new connection. Preserve the job
-and terminal databases. See [access and LAN recovery](WORKBENCH_ACCESS.md).
+not be migrated. Existing v0.3 remembered sessions migrate to v0.4 with their
+cookie and expiration intact; **Remembered browser** is their initial label.
+Clearing cookies, signing out, revocation from another browser, rotating the
+owner token or exceeding the 16-session limit also requires a new connection.
+Preserve the job and terminal databases. See
+[access and LAN recovery](WORKBENCH_ACCESS.md).
+
+Open **Access** from a connected browser to inspect sessions and their expiry.
+**Sign out** beside a session revokes only that browser; **Sign out other
+browsers** preserves the current session. Revocation closes the affected
+WebSocket attachments while terminals and jobs keep running. Browser/platform
+labels are coarse descriptions, not verified device identities.
+
+## Workbench cannot save or load browser access
+
+If login or revocation reports that browser sessions could not be saved, inspect
+free disk space and ownership/write access in the instance's state directory.
+Session changes are persisted atomically before live access changes, so a failed
+save leaves the previous sessions active. Fix the storage issue and retry; do
+not assume a failed sign-out removed access.
+
+A malformed `browser-sessions.json` fails startup and is preserved for
+inspection. Stop the service, preserve the file privately, then restore a valid
+backup or move that file aside to forget remembered browsers. Moving it aside
+requires those browsers to reconnect. Restoring an old token and old session
+backup can restore revoked access; do not use an old access backup after
+revocation. Keep job, plan and terminal databases intact.
+
+## The Workbench Mac app does not open a ready instance
+
+Run these commands from the intended Workbench checkout:
+
+```bash
+bin/workbench doctor
+bin/workbench doctor --json
+bin/workbench-service status
+```
+
+`doctor` checks configuration, built UI files, the local health endpoint and
+whether its PID holds the selected state's owner lock. A healthy HTTP response
+from another state directory is reported as a mismatch. These checks do not
+start the service, change access, or probe provider account readiness or quota.
+Use the appropriate `--state-dir`, `--config` and `--port` for a custom instance.
+
+The Mac shortcut is created by `bin/workbench-service install-app` at
+`~/Applications/Harness Workbench.app`. It requires a previously installed
+service with the same checkout and state directory. If no service is installed,
+follow [background service setup](WORKBENCH.md#keep-it-running-in-the-background)
+first. If a different checkout is installed, inspect it and finish active work
+before deliberately uninstalling and installing the intended service. The
+launcher does not replace a mismatched installation.
+
+Open the app or run `bin/workbench-service launch` to start a stopped matching
+service and open the browser. An already-running service is left running. If
+readiness fails, the launcher opens a local error page. Inspect
+`service.stderr.log` in the selected state directory and resolve the reported
+problem. A source update or rebuilt UI does not prove that an existing process
+has loaded it; compare the running version in `doctor --json` and follow the
+normal upgrade/restart procedure after active work finishes.
+
+## Workbench startup reports an owned state directory or a bind failure
+
+Only one HTTP process may use a state directory, including when callers choose
+different ports. Check `bin/workbench doctor --json` and the service status for
+the current owner. Do not delete `http-owner.lock` while a process holds it:
+the lock file is not a stale PID marker to remove. Open the existing instance,
+or stop it deliberately before starting another process for that state.
+
+If a port is occupied or the configured LAN address is no longer assigned to
+the host, startup fails before job or plan recovery and dispatch. Both listeners
+are reserved before the application starts background work. Resolve the port
+conflict or correct the LAN setup; do not clear queues or job databases to make
+the server start. TLS validation failures similarly need certificate recovery
+before serving can begin.
+
+## Workbench LAN access has a certificate or connection error
+
+```bash
+bin/workbench lan-status
+```
+
+This read-only JSON report shows saved LAN configuration, origin, allowed
+subnet, certificate dates and SHA-256 fingerprints. It does not test client
+trust, firewall reachability or whether a running process has loaded the latest
+configuration. Check the actual host address, the client's subnet, the host's
+awake state and client CA trust. Do not bypass the browser's certificate warning.
+
+For an expired or damaged leaf on an enabled LAN configuration, run
+`bin/workbench lan-renew`. This retains the CA and stages a complete new
+certificate/key pair in `tls-<address>/leaf-<id>/` before atomically selecting it.
+Finish active work, then stop and start Workbench to load the new certificate.
+Clients do not need a replacement CA for this operation. Do not move the entire
+TLS directory aside for routine leaf renewal.
+
+Repeated `lan-setup` with an unchanged healthy configuration reuses it. After
+LAN is disabled, explicitly re-enabling the same address reuses its healthy
+leaf or repairs a missing, expired or damaged leaf under the retained CA. Failed
+new generation leaves its staged work inactive; an old partial setup can recover
+when the original CA certificate and private key remain intact. Restore the
+original CA pair if it is missing or mismatched. An expired CA requires a
+deliberate new trust setup rather than leaf renewal.
+
+Unsafe permissions, non-regular files or links are rejected. Preserve the files
+and repair ownership or owner-only permissions after inspection; private keys
+stay on the host. If another LAN operation holds the configuration lock, let it
+finish and retry. See [the LAN recovery procedure](WORKBENCH_ACCESS.md#5-disable-lan-or-recover-access)
+for disabling access and handling address changes.

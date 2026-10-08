@@ -21,6 +21,15 @@ signed in for a fixed 30 days, including service restarts. Opening a fresh
 connection link starts a new 30-day session; background polling does not extend
 the deadline. The service must be running before using `open`.
 
+For a Mac app shortcut, first install the background service and run
+`bin/workbench-service install-app`. Open
+`~/Applications/Harness Workbench.app` in Finder or keep it in the Dock.
+`bin/workbench-service launch` performs the same action from a terminal: it
+starts the installed service if stopped, waits for the matching instance to
+become ready, and opens the browser. It does not restart an active service.
+Both commands require an existing service installed for the same checkout and
+state directory. See [Mac app setup](WORKBENCH.md#add-the-mac-app-shortcut).
+
 To open in another browser, run the following command locally and immediately
 paste its output into that browser's address bar:
 
@@ -46,17 +55,33 @@ default. For a shared browser, clear it: the session then lasts at most 12 hours
 and is invalidated by a service restart. `bin/workbench open` always creates a
 remembered session; use the manual form for temporary access.
 
-**Sign out** forgets this browser immediately, including on disk, and closes
-its WebSocket attachments without killing persistent tmux terminals. It does
-not sign out another browser. Clearing the browser's cookies also removes its
-local sign-in. The server retains at most 16 sessions; the soonest-expiring
-session is evicted when necessary.
+Open **Access** in the header or sidebar to inspect signed-in browsers. Each
+entry shows a coarse browser/platform label, whether it is remembered or
+temporary, its local HTTP or LAN HTTPS transport, and its sign-in and expiration
+times. **This browser** identifies the current session. Labels help distinguish
+sessions; they are not verified device identities. The panel also shows the
+local URL and configured LAN URL/subnet. Use **Refresh** for an updated list.
+
+Choose **Sign out** beside another browser to revoke only that session, or
+**Sign out other browsers** to preserve this browser and revoke the others.
+**Sign out this browser** returns to the sign-in screen. These actions ask for
+confirmation and close the revoked sessions' WebSocket attachments. Persistent
+tmux terminals and running jobs continue. Clearing browser cookies removes the
+local sign-in but does not revoke a copied cookie; revoke the session through
+Access when removing its server-side authorization. The server retains at most
+16 sessions; the soonest-expiring session is evicted when necessary.
 
 Remembered sessions live in owner-only `browser-sessions.json` inside the state
 directory. The file contains cookie hashes and server-side session data, signed
 with the installation token. It does not contain usable cookie bearer values.
-Never copy this file or the state directory to another user. Token rotation
-invalidates all remembered browsers at the next start:
+Never copy this file or the state directory to another user. Existing remembered
+sessions from v0.3 migrate on startup without changing their cookie, CSRF token
+or expiration. They receive stable session IDs and the label **Remembered
+browser**. Login and revocation save the replacement session file atomically
+before changing live access. If that save fails, the action reports an error
+and the previous access state remains; fix the state directory and retry.
+
+Token rotation invalidates all remembered browsers at the next start:
 
 ```bash
 bin/workbench-service stop
@@ -92,6 +117,12 @@ trust store, firewall, router or port-forwarding rule. Only the configured IPv4
 address is bound, and clients outside the selected subnet are rejected. Wildcard,
 public and loopback bind addresses are refused for this listener. There is no
 plaintext LAN mode or unauthenticated remote API.
+
+Repeating `lan-setup` with the same healthy configuration reuses its identity.
+Changing the address, subnet or port requires disabling the existing LAN
+configuration first. Configuration, keys and certificates must be owner-only
+regular files inside private state directories; linked or unsafe files are
+rejected.
 
 Install **only `workbench-ca.crt`** on your intended client, transferring it
 through a trusted local method. Keep all `.key` files on the Workbench host.
@@ -145,6 +176,45 @@ must be awake and its firewall must permit the configured listener.
 
 ## 5. Disable LAN or recover access
 
+Inspect configuration and certificate health before changing it:
+
+```bash
+bin/workbench doctor
+bin/workbench doctor --json
+bin/workbench lan-status
+```
+
+`doctor` checks configuration, built UI assets, the local health endpoint and
+whether its PID holds the selected state's HTTP-owner lock. It includes LAN
+diagnostics. It does not start or restart a service, create a login ticket,
+repair state, or probe provider accounts and quota. `--json` includes structured
+details and the responding PID. Use the matching `--state-dir`, `--config` and
+`--port` when diagnosing a custom local instance.
+
+`lan-status` always prints JSON with enabled configuration, origin, allowed
+subnet, certificate dates and SHA-256 fingerprints for the leaf and CA. It
+reports unsafe files, invalid certificates and upcoming expiry without printing
+private keys or login tokens. This inspects saved configuration and certificates;
+it does not prove that a remote device can reach the listener or trusts its CA.
+Both diagnostic commands exit with status 1 when a reported health check fails.
+
+Renew an enabled LAN certificate while retaining the trusted CA:
+
+```bash
+bin/workbench lan-renew
+bin/workbench lan-status
+```
+
+After active work finishes, stop and start Workbench to load the renewed
+certificate. Existing clients keep the same CA trust. New leaf certificates and
+keys are staged in `tls-<address>/leaf-<id>/`; an atomic configuration update
+selects the complete pair. The CA certificate and key stay at the root of
+`tls-<address>/`. Previous leaf files remain available rather than being
+overwritten. A failed generation or activation preserves the enabled pair.
+Do not move or replace the CA directory for routine renewal.
+
+To disable LAN access:
+
 ```bash
 bin/workbench lan-disable
 bin/workbench-service stop
@@ -153,16 +223,22 @@ bin/workbench open
 ```
 
 This removes the LAN listener configuration and retains certificates, workspace
-data and local access. To invalidate existing LAN browser credentials as well,
-rotate the owner token using step 2. If the Mac's address changes, disable LAN,
+data and local access. Revoke individual LAN browser sessions through **Access**,
+or rotate the owner token using step 2 to invalidate all remembered browsers.
+If the Mac's address changes, disable LAN,
 prepare the new address, install the new address's CA on the client, then restart.
-Re-enabling the same address reuses its existing certificate, so inspect its
-expiration first. Remove the old CA from client trust when no longer used.
+Re-enabling the same address reuses its healthy leaf, including a previously
+renewed one, or prepares a replacement for a missing, damaged or expired leaf
+using the retained CA. Remove an old address's CA from client trust when no
+longer used.
 
-For certificate renewal at the same address, stop the service, disable LAN and
-move its `tls-<address>` directory to a private backup. Run `lan-setup` again,
-install the replacement public CA on clients, and restart. Incomplete certificate
-generation fails closed and requires inspecting that directory before retrying.
+Setup, renewal and disable operations share a lock; if another operation is in
+progress, wait for it to finish and retry. New CA generation is staged before
+publication, so a failed attempt can be retried. An older partial setup with an
+intact CA certificate/key pair can recover a missing leaf. Missing or mismatched
+CA files require restoring the original pair; an expired CA needs a deliberate
+new trust setup. Neither diagnosis nor renewal installs certificates into any
+OS trust store.
 
 If a connection link expires, run `open` again. If a remembered browser loses its
 cookie, reconnect it; the job and terminal history remains. Malformed session or

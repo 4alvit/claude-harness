@@ -29,6 +29,9 @@ loopback service behind an SSH tunnel.
   validation, Host validation and loopback listening by default. Optional LAN
   access requires HTTPS and an explicit private address/subnet. No external CDN is
   needed after the UI build.
+- An **Access** panel lists browser sessions and can sign out one, all others,
+  or the current browser without ending terminals or jobs. Mac users can install
+  a local app shortcut; read-only diagnostics report instance and TLS health.
 
 The idle supervisor is ordinary Python code. It does not periodically send an
 LLM a wake-up prompt, add MCP tools to worker startup, or spend model tokens while
@@ -88,6 +91,9 @@ candidate transport, host checks, review and repair.
    using `bin/workbench token`; clear the remember checkbox for a 12-hour session
    that does not survive restart. See [access and LAN setup](WORKBENCH_ACCESS.md)
    for other browsers, revocation, token rotation and optional private HTTPS.
+   The **Access** panel shows signed-in browsers and connection details. Existing
+   v0.3 remembered sessions migrate without requiring a new login; session-store
+   updates are saved atomically before login or revocation takes effect.
 5. Select **Welcome workspace**, open **Shell**, and run:
 
    ```bash
@@ -124,9 +130,61 @@ Before moving the checkout, uninstall and install the service from its new path.
 HTTP output goes to `service.stdout.log` and `service.stderr.log` under the state
 directory. Request logging is disabled to avoid logging WebSocket CSRF tokens.
 
+Only one HTTP process may own a state directory, even if a second process is
+given a different port. `serve` takes `http-owner.lock` before loading the
+instance. It validates TLS and reserves both configured listeners before
+starting job or plan recovery and dispatch. A busy port or unavailable LAN
+address therefore cannot start queued work behind a failed server startup.
+Use the existing service; do not delete a live owner-lock file to bypass it.
+
 Closing the laptop lid and putting the Mac to sleep suspends its computation.
 Workbench cannot make sleeping hardware run jobs. Use an always-on machine for
 overnight work; a host reboot loses tmux processes even though files survive.
+
+### Add the Mac app shortcut
+
+After installing the service for this checkout and state directory:
+
+```bash
+bin/workbench-service install-app
+bin/workbench-service launch
+```
+
+`install-app` creates `~/Applications/Harness Workbench.app`. Open it from Finder
+or add it to the Dock. The app and `launch` use the existing service definition,
+start it if stopped, wait for its local health endpoint and matching state-owner
+PID, and open an authenticated browser connection. Launching again does not
+restart an already-running service. This is a shortcut to the browser UI; it
+does not install another server or bundle the Python runtime.
+
+The installed service must already match the checkout and state directory;
+the launcher refuses a different installation. Pass the same `--state-dir` to
+both installation commands for custom state. The Mac helper uses local port
+18787. If the checkout or interpreter moves, reinstall the service and app
+shortcut after stopping the old service. Startup errors open a local diagnostic
+page with the next command to run.
+
+### Check instance health
+
+```bash
+bin/workbench doctor
+bin/workbench doctor --json
+bin/workbench lan-status
+```
+
+`doctor` checks configuration, built UI assets, the loopback health endpoint,
+the responding PID against the selected state's owner lock, and LAN certificate
+health. It is read-only and does not start a service or probe provider accounts,
+remaining quota or credentials. JSON includes the responding version and PID.
+Use `--state-dir`, `--config` and `--port` to match a custom instance. Exit status
+is 0 for healthy diagnostics and 1 when attention is required.
+
+`lan-status` prints saved LAN configuration and certificate diagnostics as JSON;
+it does not establish remote reachability. `lan-renew` prepares a new leaf
+certificate under the existing CA, retaining client trust. Restart after active
+work finishes to use the new certificate. See the
+[access guide](WORKBENCH_ACCESS.md#5-disable-lan-or-recover-access) for renewal,
+safe recovery and session revocation.
 
 ## Register projects and create workspaces
 
