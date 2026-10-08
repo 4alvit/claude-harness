@@ -1,5 +1,109 @@
 # Validation on this Mac
 
+## 2026-10-07: local Workbench, persistent terminals and bounded jobs
+
+The Workbench implementation in [PR #7](https://github.com/4alvit/claude-harness/pull/7)
+was installed on this Apple Silicon Mac as a user launchd service. The serving
+checkout is `~/victron/claude-harness-workbench`, with private configuration,
+job records and terminal state in `~/.local/state/harness-workbench`.
+The endpoint is `http://127.0.0.1:18787`; the login token stays in the owner-only
+`login-token` file. The primary harness checkout at `~/victron/claude-harness`
+was separately fast-forwarded to merged revision `97c686a`. That source update
+does not prove the proxy or an existing parent MCP connection was reloaded.
+
+The final implementation passed **600 fixture tests in 208.712 seconds, with no
+skips**, including 67 Workbench tests and installed Claude 2.1.267 tests against
+the synthetic loopback provider. Tests used the FCC Python environment, bundled
+artifact Python and the Python non-loopback socket guard. The final log is
+`.state/workbench-review/termination-grace-suite-final.log`. The UI dependency
+install, JavaScript syntax check and production build passed. The installed tmux
+version was 3.7c.
+
+Real tmux/PTY and loopback WebSocket tests exercised shell input/output, resize,
+Ctrl-C, disconnect/reconnect, HTTP service restart with the same shell PID and
+environment, slow-client backpressure, partial writes, cancellation during
+attachment, and logout/expiry during attachment or upgrade. Browser checks
+exercised token login, terminal creation, shell commands, reconnect, worktree
+creation and the job form on desktop and at a 390-by-844 mobile viewport.
+The UTF-8 task counter was checked with ASCII, accented characters and emoji.
+
+Review found and fixed two concrete defects: a group-signalling error could
+escape cleanup and leave a job permanently running; logout during a pending
+terminal attachment could allow output after revocation. Cleanup now records
+uncertainty and releases the worker slot, while authorization is rechecked
+before any newly attached PTY output. A real macOS probe confirmed that an
+unreaped zombie-only process group can return `EPERM`, then `ESRCH` after reaping.
+A bounded, non-mutating group-existence check clears that error only when the
+leader is reaped and the group is gone. Live groups and unconfirmed exits cannot
+be accepted as successful work.
+
+A separate launchd probe ruled out a general missing `SIGCHLD` callback: ordinary
+subprocesses and JobManager fixtures reaped normally. A native agy probe instead
+showed `SIGTERM` followed by an exiting process and a callback roughly 2.01
+seconds later. The original two-second confirmation deadline was too short for
+that observed case. Cleanup now allows up to ten seconds to confirm termination;
+execution deadlines and uncertainty on unconfirmed exits are unchanged.
+
+Native-provider checks were deliberately small and did not enable paid fallback:
+
+- OpenCode 1.18.30 reproduced an upstream `SystemPrompt.environment` crash.
+  An official 1.18.35 binary, verified against its published archive checksum,
+  was staged separately; the global installation was not replaced. Pinning only
+  the main free model still attempted an auxiliary paid title route, which was
+  rejected for insufficient funds. The final configuration pins main and
+  auxiliary routes. A subsequent isolated JobManager review using
+  `opencode/mimo-v2.6-flash-free` completed with nonempty output, no tool calls,
+  no stderr and reported cost zero. This is evidence for that bounded call,
+  not a guarantee that a provider will remain free or available.
+  A later server run demonstrated that `--pure` still loaded the owner's global
+  `fcc-harness` MCP server. The generated free profile now uses separate private
+  HOME/XDG directories and disables project OpenCode configuration. This avoids
+  inheriting those MCP definitions without modifying native owner configuration
+  or copying credentials; administrator policy is not bypassed.
+- agy 1.3.1 with `gemini-3.8-flash-low` and `accept-edits` successfully created
+  an exact Python file through its native file tool in a disposable queued
+  job. Additional probes confirmed that an outside-workspace write and a shell
+  command were denied under this host's native policy. Those denials do not
+  establish an OS sandbox. Leading-dash and slash-command prompt handling was
+  checked. An earlier flag combination denied the intended write despite exit
+  zero; Workbench now rejects its structured `denied_actions` result. Other
+  attempts encountered a native eligibility-request EOF and a timeout; these
+  were not counted as accepted results.
+- A live FCC/North review reached its 180-second deadline without an accepted
+  report. It produced thinking events and a source read, rather than no activity.
+  That run used the primary source before its bounded-Read update. It is retained
+  as failed acceptance evidence, not a successful free-agent benchmark. After
+  the source update, a narrower North smoke run
+  (`20261008T035547Z-67860204`) completed in 18.08 seconds: exactly one README
+  read with `offset=1, limit=20`, followed by `report_result`. Independent checks
+  confirmed the reported heading and unchanged README hash. This establishes
+  the bounded read/report scenario, not general code-review reliability.
+  A subsequent Workbench-launched read job completed normally, but its transcript
+  contained extra reads after the first report. It failed the stricter one-read
+  criterion and remains unaccepted; an erroneous acceptance was revoked with a
+  private audit record. Process completion alone did not establish task quality.
+
+After the cleanup fix and OpenCode profile change, the last two server trials
+ended as ordinary `timed_out` jobs: OpenCode exited with `-15` and agy with `-9`.
+Neither remained running or blocked the workspace as an ambiguous termination.
+The agy native log recorded Google endpoint `EOF` and TLS handshake timeouts,
+without an observed HTTP 401, 403 or 429; this does not establish a quota or
+eligibility denial. The isolated OpenCode log reached its model-stream phase
+about 1.3 seconds after startup and later recorded a separate model-catalog
+fetch `TimeoutError`; no MCP startup messages appeared. That log does not prove
+why the main response failed to arrive before the deadline. No Python output
+file was created. These calls did not pass
+task acceptance. Earlier isolated provider successes must not be read as a
+promise of current network or account readiness.
+
+Private logs and summaries are retained under `.state/workbench-review/` in the
+serving checkout; they are excluded from Git. [Workbench](WORKBENCH.md) documents
+installation, explicit small-task handoffs, quotas, recovery and Linux-over-SSH
+deployment. The Linux procedure was statically checked but not deployed. This
+is a local, single-owner application; it does not verify multi-tenant isolation,
+credential-vault custody, automatic task decomposition or Detachbox's claimed
+development history.
+
 ## 2026-10-06: bounded source reads and FCC review feedback
 
 Three retained jobs motivated this change; their tasks and historical evidence

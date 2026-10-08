@@ -96,16 +96,31 @@ def initialize(state_dir, harness_root):
         "agent": {name: {"model": model} for name in
                   ("build", "plan", "general", "explore", "title", "summary", "compaction")},
     })
+    # Keep this anonymous free profile separate from the owner's native OpenCode
+    # configuration and credentials. These are child-process paths, not an OS
+    # sandbox; system-managed settings and workspace instructions still apply.
+    provider_root = private_dir(private_dir(state / "providers") / "opencode")
+    opencode_env = {
+        key: str(private_dir(provider_root / name))
+        for key, name in {
+            "HOME": "home", "XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data",
+            "XDG_CACHE_HOME": "cache", "XDG_STATE_HOME": "state",
+        }.items()
+    }
+    opencode_env.update({
+        "OPENCODE_AUTO_SHARE": "false", "OPENCODE_DISABLE_AUTOUPDATE": "true",
+        "OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_CONFIG_CONTENT": opencode_policy,
+    })
     providers = {
         "fcc": {"name": "Free Claude · North", "argv": [harness, "run", "--profile", "workspace", "--model", "north", "--max-turns", "12"], "prompt_style": "fcc", "cost_class": "free", "model": "cohere/north-mini-code:free", "cooldown_seconds": 900},
         "opencode": {"name": "OpenCode · MiMo free", "argv": [executable("opencode"), "run", "--pure", "--format", "json", "--title", "Workbench task", "--model", "opencode/mimo-v2.6-flash-free"], "prompt_style": "opencode", "cost_class": "free", "model": "opencode/mimo-v2.6-flash-free", "cooldown_seconds": 900,
-                     "env": {"OPENCODE_AUTO_SHARE": "false", "OPENCODE_DISABLE_AUTOUPDATE": "true", "OPENCODE_CONFIG_CONTENT": opencode_policy}},
+                     "env": opencode_env},
         "agy": {"name": "agy · existing account", "argv": [executable("agy"), "--model", "gemini-3.8-flash-low", "--mode", "accept-edits", "--output-format", "json", "--print-timeout", "600s"], "prompt_style": "agy", "cost_class": "subscription", "model": "gemini-3.8-flash-low", "cooldown_seconds": 900, "env": {"AGY_CLI_DISABLE_AUTO_UPDATE": "true"}},
     }
     commands = {
         "shell": {"name": "Shell", "argv": ["/bin/bash"]},
         "fcc": {"name": "Free Claude", "argv": [harness, "interactive", "--profile", "workspace", "--model", "north"]},
-        "opencode": {"name": "OpenCode", "argv": ["/usr/bin/env", "OPENCODE_CONFIG_CONTENT=" + opencode_policy, executable("opencode"), "--pure", "--model", "opencode/mimo-v2.6-flash-free"]},
+        "opencode": {"name": "OpenCode", "argv": ["/usr/bin/env", *[f"{key}={value}" for key, value in opencode_env.items()], executable("opencode"), "--pure", "--model", "opencode/mimo-v2.6-flash-free"]},
         "agy": {"name": "agy", "argv": [executable("agy"), "--model", "gemini-3.8-flash-low"]},
     }
     value = {"version": 1, "max_running": 2, "projects": {"demo": {"name": "Welcome workspace", "path": str(demo)}}, "providers": providers, "commands": commands}
