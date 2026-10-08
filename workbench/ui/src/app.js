@@ -1,0 +1,589 @@
+import { Terminal } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import '@xterm/xterm/css/xterm.css';
+import './style.css';
+
+const $ = (id) => document.getElementById(id);
+const state = { projects: [], providers: [], terminals: [], jobs: [], commands: [], plans: [], environments: [], environment_capability: {}, csrf_token: '' };
+let projectId = null, authenticated = false, refreshing = false, refreshAgain = false;
+let activeTerminal = null, socket = null, terminal = null, fitAddon = null, terminalObserver = null;
+let reconnectTimer = null, retryCount = 0, terminalGeneration = 0;
+let selectedJob = null, jobDetailBusy = false, closeTerminalId = null, jobAttempt = null, signatures = {};
+let selectedPlan = null, planDetailBusy = false, planActionBusy = false, planAttempt = null, planFormProject = null, environmentFormProject = null, environmentAttempt = null;
+let fileEnvironmentId = null;
+const environmentActions = new Set();
+const selectedTerminals = new Map();
+const taskEncoder = new TextEncoder();
+const TASK_MAX_BYTES = 12000;
+const OBJECTIVE_MAX_BYTES = 4096;
+const stoppedTerminalStates = new Set(['closed', 'exited', 'failed', 'terminated', 'stopped']);
+const runningJobStates = new Set(['queued', 'pending', 'running', 'starting', 'cancelling', 'canceling']);
+const completeJobStates = new Set(['completed', 'complete', 'succeeded', 'success', 'process_complete', 'process-complete']);
+const statusLabels = { queued: 'Queued', pending: 'Pending', running: 'Running', starting: 'Starting', cancelling: 'Cancelling', canceling: 'Cancelling', completed: 'Needs review', complete: 'Needs review', succeeded: 'Needs review', success: 'Needs review', process_complete: 'Needs review', 'process-complete': 'Needs review', accepted: 'Accepted', failed: 'Failed', error: 'Failed', cancelled: 'Cancelled', canceled: 'Cancelled', timed_out: 'Timed out', timeout: 'Timed out', uncertain: 'Needs inspection' };
+Object.assign(statusLabels, { planning: 'Planning', ready: 'Ready to run', needs_review: 'Needs review', blocked: 'Blocked', creating: 'Creating', stopped: 'Stopped', missing: 'Missing' });
+
+function el(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = String(text);
+  return element;
+}
+function icon(name) {
+  const element = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  element.setAttribute('class', 'icon'); element.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', `#i-${name}`); element.append(use); return element;
+}
+function dot(className = '') { return el('span', `status-dot ${className}`); }
+function toast(message, error = false) {
+  const element = el('div', `toast${error ? ' error' : ''}`, message);
+  $('toast-region').append(element); setTimeout(() => element.remove(), error ? 9000 : 4500);
+}
+function formError(id, error) { $(id).textContent = error ? String(error.message || error) : ''; $(id).hidden = !error; }
+function project() { return state.projects.find((item) => String(item.id) === String(projectId)); }
+function projectTerminals() { return state.terminals.filter((item) => String(item.project_id) === String(projectId)); }
+function projectJobs() { return state.jobs.filter((item) => String(item.project_id) === String(projectId)); }
+function projectPlans() { return state.plans.filter((item) => String(item.project_id) === String(projectId)); }
+function projectById(id) { return state.projects.find((item) => String(item.id) === String(id)); }
+function projectType(item = project()) { return item?.environment_id || item?.isolation === 'virtual-machine' ? 'vm' : 'host'; }
+function projectReady(item = project()) { return !!item && (projectType(item) === 'host' || state.environments.some((environment) => String(environment.id) === String(item.environment_id || item.id) && environment.status === 'running' && environment.provisioned === true)); }
+function allowedForProject(item, target = project()) { return item.project_types ? item.project_types.includes(projectType(target)) : projectType(target) === 'host'; }
+function projectProviders(target = project()) { return state.providers.filter((item) => allowedForProject(item, target)); }
+function projectCommands(target = project()) { return state.commands.filter((item) => allowedForProject(item, target)); }
+function jobStatus(job) { return String(job.status || job.state || 'unknown').toLowerCase(); }
+function timestamp(value) {
+  if (!value) return null;
+  const parsed = new Date(typeof value === 'number' && value < 1e12 ? value * 1000 : value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+function age(value) {
+  const time = timestamp(value); if (!time) return '';
+  const minutes = Math.max(0, Math.floor((Date.now() - time.getTime()) / 60000));
+  return minutes < 1 ? 'just now' : minutes < 60 ? `${minutes}m ago` : minutes < 1440 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 1440)}d ago`;
+}
+function providerName(id) { return state.providers.find((item) => String(item.id) === String(id))?.name || String(id || 'Provider'); }
+function commandName(id) { return state.commands.find((item) => String(item.id) === String(id))?.name || String(id || 'Terminal'); }
+function cooldown(provider) {
+  const until = timestamp(provider.cooldown_until);
+  return until && until.getTime() > Date.now() ? Math.ceil((until.getTime() - Date.now()) / 1000) : 0;
+}
+function providerReady(provider) { return provider.available === true && !cooldown(provider); }
+function providerDescription(provider) {
+  const seconds = cooldown(provider);
+  const status = seconds ? `Cooldown · ${seconds < 60 ? `${seconds}s` : `${Math.ceil(seconds / 60)}m`}` : provider.available ? (provider.project_types?.includes('vm') ? 'Guest route configured' : 'Installed') : (provider.status || 'Unavailable');
+  return `${status} · ${String(provider.cost_class || 'cost not reported').replaceAll('_', ' ')}`;
+}
+function changed(key, value) {
+  const signature = JSON.stringify(value); if (signatures[key] === signature) return false;
+  signatures[key] = signature; return true;
+}
+async function api(path, options = {}) {
+  const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), 20000);
+  try {
+    const headers = { Accept: 'application/json', ...options.headers };
+    if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+    if (options.method && options.method !== 'GET' && state.csrf_token) headers['X-CSRF-Token'] = state.csrf_token;
+    const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store', ...options, headers, signal: controller.signal, body: options.body === undefined ? undefined : JSON.stringify(options.body) });
+    const responseText = await response.text();
+    let payload; try { payload = JSON.parse(responseText); } catch { payload = { message: responseText.slice(0, 2000) }; }
+    if (!response.ok) {
+      const reason = payload.error?.message || payload.error || payload.detail || payload.message || `Request failed (${response.status}).`;
+      const error = new Error(typeof reason === 'string' ? reason : JSON.stringify(reason)); error.status = response.status;
+      if (response.status === 401 && path !== '/api/login') showLogin(authenticated ? 'Your session expired. Enter your access token to reconnect.' : '');
+      throw error;
+    }
+    return payload;
+  } catch (error) {
+    if (error.name === 'AbortError') throw new Error('The host did not respond in time. The action may still have reached it. Refresh before trying again.');
+    if (error instanceof TypeError) throw new Error('Cannot reach the host. Check your connection; an action may still have reached it.');
+    throw error;
+  } finally { clearTimeout(timeout); }
+}
+function connectionHealth(connected) {
+  $('host-dot').className = `status-dot ${connected ? 'live' : 'amber'}`;
+  $('host-status').textContent = connected ? 'Connected to host' : 'Host disconnected';
+  $('connection-banner').hidden = connected;
+  if (!connected) $('connection-banner').textContent = 'Connection interrupted. Reconnecting to the host; existing sessions may still be running.';
+}
+function showLogin(message = '') {
+  authenticated = false; disposeTerminal(); $('app').hidden = true; $('boot-screen').hidden = true; $('login-screen').hidden = false;
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  formError('login-error', message); setTimeout(() => $('login-token').focus(), 0);
+}
+async function refreshState() {
+  if (refreshing) { refreshAgain = true; return; } refreshing = true;
+  try {
+    const data = await api('/api/state');
+    for (const key of ['projects', 'providers', 'terminals', 'jobs', 'commands', 'plans', 'environments']) state[key] = Array.isArray(data[key]) ? data[key] : [];
+    state.environment_capability = data.environment_capability || {};
+    state.csrf_token = data.csrf_token || ''; state.version = data.version || ''; authenticated = true;
+    $('app').hidden = false; $('boot-screen').hidden = true; $('login-screen').hidden = true; connectionHealth(true);
+    if (!project()) { projectId = state.projects[0]?.id ?? null; signatures = {}; }
+    render(); if ($('job-detail-dialog').open && selectedJob) refreshJobDetail();
+    if ($('plan-detail-dialog').open && selectedPlan) refreshPlanDetail();
+  } catch (error) {
+    if (error.status !== 401) {
+      connectionHealth(false);
+      if (!authenticated) { showLogin(); formError('login-error', `${error.message} You can enter your token and try again.`); }
+    }
+  } finally { refreshing = false; if (refreshAgain) { refreshAgain = false; queueMicrotask(refreshState); } }
+}
+function render() {
+  const current = project(), terminals = projectTerminals(), jobs = projectJobs(), name = current?.name || 'No workspace configured';
+  $('project-name').textContent = name; $('breadcrumb-project').textContent = name;
+  $('project-path').querySelector('span').textContent = current?.guest_path || current?.path || 'Add an allowed workspace in the host configuration.';
+  $('project-path').disabled = !current?.path && !current?.guest_path;
+  $('isolation-badge').textContent = current ? String(current.isolation || 'host directory').replaceAll('_', ' ').replaceAll('-', ' ') : '';
+  $('isolation-badge').hidden = !current;
+  $('app-version').textContent = state.version ? `v${String(state.version).replace(/^v/, '')}` : '';
+  for (const id of ['new-terminal', 'terminal-add', 'terminal-empty-start']) $(id).disabled = !projectReady() || !projectCommands().length;
+  for (const id of ['new-job', 'job-add']) $(id).disabled = !projectReady();
+  for (const id of ['new-project', 'sidebar-new-project']) $(id).disabled = !state.projects.some((item) => projectType(item) === 'host');
+  $('new-plan').disabled = !projectReady() || !projectProviders().some(providerReady);
+  $('new-environment').disabled = !current || projectType() === 'vm' || state.environment_capability.available === false;
+  const hostNotice = document.querySelector('.host-notice span');
+  hostNotice.replaceChildren(el('strong', '', projectType() === 'vm' ? 'Linux virtual machine. ' : 'Local host workspace. '), document.createTextNode(projectType() === 'vm' ? 'Commands run inside the guest. The host home directory and credentials are not mounted.' : 'A worktree separates files, not permissions. Commands are not sandboxed.'));
+  for (const id of ['terminal-count', 'mobile-terminal-count']) $(id).textContent = terminals.length;
+  for (const id of ['job-count', 'mobile-job-count']) $(id).textContent = jobs.length;
+  const activeJobs = jobs.filter((item) => runningJobStates.has(jobStatus(item))).length;
+  $('workspace-totals').textContent = `${terminals.length} terminal${terminals.length === 1 ? '' : 's'} · ${activeJobs} active job${activeJobs === 1 ? '' : 's'}`;
+  document.title = current ? `${name} · Harness Workbench` : 'Harness Workbench';
+  renderProjects(); renderProviders(); renderTerminals(); renderJobs(); renderPlans(); renderEnvironments();
+}
+function renderProjects() {
+  if (!changed('projects', [projectId, state.projects, state.terminals.map((item) => item.project_id)])) return;
+  const elements = state.projects.map((item) => {
+    const button = el('button', `project-item${String(item.id) === String(projectId) ? ' selected' : ''}`);
+    button.type = 'button'; button.title = item.path || item.name;
+    button.setAttribute('aria-current', String(item.id) === String(projectId) ? 'page' : 'false');
+    button.append(icon(projectType(item) === 'vm' ? 'shield' : String(item.isolation).includes('worktree') ? 'branch' : 'folder'), el('span', 'project-item-name', item.name));
+    const count = state.terminals.filter((session) => String(session.project_id) === String(item.id)).length;
+    if (count) button.append(el('span', 'session-number', count));
+    button.addEventListener('click', () => { projectId = item.id; setSidebar(false); render(); }); return button;
+  });
+  if (!elements.length) elements.push(el('p', 'provider-note', 'No workspaces configured. Add one on the host.'));
+  $('project-list').replaceChildren(...elements);
+}
+function renderProviders() {
+  const providers = projectProviders();
+  $('provider-count').textContent = providers.filter(providerReady).length;
+  if (!changed('providers', [projectId, providers.map((item) => [item.id, item.name, providerDescription(item)])])) return;
+  const elements = providers.map((provider) => {
+    const row = el('div', 'provider-row'); row.title = providerDescription(provider);
+    const copy = el('div', 'provider-copy'); copy.append(el('div', 'provider-name', provider.name), el('div', 'provider-detail', providerDescription(provider)));
+    row.append(el('div', 'provider-monogram', String(provider.name || provider.id).slice(0, 1).toUpperCase()), copy, dot(providerReady(provider) ? '' : cooldown(provider) ? 'amber' : 'muted')); return row;
+  });
+  if (!elements.length) elements.push(el('p', 'provider-note', 'No providers configured.'));
+  $('provider-list').replaceChildren(...elements); if ($('job-dialog').open) updateProviderOptions();
+  if ($('plan-dialog').open) updatePlanProviders();
+}
+function renderTerminals() {
+  const terminals = projectTerminals(); let selectedId = selectedTerminals.get(String(projectId));
+  if (!terminals.some((item) => String(item.id) === String(selectedId))) { selectedId = terminals[0]?.id ?? null; selectedTerminals.set(String(projectId), selectedId); }
+  if (changed('terminals', [projectId, selectedId, terminals, state.commands])) {
+    $('terminal-tabs').replaceChildren(...terminals.map((item, index) => {
+      const active = String(item.id) === String(selectedId), tab = el('div', `terminal-tab${active ? ' active' : ''}`), button = el('button', 'terminal-tab-button');
+      button.type = 'button'; button.setAttribute('role', 'tab'); button.setAttribute('aria-selected', String(active)); button.setAttribute('aria-controls', 'terminal-mount');
+      button.append(dot(stoppedTerminalStates.has(item.state) ? 'muted' : ''), el('span', '', `${commandName(item.command_id)} ${index + 1}`));
+      button.addEventListener('click', () => { selectedTerminals.set(String(projectId), item.id); renderTerminals(); });
+      const close = el('button', 'icon-button'); close.type = 'button'; close.title = 'End host session'; close.setAttribute('aria-label', `End ${commandName(item.command_id)} session ${index + 1}`); close.append(icon('close'));
+      close.addEventListener('click', () => { closeTerminalId = item.id; formError('close-terminal-error', ''); $('close-terminal-dialog').showModal(); });
+      tab.append(button, close); return tab;
+    }));
+  }
+  if (String(activeTerminal?.id ?? '') !== String(selectedId ?? '')) {
+    disposeTerminal(); activeTerminal = terminals.find((item) => String(item.id) === String(selectedId)) || null; if (activeTerminal) createTerminal();
+  } else if (activeTerminal) activeTerminal = terminals.find((item) => String(item.id) === String(selectedId)) || activeTerminal;
+  $('terminal-empty').hidden = !!activeTerminal; $('terminal-mount').hidden = !activeTerminal; $('terminal-actions').hidden = !activeTerminal; $('terminal-keyboard').hidden = !activeTerminal;
+  if (!activeTerminal) { setTerminalStatus('No active session', 'muted'); $('terminal-dimensions').textContent = ''; }
+  else if (stoppedTerminalStates.has(activeTerminal.state)) { setTerminalStatus('Session ended', 'muted'); clearTimeout(reconnectTimer); socket?.close(); }
+}
+function statusBadge(status, label) {
+  const badge = el('span', `job-status ${status.replace(/[^a-z0-9-]/g, '-')}`); badge.append(dot(), document.createTextNode(label || statusLabels[status] || status.replaceAll('_', ' '))); return badge;
+}
+function jobCardTitle(job) {
+  for (const plan of state.plans) {
+    if (plan.planner_job_id === job.id) return `Plan proposal: ${plan.title || 'Preparing steps'}`;
+    const step = planSteps(plan).find((item) => item.job_id === job.id);
+    if (step) return step.title || step.id;
+  }
+  return job.task || 'Untitled task';
+}
+function renderJobs() {
+  const jobs = projectJobs().slice().sort((a, b) => (timestamp(b.created_at)?.getTime() || 0) - (timestamp(a.created_at)?.getTime() || 0));
+  if (!changed('jobs', [projectId, projectReady(), jobs, state.plans, Math.floor(Date.now() / 60000), state.providers.map((item) => [item.id, item.name])])) return;
+  const elements = jobs.map((job) => {
+    const status = jobStatus(job), card = el('button', 'job-card'), head = el('div', 'job-card-head'), footer = el('div', 'job-card-foot');
+    card.type = 'button'; head.append(statusBadge(status), el('span', 'job-age', age(job.created_at))); footer.append(el('span', '', providerName(job.provider_id)), icon('arrow'));
+    const title = jobCardTitle(job);
+    card.append(head, el('p', 'job-task', title), footer); card.setAttribute('aria-label', `${statusLabels[status] || status}: ${title}`);
+    card.addEventListener('click', () => openJob(job)); return card;
+  });
+  if (!elements.length) {
+    const empty = el('div', 'jobs-empty'), button = el('button', 'text-button', 'Start your first job'); button.append(icon('arrow')); button.disabled = !projectReady(); button.addEventListener('click', openJobForm);
+    empty.append(icon('bolt'), el('h3', '', 'A little help goes a long way.'), el('p', '', 'Hand off a focused task to an available provider. Review the output here.'), button); elements.push(empty);
+  }
+  $('job-list').replaceChildren(...elements);
+}
+function planSteps(plan) { return Array.isArray(plan.steps) ? plan.steps : []; }
+function planProgress(plan) {
+  const steps = planSteps(plan), completed = steps.filter((step) => ['completed', 'accepted'].includes(step.status)).length;
+  return { total: steps.length, completed };
+}
+function renderPlans() {
+  const plans = projectPlans().slice().sort((a, b) => (timestamp(b.created_at)?.getTime() || 0) - (timestamp(a.created_at)?.getTime() || 0));
+  $('plan-count').textContent = plans.length;
+  if (!changed('plans', [projectId, plans, Math.floor(Date.now() / 60000)])) return;
+  const cards = plans.map((plan) => {
+    const card = el('button', 'plan-card'), head = el('div', 'job-card-head'), footer = el('div', 'job-card-foot'), progress = planProgress(plan), bar = el('div', 'plan-progress'), fill = el('span');
+    card.type = 'button'; head.append(statusBadge(plan.status), el('span', 'job-age', age(plan.created_at)));
+    fill.style.width = `${progress.total ? progress.completed / progress.total * 100 : 0}%`; bar.append(fill); bar.setAttribute('aria-hidden', 'true');
+    const budget = plan.budgets || {};
+    footer.append(el('span', '', `${progress.completed}/${progress.total} steps complete · ${budget.jobs_submitted ?? 0}/${budget.max_jobs ?? '—'} jobs`), icon('arrow'));
+    card.append(head, el('h3', '', plan.title || plan.objective || 'Plan'), bar, footer);
+    card.setAttribute('aria-label', `${statusLabels[plan.status] || plan.status}: ${plan.title || plan.objective || 'Plan'}`);
+    card.addEventListener('click', () => openPlan(plan)); return card;
+  });
+  if (!cards.length) cards.push(el('p', 'workflow-empty', 'Start with an objective. The planner proposes a dependency map; you decide when the workers begin.'));
+  $('plan-list').replaceChildren(...cards);
+}
+function openPlan(plan) { selectedPlan = plan.id || plan.plan_id; formError('plan-detail-error', ''); renderPlanDetail(plan); $('plan-detail-dialog').showModal(); refreshPlanDetail(); }
+async function refreshPlanDetail() {
+  if (planDetailBusy || !selectedPlan) return; const id = selectedPlan; planDetailBusy = true;
+  try { const payload = await api(`/api/plans/${encodeURIComponent(id)}`); if (selectedPlan === id && $('plan-detail-dialog').open) renderPlanDetail(payload.plan || payload); }
+  catch (error) { if (selectedPlan === id) formError('plan-detail-error', error); } finally { planDetailBusy = false; }
+}
+function jobLink(id, label) {
+  const button = el('button', 'text-button', label); button.type = 'button'; button.append(icon('arrow'));
+  button.addEventListener('click', () => openJob(state.jobs.find((job) => String(job.id) === String(id)) || { id, task: 'Loading job…' })); return button;
+}
+function renderPlanDetail(plan) {
+  if (!changed('plan-detail', [selectedPlan, plan, planActionBusy])) return;
+  const status = plan.status || 'unknown', budget = plan.budgets || {}, steps = planSteps(plan), progress = planProgress(plan);
+  $('plan-detail-meta').replaceChildren(statusBadge(status), el('span', '', `${providerName(plan.planner_provider_id)} → ${providerName(plan.provider_id)}`), el('span', '', timestamp(plan.created_at)?.toLocaleString() || ''));
+  $('plan-detail-objective').textContent = plan.objective || '';
+  const budgetParts = [`${progress.completed}/${progress.total} steps complete`, `${budget.jobs_submitted ?? 0}/${budget.max_jobs ?? '—'} jobs used`, `${budget.max_steps ?? '—'} step maximum`];
+  if (budget.timeout_seconds) budgetParts.push(`${Math.ceil(budget.timeout_seconds / 60)} min per job`);
+  if (plan.deadline) budgetParts.push(`Deadline ${timestamp(plan.deadline)?.toLocaleTimeString() || plan.deadline}`);
+  else if (budget.total_timeout_seconds) budgetParts.push(`${Math.ceil(budget.total_timeout_seconds / 60)} min total budget`);
+  $('plan-detail-budget').replaceChildren(...budgetParts.map((part) => el('span', '', part)));
+  const notes = {
+    planning: 'The planner is proposing steps. Workers do not start until you review and run the plan.',
+    ready: 'Review every step, its dependencies, and acceptance criteria. Run only when the proposal matches your objective.',
+    running: 'The coordinator starts eligible steps with fresh contexts and compact dependency results. You can close this view while it runs.',
+    needs_review: 'The planned jobs completed. Review the changed files, tests, and linked job output before accepting the whole result.',
+    accepted: 'You marked this plan’s result as reviewed and accepted.',
+    blocked: 'The plan stopped before completing its objective. Inspect the step and job details before deciding what to do next.',
+    cancelled: 'The plan is cancelled. Check job details and workspace changes for work that completed before cancellation.'
+  };
+  $('plan-detail-note').textContent = notes[status] || 'Review the plan state and linked job output.';
+  $('plan-detail-jobs').replaceChildren(...(plan.planner_job_id ? [jobLink(plan.planner_job_id, 'Inspect planner job')] : []));
+  $('plan-detail-steps').replaceChildren(...steps.map((step, index) => {
+    const item = el('li', 'plan-step'), head = el('div', 'plan-step-heading');
+    const number = el('span', 'plan-step-number', index + 1); number.setAttribute('aria-hidden', 'true');
+    head.append(number, el('h3', '', step.title || step.id || 'Step'), statusBadge(step.status || 'pending', step.status === 'completed' ? 'Completed' : undefined)); item.append(head, el('p', 'plan-step-copy', step.task || ''));
+    const dependencies = el('p', 'field-help'), acceptance = el('p', 'field-help');
+    dependencies.append(el('strong', '', 'Depends on: '), document.createTextNode(Array.isArray(step.depends_on) && step.depends_on.length ? step.depends_on.join(', ') : 'No prior step'));
+    acceptance.append(el('strong', '', 'Acceptance: '), document.createTextNode(step.acceptance || 'Not provided')); item.append(dependencies, acceptance);
+    if (step.summary) {
+      item.append(el('p', 'field-help', 'Worker report · not independently verified'));
+      item.append(el('p', 'plan-step-evidence', typeof step.summary === 'string' ? step.summary : JSON.stringify(step.summary, null, 2)));
+    }
+    if (step.error_code) item.append(el('p', 'environment-error', step.error_code));
+    if (step.job_id) item.append(jobLink(step.job_id, 'Inspect step job')); return item;
+  }));
+  $('plan-run').hidden = status !== 'ready'; $('plan-accept').hidden = status !== 'needs_review'; $('plan-cancel').hidden = !['planning', 'ready', 'running', 'blocked'].includes(status);
+  for (const action of ['run', 'accept', 'cancel']) $(`plan-${action}`).disabled = planActionBusy;
+  formError('plan-detail-error', ['blocked', 'failed', 'uncertain'].includes(status) ? plan.reason || plan.error_code || '' : '');
+}
+function renderEnvironments() {
+  $('environment-count').textContent = state.environments.length;
+  const capability = state.environment_capability;
+  $('environment-capability').textContent = capability.available === false ? capability.reason || 'Virtual machines are unavailable. Check the host setup in the Workbench guide.' : 'Dedicated Linux guests. No host home or credential mounts. Create from a host workspace’s committed HEAD.';
+  if (!changed('environments', [projectId, state.environments, [...environmentActions]])) return;
+  const cards = state.environments.map((environment) => {
+    const card = el('article', 'environment-card'), head = el('div', 'job-card-head'), actions = el('div', 'environment-actions'), environmentProject = projectById(environment.project_id || environment.id);
+    head.append(statusBadge(environment.status || 'unknown'), el('span', 'job-age', age(environment.created_at))); card.append(head, el('h3', '', environment.name || environment.id));
+    card.append(el('p', 'environment-resources', `${environment.cpus ?? 2} CPUs · ${environment.memory_gib ?? 2} GiB RAM · ${environment.disk_gib ?? 10} GiB disk`));
+    if (environment.source_commit) card.append(el('p', 'environment-resources', `Committed snapshot ${String(environment.source_commit).slice(0, 12)}`));
+    if (environment.last_operation_error || environment.error) card.append(el('p', 'environment-error', environment.last_operation_error || environment.error));
+    const open = el('button', 'button secondary', 'Open workspace'); open.type = 'button'; open.disabled = !environmentProject;
+    open.addEventListener('click', () => { projectId = environmentProject.id; render(); document.querySelector('.workspace-heading').scrollIntoView({ block: 'start', behavior: 'instant' }); }); actions.append(open);
+    const read = el('button', 'button secondary', 'Read file'); read.type = 'button'; read.disabled = environment.status !== 'running' || environment.provisioned !== true || environmentActions.has(environment.id);
+    read.addEventListener('click', () => { fileEnvironmentId = environment.id; $('read-file-environment').textContent = `Read from ${environment.name || environment.id}: ${environment.guest_path || '/home/workbench/workspace'}`; $('read-file-path').value = ''; $('read-file-output').textContent = ''; $('read-file-copy').disabled = true; formError('read-file-error', ''); $('read-file-dialog').showModal(); }); actions.append(read);
+    const action = environment.status === 'running' ? 'stop' : 'start', control = el('button', 'button secondary', action === 'stop' ? 'Stop VM' : 'Start VM'); control.type = 'button';
+    control.disabled = environmentActions.has(environment.id) || !['running', 'stopped', 'error'].includes(environment.status) || (action === 'start' && environment.provisioned !== true);
+    control.addEventListener('click', async () => {
+      environmentActions.add(environment.id); renderEnvironments();
+      try { await api(`/api/environments/${encodeURIComponent(environment.id)}/${action}`, { method: 'POST', body: {} }); await refreshState(); toast(action === 'stop' ? 'VM stop requested.' : 'VM start requested.'); }
+      catch (error) { toast(error.message, true); } finally { environmentActions.delete(environment.id); renderEnvironments(); }
+    }); actions.append(control); card.append(actions); return card;
+  });
+  if (!cards.length) cards.push(el('p', 'workflow-empty', 'No virtual machines yet. Create one to work on a committed snapshot in a separate Linux guest.'));
+  $('environment-list').replaceChildren(...cards);
+}
+function setTerminalStatus(message, kind = '') { $('terminal-status').textContent = message; $('terminal-dot').className = `status-dot ${kind}`; }
+function fitTerminal() {
+  if (!terminal || !fitAddon || !$('terminal-mount').getBoundingClientRect().width) return;
+  try { fitAddon.fit(); $('terminal-dimensions').textContent = `${terminal.cols} × ${terminal.rows}`;
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'resize', cols: terminal.cols, rows: terminal.rows }));
+  } catch { /* A hidden mobile panel is fit when it becomes visible. */ }
+}
+function disposeTerminal() {
+  terminalGeneration += 1; clearTimeout(reconnectTimer); reconnectTimer = null; socket?.close(); socket = null;
+  terminalObserver?.disconnect(); terminalObserver = null; terminal?.dispose(); terminal = null; fitAddon = null; activeTerminal = null; retryCount = 0;
+  $('terminal-mount').replaceChildren(); $('terminal-overlay').hidden = true;
+}
+function createTerminal() {
+  $('terminal-mount').hidden = false;
+  terminal = new Terminal({ cursorBlink: true, fontSize: window.matchMedia('(max-width: 640px)').matches ? 11 : 12, fontFamily: '"SFMono-Regular", Consolas, "Liberation Mono", monospace', lineHeight: 1.25, scrollback: 5000, convertEol: false, allowProposedApi: false, allowTransparency: false,
+    theme: { background: '#141819', foreground: '#c9d8d0', cursor: '#86cfbc', cursorAccent: '#141819', selectionBackground: '#385b4d', black: '#26332d', red: '#df8d86', green: '#94c9a2', yellow: '#d8c08c', blue: '#8cb4d3', magenta: '#bd9bc8', cyan: '#88c7bf', white: '#d1dbd5', brightBlack: '#667b6f', brightRed: '#f3a59f', brightGreen: '#b6e4bd', brightYellow: '#e8d5a8', brightBlue: '#b3d4ed', brightMagenta: '#d8b8e3', brightCyan: '#aae5dc', brightWhite: '#edf4ee' } });
+  fitAddon = new FitAddon(); terminal.loadAddon(fitAddon); terminal.open($('terminal-mount'));
+  terminal.onData((data) => sendInput(data, false));
+  terminal.onResize(({ cols, rows }) => { if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'resize', cols, rows })); });
+  terminalObserver = new ResizeObserver(() => requestAnimationFrame(fitTerminal)); terminalObserver.observe($('terminal-mount')); requestAnimationFrame(fitTerminal); connectTerminal();
+}
+function connectTerminal() {
+  if (!terminal || !activeTerminal || !authenticated) return;
+  if (stoppedTerminalStates.has(activeTerminal.state)) { setTerminalStatus('Session ended', 'muted'); return; }
+  if (!navigator.onLine) { setTerminalStatus('Offline · waiting to reconnect', 'amber'); return; }
+  clearTimeout(reconnectTimer); const generation = ++terminalGeneration; socket?.close(); terminal.reset();
+  setTerminalStatus(retryCount ? 'Reconnecting…' : 'Connecting…', 'amber');
+  $('terminal-overlay').textContent = retryCount ? 'Reconnecting to the persistent host session…' : 'Connecting to your terminal…'; $('terminal-overlay').hidden = false;
+  const url = new URL(`/api/terminals/${encodeURIComponent(activeTerminal.id)}/ws`, window.location.href); url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; url.searchParams.set('csrf', state.csrf_token);
+  const connection = new WebSocket(url); connection.binaryType = 'arraybuffer'; socket = connection;
+  connection.addEventListener('open', () => { if (generation !== terminalGeneration) return; retryCount = 0; setTerminalStatus('Connected · host session', 'live'); $('terminal-overlay').hidden = true; fitTerminal(); terminal.focus(); });
+  connection.addEventListener('message', (event) => {
+    if (generation !== terminalGeneration || !terminal) return;
+    if (event.data instanceof ArrayBuffer) { terminal.write(new Uint8Array(event.data)); return; }
+    if (typeof event.data !== 'string') return;
+    try {
+      const message = JSON.parse(event.data);
+      if (message.type === 'status') { const status = message.state || message.status;
+        if (stoppedTerminalStates.has(status)) { activeTerminal.state = status; setTerminalStatus(message.message || 'Session ended', 'muted'); $('terminal-overlay').hidden = true; }
+        else if (status || message.message) setTerminalStatus(message.message || status, status === 'error' ? 'red' : 'live'); return;
+      }
+      if (message.type === 'output' && typeof message.data === 'string') { terminal.write(message.data); return; }
+      if (message.type === 'error') { setTerminalStatus(message.message || 'Terminal error', 'red'); return; }
+    } catch { /* Non-JSON text frames are terminal output. */ }
+    terminal.write(event.data);
+  });
+  connection.addEventListener('close', (event) => {
+    if (generation !== terminalGeneration || !activeTerminal) return;
+    if (stoppedTerminalStates.has(activeTerminal.state)) { setTerminalStatus('Session ended', 'muted'); $('terminal-overlay').hidden = true; return; }
+    setTerminalStatus('Disconnected · retrying', 'amber'); $('terminal-overlay').textContent = 'Connection interrupted. Your session may still be running on the host.'; $('terminal-overlay').hidden = false;
+    if ([1008, 4401, 4403].includes(event.code)) refreshState(); retryCount += 1; reconnectTimer = setTimeout(connectTerminal, Math.min(30000, 1000 * 2 ** Math.min(retryCount - 1, 5)));
+  });
+  connection.addEventListener('error', () => { if (generation === terminalGeneration) setTerminalStatus('Connection unavailable', 'amber'); });
+}
+function sendInput(data, focus = true) {
+  if (!socket || socket.readyState !== WebSocket.OPEN) { if (focus) toast('The terminal is disconnected. Reconnect before sending input.', true); return false; }
+  let chunk = '';
+  for (const character of data) {
+    if (chunk.length + character.length > 4096) { socket.send(JSON.stringify({ type: 'input', data: chunk })); chunk = ''; }
+    chunk += character;
+  }
+  if (chunk) socket.send(JSON.stringify({ type: 'input', data: chunk }));
+  if (focus) terminal?.focus(); return true;
+}
+function options(items, label) { return items.map((item) => { const option = el('option', '', label(item)); option.value = item.id; return option; }); }
+function openTerminalForm() {
+  if (!project()) return;
+  $('terminal-environment').replaceChildren(...state.projects.map((item) => { const option = el('option', '', `${item.name} · ${projectType(item) === 'vm' ? 'Linux VM' : 'Host'}`); option.value = item.id; option.disabled = !projectReady(item); return option; }));
+  $('terminal-environment').value = String(projectId); updateTerminalTarget(); formError('terminal-form-error', ''); $('terminal-dialog').showModal();
+}
+function updateTerminalTarget() {
+  const target = projectById($('terminal-environment').value), commands = projectCommands(target);
+  $('terminal-command').replaceChildren(...options(commands, (command) => command.name || command.id));
+  $('terminal-submit').disabled = !projectReady(target) || !commands.length;
+  $('terminal-environment-note').textContent = projectType(target) === 'vm' ? 'Runs inside the Linux guest. Host credentials and home files are not mounted.' : `Runs in ${target?.name || 'the workspace'} with your host permissions.`;
+}
+function updateProviderOptions() {
+  const prior = $('job-provider').value, providers = projectProviders();
+  $('job-provider').replaceChildren(...providers.map((provider) => { const option = el('option', '', `${provider.name} — ${providerDescription(provider)}`); option.value = provider.id; option.disabled = !providerReady(provider); return option; }));
+  $('job-provider').value = providers.some((item) => String(item.id) === prior && providerReady(item)) ? prior : String(providers.find(providerReady)?.id || '');
+  $('job-submit').disabled = $('job-form').dataset.submitting === 'true' || !projectReady() || !providers.some(providerReady); updateProviderNote();
+}
+function updateProviderNote() {
+  const provider = state.providers.find((item) => String(item.id) === $('job-provider').value);
+  $('job-provider-note').textContent = provider ? providerDescription(provider) : 'No provider is currently available. Check the host configuration or wait for a cooldown.';
+}
+function updateTaskCount() {
+  const bytes = taskEncoder.encode($('job-task').value).byteLength;
+  const tooLong = bytes > TASK_MAX_BYTES;
+  $('task-count').textContent = `${bytes.toLocaleString()} / 12,000 bytes`;
+  $('task-count').classList.toggle('over-limit', tooLong);
+  $('job-task').setCustomValidity(tooLong ? 'Task must be at most 12,000 UTF-8 bytes. Shorten the task to continue.' : '');
+  $('job-task').setAttribute('aria-invalid', String(tooLong));
+  return bytes;
+}
+function openJobForm() { if (!projectReady()) return; updateProviderOptions(); updateTaskCount(); $('job-project-label').textContent = project().name; formError('job-form-error', ''); $('job-dialog').showModal(); }
+function openProjectForm() { setSidebar(false); const projects = state.projects.filter((item) => projectType(item) === 'host'); $('project-source').replaceChildren(...options(projects, (item) => item.name)); $('project-source').value = String(projects.some((item) => String(item.id) === String(projectId)) ? projectId : projects[0]?.id || ''); formError('project-form-error', ''); $('project-dialog').showModal(); }
+function updatePlanCount() {
+  const bytes = taskEncoder.encode($('plan-objective').value).byteLength, tooLong = bytes > OBJECTIVE_MAX_BYTES;
+  $('plan-objective-count').textContent = `${bytes.toLocaleString()} / 4,096 bytes`; $('plan-objective-count').classList.toggle('over-limit', tooLong);
+  $('plan-objective').setCustomValidity(tooLong ? 'Objective must be at most 4,096 UTF-8 bytes.' : ''); $('plan-objective').setAttribute('aria-invalid', String(tooLong)); return bytes;
+}
+function updatePlanProviders() {
+  const target = projectById(planFormProject), providers = projectProviders(target);
+  for (const id of ['plan-planner', 'plan-worker']) {
+    const prior = $(id).value;
+    $(id).replaceChildren(...providers.map((provider) => { const option = el('option', '', `${provider.name} — ${providerDescription(provider)}`); option.value = provider.id; option.disabled = !providerReady(provider); return option; }));
+    const preferred = id === 'plan-planner' ? 'fcc-planner' : 'fcc';
+    const fallback = providers.find((item) => String(item.id) === preferred && providerReady(item)) || providers.find(providerReady);
+    $(id).value = providers.some((item) => String(item.id) === prior && providerReady(item)) ? prior : String(fallback?.id || '');
+  }
+  $('plan-submit').disabled = $('plan-form').dataset.submitting === 'true' || !projectReady(target) || !providers.some(providerReady); updatePlanProviderNote();
+}
+function updatePlanProviderNote() {
+  const planner = state.providers.find((item) => String(item.id) === $('plan-planner').value), worker = state.providers.find((item) => String(item.id) === $('plan-worker').value);
+  $('plan-provider-note').textContent = planner && worker ? `Planner: ${providerDescription(planner)}. Worker: ${providerDescription(worker)}. Check account limits before starting.` : 'No provider is available for this workspace.';
+}
+function openPlanForm() { if (!projectReady()) return; planFormProject = projectId; updatePlanProviders(); updatePlanCount(); formError('plan-form-error', ''); $('plan-dialog').showModal(); }
+function openEnvironmentForm() { if (!project() || projectType() === 'vm') return; environmentFormProject = projectId; $('environment-project-label').textContent = `Source: ${project().name}. Only files in the committed HEAD are copied.`; formError('environment-form-error', ''); $('environment-dialog').showModal(); }
+function openJob(job) { selectedJob = job.id; formError('job-detail-error', ''); renderJobDetail(job); $('job-detail-dialog').showModal(); refreshJobDetail(); }
+async function refreshJobDetail() {
+  if (jobDetailBusy || !selectedJob) return; const id = selectedJob; jobDetailBusy = true;
+  try { const payload = await api(`/api/jobs/${encodeURIComponent(id)}`); if (selectedJob === id && $('job-detail-dialog').open) renderJobDetail(payload.job || payload); }
+  catch (error) { if (selectedJob === id) formError('job-detail-error', error); } finally { jobDetailBusy = false; }
+}
+function renderJobDetail(job) {
+  const status = jobStatus(job), meta = [statusBadge(status), el('span', '', providerName(job.provider_id)), el('span', '', timestamp(job.created_at)?.toLocaleString() || '')];
+  if (job.exit_code !== undefined && job.exit_code !== null) meta.push(el('span', '', `Exit code ${job.exit_code}`));
+  $('job-detail-meta').replaceChildren(...meta); $('job-detail-task').textContent = job.task || '';
+  let output = job.output;
+  if (output === undefined && (job.stdout !== undefined || job.stderr !== undefined)) output = [job.stdout, job.stderr].filter(Boolean).join('\n');
+  if (output === undefined && job.result !== undefined) output = typeof job.result === 'string' ? job.result : JSON.stringify(job.result, null, 2);
+  if (output !== undefined && typeof output !== 'string') output = JSON.stringify(output, null, 2);
+  $('job-detail-output').textContent = output || (runningJobStates.has(status) ? 'Waiting for output…' : 'No output was returned.'); $('job-output-copy').disabled = !output;
+  $('job-cancel').hidden = !runningJobStates.has(status); $('job-cancel').disabled = ['cancelling', 'canceling'].includes(status); $('job-accept').hidden = !completeJobStates.has(status); $('job-resolve').hidden = status !== 'uncertain';
+  const truncated = job.output_truncated || job.truncated || job.stdout_truncated || job.stderr_truncated;
+  const limitSeconds = Number(job.timeout_seconds) || 600;
+  const limit = limitSeconds % 60 === 0 ? `${limitSeconds / 60} minute` : `${limitSeconds} second`;
+  const note = status === 'accepted' ? 'You marked this result as reviewed and accepted.' : completeJobStates.has(status) ? 'The process completed. Review the task and output before accepting the result.' : runningJobStates.has(status) ? `This job has a ${limit} limit. You can close this view while it runs.` : 'Review the output and any error before starting another job.';
+  $('job-detail-note').textContent = `${note}${truncated ? ' Output is truncated to the host’s display limit.' : ''}`;
+  formError('job-detail-error', ['failed', 'error', 'timed_out', 'timeout', 'uncertain'].includes(status) ? (job.error || job.reason) : '');
+}
+async function copyText(text, success) {
+  if (!text) { toast('Select some terminal text to copy.'); return; }
+  try { await navigator.clipboard.writeText(text); toast(success || 'Copied to clipboard.'); }
+  catch { toast('Clipboard access was blocked. Use your browser’s copy command on the selected text.', true); }
+}
+function setSidebar(open) { $('sidebar').classList.toggle('open', open); $('sidebar-scrim').hidden = !open; $('menu-button').setAttribute('aria-expanded', String(open)); }
+function setMobileView(view) { $('workspace-grid').dataset.mobileView = view; $('mobile-terminal-tab').setAttribute('aria-selected', String(view === 'terminal')); $('mobile-jobs-tab').setAttribute('aria-selected', String(view === 'jobs')); if (view === 'terminal') requestAnimationFrame(fitTerminal); }
+function actionForm(id, errorId, action) {
+  $(id).addEventListener('submit', async (event) => { event.preventDefault(); const submit = $(id).querySelector('[type=submit]'); if (submit.disabled) return; submit.disabled = true; $(id).dataset.submitting = 'true'; formError(errorId, '');
+    try { await action(); } catch (error) { formError(errorId, error); } finally {
+      $(id).dataset.submitting = 'false'; submit.disabled = false;
+      if (id === 'job-form') updateProviderOptions();
+      if (id === 'plan-form') updatePlanProviders();
+      if (id === 'terminal-form') updateTerminalTarget();
+    }
+  });
+}
+actionForm('login-form', 'login-error', async () => { await api('/api/login', { method: 'POST', body: { token: $('login-token').value.trim() } }); $('login-token').value = ''; signatures = {}; await refreshState(); });
+actionForm('terminal-form', 'terminal-form-error', async () => {
+  const targetId = $('terminal-environment').value, target = projectById(targetId);
+  if (!projectReady(target)) throw new Error('Start this environment before opening a terminal.');
+  const payload = await api('/api/terminals', { method: 'POST', body: { project_id: targetId, command_id: $('terminal-command').value } }); projectId = targetId; selectedTerminals.set(String(projectId), (payload.terminal || payload).id);
+  $('terminal-dialog').close(); setMobileView('terminal'); await refreshState(); toast(projectType(target) === 'vm' ? 'Terminal started in the Linux guest.' : 'Terminal started on the host.');
+});
+actionForm('job-form', 'job-form-error', async () => {
+  const bytes = updateTaskCount();
+  if (bytes > TASK_MAX_BYTES) throw new Error('Task must be at most 12,000 UTF-8 bytes. Shorten the task to continue.');
+  const task = $('job-task').value.trim(); if (!task) throw new Error('Describe the task before starting a job.');
+  const providerId = $('job-provider').value, provider = projectProviders().find((item) => String(item.id) === providerId); if (!projectReady() || !provider || !providerReady(provider)) throw new Error('Choose an available provider in a running environment.');
+  const signature = JSON.stringify([projectId, providerId, task]); if (!jobAttempt || jobAttempt.signature !== signature) jobAttempt = { signature, key: crypto.randomUUID() };
+  await api('/api/jobs', { method: 'POST', body: { project_id: projectId, provider_id: providerId, task, timeout_seconds: 600, idempotency_key: jobAttempt.key } });
+  jobAttempt = null; $('job-task').value = ''; updateTaskCount(); $('job-dialog').close(); setMobileView('jobs'); await refreshState(); toast('Job submitted. Review its result when the process completes.');
+});
+actionForm('project-form', 'project-form-error', async () => {
+  const payload = await api('/api/projects', { method: 'POST', body: { source_id: $('project-source').value, name: $('project-label').value.trim() } }); projectId = (payload.project || payload).id;
+  $('project-label').value = ''; $('project-dialog').close(); await refreshState(); toast('Worktree created. Its commands still use host permissions.');
+});
+actionForm('plan-form', 'plan-form-error', async () => {
+  if (updatePlanCount() > OBJECTIVE_MAX_BYTES) throw new Error('Objective must be at most 4,096 UTF-8 bytes.');
+  const objective = $('plan-objective').value.trim(), target = projectById(planFormProject), providers = projectProviders(target);
+  if (!objective) throw new Error('Describe the objective and acceptance criteria.');
+  if (!projectReady(target)) throw new Error('Start this environment before planning.');
+  const providerId = $('plan-worker').value, plannerProviderId = $('plan-planner').value;
+  if (![providerId, plannerProviderId].every((id) => providers.some((provider) => String(provider.id) === id && providerReady(provider)))) throw new Error('Choose available planner and worker providers.');
+  const maxSteps = Number($('plan-max-steps').value), maxJobs = Number($('plan-max-jobs').value), minutes = Number($('plan-deadline').value);
+  if (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 8) throw new Error('Choose 1 to 8 steps.');
+  if (!Number.isInteger(maxJobs) || maxJobs < 2 || maxJobs > 9) throw new Error('Choose 2 to 9 jobs, including the planner.');
+  if (maxJobs < maxSteps + 1) throw new Error('Allow at least one planner job plus one job for each step.');
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 480) throw new Error('Choose a time budget from 1 to 480 minutes.');
+  const body = { project_id: planFormProject, provider_id: providerId, planner_provider_id: plannerProviderId, objective, max_steps: maxSteps, max_jobs: maxJobs, timeout_seconds: Math.min(600, minutes * 60), total_timeout_seconds: minutes * 60 };
+  const signature = JSON.stringify(body); if (!planAttempt || planAttempt.signature !== signature) planAttempt = { signature, key: crypto.randomUUID() };
+  const payload = await api('/api/plans', { method: 'POST', body: { ...body, idempotency_key: planAttempt.key } });
+  planAttempt = null; $('plan-objective').value = ''; updatePlanCount(); $('plan-dialog').close(); await refreshState(); openPlan(payload.plan || payload); toast('Planner started. Review its proposed steps before running the plan.');
+});
+actionForm('environment-form', 'environment-form-error', async () => {
+  const body = { source_id: environmentFormProject, name: $('environment-name').value.trim() }, signature = JSON.stringify(body);
+  if (!environmentAttempt || environmentAttempt.signature !== signature) environmentAttempt = { signature, key: crypto.randomUUID() };
+  await api('/api/environments', { method: 'POST', body: { ...body, idempotency_key: environmentAttempt.key } });
+  environmentAttempt = null; $('environment-name').value = ''; $('environment-dialog').close(); await refreshState(); toast('VM creation started. Its status will update here.');
+});
+actionForm('read-file-form', 'read-file-error', async () => {
+  const path = $('read-file-path').value.trim(), environmentId = fileEnvironmentId;
+  if (!path || path.startsWith('/') || path.split('/').includes('..')) throw new Error('Use a relative path inside the VM workspace.');
+  $('read-file-output').textContent = ''; $('read-file-copy').disabled = true;
+  const payload = await api(`/api/environments/${encodeURIComponent(environmentId)}/file?path=${encodeURIComponent(path)}`);
+  if (environmentId === fileEnvironmentId && $('read-file-dialog').open) { $('read-file-output').textContent = payload.text || '(Empty file)'; $('read-file-copy').disabled = !payload.text; }
+});
+actionForm('close-terminal-form', 'close-terminal-error', async () => { await api(`/api/terminals/${encodeURIComponent(closeTerminalId)}`, { method: 'DELETE' }); $('close-terminal-dialog').close(); await refreshState(); toast('Host terminal session ended.'); });
+for (const id of ['new-terminal', 'terminal-add', 'terminal-empty-start']) $(id).addEventListener('click', openTerminalForm);
+for (const id of ['new-job', 'job-add']) $(id).addEventListener('click', openJobForm);
+for (const id of ['new-project', 'sidebar-new-project']) $(id).addEventListener('click', openProjectForm);
+$('new-plan').addEventListener('click', openPlanForm);
+$('new-environment').addEventListener('click', openEnvironmentForm);
+for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', () => $(button.dataset.close).close());
+$('terminal-environment').addEventListener('change', updateTerminalTarget);
+$('job-provider').addEventListener('change', updateProviderNote);
+$('job-task').addEventListener('input', updateTaskCount);
+$('plan-objective').addEventListener('input', updatePlanCount);
+$('read-file-copy').addEventListener('click', () => copyText($('read-file-output').textContent, 'File content copied.'));
+for (const id of ['plan-planner', 'plan-worker']) $(id).addEventListener('change', updatePlanProviderNote);
+$('project-path').addEventListener('click', () => copyText(project()?.guest_path || project()?.path, 'Workspace path copied.'));
+$('menu-button').addEventListener('click', () => setSidebar(!$('sidebar').classList.contains('open'))); $('sidebar-scrim').addEventListener('click', () => setSidebar(false));
+$('mobile-terminal-tab').addEventListener('click', () => setMobileView('terminal')); $('mobile-jobs-tab').addEventListener('click', () => setMobileView('jobs'));
+$('terminal-copy').addEventListener('click', () => copyText(terminal?.getSelection()));
+$('terminal-paste').addEventListener('click', async () => {
+  if (socket?.readyState !== WebSocket.OPEN) { toast('Reconnect the terminal before pasting.', true); return; }
+  try { const text = await navigator.clipboard.readText(); if (text) { terminal?.paste(text); terminal?.focus(); } else toast('Your clipboard is empty.'); }
+  catch { toast('Clipboard access was blocked. Focus the terminal and use your browser’s paste command.', true); }
+});
+$('terminal-interrupt').addEventListener('click', () => sendInput('\u0003')); $('terminal-reconnect').addEventListener('click', () => { retryCount = 0; connectTerminal(); });
+for (const button of $('terminal-keyboard').querySelectorAll('button')) button.addEventListener('click', () => sendInput(button.dataset.key.replace(/\\u001b/g, '\u001b').replace(/\\u0003/g, '\u0003').replace(/\\u0004/g, '\u0004').replace(/\\t/g, '\t')));
+$('job-output-copy').addEventListener('click', () => copyText($('job-detail-output').textContent, 'Job output copied.'));
+for (const action of ['cancel', 'accept']) $(`job-${action}`).addEventListener('click', async () => {
+  const button = $(`job-${action}`); button.disabled = true; formError('job-detail-error', '');
+  try { await api(`/api/jobs/${encodeURIComponent(selectedJob)}/${action}`, { method: 'POST', body: {} }); await refreshJobDetail(); await refreshState(); toast(action === 'accept' ? 'Result marked as reviewed and accepted.' : 'Cancellation requested.'); }
+  catch (error) { formError('job-detail-error', error); } finally { button.disabled = false; }
+});
+$('job-resolve').addEventListener('click', () => { $('resolve-note').value = ''; formError('resolve-form-error', ''); $('resolve-dialog').showModal(); });
+actionForm('resolve-form', 'resolve-form-error', async () => {
+  const note = $('resolve-note').value.trim();
+  if (note.length < 10) throw new Error('Record at least 10 characters describing your inspection.');
+  await api(`/api/jobs/${encodeURIComponent(selectedJob)}/resolve`, { method: 'POST', body: { note } });
+  $('resolve-dialog').close(); await refreshJobDetail(); await refreshState(); toast('Inspection recorded. The workspace queue is released.');
+});
+$('job-detail-dialog').addEventListener('close', () => { selectedJob = null; });
+$('plan-detail-dialog').addEventListener('close', () => { selectedPlan = null; });
+for (const action of ['run', 'cancel', 'accept']) $(`plan-${action}`).addEventListener('click', async () => {
+  if (!selectedPlan || planActionBusy) return; const id = selectedPlan; planActionBusy = true;
+  for (const name of ['run', 'cancel', 'accept']) $(`plan-${name}`).disabled = true; formError('plan-detail-error', '');
+  try {
+    await api(`/api/plans/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: {} });
+    await refreshPlanDetail(); await refreshState(); toast(action === 'run' ? 'Plan started. Each step receives a fresh bounded context.' : action === 'accept' ? 'Plan result marked as reviewed and accepted.' : 'Plan cancellation requested.');
+  } catch (error) { if (selectedPlan === id) formError('plan-detail-error', error); }
+  finally { planActionBusy = false; for (const name of ['run', 'cancel', 'accept']) $(`plan-${name}`).disabled = false; }
+});
+window.addEventListener('online', () => { refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); });
+window.addEventListener('offline', () => { connectionHealth(false); setTerminalStatus('Offline · waiting to reconnect', 'amber'); });
+window.addEventListener('pageshow', (event) => { if (event.persisted) { refreshState(); if (terminal) connectTerminal(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && authenticated) { refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); fitTerminal(); } });
+window.visualViewport?.addEventListener('resize', fitTerminal); window.addEventListener('resize', fitTerminal);
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape') setSidebar(false); });
+setInterval(() => { if (authenticated && document.visibilityState === 'visible') refreshState(); }, 3000);
+refreshState();
