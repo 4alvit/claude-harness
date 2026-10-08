@@ -256,8 +256,17 @@ class Workbench:
 
         sender = timer = None
         try:
+            # Attachment runs in a worker thread. A logout, eviction or expiry
+            # during that wait must revoke this pending upgrade as well.
+            if self.session(request) is not session:
+                raise web.HTTPUnauthorized(text="Sign in to Workbench")
             await socket.prepare(request)
             self.websockets.add((socket, key))
+            # prepare() can also yield after sending the upgrade headers. Close
+            # without emitting PTY bytes if authorization changed in that gap.
+            if self.sessions.get(key) is not session or session["expires"] < time.time():
+                await socket.close(code=1008, message=b"Session no longer valid")
+                return socket
             os.set_blocking(fd, False)
             loop.add_reader(fd, readable)
             sender = asyncio.create_task(output())

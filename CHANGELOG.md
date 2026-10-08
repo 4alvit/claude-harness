@@ -19,6 +19,11 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 - Add macOS service management, English installation/use/recovery examples,
   Linux SSH deployment guidance and a sourced review of the Detachbox claims.
 - Add real tmux and WebSocket fixtures and build the terminal UI in CI.
+- Preserve process-group cleanup failures as actionable uncertain jobs instead
+  of leaving an unowned running record or accepting an ambiguous exit.
+- Allow bounded confirmation of delayed native process termination on macOS,
+  recheck authentication during terminal attachment, and isolate the anonymous
+  OpenCode profile from owner/project MCP configuration.
 
 ## Unreleased — bounded reads and actionable review failures
 

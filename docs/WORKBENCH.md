@@ -23,6 +23,10 @@ loopback service behind an SSH tunnel.
   validation, Host validation and loopback-only listening. No external CDN is
   needed after the UI build.
 
+The idle supervisor is ordinary Python code. It does not periodically send an
+LLM a wake-up prompt, add MCP tools to worker startup, or spend model tokens while
+waiting for work. Model calls begin only when a submitted job is dispatched.
+
 This version does not provide multi-tenant hosting, per-project OS sandboxes,
 Sallyport-style credential custody, billing, public HTTPS previews, automatic
 account rotation, or an autonomous product-spec-to-deployment agent. It exposes
@@ -34,8 +38,9 @@ for structured implementation, host checks, review and repair.
 
 1. Install the harness using [Installation](INSTALLATION.md). Confirm `bin/proxy
    status`, `bin/doctor --profile workspace --model north`, `opencode --version`
-   and `agy --help`. Authenticate the native CLIs interactively before submitting
-   jobs. Do not copy credentials into Workbench configuration.
+   and `agy --help`. Complete the native FCC and agy authentication before
+   submitting those jobs. The generated OpenCode profile below starts anonymous.
+   Do not copy credentials into Workbench configuration.
 2. Install tmux and build the browser assets:
 
    ```bash
@@ -128,7 +133,7 @@ Stop the HTTP service, edit `config.json`, and add an existing local repository:
 
 These are owner-managed absolute paths. The browser cannot choose an arbitrary
 filesystem path or submit a command executable. Restart the service, select the
-project and choose **New workspace**. The new worktree starts at the source's
+project and choose **New worktree**. The new worktree starts at the source's
 committed `HEAD`; uncommitted changes are not copied. Inspect and commit work in
 that worktree before preparing a PR. Creation never pushes or merges anything.
 
@@ -140,18 +145,21 @@ is an owner operation; the web interface deliberately has no recursive-delete AP
 
 ## Run the three agent tools
 
-The terminal launcher offers **Free Claude**, **OpenCode** and **agy**. Native
-authentication and approval prompts remain in the terminal. Supervised jobs use
-the corresponding noninteractive invocation and retain bounded stdout/stderr.
+The terminal launcher offers **Free Claude**, **OpenCode** and **agy**. FCC and
+agy retain their native owner authentication. OpenCode uses the separate anonymous
+profile described below. Native approval prompts remain in the terminal.
+Supervised jobs use the corresponding noninteractive invocation and retain
+bounded stdout/stderr.
 
 The generated configuration explicitly selects:
 
 - **FCC:** North's free route through `bin/harness`, the workspace profile, and
   12 turns. It retains the harness's admission guard and report semantics.
 - **OpenCode:** a reviewed free Zen model for the primary task, `small_model`,
-  title, summary and compaction agents. `--pure` disables external plugins and
-  sharing is disabled. A free primary model alone does not constrain auxiliary
-  model selection. The initial model is `opencode/mimo-v2.6-flash-free`.
+  title, summary and compaction agents, with its own anonymous profile. `--pure`
+  disables external plugins and sharing is disabled. A free primary model alone
+  does not constrain auxiliary model selection. The initial model is
+  `opencode/mimo-v2.6-flash-free`.
 - **agy:** `gemini-3.8-flash-low` through the existing account, with JSON output.
   “Existing account” does not mean unlimited or necessarily free. The CLI uses
   its own cached authentication and account limits. Supervised runs select
@@ -160,11 +168,51 @@ The generated configuration explicitly selects:
   the owner's existing native permission rules. A fixed prompt prefix prevents
   user text from being interpreted as a slash command.
 
+Both OpenCode launch paths use the same environment: `HOME`, `XDG_CONFIG_HOME`,
+`XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` point to separate owner-only
+directories under `state/providers/opencode/`. No native owner credentials or
+configuration are copied there. `OPENCODE_DISABLE_PROJECT_CONFIG=1` excludes
+project OpenCode configuration; `OPENCODE_CONFIG_CONTENT` supplies the explicit
+free routes. `OPENCODE_AUTO_SHARE=false` and `OPENCODE_DISABLE_AUTOUPDATE=true`
+complete this generated environment. The terminal's `/usr/bin/env` prefix and
+the supervised provider's `env` mapping carry the same values.
+
+`--pure` alone does not disable MCP servers. The separate home/config directories
+and project-config flag prevent implicit loading of the owner's or project's
+OpenCode MCP configuration. Workspace instructions such as `AGENTS.md` still
+matter, and system-managed OpenCode policy is neither disabled nor bypassed.
+These directories separate application state, not OS permissions: processes
+still run as the owner and can access the owner's files. This profile is not a
+sandbox or a universal guarantee against administrator-configured MCP servers.
+The behavior is defined by the pinned version's
+[configuration loader](https://github.com/anomalyco/opencode/blob/v1.18.35/packages/opencode/src/config/config.ts)
+and [configuration paths](https://github.com/anomalyco/opencode/blob/v1.18.35/packages/opencode/src/config/paths.ts).
+
+`init` does not migrate an existing configuration. To adopt this profile, use a
+fresh instance or deliberately update both OpenCode launch entries while the
+service is stopped. Do not redirect FCC or agy into these anonymous directories.
+
 Model catalogs and free offerings change. Before updating a route, verify the
-current provider catalog and pricing. `opencode models opencode --refresh`
-refreshes its local catalog; stale names can appear in an unrefreshed listing.
-Keep auxiliary routes aligned when changing the main OpenCode route. Do not
-enable paid fallback or account rotation to work around a quota.
+current provider catalog and pricing. Refresh the catalog with the Workbench
+profile, rather than the owner's separate native profile:
+
+```bash
+python3 - <<'PY'
+import json, os, subprocess
+from pathlib import Path
+config = json.loads((Path.home() / ".local/state/harness-workbench/config.json").read_text())
+provider = config["providers"]["opencode"]
+env = {key: os.environ[key] for key in ("PATH", "HOME", "USER", "LANG", "TMPDIR") if key in os.environ}
+env.update(provider["env"])
+subprocess.run([provider["argv"][0], "models", "opencode", "--refresh"],
+               env=env, check=True, timeout=30)
+PY
+```
+
+Adjust the configuration path for another instance. Stale names can appear in
+an unrefreshed listing. Keep auxiliary routes aligned when changing the main
+OpenCode route. Do not enable paid fallback or account rotation to work around
+a quota.
 
 The local acceptance run used OpenCode **1.18.35**, staged separately from the
 machine's existing 1.18.30 installation. Version 1.18.30 has a reproduced
@@ -181,9 +229,10 @@ provider constraint, not a reason to grant automatic shell access.
 
 The queue does not add `--auto` or `--dangerously-skip-permissions` to native
 OpenCode/agy. Tool requests can be denied in headless mode; inspect the result
-and use an interactive terminal when an approval is needed. Native CLI settings,
-workspace instructions and shell startup files still apply. This is a trusted
-owner workspace, not an execution boundary for hostile repositories.
+and use an interactive terminal when an approval is needed. Each CLI's selected
+profile, workspace instructions and applicable shell startup files still apply.
+This is a trusted owner workspace, not an execution boundary for hostile
+repositories.
 
 ### A useful small-task sequence
 
@@ -198,7 +247,7 @@ Create a separate worktree and submit one concrete task at a time. For example:
 3. **Verify:** “Inspect the diff and run the focused tests already available in
    this repository. Report their exact command and outcome. Separate confirmed
    failures from assumptions; do not mark the task verified if a tool was denied.”
-4. Inspect the output, files and test evidence yourself, then choose **Accept**.
+4. Inspect the output, files and test evidence yourself, then choose **Accept reviewed result**.
    This records your acceptance; it does not run additional tests or publish code.
 
 Pass a concise factual handoff to the next task: objective, constraints, changed
@@ -214,6 +263,9 @@ automatically decompose a large objective or join arbitrary agent reports.
   does not imply a small complete request. That observation is not a universal
   overhead estimate or an exact remaining-quota measurement.
 - Time: 1–3600 seconds per submitted job; the UI defaults to 600 seconds.
+  After cancellation or timeout, confirming native process termination can take
+  up to ten additional seconds. This cleanup grace does not extend the model's
+  execution allowance; signals are sent before waiting for confirmation.
 - Output: at most 256 KiB each for stdout and stderr. A flood terminates the job;
   it is not silently accepted as a complete result.
 - Queue: at most 100 outstanding jobs and 500 retained records. The dashboard
@@ -232,7 +284,12 @@ automatically decompose a large objective or join arbitrary agent reports.
 - If the service dies during execution, the old job becomes `uncertain` and
   blocks new jobs in that workspace. Inspect its files and any remaining native
   processes, stop them if appropriate, then record an inspection note through
-  **Resolve**. Resolution never replays the old job or marks its work accepted.
+  **Record inspection**, then **Record and release queue**. Resolution never
+  replays the old job or marks its work accepted.
+- A process-group cleanup failure also produces `uncertain`, with the operating
+  system error retained in the job details. Inspect remaining processes and
+  workspace effects before resolving it. An exit code of zero cannot override
+  unconfirmed cleanup.
 - An exit status of zero is not independent acceptance. Empty output and known
   structured error results are rejected even if the process exited successfully.
 
@@ -256,7 +313,7 @@ FCC_PYTHON="$PWD/.venv/bin/python" bin/workbench init
 
 The full harness installer currently supports Apple Silicon macOS; do not run
 `bin/setup` on Linux expecting the desktop stack to work. For this Linux pilot,
-install/authenticate OpenCode and agy from their official distributions, then
+install OpenCode and agy from their official distributions, authenticate agy, then
 remove the `fcc` entries from both `providers` and `commands` in the generated
 Workbench configuration. A Linux FCC deployment requires a separately verified
 workspace-only installation. macOS desktop/browser capabilities are not portable.
@@ -283,10 +340,9 @@ KillMode=process
 WantedBy=default.target
 ```
 
-Initialize the instance and start the unit:
+The instance was initialized above. Start the unit:
 
 ```bash
-bin/workbench init
 systemctl --user daemon-reload
 systemctl --user enable --now harness-workbench.service
 ```

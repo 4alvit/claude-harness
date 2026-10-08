@@ -1,9 +1,11 @@
 """Offline subprocess fixtures for durable Workbench job supervision."""
 import asyncio
 from contextlib import closing
+import errno
 import json
 import os
 from pathlib import Path
+import signal
 import sqlite3
 import sys
 import tempfile
@@ -195,6 +197,144 @@ class WorkbenchJobsTests(unittest.IsolatedAsyncioTestCase):
         submitted = await self.submit(delay=20)
         await self.manager.cancel(submitted['id'])
         self.assertEqual(self.manager.get(submitted['id'])['status'], 'cancelled')
+
+    async def test_cancel_group_permission_error_persists_uncertainty_and_releases_slot(self):
+        await self.manager.stop()
+        self.manager = self.make_manager(max_running=1)
+        await self.manager.start()
+        submitted = await self.submit(delay=20)
+        deadline = time.monotonic() + 3
+        while not self.launches() and time.monotonic() < deadline:
+            await asyncio.sleep(.01)
+        self.assertTrue(self.launches(), 'Fixture process did not start')
+        worker = self.manager._tasks[submitted['id']]
+        with (mock.patch.object(self.manager, '_terminate', side_effect=PermissionError(errno.EPERM, 'fixture denial')),
+              mock.patch.object(jobs.os, 'killpg', side_effect=PermissionError(errno.EPERM, 'group still present'))):
+            result = await asyncio.wait_for(self.manager.cancel(submitted['id']), timeout=4)
+        self.assertEqual(result['status'], 'uncertain')
+        self.assertEqual(result['error_code'], 'termination_unconfirmed')
+        self.assertEqual(result['termination_error']['errno'], errno.EPERM)
+        self.assertIn('EPERM', result['reason'])
+        self.assertIn('descendants may remain', result['reason'])
+        self.assertIsNotNone(result['exit_code'], 'Owned leader was not reaped')
+        self.assertTrue(worker.done())
+        self.assertIsNone(worker.exception(), 'Cleanup exception escaped silently')
+        self.assertNotIn(submitted['id'], self.manager._tasks)
+        self.assertNotIn(submitted['id'], self.manager._cancel_events)
+        with closing(sqlite3.connect(self.manager.db_path)) as db:
+            stored = json.loads(db.execute('SELECT data FROM jobs WHERE id=?', (submitted['id'],)).fetchone()[0])
+        self.assertEqual(stored['status'], 'uncertain')
+        self.assertEqual(stored['termination_error']['code'], 'EPERM')
+        self.assertEqual((await self.until(await self.submit(project='two')))['status'], 'completed')
+        await self.manager.stop()
+        await self.manager.start()
+        self.assertEqual(self.manager.get(submitted['id'])['status'], 'uncertain')
+
+    async def test_successful_leader_is_not_completed_after_group_signal_failure(self):
+        with (mock.patch.object(self.manager, '_terminate', side_effect=PermissionError(errno.EPERM, 'fixture denial')) as terminate,
+              mock.patch.object(jobs.os, 'killpg', side_effect=PermissionError(errno.EPERM, 'group still present'))):
+            submitted = await self.submit()
+            result = await self.until(submitted)
+        self.assertEqual(result['exit_code'], 0)
+        self.assertTrue(result['stdout'])
+        self.assertEqual(result['status'], 'uncertain')
+        self.assertEqual(result['error_code'], 'termination_unconfirmed')
+        self.assertEqual(terminate.await_count, 1, 'Failed group signal was repeated during finally')
+        self.assertNotIn(submitted['id'], self.manager._tasks)
+        with self.assertRaisesRegex(ValueError, 'Only completed'):
+            self.manager.accept(submitted['id'])
+
+    async def test_reaped_success_recovers_transient_group_permission_error(self):
+        with (mock.patch.object(self.manager, '_terminate', side_effect=PermissionError(errno.EPERM, 'zombie group')),
+              mock.patch.object(jobs.os, 'killpg', side_effect=[
+                  PermissionError(errno.EPERM, 'zombie group'),
+                  PermissionError(errno.EPERM, 'zombie group'),
+                  ProcessLookupError(errno.ESRCH, 'group reaped')]) as probe):
+            result = await self.until(await self.submit())
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(result['exit_code'], 0)
+        self.assertIsNone(result['error_code'])
+        self.assertNotIn('termination_error', result)
+        self.assertEqual(probe.call_count, 3)
+        self.assertTrue(all(call.args[1] == 0 for call in probe.call_args_list))
+
+    async def test_existing_group_is_not_mistaken_for_reaped_descendants(self):
+        started = time.monotonic()
+        with (mock.patch.object(self.manager, '_terminate', side_effect=PermissionError(errno.EPERM, 'fixture denial')),
+              mock.patch.object(jobs.os, 'killpg', return_value=None) as probe):
+            result = await self.until(await self.submit())
+        self.assertEqual(result['status'], 'uncertain')
+        self.assertEqual(result['exit_code'], 0)
+        self.assertEqual(result['error_code'], 'termination_unconfirmed')
+        self.assertGreaterEqual(probe.call_count, 2)
+        self.assertLess(time.monotonic() - started, 2)
+
+    async def test_group_absence_does_not_replace_unknown_leader_exit(self):
+        process = mock.Mock(returncode=None, pid=123)
+        with mock.patch.object(jobs.os, 'killpg', side_effect=ProcessLookupError(errno.ESRCH, 'gone')) as probe:
+            self.assertFalse(await self.manager._group_absent_after_reap(process))
+        probe.assert_not_called()
+
+    async def test_delayed_native_exit_callback_preserves_cancel_and_timeout(self):
+        # A native process can have exited before macOS delivers asyncio's
+        # child-watcher callback. Delay that real callback beyond the old two
+        # second bound while retaining the actual process and group checks.
+        native_spawn = asyncio.create_subprocess_exec
+        native_killpg = os.killpg
+        loop = asyncio.get_running_loop()
+        for expected_status in ('cancelled', 'timed_out'):
+            with self.subTest(status=expected_status):
+                spawned = asyncio.Event()
+                callbacks = []
+                signals = []
+                processes = []
+
+                async def delayed_spawn(*args, **kwargs):
+                    process = await native_spawn(*args, **kwargs)
+                    original_exited = process._transport._process_exited
+
+                    def delayed_exited(returncode):
+                        handle = loop.call_later(2.25, original_exited, returncode)
+                        callbacks.append((handle, original_exited, returncode))
+
+                    process._transport._process_exited = delayed_exited
+                    processes.append(process)
+                    spawned.set()
+                    return process
+
+                def signal_group(pid, sig):
+                    signals.append((sig, loop.time()))
+                    if sig == signal.SIGKILL:
+                        raise PermissionError(errno.EPERM, 'native process is exiting')
+                    return native_killpg(pid, sig)
+
+                try:
+                    with (mock.patch.object(jobs.asyncio, 'create_subprocess_exec', side_effect=delayed_spawn),
+                          mock.patch.object(jobs.os, 'killpg', side_effect=signal_group)):
+                        submitted = await self.manager.submit(
+                            'one', 'free', json.dumps({'delay': 20}), timeout_seconds=1)
+                        await asyncio.wait_for(spawned.wait(), timeout=2)
+                        started = loop.time()
+                        if expected_status == 'cancelled':
+                            result = await asyncio.wait_for(self.manager.cancel(submitted['id']), timeout=6)
+                        else:
+                            result = await self.until(submitted, timeout=6)
+                    self.assertEqual(result['status'], expected_status)
+                    self.assertEqual(result['error_code'], 'cancelled' if expected_status == 'cancelled' else 'timeout')
+                    self.assertEqual(result['exit_code'], -signal.SIGTERM)
+                    self.assertNotIn('termination_error', result)
+                    self.assertFalse(result['independently_accepted'])
+                    self.assertEqual([sig for sig, _ in signals], [signal.SIGTERM, signal.SIGKILL, 0])
+                    self.assertGreater(loop.time() - signals[0][1], 2)
+                    # The extra grace confirms cleanup; it does not defer the
+                    # first termination signal beyond the execution budget.
+                    self.assertLess(signals[0][1] - started, 1.5)
+                    self.assertNotIn(submitted['id'], self.manager._tasks)
+                finally:
+                    for handle, callback, returncode in callbacks:
+                        handle.cancel()
+                        if processes[0].returncode is None:
+                            callback(returncode)
 
     async def test_restart_marks_lost_launch_uncertain_and_recovers_other_queue(self):
         first = await self.submit()
