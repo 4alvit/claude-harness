@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 from collections import deque
 import contextlib
 import copy
@@ -10,6 +11,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import signal
@@ -26,6 +28,8 @@ from .environments import EnvironmentManager, guest_provider
 from .execution import ExecutionRouter
 from .plans import PlanManager
 from .results import read_result
+from .operations import build_registry, job_view
+from lib.operation_contracts import parse_json
 from .terminals import TerminalManager
 from .workspaces import create_worktree
 
@@ -52,17 +56,6 @@ async def dispose_attachment(fd, process):
         with contextlib.suppress(ProcessLookupError):
             process.kill()
         await asyncio.to_thread(process.wait)
-
-
-def job_view(job, detail=False):
-    value = {k: v for k, v in job.items() if k not in {"stdout", "stderr", "output"}}
-    value["error"] = (job.get("reason") or job.get("error_code")) if job.get("status") in {"failed", "timed_out", "uncertain"} else None
-    if detail:
-        value["output"] = job.get("stdout", "") + ("\n" + job["stderr"] if job.get("stderr") else "")
-    elif isinstance(value.get("task"), str) and len(value["task"].encode("utf-8")) > 400:
-        value["task"] = value["task"].encode("utf-8")[:400].decode("utf-8", "ignore") + "…"
-        value["task_truncated"] = True
-    return value
 
 
 class Workbench:
@@ -111,6 +104,7 @@ class Workbench:
             max_running=config.get("max_running", 2), executor=self.executor)
         self.plans = plans or PlanManager(self.state / "plans", self.jobs,
             result_reader=lambda job: read_result(job, self.config["providers"]))
+        self.operations = build_registry(self.jobs, self.config["providers"])
 
     def register_environment(self, environment_id):
         info = self.environments.project(environment_id)
@@ -533,7 +527,35 @@ class Workbench:
         return web.json_response({"path": path, "text": content.decode("utf-8", "replace")})
 
     async def get_job(self, request):
-        return web.json_response(job_view(self.jobs.get(request.match_info["id"]), True))
+        return web.json_response(self.operations.execute("workbench.job.inspect", {"job_id": request.match_info["id"]}))
+
+    async def get_result(self, request):
+        value = await asyncio.to_thread(self.operations.execute, "workbench.job.result", {"job_id": request.match_info["id"]})
+        return web.json_response(value)
+
+    async def get_artifact(self, request):
+        value = await asyncio.to_thread(self.operations.execute, "workbench.artifact.read",
+            {"job_id": request.match_info["id"], "artifact_id": request.match_info["artifact_id"]})
+        # Browsers must never execute worker HTML, SVG or other active content.
+        # Raster image previews and inert text are rendered by the lazy UI.
+        disposition = "inline" if value["preview_kind"] == "image" else "attachment"
+        from urllib.parse import quote
+        return web.Response(body=base64.b64decode(value["data"], validate=True), content_type=value["media_type"],
+            headers={"Content-Disposition": disposition + "; filename*=UTF-8''" + quote(Path(value["name"]).name, safe="")})
+
+    async def list_operations(self, request):
+        if set(request.query) - {"query", "limit", "offset"}:
+            raise ValueError("Unknown operation query field")
+        return web.json_response(self.operations.list(query=request.query.get("query", ""),
+            limit=int(request.query.get("limit", 10)), offset=int(request.query.get("offset", 0))))
+
+    async def describe_operation(self, request):
+        return web.json_response(self.operations.describe(request.match_info["operation"]))
+
+    async def execute_operation(self, request):
+        arguments = parse_json(await request.text())
+        value = await asyncio.to_thread(self.operations.execute, request.match_info["operation"], arguments)
+        return web.json_response(value)
 
     async def cancel_job(self, request):
         await self.jobs.cancel(request.match_info["id"])
@@ -548,9 +570,23 @@ class Workbench:
 
     async def asset(self, request):
         name = request.match_info.get("name", "index.html")
-        if name not in {"index.html", "app.js", "app.css"}:
+        directory = ROOT / "workbench" / "ui" / "dist"
+        allowed = {"index.html", "app.js", "app.css"}
+        manifest = directory / "asset-manifest.json"
+        if manifest.is_file() and not manifest.is_symlink() and manifest.stat().st_size < 32768:
+            try:
+                value = json.loads(manifest.read_text())
+                assets = value.get("assets", [])
+                if (value.get("version") == 1 and isinstance(assets, list) and len(assets) <= 64
+                        and all(isinstance(item, str) and re.fullmatch(r"[a-zA-Z0-9_-]+\.(js|css)", item) for item in assets)):
+                    allowed.update(assets)
+            except (ValueError, AttributeError):
+                pass
+        if name not in allowed:
             raise web.HTTPNotFound()
-        path = ROOT / "workbench" / "ui" / "dist" / name
+        path = directory / name
+        if path.is_symlink():
+            raise web.HTTPNotFound()
         if not path.is_file():
             return web.Response(status=503, text="Build the UI: cd workbench/ui && npm ci && npm run build")
         return web.FileResponse(path)
@@ -588,9 +624,14 @@ class Workbench:
             web.delete("/api/access/sessions/{id}", self.revoke_session),
             web.post("/api/access/revoke-others", self.revoke_other_sessions),
             web.get("/api/state", self.state_view), web.post("/api/projects", self.create_project),
+            web.get("/api/operations", self.list_operations),
+            web.get("/api/operations/{operation}", self.describe_operation),
+            web.post("/api/operations/{operation}", self.execute_operation),
             web.post("/api/terminals", self.create_terminal), web.delete("/api/terminals/{id}", self.close_terminal),
             web.get("/api/terminals/{id}/ws", self.terminal_socket), web.post("/api/jobs", self.submit_job),
             web.get("/api/jobs/{id}", self.get_job), web.post("/api/jobs/{id}/cancel", self.cancel_job),
+            web.get("/api/jobs/{id}/result", self.get_result),
+            web.get("/api/jobs/{id}/artifacts/{artifact_id}", self.get_artifact),
             web.post("/api/jobs/{id}/accept", self.accept_job), web.post("/api/jobs/{id}/resolve", self.resolve_job),
             web.get("/api/plans", self.list_plans), web.post("/api/plans", self.create_plan),
             web.get("/api/plans/{id}", self.get_plan), web.post("/api/plans/{id}/run", self.run_plan),

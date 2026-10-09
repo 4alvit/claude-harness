@@ -33,6 +33,10 @@ remain the worker's default guidance.
 
 ## Coordinate and verify workers
 
+- [Operation contracts and runtime identity](OPERATIONS_AND_RUNTIME.md): shared
+  CLI/MCP/HTTP schemas, lazy Workbench result panels, evidence-bound artifacts,
+  compatible pool participants, upgrade diagnostics and examples.
+
 - [Post-upgrade walkthrough](examples/post-upgrade/README.md): reconnect the
   current chat, submit a three-row read, retain IDs and verify the real calls,
   arithmetic, unchanged input and tokenizer evidence.

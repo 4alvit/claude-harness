@@ -8,6 +8,18 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 
 ## Unreleased — scoped capabilities and verifiable delivery
 
+- Add frozen coordinator runtime identity and compatible-pool write guards.
+  Observed source drift stops mutations/reconciliation while retaining read-only
+  diagnostics; legacy unguarded processes still require a full client reconnect.
+- Share validated input/output operation contracts across the five parent MCP
+  tools and a host coordinator CLI, with on-demand discovery. Add a separate
+  read-only Workbench HTTP/CLI registry without expanding worker permissions.
+- Load Workbench result panels on demand: verified FCC reports, bounded inert
+  artifact previews/downloads, raw output and explicit owner acceptance. Keep
+  initial JavaScript below the previous build and serve exact manifest chunks.
+  See [operation/runtime documentation](docs/OPERATIONS_AND_RUNTIME.md) for
+  setup, limits, test prompts, upgrades and troubleshooting.
+
 - Clarify upgrade verification for every parent sharing a coordinator pool:
   idle old servers still reconcile jobs. Document mixed-version task-evidence
   mismatches, same-job inspection without replay, and the distinction between

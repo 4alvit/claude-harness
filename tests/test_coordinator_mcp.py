@@ -16,10 +16,21 @@ sys.path.insert(0, str(ROOT / "lib"))
 import coordinator_mcp as mcp
 
 
+def summary(job_id="j1"):
+    return {"job_id": job_id, "run_id": "r1", "state": "queued", "profile": "workspace", "mode": "read",
+            "created_at": "now", "updated_at": "now", "cancel_requested": False, "reason": None,
+            "independently_accepted": False}
+
+
 class ProtocolTests(unittest.TestCase):
     def setUp(self):
         self.store = Mock()
-        self.store.capabilities.return_value = {"ok": True}
+        self.store.assert_runtime_current = Mock()
+        self.store.capabilities.return_value = {"protocol_version": 1, "allowed_roots": [str(ROOT)],
+                                                "profiles": ["workspace"], "max_running": 2}
+        self.store.runtime_status.return_value = {"instance_id": "instance", "pid": 1, "started_at": "now",
+                                                 "source_matches_loaded": True, "mutation_allowed": True,
+                                                 "pool_compatible": True}
         self.server = mcp.Server(self.store)
 
     def request(self, method, params=None, identity=1):
@@ -35,7 +46,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertTrue(all(not entry["inputSchema"]["additionalProperties"] for entry in tools))
         result = self.request("tools/call", {"name": "harness_capabilities"})
         value = json.loads(result["result"]["content"][0]["text"])
-        self.assertTrue(value["ok"])
+        self.assertEqual(value["protocol_version"], 1)
         self.assertEqual(value["max_wait_seconds"], 20)
 
     def test_unknown_and_oversized_inputs_do_not_dispatch(self):
@@ -62,11 +73,17 @@ class ProtocolTests(unittest.TestCase):
         arguments = {"idempotency_key": "task1", "task": "Read README", "workdir": str(ROOT),
                      "acceptance_criteria": "Cite README", "handoff_from": "job-" + "a" * 32,
                      "continue_browser_from": "job-" + "b" * 32, "candidate_id": "candidate-" + "c" * 64}
-        self.store.submit.return_value = {"job_id": "j1", "state": "queued"}
+        self.store.submit.return_value = {**summary(), "deduplicated": False}
         self.assertFalse(self.request("tools/call", {"name": "harness_submit", "arguments": arguments})["result"]["isError"])
         self.store.submit.assert_called_once_with(**arguments)
         for name in ("wait", "result", "cancel"):
-            getattr(self.store, name).return_value = {"job_id": "j1"}
+            value = summary()
+            if name == "wait": value.update(events=[], cursor=0, has_more=False)
+            if name == "result": value.update(result=None, provenance={"source_workdir": str(ROOT),
+                "execution_workdir": None, "model": "north", "only_tools": ["Read"], "request_sha256": "a" * 64},
+                acceptance_criteria="Read", acceptance_criteria_truncated=False, evidence_directory=str(ROOT),
+                filesystem_not_sandbox=True)
+            getattr(self.store, name).return_value = value
             self.request("tools/call", {"name": "harness_" + name, "arguments": {"job_id": "j1"}})
             getattr(self.store, name).assert_called_once_with(job_id="j1")
 
@@ -124,11 +141,20 @@ class ProtocolTests(unittest.TestCase):
             import threading
             import time
             import types
+            import json
 
             class Store:
                 def __init__(self, state_dir, **kwargs):
                     self.state = state_dir
                     self.state.mkdir()
+
+                def assert_runtime_current(self):
+                    pass
+
+                def summary(self, job_id):
+                    return {'job_id': job_id, 'run_id': 'r1', 'state': 'running', 'profile': 'workspace', 'mode': 'read',
+                            'created_at': 'now', 'updated_at': 'now', 'cancel_requested': False, 'reason': None,
+                            'independently_accepted': False}
 
                 def hold(self, name, release, timeout):
                     marker = self.state / name
@@ -142,20 +168,22 @@ class ProtocolTests(unittest.TestCase):
 
                 def wait(self, job_id, timeout=20, **kwargs):
                     self.hold(job_id, 'release-waits', timeout)
-                    return {'job_id': job_id}
+                    return {**self.summary(job_id), 'events': [], 'cursor': 0, 'has_more': False}
 
                 def result(self, job_id):
                     if job_id.startswith('hold-control-'):
                         self.hold(job_id, 'release-controls', 20)
-                    return {
-                        'job_id': job_id,
-                        'active_waits': len(list(self.state.glob('wait-*'))),
-                        'request_threads': sum(t.name.startswith('mcp-') for t in threading.enumerate()),
-                    }
+                    return {**self.summary(job_id), 'result': None,
+                        'reason': json.dumps({'active_waits': len(list(self.state.glob('wait-*'))),
+                            'request_threads': sum(t.name.startswith('mcp-') for t in threading.enumerate())}),
+                        'provenance': {'source_workdir': str(self.state), 'execution_workdir': None,
+                            'model': 'north', 'only_tools': ['Read'], 'request_sha256': 'a' * 64},
+                        'acceptance_criteria': 'Read', 'acceptance_criteria_truncated': False,
+                        'evidence_directory': str(self.state), 'filesystem_not_sandbox': True}
 
                 def cancel(self, job_id):
                     (self.state / 'cancel-requested').touch()
-                    return {'job_id': job_id, 'cancel_requested': True}
+                    return {**self.summary(job_id), 'cancel_requested': True}
 
                 def tick(self):
                     (self.state / 'maintenance').touch()
@@ -214,7 +242,7 @@ class ProtocolTests(unittest.TestCase):
                 send("cancel", name="harness_cancel", arguments={"job_id": "wait-0"})
                 send("ping", method="ping")
                 responses = receive(["excess-wait", 101, "cancel", "ping"])
-                self.assertEqual(value(responses[101])["active_waits"], 4)
+                self.assertEqual(json.loads(value(responses[101])["reason"])["active_waits"], 4)
                 self.assertTrue(value(responses["cancel"])["cancel_requested"])
                 self.assertEqual(responses["excess-wait"]["error"]["code"], -32000)
                 self.assertIn("4 wait", responses["excess-wait"]["error"]["message"])
@@ -248,11 +276,11 @@ class ProtocolTests(unittest.TestCase):
 
                 (state / "release-controls").touch()
                 for response in receive(control_ids).values():
-                    self.assertEqual(value(response)["active_waits"], 4)
+                    self.assertEqual(json.loads(value(response)["reason"])["active_waits"], 4)
                 send("reused-control", name="harness_result", arguments={"job_id": "wait-0"})
                 result = value(receive(["reused-control"])["reused-control"])
-                self.assertEqual(result["active_waits"], 4)
-                self.assertLessEqual(result["request_threads"], 6)
+                self.assertEqual(json.loads(result["reason"])["active_waits"], 4)
+                self.assertLessEqual(json.loads(result["reason"])["request_threads"], 6)
                 (state / "release-waits").touch()
                 for identity, response in receive(wait_ids).items():
                     self.assertEqual(value(response)["job_id"], identity)
