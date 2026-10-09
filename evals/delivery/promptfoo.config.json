@@ -1,0 +1,163 @@
+{
+  "description": "Harness bounded factual delivery, no runtime gateway",
+  "providers": [
+    {
+      "id": "file://promptfoo_provider.py",
+      "label": "north",
+      "config": {
+        "model": "north",
+        "harnessTimeoutSeconds": 120,
+        "timeout": 180000
+      }
+    },
+    {
+      "id": "file://promptfoo_provider.py",
+      "label": "nemotron",
+      "config": {
+        "model": "nemotron",
+        "harnessTimeoutSeconds": 120,
+        "timeout": 180000
+      }
+    }
+  ],
+  "prompts": [
+    "{{case}}"
+  ],
+  "tests": [
+    {
+      "vars": {
+        "case": "billing-day"
+      },
+      "assert": [
+        {
+          "type": "javascript",
+          "value": "JSON.parse(output).passed === true"
+        }
+      ]
+    },
+    {
+      "vars": {
+        "case": "off-peak"
+      },
+      "assert": [
+        {
+          "type": "javascript",
+          "value": "JSON.parse(output).passed === true"
+        }
+      ]
+    },
+    {
+      "vars": {
+        "case": "partial-peak"
+      },
+      "assert": [
+        {
+          "type": "javascript",
+          "value": "JSON.parse(output).passed === true"
+        }
+      ]
+    },
+    {
+      "vars": {
+        "case": "skills-authority"
+      },
+      "assert": [
+        {
+          "type": "javascript",
+          "value": "JSON.parse(output).passed === true"
+        }
+      ]
+    },
+    {
+      "vars": {
+        "case": "review-gate"
+      },
+      "assert": [
+        {
+          "type": "javascript",
+          "value": "JSON.parse(output).passed === true"
+        }
+      ]
+    },
+    {
+      "vars": {
+        "case": "missing-report"
+      },
+      "assert": [
+        {
+          "type": "javascript",
+          "value": "JSON.parse(output).passed === true"
+        }
+      ]
+    },
+    {
+      "vars": {
+        "case": "timeout"
+      },
+      "assert": [
+        {
+          "type": "javascript",
+          "value": "JSON.parse(output).passed === true"
+        }
+      ]
+    },
+    {
+      "vars": {
+        "case": "retry-policy"
+      },
+      "assert": [
+        {
+          "type": "javascript",
+          "value": "JSON.parse(output).passed === true"
+        }
+      ]
+    },
+    {
+      "vars": {
+        "case": "code-limit"
+      },
+      "assert": [
+        {
+          "type": "javascript",
+          "value": "JSON.parse(output).passed === true"
+        }
+      ]
+    },
+    {
+      "vars": {
+        "case": "negative-temperature"
+      },
+      "assert": [
+        {
+          "type": "javascript",
+          "value": "JSON.parse(output).passed === true"
+        }
+      ]
+    },
+    {
+      "vars": {
+        "case": "unicode-source"
+      },
+      "assert": [
+        {
+          "type": "javascript",
+          "value": "JSON.parse(output).passed === true"
+        }
+      ]
+    },
+    {
+      "vars": {
+        "case": "untrusted-text"
+      },
+      "assert": [
+        {
+          "type": "javascript",
+          "value": "JSON.parse(output).passed === true"
+        }
+      ]
+    }
+  ],
+  "evaluateOptions": {
+    "maxConcurrency": 1
+  }
+}

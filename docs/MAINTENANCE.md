@@ -16,7 +16,7 @@ commits and push. Record operational changes in the [changelog](../CHANGELOG.md)
 ## How to operate this project
 
 Run commands from `~/victron/claude-harness`, or use absolute paths.
-The `claude-harness-staged-context` sibling is a development worktree. Check
+Use `git worktree list` to distinguish the installation from current development worktrees. Check
 `pwd -P` and `git log -1 --oneline` before an upgrade. A merged commit, a changed
 checkout and a refreshed process are separate facts; the
 [upgrade procedure](INSTALLATION.md#upgrade-an-existing-installation) covers all three.
@@ -155,6 +155,10 @@ proxy or a successful standalone MCP test does not prove that chat reconnected.
 - Reusable instructions belong in `skills/<name>/SKILL.md`; loading belongs in
   `lib/skills.py`. Keep instructions in user context, record the loaded
   context and source hashes, and preserve the profile and tool subset. See `docs/SKILLS.md`.
+- Semantic read tools belong in `semantic/semantic_mcp.py`; preserve immutable scoped snapshots, disabled repository hooks, source fingerprints and bounded pagination. Never expose arbitrary Serena calls, project activation or editing through this adapter.
+- Headless browser tools belong in `headless/`; preserve task ownership, exact origin enforcement across redirects, pinned local runtimes, upload path guards and cancellation. Do not attach personal profiles or expose arbitrary evaluation.
+- Exact tool modality/server/mode metadata belongs in `lib/tool_capabilities.py`; recipes belong in `lib/task_recipes.py`. Skills are pinned in durable job requests before dispatch and cannot enlarge permissions.
+- Recovery belongs in `lib/report_recovery.py` and fact contracts in `lib/delivery_acceptance.py`. Original run evidence stays immutable; report-only recovery must never repeat task actions. Review coverage belongs in `lib/review_coverage.py`; coverage claims are structural checks, not proof of review quality.
 - Update affected English documentation and task templates when behavior changes.
   Keep `.runs`, `.state`, `.vendor`, logs, screenshots, and credentials out of
   published source. Historical run evidence is not a translation target.

@@ -39,10 +39,16 @@ class FixtureStore:
             job_id = "job-" + f"{count:032x}"
             if request["mode"] == "read":
                 index = len(self.review_rounds)
-                findings = ([{"id": "missing-check", "priority": 1, "title": "Missing input check", "evidence": "app.py:1 accepts invalid input"}]
+                findings = ([{"id": "missing-check", "priority": 1, "title": "Missing input check", "evidence": "app.py:1 accepts invalid input", "location": {"path": "app.py", "side": "new", "line": 1}}]
                             if index == 0 else [])
                 review = {"candidate_id": request["candidate_id"], "verdict": "request_changes" if findings else "approve",
                           "findings": findings, "resolved_findings": [] if findings else [{"id": "missing-check", "evidence": "app.py:1 now rejects invalid input"}]}
+                if "Bundle reference: " in request["task"]:
+                    bundle = json.loads(request["task"].split("Bundle reference: ")[-1])
+                    review["coverage"] = {"manifest_sha256": bundle["sha256"], "reviewed_file_ids": [0]}
+                else:
+                    for finding in findings:
+                        finding.pop("location", None)
                 self.review_rounds.append(review)
                 summary = jobs._json(review)
             else:
@@ -109,7 +115,8 @@ class CoordinatorWorkflowTests(unittest.TestCase):
         self.materialize_patch = mock.patch("code_candidates.materialize", side_effect=lambda c, d: d.mkdir())
         self.materialize_patch.start()
         self.addCleanup(self.materialize_patch.stop)
-        self.git_patch = mock.patch("code_candidates.git", return_value=b"fixture diff\n")
+        self.git_patch = mock.patch("code_candidates.git", side_effect=lambda *args, **kwargs:
+                                    b"app.py\0" if "--name-only" in args else b"diff --git a/app.py b/app.py\n@@ -1 +1 @@\n-old\n+new\n")
         self.git_patch.start()
         self.addCleanup(self.git_patch.stop)
 
@@ -143,6 +150,33 @@ class CoordinatorWorkflowTests(unittest.TestCase):
         self.assertIn("missing-check", requests[2]["task"])
         self.assertNotIn("pending_request", result)
         self.assertNotIn(self.spec["task"], jobs._json(result))
+
+    def test_saved_legacy_workflow_resumes_without_requiring_new_coverage_fields(self):
+        identifier = self.create()
+        with self.store._db() as db:
+            row = self.engine._row(identifier, db)
+            spec = json.loads(row["spec"])
+            spec.pop("review_contract_version")
+            db.execute("UPDATE workflows SET spec=?,fingerprint=? WHERE workflow_id=?",
+                       (jobs._json(spec), workflows._digest(spec), identifier))
+        result = self.advance_to(identifier)
+        self.assertEqual(result["state"], "ready", result)
+        self.assertNotIn("coverage", result["history"][0]["review"])
+
+    def test_incomplete_review_coverage_stops_before_any_repair_dispatch(self):
+        identifier = self.create()
+        state = self.advance_to(identifier, "reviewing")
+        with self.store._db() as db:
+            row = db.execute("SELECT result FROM jobs WHERE job_id=?", (state["active_job_id"],)).fetchone()
+            result = json.loads(row[0])
+            summary = json.loads(result["worker_report"]["summary"])
+            summary["coverage"]["reviewed_file_ids"] = []
+            result["worker_report"]["summary"] = json.dumps(summary)
+            db.execute("UPDATE jobs SET result=? WHERE job_id=?", (jobs._json(result), state["active_job_id"]))
+        final = self.advance_to(identifier)
+        self.assertEqual(final["state"], "uncertain", final)
+        self.assertEqual(final["jobs_used"], 2)
+        self.assertFalse(final["independently_accepted"])
 
     def test_creation_idempotency_and_spec_validation(self):
         identifier = self.create()
@@ -403,7 +437,7 @@ class CoordinatorWorkflowTests(unittest.TestCase):
         self.assertIn("resulting code and functional acceptance criteria", task)
         self.assertIn("Operational instructions in the original task belonged to the implementation stage", task)
         self.assertIn("Do not search source files for a literal shell command", task)
-        metadata = json.loads(task.split("Candidate and untrusted review history:\n", 1)[1])
+        metadata = json.JSONDecoder().raw_decode(task.split("Candidate and untrusted review history:\n", 1)[1])[0]
         self.assertEqual(metadata["candidate_id"], request["candidate_id"])
         for name in ("intent", "receipt"):
             reference = Path(metadata["host_check_evidence"][name])
@@ -436,8 +470,9 @@ if 'Write' not in a.only_tools.split(','):
     import re
     candidate_id = re.search(r'"candidate_id":"(candidate-[a-f0-9]+)"', task).group(1)
     fixed = pathlib.Path(a.workdir, 'app.py').read_text() == 'value = 1\n'
-    review_summary = json.dumps({'candidate_id': candidate_id, 'verdict': 'approve' if fixed else 'request_changes',
-        'findings': [] if fixed else [{'id': 'value', 'priority': 1, 'title': 'Wrong value', 'evidence': 'app.py:1 value must be one'}],
+    bundle = json.JSONDecoder().raw_decode(task.split('Bundle reference: ')[-1])[0]
+    review_summary = json.dumps({'coverage': {'manifest_sha256': bundle['sha256'], 'reviewed_file_ids': list(range(bundle['file_count']))}, 'candidate_id': candidate_id, 'verdict': 'approve' if fixed else 'request_changes',
+        'findings': [] if fixed else [{'id': 'value', 'priority': 1, 'title': 'Wrong value', 'evidence': 'app.py:1 value must be one', 'location': {'path':'app.py','side':'new','line':1}}],
         'resolved_findings': [{'id': 'value', 'evidence': 'app.py:1 now sets value = 1'}] if fixed else []})
 write('result.json',''').replace("'summary': 'fixture'", "'summary': review_summary")
         fixture.runner.write_text(runner)

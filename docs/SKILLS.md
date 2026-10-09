@@ -1,15 +1,15 @@
 # Portable skill packs for Claude CLI
 
-These five local packs supply reusable workflow instructions to the harness.
-The runner loads only the packs explicitly selected with `--skill`. Their content
+These local packs supply reusable workflow instructions to the harness.
+The runner loads only packs explicitly selected with `--skill`, coordinator `skills`, or an opted-in recipe. Their content
 enters the worker's user context; the selected profile and optional `--only-tools`
 subset continue to determine tool access. A pack cannot enable another tool,
 authenticate an account, or expand the task's authorized changes.
 
 For side-by-side tasks with no skill, one skill or combined capabilities, see
 [task recipes and context control](TASK_RECIPES.md). That guide also explains
-how to measure added context. The current coordinator MCP has no skill-selection
-field; use the direct runner for an explicitly selected pack.
+how to measure added context. The coordinator supports bounded on-demand discovery and a `skills` array;
+selected source bytes are pinned at submission. See [exact capabilities](CAPABILITIES.md).
 
 Every `run` and `interactive` launch passes an explicit reviewed model through
 the local FCC launcher adapter. See [MODELS.md](MODELS.md). Saved model
@@ -20,9 +20,11 @@ profile, limits, and run evidence are supplied together.
 
 - [office-artifacts](../skills/office-artifacts/SKILL.md): read and create basic
   DOCX, PDF, XLSX, and PPTX artifacts with independent content readback and PDF
-  rendering. Use `artifacts`, or `full` for a combined task. Spreadsheet formulas
-  are not recalculated; created strings remain literal. These tools do not edit
-  existing office files in place or render DOCX/PPTX layouts. See the
+  rendering. Use `artifacts`, or `full` for a combined task. Ordinary reads do
+  not recalculate formulas; created strings remain literal. The optional
+  converter supports explicitly requested PDF conversion/XLSX recalculation,
+  followed by independent result and layout checks. Existing files are not
+  edited in place. See the
   [artifact tool reference](../artifacts/README.md) for schemas and limits.
 - [web-research](../skills/web-research/SKILL.md): public search, primary-source
   retrieval, source attribution, dates, and explicit retrieval failures. Use
@@ -38,6 +40,37 @@ profile, limits, and run evidence are supplied together.
   preservation of uncommitted work, meaningful checks, and reviewable diffs. Use
   `workspace`, or `full` when GUI work is explicitly part of the task. Publishing
   is not implied by a local code change.
+
+- [engineering-diagnosis](../skills/engineering-diagnosis/SKILL.md): trace a reported defect to source evidence and distinguish reproduced facts from hypotheses.
+- [code-review](../skills/code-review/SKILL.md): actionable candidate-specific findings with explicit inspected/omitted scope.
+- [code-simplification](../skills/code-simplification/SKILL.md): reduce complexity while preserving provider behavior and public contracts.
+- [static-diagrams](../skills/static-diagrams/SKILL.md): self-contained accessible HTML/SVG with no default JavaScript or remote assets.
+- [document-delivery](../skills/document-delivery/SKILL.md): verify generated document contents and distinguish structural, rendering and calculation evidence.
+
+These five additional packs are original project instructions. They use a small,
+self-contained workflow instead of importing a third-party plugin's entire
+catalog, dependencies or account configuration.
+
+## Coordinator selection and frozen context
+
+Call `harness_capabilities` with `topic: "skills"`, optional `query`, `limit`
+(1–10) and `offset`. The result contains names/descriptions and `next_offset`,
+not skill bodies. `topic: "recipes"` returns bounded task shapes. Both use the
+existing coordinator tool; the parent still discovers five tools total.
+
+Submit an optional array such as `"skills": ["code-review"]` alongside the real
+task, workdir and acceptance criteria. No array or an empty array adds no skill
+body. At most eight unique safe names may be selected. A recipe supplies its own
+small selection; an explicit array can remove those skills but cannot add others.
+
+The coordinator freezes raw UTF-8 sources, paths and SHA-256 hashes in the
+private resolved request. Changing or deleting a local SKILL.md while a job is
+queued cannot change its worker context. The runner reads the private frozen
+selection and validates its hashes; coordinator reconciliation checks the
+recorded loaded metadata. Idempotent retries retain the original version; a new
+job key selects the current version. The internal runner `--skills-file` transport
+is mutually exclusive with `--skill`; ordinary users should use the public skill
+flags/API rather than constructing that private payload.
 
 ## Select and run
 
@@ -102,7 +135,9 @@ launch another worker unless its task expressly requests that behavior.
 The catalog reads `skills/NAME/SKILL.md` inside this harness. Names use lowercase
 letters and digits separated by single hyphens and are at most 63 characters.
 The folder and frontmatter name must match. Symlinked skills, external paths,
-duplicate selected names, and malformed metadata are rejected.
+duplicate selected names, and malformed metadata are rejected. Catalogs above
+1,024 entries are refused. MCP discovery returns description previews of at most
+400 characters per skill; selected source content remains pinned in full.
 
 Select at most eight unique packs per run. Their combined raw UTF-8 content must
 not exceed 65,536 bytes. Frontmatter supports exactly two single-line string

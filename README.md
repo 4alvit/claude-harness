@@ -31,7 +31,7 @@ Each guide explains what starts a model, what success looks like and how to
 recover without replaying an uncertain action.
 
 The working installation on this Mac is `~/victron/claude-harness`.
-`~/victron/claude-harness-staged-context` is a development worktree. Merging a PR
+Development worktrees are separate checkouts; inspect `git worktree list` for current paths. Merging a PR
 does not update either a running proxy or an existing parent MCP connection;
 follow the [upgrade procedure](docs/INSTALLATION.md#upgrade-an-existing-installation).
 
@@ -42,11 +42,12 @@ iPhone Mirroring, Chrome MCP controls tabs and pages, and Claude's built-in
 tools handle files and shell commands. A public web MCP provides search and
 bounded page retrieval without borrowing a browser login.
 An artifact MCP reads and creates PDF, DOCX, XLSX, and PPTX files. Local skill
-packs supply reusable workflows selected explicitly with `--skill`.
+packs supply reusable workflows selected explicitly with `--skill` or the coordinator's `skills` field. Discover compact recipes on demand with `harness_capabilities`.
 
-**Every FCC harness launch explicitly pins a reviewed free model for the selected profile.**
-Qwen handles visual tasks, North handles workspace and browser DOM tasks, and
-Nemotron handles research and service diagnostics. Use `--model ALIAS` to select
+Optional [semantic source queries](docs/SEMANTIC.md), a [task-owned headless browser](docs/HEADLESS_BROWSER.md), and [Office conversion, recalculation and static diagrams](docs/OFFICE_DELIVERY.md) extend those tools without enlarging every worker's context. [Frozen delivery evaluations](docs/DELIVERY_EVALUATION.md) and [report-only recovery](docs/RESULTS.md) preserve evidence and keep independent acceptance separate.
+
+**Every FCC harness launch explicitly pins a reviewed free model for the exact selected tools.**
+The default policy uses Qwen for selected image-returning tools, North for text-only workspace/browser DOM tasks, and Nemotron for other text-only profiles. Use `--model ALIAS` to select
 another reviewed route. The public catalog must show current availability,
 required capabilities, and zero pricing. Per-run headers pin auxiliary Claude
 aliases to the same route without changing concurrent runs. Saved FCC fallbacks
@@ -152,8 +153,10 @@ bin/harness interactive --profile full --model omni --workdir ~/victron/inverter
 bin/harness run --profile artifacts --model omni --skill office-artifacts --task-file tasks/artifacts-smoke.md --timeout 600 --max-turns 20
 ```
 
-The five initial packs cover office artifacts, public research, Chrome workflows,
-native desktop workflows, and repository changes. Their English instructions
+The local packs cover office artifacts, public research, Chrome workflows,
+native desktop workflows, repository changes, diagnosis, review, simplification
+and static diagrams. Parent MCP clients can discover/select skills and bounded
+recipes through the existing five-tool coordinator. Their English instructions
 are loaded into user context and recorded with SHA-256 hashes for each run.
 They cannot enable tools excluded by the profile or `--only-tools`. See
 [skills and extension guide](docs/SKILLS.md) for adding another local workflow.

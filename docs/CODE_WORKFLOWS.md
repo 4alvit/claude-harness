@@ -41,7 +41,8 @@ reuse the same workflow ID; a different specification
 under the same key is rejected.
 
 The JSON object requires `task` (up to 16 KiB UTF-8), `workdir`,
-`acceptance_criteria` (up to 4 KiB UTF-8) and `checks`. Optional fields are
+`acceptance_criteria` (up to 4 KiB UTF-8) and `checks`. New workflows use
+`review_contract_version: 2` (optional; other values are rejected). Other optional fields are
 `implement_model` (default `north`), `review_model` (default `nemotron`),
 `implement_tools` (optional exact workspace tool subset; omission keeps the
 workspace catalog),
@@ -113,10 +114,13 @@ No workflow command merges, pushes, deploys or records a verified-memory
 acceptance automatically.
 
 The reviewer uses the existing reporting tool. Its `summary` contains a JSON
-object of at most 1,800 UTF-8 bytes with exactly `candidate_id`, `verdict`
-(`approve` or `request_changes`), `findings`, and `resolved_findings`.
+object of at most 1,800 UTF-8 bytes with `candidate_id`, `verdict`
+(`approve` or `request_changes`), `findings`, and `resolved_findings`, plus
+`coverage` for version 2 workflows. No other fields are accepted.
 There are at most six findings, each with `id`, integer `priority` (0–3),
-`title` and concrete `evidence`. A finding retained in the next review keeps
+`title` and concrete `evidence`, plus an exact diff `location` for version 2.
+The [coverage contract](#complete-diff-coverage-and-anchored-findings) below
+specifies those fields. A finding retained in the next review keeps
 its ID and title; every previous finding must remain open or appear in
 `resolved_findings` as an object with `id` and concrete correction `evidence`.
 Approval requires zero open findings. The normal report's
@@ -206,3 +210,62 @@ reviewed routes and the no-paid-fallback policy remain enforced. The optional
 tokenizer diagnostics retain their documented provider-encoding limitations.
 Different implementation and review routes improve separation, but do not
 prove reviewer independence or a general quality advantage for a model.
+
+## Complete diff coverage and anchored findings
+
+New workflows use `review_contract_version: 2` (the default and only version
+accepted when creating a workflow). Existing saved version 1 workflows retain
+their original review contract when resumed; upgrading source does not rewrite
+checkpoints or historical reviews.
+
+Before each version 2 review, the host creates `round-N/review-bundles/manifest.json`
+and deterministically numbered `file-NNN.diff` files. The manifest binds the
+candidate ID, base and candidate commits, sorted changed paths, exact diff
+hashes/byte counts and old/new changed-hunk ranges. Per-file paths use literal
+Git pathspecs, and inter-hunk context is explicitly zero, so wildcard filenames
+and repository diff settings cannot add unrelated files or unchanged lines to
+a finding’s allowed location. Renames are deliberately
+represented as deletion plus addition so that neither side disappears from
+coverage. Binary and mode-only changes are included. Git external diff drivers,
+text conversion and color are disabled. Paths are literal, the diff algorithm
+is fixed, and inter-hunk context is zero so repository settings cannot broaden
+a finding location into unchanged lines. Each file diff is limited to 64 KiB;
+the round permits 128 changed files and 1 MiB total diff bytes. Manifest metadata
+is limited to 128 KiB and all Git collection shares a 90-second deadline. Exceeding a bound
+halts the review and requires splitting the task; no files are silently omitted.
+The original aggregate `review.diff` also remains available and integrity checked.
+
+Only the manifest path/hash/count enter initial worker context. The reviewer
+reads the manifest and every per-file bundle with the selected read tools. Its
+summary extends the existing candidate/verdict/findings/resolutions object:
+
+```json
+{
+  "candidate_id":"candidate-REPLACE_WITH_EXACT_ID",
+  "verdict":"request_changes",
+  "coverage":{"manifest_sha256":"REPLACE_WITH_EXACT_HASH","reviewed_file_ids":[0,1]},
+  "findings":[{
+    "id":"missing-input-check","priority":1,"title":"Missing input check",
+    "evidence":"app.py:12 accepts an invalid negative limit",
+    "location":{"path":"app.py","side":"new","line":12}
+  }],
+  "resolved_findings":[]
+}
+```
+
+Every manifest file ID must be claimed exactly once; missing, duplicated or
+foreign IDs fail. A finding requires an exact changed path and a line in an
+actual changed hunk. Use `side:"old"` for removed code and `side:"new"` for
+candidate code. Only binary/mode-only files without text hunks accept
+`side:"file", line:0`. Findings outside the changed lines should identify the
+changed call site causing the defect. The previous 1,800-byte summary bound,
+six-finding bound and stable finding/resolution rules still apply; keep evidence
+precise. The validator checks structure and positions, not the semantic truth of
+a claimed defect or whether the reviewer actually understood each file.
+
+Bundles are regenerated from the immutable candidate for comparison before a
+review is accepted. A changed manifest/diff, incomplete coverage or false anchor
+stops the workflow as uncertain; it does not rerun a worker or host check.
+Host acceptance, publication and deployment remain separate decisions. Relevant
+regressions are `tests/test_review_coverage.py` and
+`tests/test_coordinator_workflows.py` (including the real Git/check/runner cycle).

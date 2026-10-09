@@ -32,6 +32,9 @@ import launch_lifetime
 import run_reports
 import stage_handoff
 import verified_memory
+import skills as local_skills
+import task_recipes
+import tool_capabilities
 
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 ACTIVE = ("dispatching", "running", "cancelling", "uncertain")
@@ -105,13 +108,7 @@ def _catalog():
 
 
 def _read_tools(profile):
-    catalog = _catalog()
-    if profile == "observe":
-        # The observe server's policy also restricts arguments to read operations.
-        return set(catalog[profile])
-    return ({"Read", "Glob", "Grep", "mcp__chrome__browser_status", "mcp__chrome__browser_tabs",
-             "mcp__chrome__browser_snapshot", "mcp__artifacts__artifact_inspect",
-             "mcp__artifacts__artifact_sheet_read"} | set(catalog["research"]) | set(catalog["services"]))
+    return {name for name in _catalog()[profile] if tool_capabilities.describe(name, profile)["read_only"]}
 
 
 def _git(directory, *args):
@@ -230,15 +227,44 @@ class Store:
                 "desktop_concurrency": 1,
                 "independent_acceptance": "Coordinator must verify evidence; self-reports are not acceptance",
                 "nested_coordinator": False,
+                "optional_context": "Discover skills/recipes on demand; selected skill bytes are pinned at submission",
                 "continue_browser_from": "Finished successful job ID in this store; consumes the current session head once",
                 "handoff_from": "Finished successful job ID in this store; bounded hash-bound observations only",
                 "max_handoff_utf8_bytes": stage_handoff.MAX_TEXT_BYTES,
                 "candidate_id": "Immutable local code candidate for isolated workspace read/edit stages",
                 "workflow": "Host CLI: bin/coordinator-workflow; load docs/CODE_WORKFLOWS.md on demand"}
 
-    def submit(self, *, task, workdir, idempotency_key, profile="workspace", only_tools=None,
-               model=None, timeout=600, max_turns=20, acceptance_criteria="", mode="read", base_commit=None,
-               continue_browser_from=None, handoff_from=None, candidate_id=None, dispatch_deadline=None):
+    def submit(self, *, task, workdir, idempotency_key, profile=None, only_tools=None,
+               model=None, timeout=None, max_turns=None, acceptance_criteria="", mode=None, base_commit=None,
+               continue_browser_from=None, handoff_from=None, candidate_id=None, dispatch_deadline=None,
+               skills=None, recipe=None):
+        recipe_intent = {"task": task, "profile": profile, "mode": mode,
+                         "only_tools": sorted(only_tools) if isinstance(only_tools, (list, tuple)) and all(isinstance(t, str) for t in only_tools) else only_tools,
+                         "skills": skills, "recipe": recipe, "model": model, "timeout": timeout,
+                         "max_turns": max_turns, "acceptance_criteria": acceptance_criteria,
+                         "base_commit": base_commit, "continue_browser_from": continue_browser_from,
+                         "handoff_from": handoff_from, "candidate_id": candidate_id,
+                         "dispatch_deadline": dispatch_deadline}
+        # Recipe definitions may evolve after submission. Compare the original
+        # caller intent before reading a new recipe or skill version on retries.
+        if recipe is not None and isinstance(idempotency_key, str) and isinstance(workdir, (str, Path)):
+            normalized_dir = str(Path(workdir).expanduser().resolve(strict=True))
+            recipe_fingerprint = hashlib.sha256(_json({**recipe_intent, "workdir": normalized_dir}).encode()).hexdigest()
+            with self._db() as db:
+                existing = db.execute("SELECT * FROM jobs WHERE idempotency_key=?", (idempotency_key,)).fetchone()
+            if existing is not None:
+                if existing["fingerprint"] != recipe_fingerprint:
+                    raise ValueError("idempotency_key already identifies a different task payload")
+                return {**self._summary(dict(existing)), "deduplicated": True}
+        values, selected_recipe = task_recipes.resolve(recipe, profile=profile, mode=mode, only_tools=only_tools,
+                                                      skills=skills, timeout=timeout, max_turns=max_turns)
+        profile, mode, only_tools = values["profile"], values["mode"], values["only_tools"]
+        skills, timeout, max_turns = values["skills"], values["timeout"], values["max_turns"]
+        if (not isinstance(skills, (list, tuple)) or len(skills) > local_skills.MAX_SKILLS
+                or any(not isinstance(name, str) for name in skills) or len(set(skills)) != len(skills)):
+            raise ValueError("skills must contain at most 8 unique local skill names")
+        for skill in skills:
+            local_skills.validate_name(skill)
         if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", idempotency_key):
             raise ValueError("idempotency_key must be 1..128 simple ASCII identifier characters")
         for name, value, limit in (("task", task, MAX_TASK_BYTES),
@@ -277,6 +303,10 @@ class Store:
         request = {"task": task, "workdir": str(directory), "profile": profile, "only_tools": sorted(only_tools),
                    "model": model, "timeout": float(timeout), "max_turns": max_turns,
                    "acceptance_criteria": acceptance_criteria, "mode": mode, "base_commit": base_commit}
+        if skills:
+            request["skills"] = list(skills)
+        if selected_recipe:
+            request["recipe"] = recipe
         if dispatch_deadline is not None:
             if (type(dispatch_deadline) not in (int, float) or not math.isfinite(dispatch_deadline)
                     or dispatch_deadline <= 0):
@@ -298,7 +328,7 @@ class Store:
             raise ValueError("Browser continuation requires a browser/full profile with selected Chrome tools")
         # Compare caller input before resolving mutable Git or predecessor provenance. A retry
         # retrieves the original job even if its source HEAD/working tree changed.
-        fingerprint = hashlib.sha256(_json(request).encode()).hexdigest()
+        fingerprint = hashlib.sha256(_json({**recipe_intent, "workdir": str(directory)} if recipe else request).encode()).hexdigest()
         with self._db() as db:
             existing = db.execute("SELECT * FROM jobs WHERE idempotency_key=?", (idempotency_key,)).fetchone()
             if existing is not None:
@@ -308,7 +338,12 @@ class Store:
         # This is a reviewed route plan, not a live availability/pricing claim.
         # The runner still validates the fresh public catalog before inference.
         from model_policy import select_model
-        request["selected_model"] = select_model(model, profile=profile, offline=True)["fcc_model"]
+        request["selected_model"] = select_model(model, profile=profile, offline=True,
+                                                require_image=tool_capabilities.requirements(profile, only_tools)["requires_image"])["fcc_model"]
+        if skills:
+            request["pinned_skills"] = local_skills.snapshot(local_skills.load_selected(self.harness_root / "skills", list(skills)))
+        if selected_recipe:
+            request["recipe_snapshot"] = selected_recipe
         if candidate_id is not None:
             candidate = self.candidate(candidate_id)
             repo = Path(candidate["repository"]).resolve(strict=True)
@@ -388,6 +423,8 @@ class Store:
         text = request["task"]
         if request["acceptance_criteria"]:
             text += "\n\nAcceptance criteria (the coordinator verifies independently):\n" + request["acceptance_criteria"]
+        if request.get("recipe_snapshot"):
+            text += "\n\nRecipe acceptance floor (in addition to this task's criteria):\n" + request["recipe_snapshot"]["acceptance"]
         if request.get("stage_handoff"):
             compact = request["stage_handoff"]["text"]
             if not isinstance(compact, str) or len(compact.encode("utf-8")) > stage_handoff.MAX_TEXT_BYTES:
@@ -729,6 +766,11 @@ class Store:
         if (not isinstance(actual_tools, list) or any(not isinstance(tool, str) for tool in actual_tools)
                 or sorted(actual_tools) != request["only_tools"]):
             raise ValueError("Runner tools do not match the submitted exact tool list")
+        expected_skills = local_skills.metadata(local_skills.restore(request.get("pinned_skills", [])))
+        # Older no-skill runners omitted the field. A nonempty unexpected
+        # selection still changes worker context and must never be accepted.
+        if status.get("loaded_skills", []) != expected_skills:
+            raise ValueError("Runner skill provenance does not match the pinned selection")
         expected_timeout = request["timeout"]
         if request.get("dispatch_deadline") is not None:
             # A tick may have read the row just before the worker froze the
@@ -881,8 +923,10 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             active = db.execute("SELECT request FROM jobs WHERE state IN ('dispatching','running','cancelling','uncertain')").fetchall()
             capacity = max(0, self.max_running - len(active))
-            desktop_profiles = {"observe", "desktop", "browser", "full"}
-            desktop_busy = any(json.loads(row["request"])["profile"] in desktop_profiles for row in active)
+            def desktop_request(row):
+                request = json.loads(row["request"])
+                return tool_capabilities.requirements(request["profile"], request["only_tools"])["desktop_lock"]
+            desktop_busy = any(desktop_request(row) for row in active)
             queued = db.execute("SELECT job_id,request FROM jobs WHERE state='queued' ORDER BY created_at LIMIT 100").fetchall()
             for row in queued:
                 request = json.loads(row["request"])
@@ -894,7 +938,7 @@ class Store:
                     continue
                 if not capacity:
                     continue
-                desktop = request["profile"] in desktop_profiles
+                desktop = tool_capabilities.requirements(request["profile"], request["only_tools"])["desktop_lock"]
                 if desktop and desktop_busy:
                     continue
                 desktop_busy = desktop_busy or desktop
@@ -952,6 +996,8 @@ class Store:
                                "source_workdir": request["workdir"], "execution_workdir": row["execution_workdir"],
                                "base_commit": request.get("base_commit"), "model": request["model"],
                                "selected_model": request["selected_model"],
+                               "skills": local_skills.metadata(local_skills.restore(request.get("pinned_skills", []))),
+                               "recipe": request.get("recipe_snapshot"),
                                "only_tools": request["only_tools"], "request_sha256": row["fingerprint"],
                                "continue_browser_from": request.get("continue_browser_from"),
                                "browser_continuation": request.get("browser_continuation"),
@@ -1114,6 +1160,11 @@ class Store:
                            "--only-tools", ",".join(request["only_tools"]), "--timeout", str(request["timeout"]),
                            "--max-turns", str(request["max_turns"])]
                 command.extend(["--model", request["selected_model"]])
+                if request.get("pinned_skills"):
+                    local_skills.restore(request["pinned_skills"])
+                    skills_path = directory / "skills.json"
+                    _write_private(skills_path, _json(request["pinned_skills"]))
+                    command.extend(["--skills-file", str(skills_path)])
                 if request.get("browser_continuation"):
                     command.extend(["--continue-browser", request["browser_continuation"]["run_id"]])
                 with (directory / "runner.stdout").open("wb") as output, (directory / "runner.stderr").open("wb") as errors:

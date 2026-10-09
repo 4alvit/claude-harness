@@ -167,10 +167,11 @@ The helper does not automatically perform this transcript review.
 
 The historical cases used no optional skills. Adding `repository-work` is a
 separate experiment that needs its own evidence, not a property of these results.
-The coordinator currently exposes no `skill` argument; use the direct runner
-for explicitly selected skills, with a manually prepared disposable worktree
-and correspondingly accurate acceptance criteria. Direct runner `workspace`
-does not itself create an isolated edit worktree. See
+The coordinator now accepts the plural `skills` array and pins the selected
+contents at submission; there is no singular `skill` argument. These historical
+runs did not use that capability. For direct-runner experiments, prepare a
+disposable worktree and correspondingly accurate acceptance criteria: direct
+runner `workspace` does not itself create an isolated edit worktree. See
 [task recipes](../../TASK_RECIPES.md) for bounded direct-runner and skill examples.
 
 Keep each prompt short, name exact input files, and avoid injecting this README,
