@@ -7,7 +7,11 @@ constant, a negative sensor value, Unicode quotation and untrusted source text.
 They test factual extraction and report delivery. They do not measure general
 coding quality, GUI skill, provider intelligence or parity with another agent.
 
-The corpus is pinned by `corpus.sha256`. Changing either file is an explicit
+The corpus is pinned by `corpus.sha256`. Evaluator/prompt version 2 explicitly
+requires a string containing serialized JSON, exact quote-kind values and the
+shortest complete supporting sentence. Earlier unversioned attempts used
+ambiguous wording for the summary type and quote values; retain them as a
+separate baseline and do not combine them into version 2 success rates. Changing either file is an explicit
 reviewed dataset revision. Expected answers remain in the host process, outside
 each worker's fresh fixture directory. Workers receive only the question, source
 filenames and the output schema. Each attempt uses the actual `bin/harness`
@@ -32,7 +36,8 @@ reviewed FCC Python so the launcher sees its installed packages:
 
 ```bash
 ~/.local/share/uv/tools/free-claude-code/bin/python evals/delivery/evaluate.py \
-  --models north nemotron --repeat 3 --timeout 120
+  --models north nemotron --repeat 3 --timeout 120 \
+  --output .state/delivery-evaluations-v2
 ```
 
 This requests **72 sequential attempts**: 12 tasks × 2 explicitly chosen routes
@@ -51,14 +56,19 @@ when comparing pilots. Fixture workspaces are copied local directories, not an
 OS security sandbox.
 
 Every attempt gets a unique private directory under
-`.state/delivery-evaluations/` (or explicit `--output`), with `intent.json` written
+`.state/delivery-evaluations-v2/` (or explicit `--output`), with `intent.json` written
 before dispatch, task text, fixture files, captured launcher logs and
 `result.json`. The actual model run is retained separately in `.runs/<run-id>`.
 A crash may leave only intent/partial logs; count that incomplete attempt in a
 published denominator and inspect its run ID. Re-running the command creates new
 attempts; it does not erase or relabel earlier failures.
 
-Metrics include exact corpus hash, route alias, wall time, process status/exit,
+Every intent and result records the evaluator version and source SHA-256,
+validator source SHA-256, prompt version/template SHA-256 and exact generated
+task SHA-256. Evaluator/validator fingerprints are captured when the evaluator
+process imports them; do not edit active code during a benchmark.
+
+Metrics also include exact corpus hash, route alias, wall time, process status/exit,
 report presence, source consistency, individual factual failures and pass/fail.
 `repair_attempts` and `parent_interventions` are zero for this automatic baseline.
 Manual subsequent recovery should be reported separately with its recovery/run

@@ -41,6 +41,15 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(original, {p.name: p.read_bytes() for p in self.source.iterdir()})
         with self.assertRaises(FileExistsError): recovery.record(self.root, identifier, self.report)
 
+    def test_prepared_prompt_is_pinned_when_runtime_prompt_builder_changes(self):
+        identifier = self.prepare()
+        directory, snapshot = recovery.load(self.root, identifier)
+        self.assertEqual(snapshot["prompt_version"], 2)
+        expected = (directory / "task.md").read_text()
+        with mock.patch.object(recovery.facts, "report_instructions", return_value="SUBSTITUTED PROMPT"):
+            self.assertEqual(recovery._recovery_task(recovery.load(self.root, identifier)[1]), expected)
+        self.assertEqual(snapshot["prompt_sha256"], recovery._hash(expected.encode()))
+
     def test_failed_original_cannot_become_successful_through_recovery(self):
         self.status.update(status="failed", process_exit_code=1)
         (self.source / "status.json").write_text(json.dumps(self.status))

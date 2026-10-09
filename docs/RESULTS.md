@@ -221,7 +221,8 @@ impossible output contracts are rejected before dispatch. The canonical
 correct facts payload must also fit the existing report summary limit; split
 a large contract or shorten its exact excerpts before dispatch.
 
-The worker's ordinary report schema is unchanged. Its `summary` contains JSON:
+The worker's ordinary report schema is unchanged. Its `summary` is a string containing serialized JSON (pass the string to the
+reporting tool, not a nested object). The serialized value has this shape:
 
 ```json
 {"facts":[{"id":"billing-day","source":"plan","quote":"Billing starts on day 17.","value":"17"}]}
@@ -276,7 +277,10 @@ bin/recover-report run recovery-REPLACE_WITH_RETURNED_SHA256 --model north --tim
 Preparation rejects changed content when the same source file supplies multiple
 excerpts. It freezes selected text, source-file hashes, the contract, source
 status and process exit in `.state/report-recovery/<recovery-id>/snapshot.json`.
-Its content hash is the recovery ID. `run` starts at most one new harness run
+Its content hash is the recovery ID. Version 2 snapshots retain their exact
+prompt bytes even if the runtime instruction builder changes. An older prepared
+snapshot without versioned prompt evidence cannot be dispatched by this version;
+prepare a new snapshot from the same unchanged source and retain the old one. `run` starts at most one new harness run
 with `--report-only --profile workspace --max-turns 3`: it has the reporting
 control tool and **zero task tools**. No skill, previous conversation, browser
 session or live workspace context is inherited. The model sees only the bounded

@@ -19,6 +19,10 @@ sys.path.insert(0, str(ROOT / "lib"))
 import delivery_acceptance as facts
 import model_policy
 
+EVALUATOR_VERSION = 2
+EVALUATOR_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+VALIDATOR_SHA256 = hashlib.sha256(Path(facts.__file__).read_bytes()).hexdigest()
+
 
 def corpus():
     path = Path(__file__).with_name("corpus.json")
@@ -49,7 +53,7 @@ def run_case(case_id, model, *, output=None, timeout=120):
     case = next((c for c in cases if c["id"] == case_id), None)
     if case is None:
         raise ValueError("Unknown frozen case")
-    output = Path(output or ROOT / ".state" / "delivery-evaluations").resolve()
+    output = Path(output or ROOT / ".state" / "delivery-evaluations-v2").resolve()
     output.mkdir(parents=True, exist_ok=True, mode=0o700)
     identifier = uuid.uuid4().hex
     directory = output / identifier
@@ -69,6 +73,9 @@ def run_case(case_id, model, *, output=None, timeout=120):
     run_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + identifier[:8]
     intent = {"attempt_id": identifier, "case_id": case_id, "model": model, "run_id": run_id,
               "corpus_sha256": digest, "task_utf8_bytes": len(task.encode()), "timeout_seconds": timeout,
+              "evaluator_version": EVALUATOR_VERSION, "evaluator_sha256": EVALUATOR_SHA256,
+              "validator_sha256": VALIDATOR_SHA256, "prompt_version": facts.REPORT_PROMPT_VERSION,
+              "prompt_template_sha256": facts.REPORT_PROMPT_SHA256, "prompt_sha256": hashlib.sha256(task.encode()).hexdigest(),
               "repeat_actions": False, "started_at": dt.datetime.now(dt.timezone.utc).isoformat()}
     write(directory / "intent.json", intent)
     command = [sys.executable, str(ROOT / "bin" / "harness"), "run", "--profile", "workspace", "--only-tools", "Read",
@@ -129,7 +136,9 @@ def offline_check():
             raise ValueError("Incorrect frozen answer passed its contract")
         if facts.evaluate(None, case["contract"], case["sources"])["contract_passed"]:
             raise ValueError("Missing report passed its contract")
-    return {"kind": "offline_contract_validation", "cases": len(cases), "corpus_sha256": digest, "model_attempts": 0}
+    return {"kind": "offline_contract_validation", "cases": len(cases), "corpus_sha256": digest, "model_attempts": 0,
+            "evaluator_version": EVALUATOR_VERSION, "evaluator_sha256": EVALUATOR_SHA256,
+            "prompt_version": facts.REPORT_PROMPT_VERSION, "prompt_template_sha256": facts.REPORT_PROMPT_SHA256}
 
 
 def main():

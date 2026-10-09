@@ -20,6 +20,12 @@ class FactContractTests(unittest.TestCase):
         return {"outcome": "succeeded", "summary": json.dumps(payload or self.payload),
                 "evidence": ["Pinned plan excerpt"], "changes": [], "blockers": []}
 
+    def test_report_type_error_explains_string_serialization(self):
+        report = self.report()
+        report["summary"] = self.payload
+        with self.assertRaisesRegex(facts.run_reports.ReportError, "string.*Serialize"):
+            facts.run_reports.validate_report(report)
+
     def test_correct_facts_pass_without_claiming_independent_acceptance(self):
         receipt = facts.evaluate(self.report(), self.contract, self.sources)
         self.assertTrue(receipt["contract_passed"])

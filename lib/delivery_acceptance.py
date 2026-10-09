@@ -115,9 +115,21 @@ def evaluate(report, contract, sources):
             "independently_accepted": False}
 
 
+REPORT_PROMPT_VERSION = 2
+REPORT_PROMPT_TEMPLATE = (
+    "Complete the reporting tool exactly once. Its summary field MUST be a STRING containing serialized JSON, "
+    "not an object: serialize an object with only a facts array into the summary string. "
+    "Every fact has exactly id, source, quote and value (all strings). "
+    "Quote verbatim from the named source. When the question asks for a sentence, quote only the shortest complete "
+    "sentence supporting the requested fact; do not add neighboring sentences. For a requested code assignment, "
+    "quote only that source line without line-number prefixes or a trailing newline. "
+    "For kind quote, value MUST equal quote character for character. For kind number, value MUST be the numeric "
+    "decimal text only, without units. Do not invent facts. If evidence is insufficient, report blocked. "
+    "Requested facts: "
+)
+REPORT_PROMPT_SHA256 = hashlib.sha256(REPORT_PROMPT_TEMPLATE.encode()).hexdigest()
+
+
 def report_instructions(contract):
     fields = [{"id": c["id"], "source": c["source"], "kind": c["kind"]} for c in contract["claims"]]
-    return ("Complete the reporting tool exactly once. Summary must be ONLY a JSON object with a facts array. "
-            "Every fact has exactly id, source, quote and value (all strings). Quote exact evidence from the named source; "
-            "for numbers use decimal text without units. Do not invent facts. If evidence is insufficient, report blocked. "
-            "Requested facts: " + canonical(fields))
+    return REPORT_PROMPT_TEMPLATE + canonical(fields)
