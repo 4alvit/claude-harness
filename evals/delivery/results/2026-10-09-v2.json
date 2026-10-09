@@ -85,6 +85,9 @@
           "attempts": 3,
           "passed": 1
         }
+      },
+      "report_sources": {
+        "report_result": 36
       }
     },
     "north": {
@@ -158,6 +161,10 @@
           "attempts": 3,
           "passed": 1
         }
+      },
+      "report_sources": {
+        "report_result": 35,
+        "legacy_final_json": 1
       }
     }
   },

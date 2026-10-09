@@ -66,6 +66,10 @@ Both routes completed all 36 processes, delivered all 36 reports and left all
 36 source fixtures unchanged. The stricter factual/report contract passed for
 **North 21/36** and **Nemotron 23/36**. A delivered report is therefore clearly
 not a reliable acceptance signal by itself.
+Of the 72 reports, 71 were recorded through MCP and one North report used the
+existing `legacy_final_json` compatibility path. Thus 72 reports does not mean
+72 successful reporting-tool calls. Independent recomputation from original
+run reports, source files and task hashes confirmed every published count.
 
 North's median wall time was 13.284 seconds and Nemotron's 16.803 seconds. The
 two model streams ran concurrently; within each stream cases ran sequentially.
