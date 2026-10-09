@@ -30,6 +30,7 @@ import run_reports
 import service_profiles
 import worker_instructions
 import launch_lifetime
+import tool_capabilities
 
 MODEL = "open_router/openrouter/free"
 DEFAULT_EXECUTABLE = ROOT / "bin/fcc-harness-client"
@@ -48,7 +49,9 @@ CHROME_TOOLS = (
     "browser_history", "browser_scroll", "browser_select", "browser_check", "browser_submit",
 )
 WEB_TOOLS = ("web_fetch", "web_search")
-ARTIFACT_TOOLS = ("artifact_inspect", "artifact_create", "artifact_sheet_read", "artifact_render_pdf")
+ARTIFACT_TOOLS = ("artifact_inspect", "artifact_create", "artifact_sheet_read", "artifact_render_pdf", "artifact_office_convert", "artifact_diagram")
+SEMANTIC_TOOLS = ("semantic_outline", "semantic_definition", "semantic_references")
+HEADLESS_TOOLS = ("headless_open", "headless_snapshot", "headless_act", "headless_upload", "headless_close", "headless_screenshot")
 RUN_ID_PATTERN = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
 ACTIVE_STATUSES = {"starting", "running"}
 FINISHED_STATUSES = {"completed", "failed", "blocked", "invalid_output", "timeout", "interrupted", "cancelled", "interactive_closed"}
@@ -57,6 +60,8 @@ PROFILES = {
     "desktop": {"config": "mcp.json", "native": (), "mcp": {"peekaboo": DESKTOP_TOOLS}},
     "workspace": {"config": "mcp.workspace.json", "native": WORKSPACE_TOOLS, "mcp": {}},
     "browser": {"config": "mcp.browser.json", "native": (), "mcp": {"chrome": CHROME_TOOLS}},
+    "semantic": {"config": "mcp.semantic.json", "native": (), "mcp": {"semantic": SEMANTIC_TOOLS}},
+    "headless": {"config": "mcp.headless.json", "native": (), "mcp": {"headless": HEADLESS_TOOLS}},
     "research": {"config": "mcp.research.json", "native": (), "mcp": {"web": WEB_TOOLS}},
     "artifacts": {"config": "mcp.artifacts.json", "native": (), "mcp": {"artifacts": ARTIFACT_TOOLS}},
     "services": {"config": "mcp.services.json", "native": (), "mcp": {"services": service_profiles.RAW_READ_TOOLS}},
@@ -64,7 +69,8 @@ PROFILES = {
                        "mcp": {"services": service_profiles.RAW_READ_TOOLS + service_profiles.RAW_WRITE_TOOLS}},
     "full": {"config": "mcp.full.json", "native": WORKSPACE_TOOLS,
              "mcp": {"peekaboo": DESKTOP_TOOLS, "chrome": CHROME_TOOLS, "web": WEB_TOOLS,
-                     "artifacts": ARTIFACT_TOOLS, "services": service_profiles.RAW_READ_TOOLS}},
+                     "artifacts": ARTIFACT_TOOLS, "services": service_profiles.RAW_READ_TOOLS,
+                     "semantic": SEMANTIC_TOOLS, "headless": HEADLESS_TOOLS}},
 }
 
 
@@ -91,8 +97,8 @@ def selected_tools(profile: str, only_tools: str | None) -> tuple[str, ...]:
     return selected
 
 
-def uses_desktop_lock(profile: str) -> bool:
-    return bool({"peekaboo", "chrome"} & set(PROFILES[profile]["mcp"]))
+def uses_desktop_lock(profile: str, selected=None) -> bool:
+    return tool_capabilities.requirements(profile, permitted_tools(profile) if selected is None else selected)["desktop_lock"]
 
 
 def now() -> str:
@@ -161,6 +167,7 @@ def parser() -> argparse.ArgumentParser:
                             ("interactive", "open Claude in the current terminal with the selected capabilities")):
         run = commands.add_parser(mode, help=help_text)
         if mode == "run":
+            run.add_argument("--report-only", action="store_true", help="report recovery with zero task tools; workspace, at most 3 turns, no skill/history/browser context")
             run.add_argument("--run-id", help="preassigned coordinator run ID; existing evidence is never reused")
             run.add_argument("--deadline", type=absolute_deadline,
                              help="absolute Unix deadline; preflight consumes this budget and late worker launch is refused")
@@ -175,6 +182,7 @@ def parser() -> argparse.ArgumentParser:
         run.add_argument("--catalog-file", type=Path, help="explicit local OpenRouter catalog cache (validated for freshness and zero pricing)")
         run.add_argument("--refresh-models", action="store_true", help="refresh the public model catalog before selecting the model")
         run.add_argument("--only-tools", metavar="EXACT_NAME,EXACT_NAME", help="narrow to exact tool names; omitted native tools are removed and omitted MCP tools explicitly denied")
+        run.add_argument("--skills-file", type=Path, help=argparse.SUPPRESS)
         run.add_argument("--skill", action="append", default=[], metavar="NAME", help="explicit local workflow instructions; repeat for up to 8 unique names, with no permission expansion")
         run.add_argument("--workdir", type=Path, default=ROOT, help="Claude working directory; not a filesystem or Bash sandbox")
         run.add_argument("--timeout", type=positive_timeout, default=600.0 if mode == "run" else 7200.0)
@@ -213,7 +221,7 @@ def config_path(profile: str) -> Path:
 
 
 def build_command(args: argparse.Namespace, instructions: str) -> list[str]:
-    selected = selected_tools(args.profile, args.only_tools)
+    selected = () if getattr(args, "report_only", False) else selected_tools(args.profile, args.only_tools)
     omitted = tuple(name for name in permitted_tools(args.profile) if name not in selected)
     # --tools defines the native catalog exactly. MCP server catalogs still
     # contain omitted tools, so those also need explicit CLI denials.
@@ -599,13 +607,22 @@ def run_task(args: argparse.Namespace) -> int:
     if assigned_run_id is not None and not re.fullmatch(RUN_ID_PATTERN, assigned_run_id):
         raise ValueError("run-id must have format YYYYMMDDTHHMMSSZ-xxxxxxxx (lowercase hex)")
     inherited_fds = launch_lifetime.inherited_leases(os.environ, assigned_run_id)
+    if getattr(args, "report_only", False) and (args.profile != "workspace" or args.only_tools is not None
+            or args.skill or args.skills_file or args.context_from or args.continue_browser or args.max_turns > 3):
+        raise ValueError("report-only requires workspace, at most 3 turns and no tools, skills or prior context")
     task = load_task(args)
-    selected = selected_tools(args.profile, args.only_tools)
+    selected = () if getattr(args, "report_only", False) else selected_tools(args.profile, args.only_tools)
     omitted = tuple(name for name in permitted_tools(args.profile) if name not in selected)
     denied = tuple(name for name in omitted if name.startswith('mcp__'))
     instructions, instruction_metadata = worker_instructions.load(
         ROOT, args.profile, selected, continued_browser=bool(args.continue_browser))
-    loaded_skills = local_skills.load_selected(ROOT / "skills", args.skill)
+    if args.skills_file and args.skill:
+        raise ValueError("Frozen skills cannot be combined with mutable --skill selections")
+    if args.skills_file:
+        pinned = read_json_file(args.skills_file, 512 * 1024)
+        loaded_skills = local_skills.restore(pinned)
+    else:
+        loaded_skills = local_skills.load_selected(ROOT / "skills", args.skill)
     skill_metadata = local_skills.metadata(loaded_skills)
     skill_context = local_skills.context(loaded_skills)
     validate_config(args.profile)
@@ -619,7 +636,9 @@ def run_task(args: argparse.Namespace) -> int:
     interactive = args.command == "interactive"
     if interactive and not args.dry_run and (not sys.stdin.isatty() or not sys.stdout.isatty()):
         raise ValueError("interactive requires a terminal; run this command directly in iTerm2, or use 'run' for automation")
+    requirements = tool_capabilities.requirements(args.profile, selected)
     selection = model_policy.select_model(args.model, profile=args.profile,
+                                          require_image=requirements["requires_image"],
                                           refresh=args.refresh_models, cache_path=args.catalog_file,
                                           offline=args.dry_run)
     args.model_ref = selection["fcc_model"]
@@ -657,13 +676,22 @@ def run_task(args: argparse.Namespace) -> int:
         (directory / "loaded-skills.md").write_text(skill_context, encoding="utf-8")
     report_nonce = None
     args.control_tools = ()
+    configuration = tool_capabilities.filter_config(
+        json.loads(config_path(args.profile).read_text(encoding="utf-8")), args.profile, selected)
+    if "headless" in configuration["mcpServers"]:
+        headless = configuration["mcpServers"]["headless"]
+        scoped_env = headless.get("env", {})
+        if not isinstance(scoped_env, dict):
+            raise ValueError("Headless MCP environment must be an object")
+        origins = tool_capabilities.headless_origins(scoped_env.get("CLAUDE_HARNESS_HEADLESS_ORIGINS", os.environ.get("CLAUDE_HARNESS_HEADLESS_ORIGINS")))
+        requirements["headless_origins"] = origins
+        if origins is not None:
+            headless["env"] = {**scoped_env, "CLAUDE_HARNESS_HEADLESS_ORIGINS": json.dumps(origins)}
+    args.mcp_config_path = directory / "mcp.run.json"
     if not interactive:
         report_nonce = run_reports.prepare_run(directory, run_id)
         args.control_tools = (run_reports.TOOL_NAME,)
-        configuration = json.loads(config_path(args.profile).read_text(encoding="utf-8"))
         configuration["mcpServers"]["reporting"] = run_reports.server_config(ROOT)
-        args.mcp_config_path = directory / "mcp.run.json"
-        write_json(args.mcp_config_path, configuration)
         instructions += (
             " On completion publish exactly one report through mcp__reporting__report_result with outcome, summary, "
             "evidence, changes and blockers. This control tool records your self-report only and "
@@ -674,6 +702,7 @@ def run_task(args: argparse.Namespace) -> int:
             "actions to fix reporting. Omit optional next_action when there is no next action; "
             "do not send an empty string or null. After a successful report call, finish with a brief final response."
         )
+    write_json(args.mcp_config_path, configuration)
     prompt_bytes = instructions.encode("utf-8")
     prompt_path = directory / "system-prompt.md"
     prompt_path.write_bytes(prompt_bytes)
@@ -705,13 +734,15 @@ def run_task(args: argparse.Namespace) -> int:
                                              "initial_user_prompt": "input.md" if interactive and loaded_skills else None,
                                              "loaded_skills": skill_metadata,
                                              "worker_instructions": instruction_metadata,
+                                             "capability_requirements": requirements, "report_only": getattr(args, "report_only", False),
                                              "selected_tools": selected, "omitted_tools": omitted, "disallowed_tools": denied,
                                              "control_tools": args.control_tools,
                                              "environment_overrides": environment_overrides})
     metadata = {
         "schema_version": 4, "run_id": run_id, "model": args.model_ref, "mode": args.command,
         "model_selection": selection, "proxy_preflight": proxy_state,
-        "cli_mode": cli_mode,
+        "cli_mode": cli_mode, "capability_requirements": requirements,
+        "report_only": getattr(args, "report_only", False),
         "control_tools": args.control_tools,
         "browser_session_id": browser_session, "continued_browser_from": args.continue_browser,
         "context_from": args.context_from,
@@ -725,8 +756,8 @@ def run_task(args: argparse.Namespace) -> int:
         "timeout_seconds": args.timeout, "dispatch_deadline": dispatch_deadline,
         "worker_timeout_seconds": None, "started_at": now(), "status": "prepared",
         "proxy_port": args.proxy_port,
-        "artifacts": str(directory), "uses_desktop_lock": uses_desktop_lock(args.profile),
-        "lock_file": str(args.lock_file.expanduser()) if uses_desktop_lock(args.profile) else None,
+        "artifacts": str(directory), "uses_desktop_lock": uses_desktop_lock(args.profile, selected),
+        "lock_file": str(args.lock_file.expanduser()) if uses_desktop_lock(args.profile, selected) else None,
         "transcript_captured": not interactive,
     }
 
@@ -769,8 +800,8 @@ def run_task(args: argparse.Namespace) -> int:
         return finish("dry_run", 0, "validated command; no Claude process or desktop tools started")
     if not all(hasattr(os, name) for name in ("waitid", "WNOWAIT", "P_PID", "WEXITED", "WNOHANG")):
         return finish("failed", 1, "this platform lacks waitid/WNOWAIT required for safe worker process-group cleanup")
-    lock = acquire_lock(args.lock_file, run_id) if uses_desktop_lock(args.profile) else None
-    if uses_desktop_lock(args.profile) and lock is None:
+    lock = acquire_lock(args.lock_file, run_id) if uses_desktop_lock(args.profile, selected) else None
+    if uses_desktop_lock(args.profile, selected) and lock is None:
         return finish("busy", 3, "another harness run holds the desktop lock")
     process = None
     browser_lock = None

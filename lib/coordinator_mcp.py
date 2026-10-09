@@ -36,14 +36,16 @@ def tool(name, description, properties, required=(), read=False, idempotent=Fals
 
 
 TOOLS = [
-    tool("harness_capabilities", "Discover profiles, exact tool names, model policy, recent jobs or verified memory on demand. Start with summary.", {
-        "topic": string(enum=["summary", "profile", "models", "jobs", "memory"]),
-        "profile": string(40), "repo": string(4096), "query": string(256), "limit": integer(1, 10)}, read=True),
+    tool("harness_capabilities", "Discover profiles/tools, models, jobs, memory, skills or recipes on demand. Start with summary.", {
+        "topic": string(enum=["summary", "profile", "models", "jobs", "memory", "skills", "recipes"]),
+        "profile": string(40), "repo": string(4096), "query": string(256), "limit": integer(1, 10), "offset": integer(0, 10000)}, read=True),
     tool("harness_submit", "Queue a bounded FCC worker. Reuse the same idempotency key for retries. Read workspace tasks cannot edit; edit tasks use a clean Git worktree. Results need independent acceptance.", {
         "idempotency_key": string(128), "task": string(32768), "workdir": string(4096),
         "profile": string(40), "mode": string(enum=["read", "edit", "act"]),
         "only_tools": {"type": "array", "items": string(120), "minItems": 1, "maxItems": 32, "uniqueItems": True},
         "model": string(160), "timeout": {"type": "number", "minimum": 1, "maximum": 7200},
+        "skills": {"type": "array", "items": string(63), "minItems": 0, "maxItems": 8, "uniqueItems": True},
+        "recipe": string(63),
         "max_turns": integer(1, 100), "acceptance_criteria": string(8192), "base_commit": string(64),
         "continue_browser_from": string(80), "handoff_from": string(80), "candidate_id": string(80)},
         ("idempotency_key", "task", "workdir", "acceptance_criteria"), idempotent=True),
@@ -99,11 +101,18 @@ class Server:
             if topic == "summary":
                 return {**self.store.capabilities(), "max_wait_seconds": 20,
                         "queue_progress": "Connected MCP servers reconcile every two seconds; reconnect to resume queued dispatch."}
+            if topic in {"skills", "recipes"}:
+                import skills
+                import task_recipes
+                page = {"query": arguments.get("query", ""), "limit": arguments.get("limit", 10),
+                        "offset": arguments.get("offset", 0)}
+                return (skills.discover(self.store.harness_root / "skills", **page)
+                        if topic == "skills" else task_recipes.discover(**page))
             if topic == "jobs":
                 return {"jobs": self.store.list(limit=arguments.get("limit", 10))}
             if topic == "models":
                 import model_policy
-                return {"models": model_policy.REGISTRY, "default_policy": "profile default; explicit route; no paid fallback",
+                return {"models": model_policy.REGISTRY, "default_policy": "exact-tool modality and profile default; explicit route; no paid fallback",
                         "availability": "Registry only. Submission/runner checks a fresh public catalog before inference."}
             if topic == "profile":
                 # Import the runner as definitions only: it never executes main here.
@@ -112,7 +121,11 @@ class Server:
                 profile = arguments.get("profile", "workspace")
                 if profile not in runner["PROFILES"]:
                     raise ValueError("Unknown profile")
-                return {"profile": profile, "tools": runner["permitted_tools"](profile),
+                import tool_capabilities
+                names = runner["permitted_tools"](profile)
+                return {"profile": profile, "tools": names,
+                        "tool_capabilities": [tool_capabilities.describe(name, profile) for name in names],
+                        "exact_tool_requirements": tool_capabilities.requirements(profile, names),
                         "desktop_lock": runner["uses_desktop_lock"](profile),
                         "filesystem_not_sandbox": True}
             if topic == "memory":

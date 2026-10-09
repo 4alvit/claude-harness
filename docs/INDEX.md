@@ -51,6 +51,8 @@ remain the worker's default guidance.
 - [Coordinator API](COORDINATOR_API.md): exact fields/defaults/bounds, state
   machine, browser continuation, compact handoffs, event cursors, memory and recovery.
 - [Results](RESULTS.md): structured reports, process status and acceptance.
+- [Delivery evaluations](DELIVERY_EVALUATION.md): frozen twelve-case corpus,
+  all-attempt metrics, explicit fact contracts and optional Promptfoo adapter.
 - [Models](MODELS.md): reviewed routes, availability, free-only checks and probes.
 - [Context budget](CONTEXT_BUDGET.md): implemented admission policy and historical
   measurements, pinned tokenizer diagnostics and offline preview; [context review](CONTEXT_REVIEW.md) records review limitations.
@@ -64,7 +66,8 @@ remain the worker's default guidance.
 
 ## Capabilities and workflows
 
-- [Capabilities](CAPABILITIES.md), [control gaps](CONTROL_GAPS.md) and
+- [Capabilities](CAPABILITIES.md), [native/Chrome details](CAPABILITY_DETAILS.md),
+  [control gaps](CONTROL_GAPS.md) and
   [workflow coverage](WORKFLOWS.md): supported operations and remaining gaps.
 - [Native access](NATIVE_ACCESS.md): desktop/clipboard/app boundaries.
 - [Chrome bridge](../browser/README.md) and
@@ -74,6 +77,12 @@ remain the worker's default guidance.
   bounded fetch, provider/network checks and source evidence.
 - [Artifacts](../artifacts/README.md): PDF/DOCX/XLSX/PPTX schemas, dependencies,
   parsing/rendering/output scopes and format limits.
+- [Finished documents](OFFICE_DELIVERY.md): explicit LibreOffice conversion and
+  recalculation, paged sheet evidence, and static HTML/SVG diagrams.
+- [Semantic code queries](SEMANTIC.md): optional Serena installation, snapshot
+  scope, Python/Go/TypeScript symbol queries, limits and troubleshooting.
+- [Headless browser](HEADLESS_BROWSER.md): pinned optional Playwright runtime,
+  task-owned sessions, origin constraints, frames, uploads and dialogs.
 - [Services](SERVICES.md), [Git hosts](GIT_HOSTS.md),
   [work services](WORK_SERVICES.md) and [messaging](MESSAGING.md): account setup,
   scoped reads/writes, diagnostics and explicit send authorization.

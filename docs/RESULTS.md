@@ -207,3 +207,112 @@ schema limits, duplicate submissions, malformed requests, private file modes,
 symlink/FIFO/hardlink rejection, record fingerprints, and cross-run/context
 contamination. They do not establish live model quality or application-task
 acceptance.
+
+## Source-bound fact contracts
+
+`lib/delivery_acceptance.py` adds deterministic checks for bounded factual tasks.
+A host supplies named source excerpts and a version 1 contract. Each claim has
+`id`, `source`, `kind` (`quote` or `number`), `quote`, and `value`. The expected
+quote must occur verbatim in the named source. A numeric value is finite decimal
+text and must occur as a number in that quote; a quotation's value equals its
+quote. At most 24 claims and 64 KiB of source text are admitted. The expected
+complete facts summary must also fit the existing 4,000-character report limit;
+impossible output contracts are rejected before dispatch. The canonical
+correct facts payload must also fit the existing report summary limit; split
+a large contract or shorten its exact excerpts before dispatch.
+
+The worker's ordinary report schema is unchanged. Its `summary` contains JSON:
+
+```json
+{"facts":[{"id":"billing-day","source":"plan","quote":"Billing starts on day 17.","value":"17"}]}
+```
+
+Every requested fact must appear exactly once. Unknown facts, missing reports,
+duplicate JSON keys, altered citations, wrong numbers and non-successful reports
+fail the contract. Numeric comparison uses decimal arithmetic, not binary float
+rounding. This validates the host's explicit facts against the supplied source;
+it does not establish that the source is current, complete or trustworthy, nor
+validate unrelated prose. The result always keeps `independently_accepted:false`.
+
+## Recovering a missing report without repeating actions
+
+`bin/recover-report` is a host-only, explicit recovery path. It never edits an
+original `.runs/<run-id>` directory or promotes its status. Preparation requires
+a finished automated run, consistent terminal status/result evidence and no
+live run control lock. A failed original remains failed even if its evidence
+can be described correctly. The operator chooses the historical evidence;
+there is no automatic selection of arbitrary files or new live observations.
+
+Create a private manifest whose source paths are relative to the original run:
+
+```json
+{
+  "sources": [
+    {"id":"plan","path":"stdout.jsonl","start_byte":0,"max_bytes":4096}
+  ],
+  "contract": {
+    "version":1,
+    "claims":[
+      {"id":"billing-day","source":"plan","kind":"number",
+       "quote":"Billing starts on day 17.","value":"17"}
+    ]
+  }
+}
+```
+
+Replace the example with an actual retained excerpt and host-checked facts. Byte
+slices must begin/end at UTF-8 boundaries. Source files are bounded at 32 MiB,
+selected source text at 64 KiB and the complete frozen snapshot at 96 KiB. A
+larger transcript needs a smaller retained artifact or a narrower task, not an
+unbounded retry. Credentials must not be included in excerpts.
+
+```bash
+bin/recover-report prepare --run-id 20261009T120000Z-12345678 \
+  --manifest .state/recovery-manifest.json
+# Use the recovery_id returned by prepare:
+bin/recover-report run recovery-REPLACE_WITH_RETURNED_SHA256 --model north --timeout 120
+```
+
+Preparation rejects changed content when the same source file supplies multiple
+excerpts. It freezes selected text, source-file hashes, the contract, source
+status and process exit in `.state/report-recovery/<recovery-id>/snapshot.json`.
+Its content hash is the recovery ID. `run` starts at most one new harness run
+with `--report-only --profile workspace --max-turns 3`: it has the reporting
+control tool and **zero task tools**. No skill, previous conversation, browser
+session or live workspace context is inherited. The model sees only the bounded
+frozen excerpts and the fact questions; it cannot reread a changed source or
+repeat an application action. The generated task file is not trusted as a new
+input: it is constructed from the pinned snapshot at dispatch.
+
+`dispatch.json` records the preassigned recovery run ID before launch. If the
+host is interrupted, another `run` call may collect that same terminal run; it
+never starts a replacement. A dispatch without terminal evidence needs human
+inspection. Every stage remains inspectable in its own `.runs` directory.
+`receipt.json` records the recovered report, factual failures, both run IDs,
+original status and `delivery_contract_passed`. It is single-assignment. Collected
+recovery runs must have matching terminal status/result records, a finish time,
+and the bound report-only task, workdir and empty task-tool catalog. A consistent
+failed recovery produces a false receipt; contradictory state is rejected. Source
+changes after preparation, snapshot changes, symlinks, hard links and duplicate
+receipt writes fail closed. These checks detect drift; they are not protection
+against a malicious process running as the same OS user.
+
+For an independently prepared report, record it without starting any worker:
+
+```bash
+bin/recover-report record recovery-REPLACE_WITH_RETURNED_SHA256 \
+  --report .state/proposed-report.json
+```
+
+This also checks the frozen fact contract and leaves independent acceptance
+false. `delivery_contract_passed` requires factual checks, a completed recovery
+stage (when dispatched) and a normally completed original process. It never
+changes the original task outcome, coordinator job, candidate or accepted-memory
+receipt. A recovery is evidence for a host decision, not that decision itself.
+
+Troubleshooting: an absent/false report yields a retained failed receipt rather
+than another model attempt; reduce or correct the host's evidence/contract and
+prepare a new explicit recovery only after inspecting the failure. An active
+source, changed evidence or uncertain recovery dispatch must be investigated
+before proceeding. Never rerun the original action to fix report formatting.
+See [delivery evaluation](DELIVERY_EVALUATION.md) for the frozen regression set.

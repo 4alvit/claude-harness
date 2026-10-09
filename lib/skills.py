@@ -97,7 +97,7 @@ def load_one(root: Path, name: str, limit: int = MAX_BYTES) -> dict:
         raise ValueError(f"cannot load skill {name!r}; its directory and SKILL.md must exist and must not be symlinks") from error
     if len(raw) > limit:
         raise ValueError("selected skill files together exceed 64 KiB")
-    return {**parse(raw, name), "path": str(root / name / "SKILL.md")}
+    return {**parse(raw, name), "path": str(root / name / "SKILL.md"), "raw_utf8": raw.decode("utf-8")}
 
 
 def load_selected(root: Path, names: list[str]) -> list[dict]:
@@ -123,6 +123,8 @@ def list_available(root: Path) -> list[dict]:
         fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             names = sorted(os.listdir(fd))
+            if len(names) > 1024:
+                raise ValueError("Local skills catalog exceeds 1024 entries")
         finally:
             os.close(fd)
     except OSError as error:
@@ -142,3 +144,37 @@ def context(loaded: list[dict]) -> str:
         + "\n\n".join(f"## Skill: {skill['name']}\n\n{skill['body']}" for skill in loaded)
         + "\n\nEnd of selected workflow instructions.\n\n"
     )
+
+
+def snapshot(loaded: list[dict]) -> list[dict]:
+    """Pin exact source bytes in the immutable coordinator request."""
+    return [{key: skill[key] for key in ("name", "path", "sha256", "raw_utf8")} for skill in loaded]
+
+
+def restore(pinned: list[dict]) -> list[dict]:
+    """Load a validated frozen selection without consulting mutable SKILL files."""
+    if not isinstance(pinned, list) or len(pinned) > MAX_SKILLS:
+        raise ValueError("Frozen skills must be a bounded list")
+    loaded, names, size = [], set(), 0
+    for item in pinned:
+        if not isinstance(item, dict) or set(item) != {"name", "path", "sha256", "raw_utf8"}:
+            raise ValueError("Invalid frozen skill fields")
+        name = validate_name(item["name"])
+        if name in names or not isinstance(item["raw_utf8"], str) or not isinstance(item["path"], str):
+            raise ValueError("Invalid or duplicate frozen skill")
+        raw = item["raw_utf8"].encode("utf-8")
+        size += len(raw)
+        if size > MAX_BYTES or hashlib.sha256(raw).hexdigest() != item["sha256"]:
+            raise ValueError("Frozen skill size or source hash mismatch")
+        loaded.append({**parse(raw, name), "path": item["path"], "raw_utf8": item["raw_utf8"]})
+        names.add(name)
+    return loaded
+
+
+def discover(root: Path, *, query: str = "", limit: int = 10, offset: int = 0) -> dict:
+    """Return only a bounded metadata page; never load bodies into the parent."""
+    matches = [item for item in list_available(root)
+               if query.casefold() in (item["name"] + " " + item["description"]).casefold()]
+    page = [{**item, "description": item["description"][:400]} for item in matches[offset:offset + limit]]
+    return {"skills": page, "next_offset": offset + len(page) if offset + len(page) < len(matches) else None,
+            "automatically_injected": False, "max_selected": MAX_SKILLS, "max_combined_utf8_bytes": MAX_BYTES}

@@ -6,6 +6,28 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — scoped capabilities and verifiable delivery
+
+- Keep the five coordinator tools while adding on-demand skill/recipe discovery
+  and pinned skill selection in `harness_submit`. Exact tool metadata determines
+  model image requirements, read/edit/act compatibility and launched MCP servers.
+- Add a report-only recovery stage over frozen historical evidence, separate
+  from the original run, and deterministic source-bound quote/number contracts.
+  Neither a recovered report nor a passing contract is independent acceptance.
+- Add hashed per-file diff bundles, complete file-coverage claims and validated
+  finding coordinates to new durable review workflows. Preserve legacy workflow
+  parsing on resume.
+- Add optional snapshot-based Serena queries and an isolated headless browser
+  adapter with exact origin scope, bounded snapshots, uploads, dialogs and
+  cancellation. Neither attaches to the user's personal browser.
+- Add explicit LibreOffice PDF conversion/XLSX recalculation, paged spreadsheet
+  reads and static SVG/HTML diagrams without JavaScript. Optional runtimes are
+  installed separately; ordinary text tasks do not start these servers.
+- Publish a frozen twelve-case delivery corpus, an all-attempt runner and a
+  development-only Promptfoo adapter, plus installation, examples, limits and
+  troubleshooting for every new capability. The shared worker contract is
+  unchanged; skills remain opt-in and do not grant permissions.
+
 ## Unreleased — convenient local access
 
 - Workbench v0.4 adds an **Access** panel with browser labels, transport and

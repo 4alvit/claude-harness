@@ -798,3 +798,39 @@ and repair ownership or owner-only permissions after inspection; private keys
 stay on the host. If another LAN operation holds the configuration lock, let it
 finish and retry. See [the LAN recovery procedure](WORKBENCH_ACCESS.md#5-disable-lan-or-recover-access)
 for disabling access and handling address changes.
+
+## Scoped capabilities and delivery recovery
+
+- **MCP rejects `skills` or `recipe`:** the parent still has an older coordinator
+  connection. Upgrade source, regenerate local config with `bin/setup`, then
+  restart that client's existing MCP entry. Do not create a second pool as a
+  workaround. Use `harness_capabilities` topics `skills` and `recipes` to verify
+  discovery. Queued jobs retain their pinned skill content after a source edit.
+- **A text task is rejected for vision:** inspect the exact selected tools and
+  `requires_image` discovery metadata. A screenshot/PDF-image tool still needs
+  an image-capable route. Use a narrower text subset when appropriate; never
+  silently change the requested model.
+- **Semantic tool cannot start or says source changed:** follow [SEMANTIC.md](SEMANTIC.md).
+  Check the installed executable and language server paths. New source requires
+  a fresh session; do not patch the private snapshot or reuse stale query pages.
+- **Headless startup, origin, stale-target or upload failure:** follow
+  [HEADLESS_BROWSER.md](HEADLESS_BROWSER.md). Check the pinned browser runtime,
+  exact origin allowlist, a fresh snapshot and workdir-contained regular files.
+  The adapter cannot bypass authentication/CAPTCHA or attach to personal Chrome.
+- **Office conversion unavailable, unsafe or timed out:** see
+  [OFFICE_DELIVERY.md](OFFICE_DELIVERY.md). Check `HARNESS_SOFFICE`, unsupported
+  active content/formulas and the explicit 25-second conversion limit. Use the
+  original intact file; do not disable package checks or silently omit formulas.
+- **Missing report after completed actions:** inspect the original run before
+  retrying anything. [Report recovery](RESULTS.md) has an explicit frozen-evidence
+  workflow. Its worker has only the reporting tool; the recovery receipt neither
+  changes the original outcome nor independently accepts the task.
+- **Review coverage rejected:** all changed file IDs must appear exactly once in
+  the hashed manifest, and findings must cite actual changed hunks. Narrow an
+  oversized candidate instead of truncating away unreviewed files. Existing
+  legacy workflow records retain their original report schema.
+- **Evaluation fails with `false_citation`:** inspect the actual quote and the
+  contract. This strict corpus requires the specified exact excerpt; a longer
+  true quote can fail the contract too. Do not describe every mismatch as a
+  fabricated fact. All attempts, including process/report errors, remain in the
+  evaluation output directory.

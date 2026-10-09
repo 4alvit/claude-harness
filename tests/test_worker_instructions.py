@@ -29,6 +29,7 @@ class WorkerInstructionTests(unittest.TestCase):
                     "workspace": ["workspace"], "browser": ["browser"],
                     "research": ["research"], "artifacts": ["artifacts"],
                     "services": ["services"], "services-write": ["services"],
+                    "semantic": ["semantic"], "headless": ["headless"],
                     "full": list(instructions.SECTION_ORDER)}
         for profile, sections in expected.items():
             with self.subTest(profile=profile):

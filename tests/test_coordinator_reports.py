@@ -51,6 +51,18 @@ class CoordinatorReportTests(unittest.TestCase):
         self.assertEqual(evidence["references"]["result.json"], str(path))
         return evidence["worker_report"]
 
+    def test_unrequested_skill_context_is_rejected_even_when_tools_match(self):
+        path = self.directory / "status.json"
+        status = json.loads(path.read_text())
+        status["loaded_skills"] = [{"name": "unexpected-context", "sha256": "a" * 64}]
+        path.write_text(json.dumps(status))
+        with self.assertRaisesRegex(ValueError, "skill provenance"):
+            self.store._run_evidence(self.row)
+        # A legacy no-skill runner can still omit the field entirely.
+        status.pop("loaded_skills")
+        path.write_text(json.dumps(status))
+        self.assertFalse(self.store._run_evidence(self.row)["finished"])
+
     def test_optional_next_action_and_its_truncation_reach_compact_evidence(self):
         for outcome in ("blocked", "needs_input"):
             for action in (None, "Provide billing_day.", "a" * 512, "a" * 513, "é" * 2000):

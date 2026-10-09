@@ -1,4 +1,7 @@
 """Readiness must validate the loaded extension, not just its connection."""
+import json
+import tempfile
+from unittest import mock
 from pathlib import Path
 import runpy
 import sys
@@ -39,11 +42,12 @@ class ProfileReadinessTests(unittest.TestCase):
             'permissions': {'required_permissions_granted': True, 'event_synthesizing': True, 'screen_recording': True},
             'chrome_connected': True, 'chrome_runtime': {'compatible': True},
             'web_available': True, 'artifacts_available': True,
-            'services_available': True, 'reporting_available': True,
+            'services_available': True, 'reporting_available': True, 'semantic_available': True, 'headless_available': True,
+            'office_converter_available': True, 'headless_scope_valid': True,
             'model_profiles': {name: {'verified': True} for name in
-                               ['observe', 'desktop', 'workspace', 'browser', 'research', 'artifacts', 'services', 'services-write', 'full']},
+                               ['observe', 'desktop', 'workspace', 'browser', 'research', 'artifacts', 'services', 'services-write', 'semantic', 'headless', 'full']},
             'profile_configs': {name: {'valid': True} for name in
-                                ['observe', 'desktop', 'workspace', 'browser', 'research', 'artifacts', 'services', 'services-write', 'full']},
+                                ['observe', 'desktop', 'workspace', 'browser', 'research', 'artifacts', 'services', 'services-write', 'semantic', 'headless', 'full']},
         }
 
     def test_missing_artifact_runtime_does_not_block_other_profiles(self):
@@ -93,3 +97,38 @@ class ProfileReadinessTests(unittest.TestCase):
         self.assertTrue(ready['desktop_ready'])
         self.checks['reporting_available'] = False
         self.assertFalse(any(DOCTOR['profile_readiness'](self.checks).values()))
+
+
+class SelectedReadinessTests(unittest.TestCase):
+    setUp = ProfileReadinessTests.setUp
+    def test_missing_optional_backends_do_not_block_full_read(self):
+        for name in ('semantic_available', 'headless_available', 'artifacts_available', 'office_converter_available'):
+            self.checks[name] = False
+        self.checks.pop('mcp')
+        self.checks['chrome_connected'] = False
+        self.assertTrue(DOCTOR['selected_readiness'](self.checks, 'full', ['Read']))
+        self.assertFalse(DOCTOR['selected_readiness'](self.checks, 'full', ['mcp__semantic__semantic_outline']))
+
+    def test_selected_converter_requires_backend_but_sheet_read_does_not(self):
+        self.checks['office_converter_available'] = False
+        self.assertTrue(DOCTOR['selected_readiness'](self.checks, 'artifacts', ['mcp__artifacts__artifact_sheet_read']))
+        self.assertFalse(DOCTOR['selected_readiness'](self.checks, 'artifacts', ['mcp__artifacts__artifact_office_convert']))
+        self.assertFalse(DOCTOR['profile_readiness'](self.checks)['artifacts_ready'])
+        self.assertFalse(DOCTOR['profile_readiness'](self.checks)['full_ready'])
+
+    def test_headless_runtime_without_an_origin_scope_is_not_ready(self):
+        self.checks['headless_scope_valid'] = False
+        self.assertFalse(DOCTOR['selected_readiness'](self.checks, 'headless', ['mcp__headless__headless_open']))
+        self.assertFalse(DOCTOR['profile_readiness'](self.checks)['headless_ready'])
+
+    def test_only_selected_server_executables_gate_subset_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / 'mcp.full.json'
+            config.write_text(json.dumps({'mcpServers': {'semantic': {'command': '/missing/semantic'},
+                                                         'headless': {'command': '/missing/node'}}}))
+            runner = {'validate_config': mock.Mock(), 'config_path': lambda profile: config}
+            with mock.patch.object(DOCTOR['shutil'], 'which', return_value=None) as lookup:
+                self.assertEqual(DOCTOR['validate_profile_config'](runner, 'full', ['Read']), {'mcpServers': {}})
+                lookup.assert_not_called()
+                with self.assertRaisesRegex(ValueError, 'missing'):
+                    DOCTOR['validate_profile_config'](runner, 'full', ['mcp__semantic__semantic_outline'])

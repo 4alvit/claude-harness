@@ -251,8 +251,10 @@ above. Otherwise the launcher defaults to the user's bundled Codex Python under
 `~/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3`.
 PDF rendering additionally needs Poppler's `pdftoppm` in a supported standard
 directory and a supported Unicode font. `artifacts/artifacts-mcp check` diagnoses
-these prerequisites. Read the [artifact limits](../artifacts/README.md): PDF page
-rendering does not imply DOCX/PPTX rendering or spreadsheet recalculation.
+these base prerequisites. Read the [artifact limits](../artifacts/README.md).
+Explicit DOCX/PPTX-to-PDF conversion and XLSX recalculation additionally require
+[LibreOffice configuration](OFFICE_DELIVERY.md); they are not performed by an
+ordinary inspection or range read.
 
 Public research uses the [web adapter](../web/README.md); it does not reuse a
 signed-in browser. Configure service providers with the scoped mechanisms in
@@ -590,3 +592,33 @@ one. VMs use a private Workbench namespace, not existing Lima/Colima instances,
 and do not receive the owner's FCC/agy credentials. The source repository must
 have a committed `HEAD` and pass the 20 MiB snapshot limits. The Linux SSH
 procedure remains a host deployment and does not install the Mac VZ backend.
+
+## Optional scoped capabilities
+
+After upgrading, run `bin/setup` to generate `mcp.semantic.json` and
+`mcp.headless.json` as well as the existing profiles. They are local absolute
+paths, not portable files to commit. Restart parent MCP connections after
+upgrading the coordinator so its new `skills`/`recipe` fields are discovered.
+The coordinator still has five tools and uses the same durable state/pool.
+
+Install only the optional runtimes you intend to use:
+
+- [Serena and language servers](SEMANTIC.md#install): set `SERENA_EXECUTABLE`
+  and `SERENA_LANGUAGE_PATH` in the coordinator process environment.
+- [Headless Playwright](HEADLESS_BROWSER.md): install the pinned package and
+  Chromium shell before use; configure exact allowed origins in
+  `CLAUDE_HARNESS_HEADLESS_ORIGINS`. Do not supply a personal browser profile.
+- [LibreOffice](OFFICE_DELIVERY.md#optional-libreoffice-installation): set
+  `HARNESS_SOFFICE` to the installed executable for explicit conversion and
+  recalculation. Existing artifact operations still work without it.
+
+These variables belong in the host/client launch environment, never in prompts,
+skills or arbitrary worker arguments. Reuse the same environment across clients
+sharing one coordinator pool. Generated MCP config does not install runtimes or
+copy authentication. Run the relevant fixture before claiming live readiness.
+
+`bin/doctor --profile full --only-tools Read --model north` checks the selected
+text task's requirements; selecting a broad profile alone does not imply that a
+narrow task needs every optional backend. `doctor` continues to report the
+existing profile diagnostics separately. Full-profile readiness without a tool
+subset includes the new optional backend requirements.

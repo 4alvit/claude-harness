@@ -315,8 +315,31 @@ Provider-neutral job state, compact discovery and event receipts borrow useful
 ideas from execution-server architectures without installing a new web stack.
 Verified observations supply a small, explicit alternative to always-on memory
 hooks. Existing browser, artifact, research and service profiles remain reusable
-behind the same coordinator contract. Their documented capability gaps still
-apply; this change does not claim iframe/shadow-DOM control, spreadsheet
-recalculation, Office rendering, CAD or video generation. Add such capabilities
-as separately tested, explicitly selected profiles rather than expanding every
-worker's initial prompt.
+behind the same coordinator contract. The optional headless profile now adds
+scoped iframe operations, and explicit Office conversion/recalculation has its
+own artifact tools. These do not change the Chrome extension's DOM limits or
+add shadow-DOM traversal, CAD or video generation. Keep capability-specific
+guidance in selected profiles rather than expanding every worker's initial prompt.
+
+## Progressive capability selection
+
+The parent catalog remains five operations. Capability discovery adds bounded
+`skills`/`recipes` topics; it returns metadata on demand, not all skill bodies.
+Submission resolves an optional recipe, validates exact tools against the
+profile and mode, then pins the selected skill bytes and their hashes in the
+immutable request. Idempotent retry resolves against that original selection.
+The runner verifies the transported skill snapshot, records its loaded metadata
+and starts only MCP servers required by the selected tools plus reporting.
+
+`lib/tool_capabilities.py` is the shared policy for modality, server ownership
+and coordinator modes. A text-only subset can use a reviewed text route even
+when its broad profile also offers screenshots. Tool availability is still
+separate from authorization to perform an external action. Neither skill
+instructions nor a recipe may enlarge the authorized scope.
+
+Semantic and headless adapters are optional worker capabilities, not nested
+coordinators. Their indexes/browser sessions belong to one task. Recovery has a
+separate reporting-only stage over frozen evidence; no source job is replayed or
+retroactively accepted. The new review coverage manifest strengthens structural
+checks without claiming that a model's file-coverage declaration proves review
+quality. Independent acceptance remains an explicit host responsibility.

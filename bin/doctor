@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / 'lib'))
 from bridge import CATALOG as CHROME_CATALOG
 import model_policy
 import service_profiles
+import tool_capabilities
 
 
 def browser_runtime_check(browser, expected_version, expected_tools):
@@ -43,8 +44,10 @@ def profile_readiness(checks):
     desktop = bool(native and permissions.get('required_permissions_granted') and permissions.get('event_synthesizing'))
     browser = bool(base and checks.get('chrome_connected') and checks.get('chrome_runtime', {}).get('compatible'))
     research = bool(base and checks.get('web_available'))
-    artifacts = bool(base and checks.get('artifacts_available'))
+    artifacts = bool(base and checks.get('artifacts_available') and checks.get('office_converter_available'))
     services = bool(base and checks.get('services_available'))
+    semantic = bool(base and checks.get('semantic_available'))
+    headless = bool(base and checks.get('headless_available') and checks.get('headless_scope_valid'))
     ready = {
         'screen_only_ready': bool(native and permissions.get('screen_recording') and valid.get('observe')),
         'desktop_ready': desktop and bool(valid.get('desktop')),
@@ -54,12 +57,47 @@ def profile_readiness(checks):
         'artifacts_ready': artifacts and bool(valid.get('artifacts')),
         'services_ready': services and bool(valid.get('services')),
         'services-write_ready': services and bool(valid.get('services-write')),
-        'full_ready': desktop and browser and research and artifacts and services and bool(valid.get('full')),
+        'semantic_ready': semantic and bool(valid.get('semantic')),
+        'headless_ready': headless and bool(valid.get('headless')),
+        'full_ready': desktop and browser and research and artifacts and services and semantic and headless and bool(valid.get('full')),
     }
     for key in ready:
         profile = 'observe' if key == 'screen_only_ready' else key.removesuffix('_ready')
         ready[key] = bool(ready[key] and checks.get('model_profiles', {}).get(profile, {}).get('verified'))
     return ready
+
+
+def validate_profile_config(runner, profile, selected=None):
+    """Validate profile structure, checking executables only for selected servers."""
+    runner['validate_config'](profile)
+    config = json.loads(runner['config_path'](profile).read_text())
+    effective = config if selected is None else tool_capabilities.filter_config(config, profile, selected)
+    for server in effective['mcpServers'].values():
+        if not shutil.which(server['command']):
+            raise ValueError('Configured MCP command is missing or not executable')
+    return effective
+
+
+def selected_readiness(checks, profile, selected):
+    """A selected text tool does not inherit optional visual/backend dependencies."""
+    base = dict(checks)
+    base['model_profiles'] = {**checks.get('model_profiles', {}), 'workspace': checks.get('model_profiles', {}).get(profile, {})}
+    base['profile_configs'] = {**checks.get('profile_configs', {}), 'workspace': checks.get('profile_configs', {}).get(profile, {})}
+    ready = profile_readiness(base)['workspace_ready']
+    required = tool_capabilities.requirements(profile, selected)
+    available = {'peekaboo': 'mcp' in checks,
+                 'chrome': checks.get('chrome_connected') and checks.get('chrome_runtime', {}).get('compatible'),
+                 'web': checks.get('web_available'), 'artifacts': checks.get('artifacts_available'),
+                 'services': checks.get('services_available'), 'semantic': checks.get('semantic_available'),
+                 'headless': checks.get('headless_available') and checks.get('headless_scope_valid')}
+    ready = ready and all(available.get(server, False) for server in required['mcp_servers'])
+    if 'peekaboo' in required['mcp_servers']:
+        permissions = checks.get('permissions', {})
+        ready = ready and (permissions.get('screen_recording') if profile == 'observe' else
+                          permissions.get('required_permissions_granted') and permissions.get('event_synthesizing'))
+    if 'mcp__artifacts__artifact_office_convert' in selected:
+        ready = ready and checks.get('office_converter_available')
+    return bool(ready)
 
 
 def main():
@@ -68,6 +106,7 @@ def main():
     parser.add_argument('--profile', choices=sorted(model_policy.PROFILES), default='desktop',
                         help='profile whose readiness determines the exit code')
     parser.add_argument('--model', help='reviewed route to validate for the selected profile')
+    parser.add_argument('--only-tools', help='comma-separated exact tools; evaluate readiness for this subset')
     parser.add_argument('--catalog-file', type=Path, help='explicit catalog cache')
     parser.add_argument('--refresh-models', action='store_true', help='refresh public catalog metadata; performs no inference')
     args = parser.parse_args()
@@ -76,13 +115,22 @@ def main():
               'profile': args.profile, 'fcc_claude': str(ROOT / 'bin/fcc-harness-client'), 'checks': {}}
     checks = report['checks']
     runner = runpy.run_path(str(ROOT / 'bin/harness'))
+    try:
+        selected = runner['selected_tools'](args.profile, args.only_tools)
+    except ValueError as error:
+        parser.error(str(error))
+    report['selected_tools'] = selected
+    requirements = tool_capabilities.requirements(args.profile, selected)
+    report['selected_requirements'] = requirements
     checks['model_profiles'] = {}
     try:
         snapshot = model_policy.load_catalog(refresh=args.refresh_models, cache_path=args.catalog_file)
         for profile in runner['PROFILES']:
             try:
                 checks['model_profiles'][profile] = model_policy.select_model(
-                    args.model if profile == args.profile else None, profile=profile, snapshot=snapshot)
+                    args.model if profile == args.profile else None, profile=profile, snapshot=snapshot,
+                    require_image=(requirements['requires_image'] if profile == args.profile else
+                                   tool_capabilities.requirements(profile, runner['permitted_tools'](profile))['requires_image']))
             except ValueError as error:
                 checks['model_profiles'][profile] = {'verified': False, 'error': str(error)}
         report['model'] = checks['model_profiles'][args.profile].get('fcc_model')
@@ -93,13 +141,12 @@ def main():
     except (OSError, ValueError) as error:
         checks['skills'] = {'valid': False, 'error': str(error)}
     checks['profile_configs'] = {}
+    selected_config = None
     for profile in runner['PROFILES']:
         try:
-            runner['validate_config'](profile)
-            config = json.loads(runner['config_path'](profile).read_text())
-            for server in config['mcpServers'].values():
-                if not shutil.which(server['command']):
-                    raise ValueError('Configured MCP command is missing or not executable')
+            config = validate_profile_config(runner, profile, selected if profile == args.profile else None)
+            if profile == args.profile:
+                selected_config = config
             checks['profile_configs'][profile] = {'valid': True}
         except Exception as error:
             checks['profile_configs'][profile] = {'valid': False, 'error': str(error)}
@@ -189,21 +236,46 @@ def main():
             checks['artifacts_mcp'] = client.initialize()['serverInfo']
             checks['artifacts_tools'] = sorted(tool['name'] for tool in client.request('tools/list')['tools'])
         checks['artifacts_available'] = checks['artifacts_tools'] == [
-            'artifact_create', 'artifact_inspect', 'artifact_render_pdf', 'artifact_sheet_read']
+            'artifact_create', 'artifact_diagram', 'artifact_inspect', 'artifact_office_convert', 'artifact_render_pdf', 'artifact_sheet_read']
     except Exception as error:
         checks['artifacts_available'] = False
         checks['artifacts_error'] = f'{type(error).__name__}: {error}'
+    for name, command in {
+        'semantic': [os.environ.get('FCC_PYTHON', sys.executable), str(ROOT / 'semantic/semantic_mcp.py'), 'check'],
+        'headless': [shutil.which('node') or 'node', str(ROOT / 'headless/headless-mcp.mjs'), '--check'],
+    }.items():
+        # Optional backends are never launched by diagnostics for another subset.
+        if name not in requirements['mcp_servers']:
+            checks[name + '_available'] = False
+            continue
+        try:
+            proc = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            details = json.loads(proc.stdout)
+            checks[name + '_adapter'] = details
+            checks[name + '_available'] = proc.returncode == 0 and details.get('compatible') is True
+        except Exception as error:
+            checks[name + '_available'] = False
+            checks[name + '_error'] = f'{type(error).__name__}: {error}'
+    artifact_env = (selected_config or {}).get('mcpServers', {}).get('artifacts', {}).get('env', {})
+    artifact_env = artifact_env if isinstance(artifact_env, dict) else {}
+    converter = artifact_env.get('HARNESS_SOFFICE', os.environ.get('HARNESS_SOFFICE', ''))
+    checks['office_converter_available'] = bool(isinstance(converter, str) and converter and Path(converter).is_absolute()
+                                               and Path(converter).is_file() and os.access(converter, os.X_OK))
+    checks['headless_scope_valid'] = False
+    if 'headless' in requirements['mcp_servers'] and selected_config is not None:
+        try:
+            scoped_env = selected_config['mcpServers']['headless'].get('env', {})
+            if not isinstance(scoped_env, dict):
+                raise ValueError('Headless MCP environment must be an object')
+            origins = tool_capabilities.headless_origins(scoped_env.get('CLAUDE_HARNESS_HEADLESS_ORIGINS', os.environ.get('CLAUDE_HARNESS_HEADLESS_ORIGINS')))
+            checks['headless_scope_valid'] = origins is not None
+            checks['headless_origins'] = origins
+        except ValueError as error:
+            checks['headless_scope_error'] = str(error)
     report.update(profile_readiness(checks))
     report['web_network_test'] = 'not performed by doctor; provider/network availability is checked by actual web tool calls'
     report['browser_page_access'] = 'per-site permission or user activeTab gesture required; connection alone does not grant page access'
-    report['profile_ready'] = {
-        'observe': report['screen_only_ready'], 'desktop': report['desktop_ready'],
-        'workspace': report['workspace_ready'], 'browser': report['browser_ready'],
-        'research': report['research_ready'],
-        'artifacts': report['artifacts_ready'],
-        'services': report['services_ready'], 'services-write': report['services-write_ready'],
-        'full': report['full_ready'],
-    }[args.profile]
+    report['profile_ready'] = selected_readiness(checks, args.profile, selected)
     report['live_model_test'] = 'not performed by doctor; use bin/harness run --task-file tasks/observe.md'
     report['service_access'] = 'Adapter readiness only; doctor does not verify authentication, target access, or write authorization. Use bin/services status SERVICE --probe for an explicit identity check.'
     (ROOT / '.state').mkdir(mode=0o700, exist_ok=True)

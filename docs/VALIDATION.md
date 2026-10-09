@@ -1,5 +1,49 @@
 # Validation on this Mac
 
+## 2026-10-09 — scoped capability and delivery expansion
+
+Development started from `40b7946` in an isolated feature worktree. The running
+installation and its historical evidence were left intact during development.
+
+- The parent MCP catalog still has five tools, now 4,028 serialized JSON bytes
+  versus 3,756 before the change. The shared `CLAUDE.md` remains 3,020 bytes.
+  Selected skills are additional user context only when requested; the runner
+  filters MCP servers by the exact tools. These byte counts are not token counts.
+- Installed-Claude loopback tests verify real native tool catalogs, isolation
+  of omitted tools and empty native catalogs used by reporting-only recovery.
+  They make no public-model request. Runner/coordinator tests cover pinned skill
+  versions, idempotent retries, exact modality decisions and absent unsolicited
+  skill metadata.
+- Nine real Serena queries exercised outline, definition and caller references
+  for known Python, Go and TypeScript fixtures. The maintained opt-in live test
+  independently checks fixture content, one snapshot hash and source immutability.
+  Backends: pinned Serena revision documented in SEMANTIC.md, Jedi Language
+  Server 0.46.0, gopls 0.21.1, TypeScript 5.9.3 and its language server 5.1.3.
+  This is functional acceptance of a small fixture, not a performance claim for
+  arbitrary monorepos or complete dependency-aware semantic coverage.
+- Nine headless Node tests passed without skips, including real isolated
+  Chromium fixtures for iframe actions, upload, dialogs, stale observations,
+  pagination, redirect/origin guards, cancellation and session independence.
+  Playwright 1.62.1 and its matching Chromium shell were installed in ignored
+  local runtime directories. No personal browser profile was used.
+- Eight Office tests passed with the bundled LibreOffice executable, including
+  real DOCX/PPTX to PDF conversion, PNG rendering and a recalculated XLSX sum
+  independently read back as 5. Tests also reject active/external content,
+  including split Word fields, and check paged sheet evidence. A separate
+  one-page DOCX conversion and a three-node HTML/SVG diagram were visually
+  inspected: content was legible and uncut. The diagram contains no JavaScript.
+- Cross-review reproduced and fixed Git fsmonitor execution during semantic
+  inventory, wildcard filename contamination of review diffs, inherited diff
+  inter-hunk context, impossible fact-contract sizes, and recovery consistency
+  checks. These are covered by deterministic regressions.
+
+The frozen 72-attempt model pilot and its separate recovery probe are reported
+below when complete; offline corpus checks alone are not model success evidence.
+Private per-attempt logs and generated files remain under `.state`/`.runs` and
+are not distributed with the repository. No Workbench frontend source or bundle
+input changed in this expansion.
+
+
 ## 2026-10-08: access management, Mac launcher and startup recovery
 
 Workbench UI/API v0.4 was loaded in the maintained local installation at

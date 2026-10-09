@@ -6,6 +6,12 @@ operations that belong to Codex itself. Installed tools are not proof of a
 successful task; [VALIDATION.md](VALIDATION.md) records the live checks performed
 on this Mac.
 
+This is a dated baseline. Since this audit, a durable coordinator queue, scoped
+headless iframe/upload operations, and explicit Office conversion/recalculation
+have been implemented. See [the coordinator API](COORDINATOR_API.md),
+[headless browser](HEADLESS_BROWSER.md), and [Office delivery](OFFICE_DELIVERY.md)
+for current behavior. The observations below preserve the original audit.
+
 ## What terminal Claude already controls
 
 The worker can already read/write project files, run builds and shell commands,
