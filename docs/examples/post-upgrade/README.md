@@ -53,9 +53,16 @@ Call **harness_capabilities** in the same chat:
 ```
 
 The successful response must include `continue_browser_from`, `handoff_from`,
-`max_handoff_utf8_bytes: 12288`, `candidate_id` and `workflow`. Check the allowed
+`max_handoff_utf8_bytes: 12288`, `candidate_id`, `workflow` and `optional_context`.
+Its profiles must include `semantic` and `headless`. Check the allowed
 roots too. A `Transport closed` response means this chat is still disconnected,
 even if `bin/proxy status` or a separately launched MCP client works.
+
+Also call `harness_capabilities` with `{"topic":"skills","limit":2}` and
+`{"topic":"recipes","limit":2}`. These return bounded discovery metadata;
+they do not load instructions into a worker. See [selected skills and recipes](../../TASK_RECIPES.md)
+for optional follow-up submissions. The basic read below intentionally uses
+no skill, so it also checks that optional context stays optional.
 
 ## 3. Generate and submit the bounded read task
 
@@ -74,9 +81,10 @@ print(json.dumps({
     "task": (
         f"Read only {directory / 'fixture.json'}. Count its rows and sum their units. "
         "Do not edit files, run commands or launch workers. Before finishing, call "
-        "mcp__reporting__report_result exactly once with outcome succeeded, summary "
-        "containing only JSON with deployment, row_count and units_total copied or "
-        "computed from the file, concrete read evidence, changes: [] and blockers: []. "
+        "mcp__reporting__report_result exactly once with outcome succeeded and summary "
+        "as a STRING containing serialized JSON with only deployment, row_count and "
+        "units_total copied or computed from the file. Provide concrete nonempty read "
+        "evidence, changes: [] and blockers: []. "
         "If you cannot complete the read, report the actual blocker instead."
     ),
     "workdir": str(directory),

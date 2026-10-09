@@ -79,22 +79,28 @@ that the delegated task succeeded.
 
 All arguments are optional:
 
-- `topic`: `summary` by default; also `profile`, `models`, `jobs` or `memory`.
+- `topic`: `summary` by default; also `profile`, `models`, `jobs`, `memory`, `skills` or `recipes`.
 - `profile`: at most 40 characters; defaults to `workspace` for topic `profile`.
 - `repo`: at most 4,096 characters. Required for topic `memory`; must resolve to
   an existing repository directory within an allowed root.
 - `query`: at most 256 characters and, for memory search, at most 512 UTF-8 bytes.
   If supplied through MCP it must be nonempty; omit it to retrieve recent records
   without a text filter.
-- `limit`: integer from 1 through 10. Defaults to 10 for `jobs`, 5 for `memory`.
+- `limit`: integer from 1 through 10. Defaults to 10 for jobs/skills/recipes, 5 for memory.
+- `offset`: integer from 0 through 10,000, used for skills/recipes metadata pagination; default 0.
 
 `summary` returns pool policy, supported profiles/modes, current limits and
 acceptance boundaries. `profile` returns the exact profile tool catalog and
-whether it requires the shared desktop lock. Submission mode can narrow that
-catalog further. `models` returns the reviewed registry, not live availability
+its per-tool modes, read-only/image requirements and server mapping. The
+profile-wide desktop lock describes the full catalog; actual runs derive it
+from their selected subset. Submission mode can narrow that catalog further. `models` returns the reviewed registry, not live availability
 or provider health. The runner and proxy validate fresh model metadata before
 inference. `jobs` returns recent job summaries; it is not a complete paginated
 history API. `memory` performs the bounded, hash-validated search described below.
+`skills` returns names and descriptions only; `recipes` returns bounded task
+shapes and hashes. Both accept query/limit/offset and return `next_offset`, with
+null marking the last page. They do not inject worker context automatically.
+See [exact capabilities](CAPABILITIES.md) for recipe semantics and examples.
 
 After upgrading, use `{"topic":"summary"}` from the actual parent chat. The
 deployed feature descriptors include `continue_browser_from`, `handoff_from`,
@@ -126,16 +132,16 @@ Optional arguments:
 
 - `profile`: default `workspace`, at most 40 characters. Supported profiles are
   `observe`, `desktop`, `workspace`, `browser`, `research`, `artifacts`, `services`,
-  `services-write` and `full`.
+  `services-write`, `semantic`, `headless` and `full`.
 - `mode`: default `read`; alternatives are `edit` and `act`, with the restrictions
   below.
 - `only_tools`: 1–32 unique exact tool names from the selected profile, each at
   most 120 characters. Workspace read defaults to `Read`, `Glob`, `Grep`;
   workspace edit defaults to the workspace catalog. Every non-workspace profile
-  requires an explicit list. Automated runs additionally retain the mandatory
+  requires an explicit list unless supplied by the selected recipe. Automated runs additionally retain the mandatory
   reporting tool; excluding it from this list does not disable reporting.
 - `model`: reviewed alias, exact catalog ID or supported FCC route, at most 160
-  characters. Omission selects the profile default. Submission resolves a reviewed
+  characters. Omission selects the exact-tool modality/profile default. Submission resolves a reviewed
   route without claiming present availability; the runner checks the live catalog.
   There is no silent replacement or paid fallback. See [MODELS.md](MODELS.md).
 - `timeout`: execution timeout in seconds, from 1 through 7,200, default 600.
@@ -181,12 +187,34 @@ operations. It rejects both `workspace` and `full`. `full` is therefore availabl
 through this coordinator only with a permitted `read` subset; its full mutation
 catalog remains a direct-runner capability, not a coordinator shortcut.
 
-The MCP API has no `skill`, `context_from`, `continue_browser`, `executable`,
+The MCP API has no singular `skill`, `context_from`, `continue_browser`, `executable`,
 `proxy_port`, `lock_file`, shell-command or arbitrary environment argument.
-Their direct-runner equivalents are not forwarded by this server. Unknown fields
+Their direct-runner equivalents are not forwarded by this server; use the
+plural `skills` array for explicit local workflow selection. Unknown fields
 are rejected. Use `handoff_from` for compact observations and
 `continue_browser_from` for browser ownership. Neither resumes the previous
 model conversation; submit an explicit, independently scoped new task.
+
+### Optional skills and recipes
+
+`skills` accepts zero to eight unique safe local names, each 1–63 characters.
+Selected raw files together must fit 64 KiB. Their exact UTF-8 bytes and hashes
+are frozen in the resolved job request; queued dispatch never looks them up
+again by name. An empty array or no selection contributes no body. These
+instructions remain user context and cannot expand tools or authorization.
+
+`recipe` names a maintained task shape discovered through topic `recipes`.
+It supplies profile, mode, tools, skills, timeout and turns when omitted. Explicit
+profile/mode must match it; explicit tools/skills must be subsets; explicit time
+and turns cannot exceed its ceilings. The recipe's acceptance floor supplements
+the caller's concrete `acceptance_criteria`. Invalid overrides fail before queue
+reservation. Without a recipe, existing defaults remain workspace/read,
+600 seconds and 20 turns. Explicit model selection is preserved in both cases.
+
+Recipe content and selected skill hashes are included in result provenance.
+Reusing the same key and original payload returns the pinned job after local
+recipes or skills change. A new key selects the current installed versions.
+The private frozen skill transport does not add a sixth coordinator tool.
 
 ### Stage transitions and compact evidence
 
@@ -326,8 +354,9 @@ current job state.
 Connected, initialized MCP servers reconcile and dispatch on a two-second tick.
 Detached workers can outlive a parent client. If every client disconnects, queued
 dispatch requires one to reconnect; this is not an always-running daemon.
-The pool reserves only one GUI-capable job (`observe`, `desktop`, `browser` or
-`full`) at once and also preserves the runner's shared desktop lock. Other
+The pool reserves only one job with selected Chrome/Peekaboo tools (or `full`
+with `Bash`) at once and also preserves the runner's shared desktop lock.
+A text-only `full` subset and isolated headless sessions do not take that lock. Other
 authorized desktop automation and the human user are outside that lock.
 
 Each dispatch now separates supervisor ownership (`worker.lock`) from workload

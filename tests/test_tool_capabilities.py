@@ -1,0 +1,147 @@
+"""Exact permission planning, compact recipes and immutable workflow context."""
+import copy
+import json
+from pathlib import Path
+import runpy
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'lib'))
+import coordinator_jobs
+import coordinator_mcp
+import model_policy
+import skills
+import task_recipes
+import tool_capabilities as capabilities
+
+
+class CapabilityTests(unittest.TestCase):
+    def test_exact_text_subset_does_not_inherit_full_vision_or_gui(self):
+        required = capabilities.requirements('full', ['Read'])
+        self.assertFalse(required['requires_image'])
+        self.assertFalse(required['desktop_lock'])
+        self.assertEqual(required['mcp_servers'], [])
+        self.assertEqual(model_policy.select_model('north', 'full', offline=True,
+                         require_image=required['requires_image'])['alias'], 'north')
+        self.assertEqual(model_policy.select_model(None, 'full', offline=True,
+                         require_image=False)['alias'], 'north')
+        self.assertTrue(capabilities.requirements('full', ['Bash'])['desktop_lock'])
+
+    def test_image_tools_and_narrow_server_configuration(self):
+        selected = ['mcp__artifacts__artifact_render_pdf']
+        self.assertTrue(capabilities.requirements('artifacts', selected)['requires_image'])
+        self.assertFalse(capabilities.requirements('artifacts', ['mcp__artifacts__artifact_sheet_read'])['requires_image'])
+        self.assertTrue(capabilities.requirements('headless', ['mcp__headless__headless_screenshot'])['requires_image'])
+        configuration = {'mcpServers': {'artifacts': {'command': '/artifact'}, 'chrome': {'command': '/chrome'}}, 'unexpected': 1}
+        original = copy.deepcopy(configuration)
+        narrowed = capabilities.filter_config(configuration, 'full', selected)
+        self.assertEqual(narrowed, {'mcpServers': {'artifacts': {'command': '/artifact'}}})
+        narrowed['mcpServers']['artifacts']['command'] = 'changed'
+        self.assertEqual(configuration, original)
+        with self.assertRaises(ValueError):
+            capabilities.filter_config({'mcpServers': {}}, 'full', selected)
+
+    def test_origin_evidence_is_canonical_and_cannot_record_url_secrets(self):
+        self.assertEqual(capabilities.headless_origins('["https://Example.com:443/", "http://localhost:8765"]'),
+                         ["https://example.com", "http://localhost:8765"])
+        self.assertIsNone(capabilities.headless_origins(None))
+        for value in ('["https://user:password@example.com"]', '["https://example.com/?token=secret"]',
+                      '["https://example.com/private"]', '["https://*.example.com"]', '[]'):
+            with self.subTest(value=value), self.assertRaises(ValueError) as context:
+                capabilities.headless_origins(value)
+            self.assertNotIn('password', str(context.exception))
+            self.assertNotIn('secret', str(context.exception))
+
+    def test_discovery_restrictions_match_actual_coordinator_admission(self):
+        runner = runpy.run_path(str(ROOT / 'bin/harness'))
+        for profile in runner['PROFILES']:
+            for name in runner['permitted_tools'](profile):
+                entry = capabilities.describe(name, profile)
+                self.assertEqual('read' in entry['coordinator_modes'], name in coordinator_jobs._read_tools(profile))
+                self.assertEqual('edit' in entry['coordinator_modes'], profile == 'workspace')
+                self.assertEqual('act' in entry['coordinator_modes'], profile not in {'workspace', 'full'})
+        self.assertEqual(capabilities.allowed_modes('full', ['Read']), ['read'])
+        self.assertEqual(capabilities.allowed_modes('full', ['Bash']), [])
+
+
+class PinnedContextTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        shutil.copytree(ROOT / 'skills', self.root / 'skills')
+        self.store = coordinator_jobs.Store(self.root / 'state', harness_root=self.root, allowed_roots=[self.root])
+        patch = mock.patch.object(self.store, '_dispatch_queued')
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def submit(self, **extra):
+        return self.store.submit(task='Read the named fixture and cite it.', workdir=self.root,
+                                 idempotency_key='task-1', acceptance_criteria='Check the file.', **extra)
+
+    def test_queue_pins_exact_bytes_and_idempotency_survives_skill_change(self):
+        submitted = self.submit(skills=['code-review'], only_tools=['Read'])
+        request = json.loads(self.store._job(submitted['job_id'])['request'])
+        original = skills.restore(request['pinned_skills'])
+        path = self.root / 'skills/code-review/SKILL.md'
+        path.write_text(path.read_text().replace('actionable', 'CHANGED'))
+        path.unlink()
+        duplicate = self.submit(skills=['code-review'], only_tools=['Read'])
+        self.assertEqual(submitted['job_id'], duplicate['job_id'])
+        self.assertTrue(duplicate['deduplicated'])
+        self.assertEqual(skills.restore(request['pinned_skills']), original)
+        self.assertEqual(request['only_tools'], ['Read'])
+        tampered = copy.deepcopy(request['pinned_skills'])
+        tampered[0]['raw_utf8'] += 'injected'
+        with self.assertRaisesRegex(ValueError, 'hash'):
+            skills.restore(tampered)
+
+    def test_no_selection_has_no_skill_body_or_permission_change(self):
+        submitted = self.submit(only_tools=['Read'])
+        request = json.loads(self.store._job(submitted['job_id'])['request'])
+        self.assertNotIn('pinned_skills', request)
+        self.assertEqual(request['only_tools'], ['Read'])
+        self.assertEqual(skills.context([]), '')
+
+    def test_recipe_bounds_tools_context_and_budget(self):
+        submitted = self.submit(recipe='repository-diagnosis', only_tools=['Read'], timeout=90, max_turns=5)
+        request = json.loads(self.store._job(submitted['job_id'])['request'])
+        self.assertEqual(request['only_tools'], ['Read'])
+        self.assertEqual(request['skills'], ['engineering-diagnosis'])
+        self.assertEqual(request['timeout'], 90)
+        self.assertEqual(request['max_turns'], 5)
+        self.assertIn(request['recipe_snapshot']['acceptance'], self.store._task_text(request))
+        for extra in ({'only_tools': ['Bash']}, {'timeout': 181}, {'max_turns': 9},
+                      {'profile': 'full'}, {'mode': 'edit'}, {'skills': ['code-review']}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                self.submit(recipe='repository-diagnosis', **extra)
+
+    def test_recipe_retry_returns_pinned_version_after_catalog_change(self):
+        first = self.submit(recipe='repository-diagnosis')
+        request = json.loads(self.store._job(first['job_id'])['request'])
+        with mock.patch.dict(task_recipes.RECIPES, {}, clear=True):
+            duplicate = self.submit(recipe='repository-diagnosis')
+        self.assertEqual(first['job_id'], duplicate['job_id'])
+        self.assertEqual(request['recipe_snapshot']['name'], 'repository-diagnosis')
+        self.assertEqual(json.loads(self.store._job(first['job_id'])['request']), request)
+
+    def test_discovery_is_paginated_metadata_without_bodies(self):
+        server = coordinator_mcp.Server(self.store)
+        first = server.dispatch('harness_capabilities', {'topic': 'skills', 'limit': 2})
+        second = server.dispatch('harness_capabilities', {'topic': 'skills', 'limit': 2, 'offset': first['next_offset']})
+        self.assertEqual(len(first['skills']), 2)
+        self.assertFalse({entry['name'] for entry in first['skills']} & {entry['name'] for entry in second['skills']})
+        self.assertTrue(all(set(item) == {'name', 'description'} for item in first['skills']))
+        self.assertFalse(first['automatically_injected'])
+        recipes = server.dispatch('harness_capabilities', {'topic': 'recipes', 'query': 'diagnosis'})
+        self.assertEqual([item['name'] for item in recipes['recipes']], ['repository-diagnosis'])
+        self.assertEqual(len(coordinator_mcp.TOOLS), 5)
+        self.assertLess(len(json.dumps(coordinator_mcp.TOOLS).encode()), 5000)
+
+
+if __name__ == '__main__':
+    unittest.main()

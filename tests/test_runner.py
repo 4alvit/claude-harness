@@ -123,7 +123,7 @@ class RunnerTests(unittest.TestCase):
         (self.root / "lib").mkdir()
         for module in ("skills.py", "model_policy.py", "context_budget.py", "run_reports.py", "service_profiles.py",
                        "worker_instructions.py", "launch_lifetime.py", "stage_handoff.py", "verified_memory.py",
-                       "token_accounting.py"):
+                       "token_accounting.py", "tool_capabilities.py"):
             shutil.copy2(SOURCE.parents[1] / "lib" / module, self.root / "lib" / module)
         shutil.copytree(SOURCE.parents[1] / "integrations", self.root / "integrations", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(SOURCE.parents[1] / "reporting", self.root / "reporting", ignore=shutil.ignore_patterns("__pycache__"))
@@ -157,7 +157,8 @@ class RunnerTests(unittest.TestCase):
         (self.root / "mcp.full.json").write_text(json.dumps({"mcpServers": {
             "peekaboo": {"command": "/fixture/peekaboo"}, "chrome": {"command": "/fixture/chrome"},
             "web": {"command": "/fixture/web"}, "artifacts": {"command": "/fixture/artifacts"},
-            "services": {"command": str(self.root / "integrations/services-mcp"), "args": ["--mode", "read"]}}}))
+            "services": {"command": str(self.root / "integrations/services-mcp"), "args": ["--mode", "read"]},
+            "semantic": {"command": "/fixture/semantic"}, "headless": {"command": "/fixture/headless"}}}))
         for profile, mode in (("services", "read"), ("services-write", "write")):
             (self.root / f"mcp.{profile}.json").write_text(json.dumps({"mcpServers": {"services": {
                 "command": str(self.root / "integrations/services-mcp"), "args": ["--mode", mode]}}}))
@@ -191,6 +192,50 @@ class RunnerTests(unittest.TestCase):
         path.write_text(f"---\nname: {name}\ndescription: A local fixture workflow.\n---\n\n{body}\n", encoding="utf-8")
         return path
 
+    def test_report_only_retains_control_without_any_task_tool(self):
+        process, result = self.run_task("structured", "--profile", "workspace", "--report-only", "--max-turns", "3")
+        self.assertEqual(process.returncode, 0)
+        self.assertTrue(result["report_only"])
+        self.assertEqual(result["permitted_tools"], [])
+        self.assertFalse(result["uses_desktop_lock"])
+        self.assertEqual(result["task_outcome"], "succeeded")
+        received = json.loads((self.root / "received.json").read_text())
+        argv = received["argv"]
+        self.assertEqual(argv[argv.index("--tools") + 1], "")
+        self.assertEqual(argv[argv.index("--allowedTools") + 1], "mcp__reporting__report_result")
+        config = json.loads((Path(result["artifacts"]) / "mcp.run.json").read_text())
+        self.assertEqual(set(config["mcpServers"]), {"reporting"})
+        for extra in (("--only-tools", "Read"), ("--skill", "unloaded"), ("--max-turns", "4"),
+                      ("--profile", "full"), ("--context-from", "unused"), ("--continue-browser", "unused")):
+            with self.subTest(extra=extra):
+                rejected = subprocess.run(self.command("structured", "--profile", "workspace", "--report-only", "--max-turns", "3", *extra),
+                                          capture_output=True, text=True, timeout=15)
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertIn("report-only requires", json.loads(rejected.stdout)["error"])
+
+    def test_narrow_full_starts_only_required_servers_and_accepts_text_model(self):
+        process, result = self.run_task("success", "--profile", "full", "--only-tools", "Read", "--model", "north")
+        self.assertEqual(process.returncode, 0)
+        self.assertFalse(result["uses_desktop_lock"])
+        self.assertEqual(result["model_selection"]["required_capabilities"], ["text", "tools"])
+        config = json.loads((Path(result["artifacts"]) / "mcp.run.json").read_text())
+        self.assertEqual(set(config["mcpServers"]), {"reporting"})
+
+    def test_frozen_skills_do_not_read_the_replaced_source(self):
+        namespace = runpy.run_path(str(self.runner))
+        module = namespace["local_skills"]
+        path = self.add_skill(body="PINNED_WORKFLOW_CANARY")
+        pinned = module.snapshot(module.load_selected(self.root / "skills", ["fixture-workflow"]))
+        frozen = self.root / "skills.json"
+        frozen.write_text(json.dumps(pinned))
+        path.write_text("REPLACED_WORKFLOW_CANARY")
+        process, result = self.run_task("success", "--profile", "workspace", "--only-tools", "Read", "--skills-file", str(frozen))
+        self.assertEqual(process.returncode, 0)
+        task = json.loads((self.root / "received.json").read_text())["task"]
+        self.assertIn("PINNED_WORKFLOW_CANARY", task)
+        self.assertNotIn("REPLACED_WORKFLOW_CANARY", task)
+        self.assertEqual(result["loaded_skills"][0]["sha256"], pinned[0]["sha256"])
+
     def test_preassigned_run_identity_is_exclusive_and_rejects_path_escape(self):
         assigned = "20261005T220000Z-abcdef12"
         process, result = self.run_task("success", "--run-id", assigned)
@@ -207,7 +252,7 @@ class RunnerTests(unittest.TestCase):
             self.assertNotEqual(rejected.returncode, 0)
         self.assertEqual(len(list((self.root / ".runs").iterdir())), 1)
 
-    def test_artifacts_profile_has_four_tools_private_output_and_no_gui_lock(self):
+    def test_artifacts_profile_has_scoped_tools_private_output_and_no_gui_lock(self):
         workdir = self.root / "office project"
         workdir.mkdir()
         with self.lock.open("w") as lock:
@@ -220,7 +265,8 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--tools") + 1], "")
         self.assertEqual(argv[argv.index("--allowedTools") + 1].split(","), [
             "mcp__artifacts__artifact_inspect", "mcp__artifacts__artifact_create",
-            "mcp__artifacts__artifact_sheet_read", "mcp__artifacts__artifact_render_pdf", "mcp__reporting__report_result"])
+            "mcp__artifacts__artifact_sheet_read", "mcp__artifacts__artifact_render_pdf",
+            "mcp__artifacts__artifact_office_convert", "mcp__artifacts__artifact_diagram", "mcp__reporting__report_result"])
         self.assertEqual(received["workdir_env"], str(workdir))
         output = Path(result["artifacts"]) / "artifacts"
         self.assertEqual(result["artifact_directory"], str(output))
@@ -319,8 +365,11 @@ class RunnerTests(unittest.TestCase):
         self.assertTrue(received["task"].endswith(task.read_text()))
         self.assertNotIn(marker, argv[argv.index("--append-system-prompt") + 1])
         self.assertEqual(argv[argv.index("--allowedTools") + 1], "mcp__artifacts__artifact_inspect,mcp__reporting__report_result")
-        self.assertEqual(len(argv[argv.index("--disallowedTools") + 1].split(",")), 3)
-        self.assertEqual(argv[argv.index("--model") + 1], "open_router/qwen/qwen3.8-27b:free")
+        self.assertEqual(set(argv[argv.index("--disallowedTools") + 1].split(",")), {
+            "mcp__artifacts__artifact_create", "mcp__artifacts__artifact_sheet_read",
+            "mcp__artifacts__artifact_render_pdf", "mcp__artifacts__artifact_office_convert",
+            "mcp__artifacts__artifact_diagram"})
+        self.assertEqual(argv[argv.index("--model") + 1], "open_router/cohere/north-mini-code:free")
         self.assertIn("--bare", argv)
         self.assertIn("--disable-slash-commands", argv)
         selected = result["loaded_skills"]
@@ -1160,7 +1209,7 @@ class RunnerTests(unittest.TestCase):
         command = json.loads((directory / "command.json").read_text())
         self.assertNotIn("HARNESS_RUN_DIR", command["environment_overrides"])
         self.assertNotIn("mcp__reporting__report_result", command["argv"])
-        self.assertFalse((directory / "mcp.run.json").exists())
+        self.assertEqual(json.loads((directory / "mcp.run.json").read_text()), {"mcpServers": {}})
 
     def test_explicit_fixed_model_is_routed_with_current_run_identity(self):
         process, result = self.run_task("inspect", "--profile", "workspace", "--model", "nemotron")

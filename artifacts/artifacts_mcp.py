@@ -33,7 +33,7 @@ MAX_INPUT = 50 * 1024 * 1024
 MAX_OUTPUT = 20 * 1024 * 1024
 MAX_ZIP_TOTAL = 100 * 1024 * 1024
 MAX_ZIP_ENTRY = 20 * 1024 * 1024
-MAX_RESPONSE_TEXT = 512 * 1024
+MAX_RESPONSE_TEXT = 32 * 1024
 MAX_REQUEST = 1024 * 1024
 MAX_IMAGE = 5 * 1024 * 1024
 FORMATS = {"pdf", "docx", "xlsx", "pptx"}
@@ -51,6 +51,15 @@ CATALOG = {
     "artifact_sheet_read": {"name": "artifact_sheet_read", "description": "Read one bounded A1 range from XLSX. Returns literal values separately from formulas and their saved cached values. Missing caches are explicit; no spreadsheet recalculation occurs. Range must contain at most max_cells (default 200, maximum 1000).", "inputSchema": obj({"path": PATH, "sheet": TEXT, "range": {"type": "string", "description": "Explicit A1 cell or rectangle such as A1:D20; no whole columns, rows or multi-ranges."}, "max_cells": {"type": "integer", "minimum": 1, "maximum": 1000}}, ("path", "range"))},
     "artifact_render_pdf": {"name": "artifact_render_pdf", "description": "Render exactly one 1-based PDF page to a new PNG inside the run's artifact directory and return an MCP image. DPI 36–180 (default 110), maximum 3000 pixels per edge and 6 million pixels. No other formats are rendered; filenames cannot overwrite existing files.", "inputSchema": obj({"path": PATH, "page": {"type": "integer", "minimum": 1}, "dpi": {"type": "integer", "minimum": 36, "maximum": 180}, "filename": TEXT}, ("path", "page"))},
 }
+CATALOG["artifact_sheet_read"]["inputSchema"]["properties"].update({
+    "offset": {"type": "integer", "minimum": 0, "maximum": 999},
+    "max_chars": {"type": "integer", "minimum": 4000, "maximum": 24000},
+})
+CATALOG["artifact_sheet_read"]["description"] += " Responses are paged by offset with a source SHA-256; follow next_offset until null and ensure the hash stays unchanged."
+CATALOG.update({
+    "artifact_office_convert": {"name": "artifact_office_convert", "description": "Explicitly convert DOCX/PPTX/XLSX to PDF or recalculate a bounded XLSX using an installed LibreOffice. Refuses external links, embedded objects, macros and non-allowlisted spreadsheet formulas. Creates a new output; never overwrites. PDF conversion is not visual acceptance: render its pages afterwards.", "inputSchema": obj({"path": PATH, "operation": {"type": "string", "enum": ["pdf", "recalculate"]}, "filename": TEXT}, ("path", "operation", "filename"))},
+    "artifact_diagram": {"name": "artifact_diagram", "description": "Create an accessible static SVG or HTML diagram from title, 1–12 nodes {id,label} and up to 24 edges {from,to,label?}. No arbitrary markup, scripts or external resources. Inspect the saved visual before accepting layout.", "inputSchema": obj({"filename": TEXT, "title": TEXT, "nodes": {"type": "array"}, "edges": {"type": "array"}}, ("filename", "title", "nodes", "edges"))},
+})
 
 
 class ArtifactError(ValueError):
@@ -70,7 +79,9 @@ def check():
             "tool_names": list(CATALOG), "python": sys.executable, "modules": modules,
             "pdftoppm": str(PDFTOPPM), "pdftoppm_available": PDFTOPPM.is_file() and os.access(PDFTOPPM, os.X_OK),
             "pdf_font": str(font) if font else None,
-            "network_used": False, "file_roots_required_for_calls": True}
+            "network_used": False, "file_roots_required_for_calls": True,
+            "office_converter": os.environ.get("HARNESS_SOFFICE"),
+            "office_conversion_optional": True}
 
 
 def roots():
@@ -589,7 +600,21 @@ def sheet_read(args, path, format_name, source):
             for column_number in range(left, right + 1):
                 coordinate = f"{get_column_letter(column_number)}{row_number}"
                 values.append(by_coordinate.get(coordinate, {"coordinate": coordinate, "kind": "value", "value": None}))
-        return {"path": str(source), "sheet": name, "range": region, "cells": values, "recalculated": False, "cached_values_are_saved_state": True, "untrusted_content": True}
+        offset = args.get("offset", 0)
+        if offset >= len(values) and offset != 0:
+            fail("INVALID_OFFSET", "Offset is outside this range.")
+        page, size, budget = [], 0, args.get("max_chars", 12000)
+        for value in values[offset:]:
+            item_size = len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+            if page and size + item_size > budget:
+                break
+            page.append(value)
+            size += item_size
+        next_offset = offset + len(page)
+        return {"path": str(source), "sheet": name, "range": region, "cells": page,
+                "offset": offset, "next_offset": next_offset if next_offset < len(values) else None,
+                "source_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "recalculated": False, "cached_values_are_saved_state": True, "untrusted_content": True}
     finally:
         formulas.close()
         caches.close()
@@ -634,6 +659,180 @@ def render_pdf(args, path, format_name, source):
     return result, data
 
 
+def validate_conversion_package(path, format_name):
+    """Reject active/external Office content before invoking a desktop renderer."""
+    import xml.etree.ElementTree as ET
+    with zipfile.ZipFile(path) as archive:
+        for name in archive.namelist():
+            lowered = name.lower()
+            if any(part in lowered for part in ("/embeddings/", "externallinks/", "connections.xml", "vbaproject", "customui/", "activex/")):
+                fail("UNSAFE_CONVERSION", "Embedded objects, macros and data connections cannot be converted.")
+            # Internal markup parts can themselves load external resources. A
+            # relationship to an internal SVG/HTML part is not an external rel.
+            if lowered.endswith((".svg", ".svgz", ".html", ".htm", ".mht", ".mhtml")):
+                fail("UNSAFE_CONVERSION", "Embedded SVG or HTML content cannot be converted.")
+            if not lowered.endswith((".xml", ".rels")):
+                continue
+            root = ET.fromstring(archive.read(name))
+            field_fragments = []
+            for node in root.iter():
+                attributes = {key.rsplit("}", 1)[-1]: value for key, value in node.attrib.items()}
+                active_type = (attributes.get("Type", "") + " " + attributes.get("ContentType", "")).lower()
+                if any(kind in active_type for kind in ("vbaproject", "activex", "oleobject", "externallink", "afchunk")) or attributes.get("Type", "").lower().endswith("/package") or node.tag.endswith("}altChunk"):
+                    fail("UNSAFE_CONVERSION", "Active or embedded Office parts cannot be converted.")
+                content_type = attributes.get("ContentType", "").lower()
+                if content_type in {"image/svg+xml", "text/html", "application/xhtml+xml", "message/rfc822"}:
+                    fail("UNSAFE_CONVERSION", "Embedded SVG or HTML content cannot be converted.")
+                target = attributes.get("Target", "")
+                if re.match(r"^[a-z][a-z0-9+.-]*:", target, re.I):
+                    fail("UNSAFE_CONVERSION", "Office relationships cannot address external resources.")
+                if attributes.get("TargetMode", "").lower() == "external":
+                    fail("UNSAFE_CONVERSION", "External Office relationships cannot be converted.")
+                if node.tag.endswith("}fldChar"):
+                    field_fragments.append(" ")
+                if node.tag.endswith("}instrText"):
+                    field_fragments.append(node.text or "")
+                if node.tag.endswith("}fldSimple"):
+                    field_fragments.append(" " + " ".join(node.attrib.values()) + " ")
+            # Word field instructions may be split at arbitrary positions across
+            # runs. Inspect their concatenation, not just each XML text node.
+            if re.search(r"\b(DDE|DDEAUTO|INCLUDETEXT|INCLUDEPICTURE|LINK)\b", "".join(field_fragments), re.I):
+                fail("UNSAFE_CONVERSION", "External document fields cannot be converted.")
+    formulas = {}
+    if format_name == "xlsx":
+        from openpyxl import load_workbook
+        from openpyxl.formula.tokenizer import Tokenizer
+        allowed = {"SUM", "AVERAGE", "MIN", "MAX", "COUNT", "COUNTA", "ROUND", "ABS", "IF", "AND", "OR", "NOT"}
+        workbook = load_workbook(path, read_only=True, data_only=False, keep_links=False)
+        try:
+            if sum(sheet.max_row * sheet.max_column for sheet in workbook) > 20000:
+                fail("UNSAFE_CONVERSION", "Spreadsheet conversion is limited to 20000 cells.")
+            for sheet in workbook:
+                for row in sheet:
+                    for cell in row:
+                        if cell.data_type != "f":
+                            continue
+                        expression = cell.value
+                        if not isinstance(expression, str) or len(expression) > 2000:
+                            fail("UNSAFE_FORMULA", "Only bounded scalar formulas are supported.")
+                        for token in Tokenizer(expression).items:
+                            if token.type == "FUNC" and token.subtype == "OPEN" and token.value[:-1].upper() not in allowed:
+                                fail("UNSAFE_FORMULA", "Formula function is outside the conversion allowlist.")
+                            if token.type == "OPERAND" and token.subtype == "RANGE":
+                                if not re.fullmatch(r"(?:(?:[A-Za-z_][A-Za-z0-9_ ]*|'[^'\[\]!:]+')!)?\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6}(?::\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6})?", token.value):
+                                    fail("UNSAFE_FORMULA", "External links, named ranges and dynamic references are unsupported.")
+                        formulas[(sheet.title, cell.coordinate)] = expression
+        finally:
+            workbook.close()
+    return formulas
+
+
+@input_operation({"docx", "pptx", "xlsx"})
+def office_convert(args, path, format_name, source):
+    converter = os.environ.get("HARNESS_SOFFICE", "")
+    if not converter or not Path(converter).is_absolute() or not os.access(converter, os.X_OK):
+        fail("CONVERTER_UNAVAILABLE", "Set HARNESS_SOFFICE to an installed absolute LibreOffice soffice executable.")
+    operation = args["operation"]
+    if operation == "recalculate" and format_name != "xlsx":
+        fail("INVALID_OPERATION", "Recalculation requires an XLSX input.")
+    extension = "pdf" if operation == "pdf" else "xlsx"
+    name = filename(args["filename"], extension)
+    formulas = validate_conversion_package(path, format_name)
+    with tempfile.TemporaryDirectory(prefix="claude-office-convert-") as temporary:
+        directory = Path(temporary)
+        profile = directory / "profile"
+        (profile / "user").mkdir(parents=True)
+        (profile / "user/registrymodifications.xcu").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?><oor:items xmlns:oor="http://openoffice.org/2001/registry">'
+            '<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>'
+            '<item oor:path="/org.openoffice.Office.Calc/Content/Update"><prop oor:name="Link" oor:op="fuse"><value>0</value></prop></item>'
+            '</oor:items>', encoding="utf-8")
+        output = directory / "output"
+        output.mkdir()
+        target_format = "pdf" if extension == "pdf" else 'xlsx:Calc MS Excel 2007 XML'
+        try:
+            run_renderer([converter, "-env:UserInstallation=" + profile.as_uri(), "--headless", "--nologo", "--nodefault", "--nofirststartwizard", "--convert-to", target_format, "--outdir", str(output), str(path)])
+        except subprocess.TimeoutExpired:
+            fail("CONVERSION_TIMEOUT", "LibreOffice exceeded 25 seconds.")
+        except subprocess.CalledProcessError:
+            fail("CONVERSION_FAILED", "LibreOffice conversion failed.")
+        converted = output / (path.stem + "." + extension)
+        if not converted.is_file() or converted.stat().st_size > MAX_OUTPUT:
+            fail("CONVERSION_FAILED", "Converted file is absent or too large.")
+        verification = {}
+        if extension == "pdf":
+            pages = len(pdf_reader(converted).pages)
+            if not 1 <= pages <= 200:
+                fail("CONVERSION_FAILED", "Converted PDF must contain 1–200 pages.")
+            verification.update(pages=pages, visually_verified=False)
+        else:
+            from openpyxl import load_workbook
+            validate_zip(converted)
+            actual_formulas = validate_conversion_package(converted, "xlsx")
+            if actual_formulas != formulas:
+                fail("CONVERSION_FAILED", "Recalculation changed the formula expressions; output withheld.")
+            cached = load_workbook(converted, read_only=True, data_only=True, keep_links=False)
+            try:
+                for (sheet, coordinate) in formulas:
+                    cell = cached[sheet][coordinate]
+                    if cell.value is None or cell.data_type == "e":
+                        fail("CONVERSION_FAILED", "A formula has a missing or error cached value after recalculation.")
+            finally:
+                cached.close()
+            verification.update(recalculated=True, formula_count=len(formulas), formula_caches_verified=True)
+        result = save_output(name, extension, converted.read_bytes())
+    result.update(source=str(source), source_sha256=hashlib.sha256(path.read_bytes()).hexdigest(), operation=operation, **verification)
+    return result
+
+
+def diagram(args):
+    title = text(args["title"], 160)
+    nodes, edges = args["nodes"], args["edges"]
+    if not 1 <= len(nodes) <= 12 or len(edges) > 24:
+        fail("INVALID_DIAGRAM", "Use 1–12 nodes and at most 24 edges.")
+    positions, labels = {}, {}
+    for index, node in enumerate(nodes):
+        object_fields(node, {"id", "label"}, {"id", "label"})
+        key, label = text(node["id"], 40), text(node["label"], 70)
+        if key in positions:
+            fail("INVALID_DIAGRAM", "Node IDs must be unique.")
+        positions[key] = (30 + (index % 3) * 300, 85 + (index // 3) * 145)
+        labels[key] = label
+    height = 125 + math.ceil(len(nodes) / 3) * 145
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 930 {height}" role="img" aria-labelledby="title description">',
+             f'<title id="title">{escape(title)}</title><desc id="description">{escape("; ".join(labels.values()))}</desc>',
+             '<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker></defs>',
+             f'<rect width="930" height="{height}" fill="#f8fafc"/><text x="30" y="42" font-family="sans-serif" font-size="25" fill="#0f172a">{escape(title)}</text>']
+    for edge in edges:
+        object_fields(edge, {"from", "to", "label"}, {"from", "to"})
+        if edge["from"] not in positions or edge["to"] not in positions or edge["from"] == edge["to"]:
+            fail("INVALID_DIAGRAM", "Edges must connect two known distinct nodes.")
+        x1, y1 = positions[edge["from"]]
+        x2, y2 = positions[edge["to"]]
+        if y1 == y2:
+            start, end = ((x1 + 250, y1 + 40), (x2 - 5, y2 + 40)) if x2 > x1 else ((x1, y1 + 40), (x2 + 255, y2 + 40))
+        else:
+            start, end = ((x1 + 125, y1 + 80), (x2 + 125, y2 - 5)) if y2 > y1 else ((x1 + 125, y1), (x2 + 125, y2 + 85))
+        parts.append(f'<path d="M {start[0]} {start[1]} L {end[0]} {end[1]}" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#arrow)"/>')
+        if edge.get("label"):
+            label = escape(text(edge["label"], 35))
+            parts.append(f'<text x="{(start[0] + end[0]) / 2}" y="{(start[1] + end[1]) / 2 - 8}" font-family="sans-serif" font-size="12" text-anchor="middle" fill="#334155">{label}</text>')
+    for key, (x, y) in positions.items():
+        parts.append(f'<rect x="{x}" y="{y}" width="250" height="80" rx="8" fill="#e0f2fe" stroke="#0284c7"/>')
+        for index, line in enumerate(textwrap.wrap(labels[key], width=27)):
+            parts.append(f'<text x="{x + 12}" y="{y + 25 + index * 19}" font-family="sans-serif" font-size="16" fill="#0f172a">{escape(line)}</text>')
+    parts.append('</svg>')
+    markup = "".join(parts)
+    extension = Path(args["filename"]).suffix.lstrip(".")
+    if extension not in {"html", "svg"}:
+        fail("INVALID_FILENAME", "Diagrams must use an .svg or .html filename.")
+    if extension == "html":
+        markup = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + escape(title) + '</title><body style="margin:0;max-width:1200px">' + markup + '</body></html>'
+    result = save_output(args["filename"], extension, markup.encode())
+    result.update(nodes=len(nodes), edges=len(edges), javascript_bytes=0, visually_verified=False)
+    return result
+
+
 def validate_arguments(name, args):
     if not isinstance(name, str) or name not in CATALOG:
         fail("UNKNOWN_TOOL", "Unknown artifact tool.")
@@ -645,6 +844,10 @@ def validate_arguments(name, args):
             fail("INVALID_ARGUMENTS", f"Invalid type for {key}.")
         if kind == "integer" and (type(value) is not int or not spec["properties"][key].get("minimum", 0) <= value <= spec["properties"][key].get("maximum", 300)):
             fail("INVALID_ARGUMENTS", f"Invalid integer for {key}.")
+        if kind == "array" and not isinstance(value, list):
+            fail("INVALID_ARGUMENTS", f"Invalid array for {key}.")
+        if "enum" in spec["properties"][key] and value not in spec["properties"][key]["enum"]:
+            fail("INVALID_ARGUMENTS", f"Invalid value for {key}.")
     if name == "artifact_create" and args["format"] not in FORMATS:
         fail("UNSUPPORTED_FORMAT", "format must be pdf, docx, xlsx or pptx.")
 
@@ -659,11 +862,15 @@ def execute(name, args):
         result = inspect(args)
     elif name == "artifact_sheet_read":
         result = sheet_read(args)
+    elif name == "artifact_office_convert":
+        result = office_convert(args)
+    elif name == "artifact_diagram":
+        result = diagram(args)
     else:
         result, image = render_pdf(args)
     rendered = json.dumps(result, ensure_ascii=False, allow_nan=False)
     if len(rendered.encode("utf-8")) > MAX_RESPONSE_TEXT:
-        fail("RESPONSE_TOO_LARGE", "Result exceeds 512 KiB; request a smaller range or text limit.")
+        fail("RESPONSE_TOO_LARGE", "Result exceeds 32 KiB; request a smaller range or text limit.")
     content = [{"type": "text", "text": rendered}]
     if image is not None:
         content.append({"type": "image", "data": base64.b64encode(image).decode("ascii"), "mimeType": "image/png"})
@@ -732,6 +939,8 @@ def tool_result(name, args):
         workdir, directory = roots()
         directory_fd = open_directory(directory)
         environment = {"PATH": "/opt/homebrew/bin:/usr/bin:/bin", "LANG": "en_US.UTF-8", "CLAUDE_HARNESS_WORKDIR": str(workdir), "CLAUDE_HARNESS_ARTIFACT_DIR": str(directory), "CLAUDE_HARNESS_ARTIFACT_STAGE": stage}
+        if os.environ.get("HARNESS_SOFFICE"):
+            environment["HARNESS_SOFFICE"] = os.environ["HARNESS_SOFFICE"]
         request = json.dumps({"name": name, "arguments": args}, ensure_ascii=False).encode("utf-8")
         if len(request) > MAX_REQUEST:
             fail("INVALID_ARGUMENTS", "Worker request exceeds 1 MiB.")
@@ -765,6 +974,7 @@ def tool_result(name, args):
 
 
 def serve():
+    remaining = 128 * 1024
     while True:
         line = sys.stdin.readline(MAX_REQUEST + 1)
         if not line:
@@ -788,7 +998,11 @@ def serve():
                 result = {}
             elif method == "tools/call":
                 params = request.get("params", {})
-                result = tool_result(params.get("name"), params.get("arguments", {})) if isinstance(params, dict) else error_result("INVALID_ARGUMENTS", "Tool parameters must be an object.")
+                if remaining < MAX_RESPONSE_TEXT:
+                    result = error_result("OUTPUT_BUDGET_EXHAUSTED", "Start a bounded follow-up task; no action was dispatched.")
+                else:
+                    result = tool_result(params.get("name"), params.get("arguments", {})) if isinstance(params, dict) else error_result("INVALID_ARGUMENTS", "Tool parameters must be an object.")
+                    remaining -= sum(len(item.get("text", "").encode()) for item in result.get("content", []) if item.get("type") == "text")
             else:
                 print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "error": {"code": -32601, "message": "Method not found"}}), flush=True)
                 continue

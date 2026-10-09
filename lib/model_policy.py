@@ -49,7 +49,7 @@ REGISTRY = {
     "free": {"id": "openrouter/free", "image": True, "role": "Explicit nondeterministic free router"},
 }
 IMAGE_PROFILES = {"observe", "desktop", "artifacts", "full"}
-PROFILES = IMAGE_PROFILES | {"workspace", "browser", "research", "services", "services-write"}
+PROFILES = IMAGE_PROFILES | {"workspace", "browser", "research", "services", "services-write", "semantic", "headless"}
 
 
 class ModelPolicyError(ValueError):
@@ -156,12 +156,14 @@ def _zero_prices(pricing: object) -> None:
 def select_model(model_name: str | None = None, profile: str = "observe", *, refresh: bool = False, cache_path: Path | None = None, offline: bool = False, require_image: bool | None = None, snapshot: dict | None = None) -> dict:
     """Select one fixed route. Offline results are plans and cannot authorize inference."""
     default = default_model(profile)
+    if require_image is not None:
+        default = "qwen" if require_image else "nemotron" if profile in {"research", "services", "services-write"} else "north"
     alias, entry = resolve_alias(model_name or default)
     needs_image = profile in IMAGE_PROFILES if require_image is None else require_image
     selected = {"alias": alias, "catalog_id": entry["id"], "fcc_model": "open_router/" + entry["id"], "requested_model": model_name or default, "profile": profile, "required_capabilities": ["text", "tools"] + (["image"] if needs_image else []), "nondeterministic": alias == "free", "experimental": alias == "apodex", "resolved_upstream_model": None, "resolved_upstream_provider": None, "resolution_provenance": "unknown; requested route is not upstream evidence", "configured_fallbacks": []}
     if offline:
         if needs_image and not entry["image"]:
-            raise ModelPolicyError("Selected model does not support the profile's image requirement")
+            raise ModelPolicyError("Selected model does not support the required image capability")
         return {**selected, "verified": False, "catalog": {"source": "reviewed registry", "fetched_at": None, "age_seconds": None, "fresh": False}, "input_modalities": ["text"] + (["image"] if entry["image"] else []), "inference_allowed": False}
     snapshot = snapshot if snapshot is not None else load_catalog(refresh=refresh, cache_path=cache_path)
     age = _snapshot_age(snapshot, time.time())

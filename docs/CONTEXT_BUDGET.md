@@ -247,7 +247,7 @@ Installation, activation, first-request context, and cumulative inference input 
 
 - A local executable sitting on disk adds no model context by itself. Instructions, command arguments and command output do add context when used.
 - An unselected harness skill adds no body text to a run. A selected skill is fully inserted by `lib/skills.py`; this custom loader has no lazy section loading.
-- A server absent from the strict run configuration contributes no MCP catalog through this runner. A configured server can initialize even when its tools are denied.
+- A server absent from the strict run configuration contributes no MCP catalog through this runner. A configured server can initialize even when its tools are denied. The current runner removes unused MCP servers from each run configuration before launch.
 - Tool definitions, instructions, previous messages and retained results contribute again to subsequent model requests. A prompt-cache hit may reduce provider work or billing; it does not create a larger context window. FCC cache behavior and provider quota accounting are not verified here.
 - Parallel workers have separate windows but share upstream request/token quotas. Copying a large brief to many workers multiplies aggregate traffic. Delegate a bounded question, necessary files and a compact result contract.
 
@@ -267,7 +267,7 @@ Baseline static measurements, including the automated reporting tool but excludi
 
 Before compression, the explicitly injected `CLAUDE.md` added 20,728 bytes to every profile before the dynamic run instructions. Its orchestration and maintenance sections alone accounted for 7,147 bytes. The applied split above moves those sections out of ordinary worker context while retaining applicable boundaries and reporting requirements.
 
-Selecting one current skill adds 2,582–3,669 bytes including its wrapper. Selecting all five adds 14,965 bytes, with another 14 bytes for the automated task marker. `full` schemas, the original `CLAUDE.md`, and all five skills therefore summed to 101,161 known component bytes before native schemas, CLI framing, dynamic instructions, task, history or observations. With the first compact contract the corresponding sum was 88,114 bytes; with all current scoped sections it is 88,185 bytes. These are component sums, not exact request measurements.
+Selecting one skill at that baseline adds 2,582–3,669 bytes including its wrapper. Selecting all five adds 14,965 bytes, with another 14 bytes for the automated task marker. `full` schemas, the original `CLAUDE.md`, and all five skills therefore summed to 101,161 known component bytes before native schemas, CLI framing, dynamic instructions, task, history or observations. With the first compact contract the corresponding sum was 88,114 bytes; with all scoped sections at that stage it is 88,185 bytes. These are component sums, not exact request measurements.
 
 See `catalog-footprint.md`, `catalog-footprint.json`, `prompt-sections.json` and the separate `cli-wire/` experiment for provenance, individual tools and reproduction commands. Each measurement has its own scope; do not substitute a source-catalog total for a wire-request total.
 

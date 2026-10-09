@@ -21,7 +21,7 @@ RUNTIME = Path(os.environ.get("HARNESS_ARTIFACT_PYTHON") or Path.home() / ".cach
 spec = importlib.util.spec_from_file_location("harness_artifacts_test", ROOT / "artifacts" / "artifacts_mcp.py")
 MODULE = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(MODULE)
-NAMES = {"artifact_inspect", "artifact_create", "artifact_sheet_read", "artifact_render_pdf"}
+NAMES = {"artifact_inspect", "artifact_create", "artifact_sheet_read", "artifact_render_pdf", "artifact_office_convert", "artifact_diagram"}
 MARKER = "HARNESS-ARTIFACTS-2026"
 DOCUMENT = {"title": "Harness Artifact Check", "sections": [{"heading": "Verification", "paragraphs": ["Harness artifact marker: " + MARKER]}]}
 
