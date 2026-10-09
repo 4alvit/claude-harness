@@ -174,9 +174,12 @@ bin/proxy status
 bin/proxy check
 ```
 
-If stopped, start the dedicated service with `bin/proxy start`. After upgrading
-its source, let active runs finish or cooperatively cancel and inspect them
-before restarting:
+If stopped, start the dedicated service with `bin/proxy start`. Before changing
+source, let active runs finish or cooperatively cancel and inspect them, then
+stop all parent connections sharing the pool. Follow the
+[upgrade order](INSTALLATION.md#upgrade-an-existing-installation), stopping the
+proxy before the source update and starting it again after setup. For a restart
+without a source update, finish active runs before these commands:
 
 ```bash
 bin/proxy stop
@@ -836,11 +839,14 @@ for disabling access and handling address changes.
 
 ## Scoped capabilities and delivery recovery
 
-- **MCP rejects `skills` or `recipe`:** the parent still has an older coordinator
-  connection. Upgrade source, regenerate local config with `bin/setup`, then
-  restart that client's existing MCP entry. Do not create a second pool as a
-  workaround. Use `harness_capabilities` topics `skills` and `recipes` to verify
-  discovery. Queued jobs retain their pinned skill content after a source edit.
+- **MCP rejects `skills` or `recipe`:** check whether the source or a loaded
+  coordinator connection is old. If source needs updating, follow the
+  [all-client upgrade procedure](INSTALLATION.md#upgrade-an-existing-installation).
+  If source is already current, reconnect every old parent sharing the pool;
+  see [mixed-version recovery](#after-an-upgrade-old-and-new-coordinators-share-a-pool).
+  Do not create a second pool as a workaround. Use `harness_capabilities` topics
+  `skills` and `recipes` in each actual parent to verify discovery. Queued jobs
+  retain their pinned skill content after a source edit.
 - **A text task is rejected for vision:** inspect the exact selected tools and
   `requires_image` discovery metadata. A screenshot/PDF-image tool still needs
   an image-capable route. Use a narrower text subset when appropriate; never
