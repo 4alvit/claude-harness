@@ -8,6 +8,10 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 
 ## Unreleased — scoped capabilities and verifiable delivery
 
+- Clarify upgrade verification for every parent sharing a coordinator pool:
+  idle old servers still reconcile jobs. Document mixed-version task-evidence
+  mismatches, same-job inspection without replay, and the distinction between
+  a fresh standalone connection and a verified current-chat reconnection.
 - Keep the five coordinator tools while adding on-demand skill/recipe discovery
   and pinned skill selection in `harness_submit`. Exact tool metadata determines
   model image requirements, read/edit/act compatibility and launched MCP servers.
