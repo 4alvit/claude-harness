@@ -86,16 +86,24 @@ roots, state directory, pool limits and runner Python executable. A lost dispatc
 reason to replay mutations. Inspect result evidence before independent acceptance.
 
 The proxy now enforces model-aware admission on initial and continued requests.
-After an upgrade, finish active runs before `bin/proxy stop` / `bin/proxy start`.
+Before an upgrade, finish active runs and disconnect parents as described below;
+stop the proxy before changing source, then restart it after setup.
 `doctor` and runner preflight require `context_admission_policy: 1`. Budget
 rejections need a narrower task/tool selection or bounded handoff; do not bypass
 the policy, change routes silently or count UTF-8 bytes as exact model tokens.
 
-Refresh each parent MCP connection after upgrading its server. On the verified
+Before upgrading source, drain work and verify that **all** parent stdio servers
+sharing the pool have stopped, including idle clients that still reconcile jobs.
+One fresh connection does not replace the others; a maintenance window is
+required. Follow the [disconnection checks](INSTALLATION.md#step-2-disconnect-stop-and-back-up),
+then refresh every parent MCP connection after upgrading its server. On the verified
 desktop app, switch the existing `fcc-harness` entry off and on. Keep its pool
 and interpreter policy. Confirm discovery from the same chat, then follow the
 [post-upgrade acceptance walkthrough](examples/post-upgrade/README.md). A healthy
 proxy or a successful standalone MCP test does not prove that chat reconnected.
+If old/new task construction produces an evidence mismatch, inspect and reconcile
+the same retained job; do not replay it. See
+[mixed-version troubleshooting](TROUBLESHOOTING.md#after-an-upgrade-old-and-new-coordinators-share-a-pool).
 
 ## How to change the harness
 

@@ -133,9 +133,13 @@ currently installed versions. See [skill loading](SKILLS.md).
 
 ## Diagnosis and upgrade checks
 
-Run `bin/setup` after upgrading or moving the checkout, then drain existing work
-and reconnect each parent MCP server using the existing pool identity. Source
-updates alone do not refresh running processes. Verify profile discovery and
+Before upgrading or moving the checkout, drain existing work and verify that
+all parent MCP servers sharing the pool have stopped. Follow the
+[upgrade](INSTALLATION.md#upgrade-an-existing-installation) or
+[relocation procedure](INSTALLATION.md#backups-relocation-and-rollback),
+run `bin/setup` after the source change, then reconnect every parent using the
+preserved pool policy. Source updates alone do not refresh running processes.
+Verify profile discovery from each actual parent and run
 `bin/harness-mcp --allow-root /absolute/workspace --check` from the intended
 installation before a scoped task.
 
