@@ -9,6 +9,8 @@ Use `artifacts` for local document work, or `full` when the task also needs othe
 capabilities. These instructions grant no additional tools. Read current schemas
 for `mcp__artifacts__artifact_inspect`, `mcp__artifacts__artifact_create`,
 `mcp__artifacts__artifact_sheet_read`, and `mcp__artifacts__artifact_render_pdf`.
+Use `mcp__artifacts__artifact_office_convert` only when selected and the task
+explicitly requests conversion or recalculation.
 
 ## Read the source before choosing the output
 
@@ -20,8 +22,9 @@ files or copying it through an unrelated interface.
 `artifact_inspect` extracts bounded text and format metadata. Respect truncation.
 For spreadsheet facts, use `artifact_sheet_read` with a named sheet and a small exact range;
 increase the range only when the task requires it. Formula expressions and cached
-values are different evidence. The tools do not recalculate workbooks; an absent
-or old cache is not a newly computed result.
+values are different evidence. Ordinary reads do not recalculate workbooks; an
+absent or old cache is not a newly computed result. Follow `next_offset` until
+null and check that `source_sha256` remains unchanged across pages.
 
 ## Create and verify
 
@@ -48,8 +51,11 @@ read the relevant cells and check types, labels, totals, and literal/formula sta
 For PDF, render the relevant one-based page with `artifact_render_pdf`; inspect its returned
 image when the model can actually see it. Check clipped text, missing glyphs, table
 fit, and the intended reading order. Rendering a PNG alone is not visual review.
-DOCX and PPTX rendering is not provided by these tools; report that limit when
-layout fidelity is part of acceptance.
+For DOCX/PPTX layout review, explicitly convert to PDF and then inspect rendered
+pages when those tools and the converter are available. Report unavailable
+conversion or rendering. Explicit XLSX recalculation returns a new workbook;
+independently check important formula results rather than trusting the presence
+of caches. Never execute macros or relax unsupported-content checks.
 
 Keep inputs within the published limits: 50 MiB per source, 100,000 total creation
 text characters, 10 sheets/5,000 created cells, 30 slides, and 1,000 cells per read.

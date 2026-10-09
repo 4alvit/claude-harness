@@ -16,7 +16,7 @@ concurrency:
 jobs:
   fixtures:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -30,8 +30,13 @@ jobs:
       - name: Install fixture dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends poppler-utils fonts-dejavu-core tmux
+          sudo apt-get install -y --no-install-recommends poppler-utils fonts-dejavu-core tmux libreoffice-writer libreoffice-calc libreoffice-impress
           python -m pip install -r requirements-test.txt
+      - name: Install the pinned headless fixture runtime
+        working-directory: headless
+        run: |
+          npm ci --ignore-scripts
+          npx --no-install playwright install --with-deps chromium --only-shell
       - name: Build workbench terminal UI
         working-directory: workbench/ui
         run: |
@@ -43,4 +48,6 @@ jobs:
           FCC_PYTHON="$(command -v python)"
           export FCC_PYTHON
           export HARNESS_ARTIFACT_PYTHON="$FCC_PYTHON"
+          export HARNESS_TEST_SOFFICE="$(command -v soffice)"
+          export HARNESS_TEST_HEADLESS=1
           bash scripts/test.sh -v

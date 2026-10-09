@@ -98,6 +98,8 @@ def validate_report(value: object) -> dict:
         raise ReportError("INVALID_REPORT", "Report outcome is unsupported.")
     def valid_text(text, limit):
         return isinstance(text, str) and bool(text.strip()) and len(text) <= limit and "\x00" not in text
+    if not isinstance(value["summary"], str):
+        raise ReportError("INVALID_REPORT", "Report summary must be a string. Serialize any nested JSON object into that string.")
     if not valid_text(value["summary"], 4000):
         raise ReportError("INVALID_REPORT", "Report summary must be nonempty and at most 4000 characters.")
     for field in ("evidence", "changes", "blockers"):

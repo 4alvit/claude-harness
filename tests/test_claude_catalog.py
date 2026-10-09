@@ -35,6 +35,12 @@ class InstalledClaudeCatalogTests(unittest.TestCase):
         for call in result["provider_calls"]:
             self.assertEqual(call["instruction_canaries"], expected, result)
 
+    def test_empty_native_catalog_rejects_forced_task_actions(self):
+        result = self.check([], bare=True, isolated_context=True)
+        self.assertEqual(result["init_tools"], [])
+        self.assertFalse(result["write_created"])
+        self.assertTrue(result["tool_results"][0]["is_error"])
+
     def test_reviewed_bare_mode_omits_write_even_when_explicitly_selected(self):
         # This detects the installed release's behavior that originally escaped
         # mocked runner checks. A future CLI fix requires reviewing this contract.

@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Explicitly recover a missing report without repeating any task actions."""
+from pathlib import Path
+import argparse
+import os
+import sys
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+import delivery_acceptance as facts
+import report_recovery as recovery
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    prepare = commands.add_parser("prepare")
+    prepare.add_argument("--run-id", required=True)
+    prepare.add_argument("--manifest", type=Path, required=True)
+    run = commands.add_parser("run")
+    run.add_argument("recovery_id")
+    run.add_argument("--model", required=True)
+    run.add_argument("--timeout", type=float, default=120)
+    record = commands.add_parser("record")
+    record.add_argument("recovery_id")
+    record.add_argument("--report", type=Path, required=True)
+    args = parser.parse_args()
+    if os.environ.get("HARNESS_RUN_DIR") or os.environ.get("CLAUDE_HARNESS_CURRENT_RUN_ID"):
+        parser.error("Delegated workers cannot operate report recovery")
+    os.umask(0o077)
+    try:
+        if args.command == "prepare":
+            value = recovery.prepare(ROOT, args.run_id, facts.parse_json(recovery._read(args.manifest.absolute(), 96 * 1024)))
+        elif args.command == "run":
+            value = recovery.run(ROOT, args.recovery_id, args.model, timeout=args.timeout)
+        else:
+            value = recovery.record(ROOT, args.recovery_id, facts.parse_json(recovery._read(args.report.absolute(), 96 * 1024)))
+        print(facts.canonical(value))
+        return 2 if value.get("delivery_contract_passed") is False else 0
+    except (ValueError, OSError, KeyError, TypeError, TimeoutError, subprocess.TimeoutExpired):
+        print('{"ok":false,"error":"Recovery failed; inspect frozen evidence and dispatch state. No task actions were replayed."}')
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

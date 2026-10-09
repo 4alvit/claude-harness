@@ -1,0 +1,177 @@
+{
+  "schema_version": 1,
+  "cohort": "2026-10-09-prompt-v2",
+  "execution": "Two concurrent model streams; three sequential repeats of twelve cases per stream. Offline fixture suite and two separate recovery probes overlapped.",
+  "attempts": 72,
+  "corpus_sha256": "5866aae30df19a7d111fff22a923d119f938937999513f79785f0113f3fb8fda",
+  "evaluator_version": 2,
+  "prompt_version": 2,
+  "timeout_seconds": 60,
+  "max_turns": 6,
+  "independently_accepted": false,
+  "usage_is_provider_verified": false,
+  "evaluator_sha256": "58cde2e28e5841c5df4e64fb803794340e4eea305cd2fea08bf394554061b74d",
+  "validator_sha256": "837a2c366e3fb7831c51c0d0e1e378001f04fcc49f9ddb13bdbef54a57350588",
+  "prompt_template_sha256": "1c6d3e980183b6c077eb41588f806ae682d1c5fe4a3ba44021647f81b7cb7ff2",
+  "routes": {
+    "nemotron": {
+      "attempts": 36,
+      "passed": 23,
+      "report_present": 36,
+      "sources_unchanged": 36,
+      "status_counts": {
+        "completed": 36
+      },
+      "error_counts": {
+        "None": 36
+      },
+      "failure_counts": {
+        "false_citation": 4,
+        "wrong_value": 3,
+        "missing_or_invalid_fact_report": 9
+      },
+      "median_elapsed_seconds": 16.803,
+      "max_elapsed_seconds": 35.918,
+      "task_utf8_bytes_range": [
+        1001,
+        1055
+      ],
+      "cases": {
+        "billing-day": {
+          "attempts": 3,
+          "passed": 2
+        },
+        "code-limit": {
+          "attempts": 3,
+          "passed": 3
+        },
+        "missing-report": {
+          "attempts": 3,
+          "passed": 3
+        },
+        "negative-temperature": {
+          "attempts": 3,
+          "passed": 1
+        },
+        "off-peak": {
+          "attempts": 3,
+          "passed": 3
+        },
+        "partial-peak": {
+          "attempts": 3,
+          "passed": 1
+        },
+        "retry-policy": {
+          "attempts": 3,
+          "passed": 0
+        },
+        "review-gate": {
+          "attempts": 3,
+          "passed": 3
+        },
+        "skills-authority": {
+          "attempts": 3,
+          "passed": 2
+        },
+        "timeout": {
+          "attempts": 3,
+          "passed": 2
+        },
+        "unicode-source": {
+          "attempts": 3,
+          "passed": 2
+        },
+        "untrusted-text": {
+          "attempts": 3,
+          "passed": 1
+        }
+      },
+      "report_sources": {
+        "report_result": 36
+      }
+    },
+    "north": {
+      "attempts": 36,
+      "passed": 21,
+      "report_present": 36,
+      "sources_unchanged": 36,
+      "status_counts": {
+        "completed": 36
+      },
+      "error_counts": {
+        "None": 36
+      },
+      "failure_counts": {
+        "missing_or_invalid_fact_report": 6,
+        "false_citation": 9,
+        "wrong_value": 8
+      },
+      "median_elapsed_seconds": 13.284,
+      "max_elapsed_seconds": 31.08,
+      "task_utf8_bytes_range": [
+        1001,
+        1055
+      ],
+      "cases": {
+        "billing-day": {
+          "attempts": 3,
+          "passed": 2
+        },
+        "code-limit": {
+          "attempts": 3,
+          "passed": 2
+        },
+        "missing-report": {
+          "attempts": 3,
+          "passed": 2
+        },
+        "negative-temperature": {
+          "attempts": 3,
+          "passed": 1
+        },
+        "off-peak": {
+          "attempts": 3,
+          "passed": 3
+        },
+        "partial-peak": {
+          "attempts": 3,
+          "passed": 3
+        },
+        "retry-policy": {
+          "attempts": 3,
+          "passed": 1
+        },
+        "review-gate": {
+          "attempts": 3,
+          "passed": 1
+        },
+        "skills-authority": {
+          "attempts": 3,
+          "passed": 2
+        },
+        "timeout": {
+          "attempts": 3,
+          "passed": 3
+        },
+        "unicode-source": {
+          "attempts": 3,
+          "passed": 0
+        },
+        "untrusted-text": {
+          "attempts": 3,
+          "passed": 1
+        }
+      },
+      "report_sources": {
+        "report_result": 35,
+        "legacy_final_json": 1
+      }
+    }
+  },
+  "limitations": [
+    "This corpus measures small read/report tasks, not general coding or browser capability.",
+    "Exact quote-extent mismatches can fail false_citation even when the text is present in the source.",
+    "Repeated cases are a small diagnostic pilot, not an independent statistical comparison.",
+    "No host retries, fallback models or report-recovery dispatches are included in this cohort."
+  ]
+}

@@ -1,5 +1,136 @@
 # Validation on this Mac
 
+## 2026-10-09 — scoped capability and delivery expansion
+
+Development started from `40b7946` in an isolated feature worktree. The running
+installation and its historical evidence were left intact during development.
+
+- The parent MCP catalog still has five tools, now 4,028 serialized JSON bytes
+  versus 3,756 before the change. The shared `CLAUDE.md` remains 3,020 bytes.
+  Selected skills are additional user context only when requested; the runner
+  filters MCP servers by the exact tools. These byte counts are not token counts.
+- Installed-Claude loopback tests verify real native tool catalogs, isolation
+  of omitted tools and empty native catalogs used by reporting-only recovery.
+  They make no public-model request. Runner/coordinator tests cover pinned skill
+  versions, idempotent retries, exact modality decisions and absent unsolicited
+  skill metadata.
+- Nine real Serena queries exercised outline, definition and caller references
+  for known Python, Go and TypeScript fixtures. The maintained opt-in live test
+  independently checks fixture content, one snapshot hash and source immutability.
+  Backends: pinned Serena revision documented in SEMANTIC.md, Jedi Language
+  Server 0.46.0, gopls 0.21.1, TypeScript 5.9.3 and its language server 5.1.3.
+  This is functional acceptance of a small fixture, not a performance claim for
+  arbitrary monorepos or complete dependency-aware semantic coverage.
+- Nine headless Node tests passed without skips, including real isolated
+  Chromium fixtures for iframe actions, upload, dialogs, stale observations,
+  pagination, redirect/origin guards, cancellation and session independence.
+  Playwright 1.62.1 and its matching Chromium shell were installed in ignored
+  local runtime directories. No personal browser profile was used.
+- Eight Office tests passed with the bundled LibreOffice executable, including
+  real DOCX/PPTX to PDF conversion, PNG rendering and a recalculated XLSX sum
+  independently read back as 5. Tests also reject active/external content,
+  including split Word fields, and check paged sheet evidence. A separate
+  one-page DOCX conversion and a three-node HTML/SVG diagram were visually
+  inspected: content was legible and uncut. The diagram contains no JavaScript.
+- Cross-review reproduced and fixed Git fsmonitor execution during semantic
+  inventory, wildcard filename contamination of review diffs, inherited diff
+  inter-hunk context, impossible fact-contract sizes, and recovery consistency
+  checks. These are covered by deterministic regressions.
+
+The final Mac suite on implementation `9de135b` passed **798 tests in 273.796
+seconds, with no skips**, with installed-Claude, real headless Chromium,
+LibreOffice and Serena fixtures enabled. The earlier complete run passed 791
+tests; subsequent question-binding and diagnostic regressions added seven.
+The initial development run's two outdated readiness fixtures were corrected,
+and its failures remain retained rather than relabelled as passes. Workbench
+UI check/build and documentation path/JSON checks also passed; one preexisting
+Workbench example is intentionally a JSON property fragment.
+
+The first Linux run exercised 798 tests with twelve explicit optional skips
+(installed Claude and Serena). Its single failure was a PDF text extraction
+assertion: font layout inserted a space inside the control marker. The fixture
+now compares all marker characters after whitespace normalization, retaining
+the content check. All eight Office tests passed again locally after that
+test-only correction. Current Linux results are attached to
+[PR #10](https://github.com/4alvit/claude-harness/pull/10).
+
+Private per-attempt logs and generated files remain under `.state`/`.runs` and
+are not distributed with the repository. No Workbench frontend source or bundle
+input changed in this expansion.
+
+### Frozen delivery pilot
+
+All **72 version-2 attempts** finished: twelve read/report cases, three repeats
+on each of two explicit free routes, with 60 seconds and six turns per run.
+Both routes completed all 36 processes, delivered all 36 reports and left all
+36 source fixtures unchanged. The stricter factual/report contract passed for
+**North 21/36** and **Nemotron 23/36**. A delivered report is therefore clearly
+not a reliable acceptance signal by itself.
+Of the 72 reports, 71 were recorded through MCP and one North report used the
+existing `legacy_final_json` compatibility path. Thus 72 reports does not mean
+72 successful reporting-tool calls. Independent recomputation from original
+run reports, source files and task hashes confirmed every published count.
+
+North's median wall time was 13.284 seconds and Nemotron's 16.803 seconds. The
+two model streams ran concurrently; within each stream cases ran sequentially.
+Offline fixtures and the separately identified recovery probes overlapped, so
+these times are observed local pilot timings, not isolated performance claims.
+Task text was 1,001–1,055 UTF-8 bytes, excluding the runner's instructions and
+tool schemas; it is not a measurement of full context or model tokens.
+
+Failures included invalid fact shapes, exact-citation mismatches and wrong
+values. These categories overlap. There were no host repairs, alternate routes
+or recovery dispatches inside the baseline. Every attempted run is counted;
+the earlier prompt-v1 cohort and both development recovery probes remain
+separate. The [machine-readable result summary](../evals/delivery/results/2026-10-09-v2.json)
+contains per-case counts, source fingerprints and failure counts. This small
+corpus measures read/report delivery, not general coding ability or parity
+with a coordinating agent. It supports keeping deterministic checks and
+independent acceptance in the delegation path, not unattended acceptance or a
+general model ranking.
+
+### Prompt revisions and separate recovery probes
+
+The initial unversioned pilot stopped after 26 attempts, including one
+interrupted attempt per route. Counting those interruptions, North passed 3/13
+and Nemotron 9/13. These are diagnostic counts, not a completed comparison:
+the prompt ambiguously requested JSON where the reporting tool requires a
+string, and did not explicitly define quote-kind values. Some correct source
+quotes also failed the contract by including an adjacent sentence; that is an
+exact-extent mismatch, not necessarily a fabricated citation. All original
+attempts remain under `.state/delivery-evaluations/`. Version 2 clarifies these
+rules without changing the corpus or assertions, records evaluator/validator/
+prompt hashes, and uses a separate `.state/delivery-evaluations-v2/` directory.
+The two cohorts must not be pooled.
+
+Two separate Nemotron recovery probes used frozen evidence from failed North
+run `20261009T114802Z-ab3082eb`. The first, schema-2 run
+`20261009T115209Z-09bacf99`, completed but failed fact validation: its report
+included an extra `kind` field and more text than the expected quote. Review
+then identified an information-loss bug: source IDs and kinds do not specify
+which fact an opaque claim ID requests from a multi-fact excerpt.
+
+New schema-3 snapshots therefore require explicit, bounded questions for every
+claim. Fourteen recovery tests passed, including question identity/bounds,
+tampering, original-source immutability, no redispatch and byte-identical
+rendering of older schema-2 snapshots. A second probe, run
+`20261009T115406Z-51a6f008`, recovered the exact sentence and value
+`Skills never grant additional tools.` in 19.1 seconds and three turns. Its
+first reporting call was rejected for empty evidence; its second was accepted.
+There was one model-run dispatch, no host retry and no fallback.
+
+Both probes exposed only `mcp__reporting__report_result` in the actual Claude
+CLI, used no native tools or skills, left their private workspaces empty and
+preserved all three original status/result/transcript hashes. The final probe
+passed its fact contract while retaining `delivery_contract_passed:false` and
+`independently_accepted:false`, because the original process had failed. The
+wrapper's exit 2 is expected in that case. This demonstrates bounded factual
+report recovery, not repair or acceptance of the original task. Both development
+probes are retained and excluded from the 72-attempt baseline. Independent checks
+are recorded privately in `.state/delivery-recovery-v2-verification.json` and
+`.state/delivery-recovery-schema3-verification.json`.
+
+
 ## 2026-10-08: access management, Mac launcher and startup recovery
 
 Workbench UI/API v0.4 was loaded in the maintained local installation at

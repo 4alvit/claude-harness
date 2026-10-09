@@ -1,4 +1,8 @@
 """Readiness must validate the loaded extension, not just its connection."""
+import json
+import os
+import tempfile
+from unittest import mock
 from pathlib import Path
 import runpy
 import sys
@@ -31,6 +35,45 @@ class BrowserReadinessTests(unittest.TestCase):
         self.assertIsNone(result['next_step'])
 
 
+class OptionalProbeEnvironmentTests(unittest.TestCase):
+    def test_probe_uses_only_selected_server_overrides_and_keeps_inheritance(self):
+        configuration = {'mcpServers': {
+            'semantic': {'env': {'SERENA_EXECUTABLE': '/configured/serena'}},
+            'headless': {'env': {'HEADLESS_PLAYWRIGHT_ROOT': '/configured/playwright',
+                                 'PLAYWRIGHT_BROWSERS_PATH': '/configured/browsers'}}}}
+        inherited = {'SERENA_EXECUTABLE': '/inherited/serena',
+                     'HEADLESS_PLAYWRIGHT_ROOT': '/inherited/playwright',
+                     'PLAYWRIGHT_BROWSERS_PATH': '/inherited/browsers',
+                     'DOCTOR_TEST_INHERITED': 'preserved'}
+        keys = list(inherited)
+        command = [sys.executable, '-c',
+                   'import json,os; print(json.dumps({k:os.environ.get(k) for k in ' + repr(keys) + '}))']
+        with mock.patch.dict(os.environ, inherited):
+            for server_name in ('semantic', 'headless'):
+                with self.subTest(server=server_name):
+                    result = DOCTOR['probe_optional_backend'](command, configuration, server_name)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(result.stdout),
+                                     {**inherited, **configuration['mcpServers'][server_name]['env']})
+                    self.assertEqual({key: os.environ[key] for key in keys}, inherited)
+
+    def test_probe_without_config_preserves_host_environment(self):
+        with mock.patch.dict(os.environ, {'DOCTOR_TEST_INHERITED': 'preserved'}):
+            result = DOCTOR['probe_optional_backend'](
+                [sys.executable, '-c', 'import os; print(os.environ["DOCTOR_TEST_INHERITED"])'],
+                None, 'semantic')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), 'preserved')
+
+    def test_invalid_config_environment_rejects_before_launch_without_echoing_values(self):
+        for overrides in ('secret-config-value', {'SECRET': ['secret-config-value']}):
+            with self.subTest(overrides_type=type(overrides).__name__):
+                with mock.patch.object(DOCTOR['subprocess'], 'run') as launch:
+                    with self.assertRaisesRegex(ValueError, '^Configured MCP environment must contain string names and values$'):
+                        DOCTOR['probe_optional_backend']([], {'mcpServers': {'semantic': {'env': overrides}}}, 'semantic')
+                    launch.assert_not_called()
+
+
 class ProfileReadinessTests(unittest.TestCase):
     def setUp(self):
         self.checks = {
@@ -39,11 +82,12 @@ class ProfileReadinessTests(unittest.TestCase):
             'permissions': {'required_permissions_granted': True, 'event_synthesizing': True, 'screen_recording': True},
             'chrome_connected': True, 'chrome_runtime': {'compatible': True},
             'web_available': True, 'artifacts_available': True,
-            'services_available': True, 'reporting_available': True,
+            'services_available': True, 'reporting_available': True, 'semantic_available': True, 'headless_available': True,
+            'office_converter_available': True, 'headless_scope_valid': True,
             'model_profiles': {name: {'verified': True} for name in
-                               ['observe', 'desktop', 'workspace', 'browser', 'research', 'artifacts', 'services', 'services-write', 'full']},
+                               ['observe', 'desktop', 'workspace', 'browser', 'research', 'artifacts', 'services', 'services-write', 'semantic', 'headless', 'full']},
             'profile_configs': {name: {'valid': True} for name in
-                                ['observe', 'desktop', 'workspace', 'browser', 'research', 'artifacts', 'services', 'services-write', 'full']},
+                                ['observe', 'desktop', 'workspace', 'browser', 'research', 'artifacts', 'services', 'services-write', 'semantic', 'headless', 'full']},
         }
 
     def test_missing_artifact_runtime_does_not_block_other_profiles(self):
@@ -93,3 +137,38 @@ class ProfileReadinessTests(unittest.TestCase):
         self.assertTrue(ready['desktop_ready'])
         self.checks['reporting_available'] = False
         self.assertFalse(any(DOCTOR['profile_readiness'](self.checks).values()))
+
+
+class SelectedReadinessTests(unittest.TestCase):
+    setUp = ProfileReadinessTests.setUp
+    def test_missing_optional_backends_do_not_block_full_read(self):
+        for name in ('semantic_available', 'headless_available', 'artifacts_available', 'office_converter_available'):
+            self.checks[name] = False
+        self.checks.pop('mcp')
+        self.checks['chrome_connected'] = False
+        self.assertTrue(DOCTOR['selected_readiness'](self.checks, 'full', ['Read']))
+        self.assertFalse(DOCTOR['selected_readiness'](self.checks, 'full', ['mcp__semantic__semantic_outline']))
+
+    def test_selected_converter_requires_backend_but_sheet_read_does_not(self):
+        self.checks['office_converter_available'] = False
+        self.assertTrue(DOCTOR['selected_readiness'](self.checks, 'artifacts', ['mcp__artifacts__artifact_sheet_read']))
+        self.assertFalse(DOCTOR['selected_readiness'](self.checks, 'artifacts', ['mcp__artifacts__artifact_office_convert']))
+        self.assertFalse(DOCTOR['profile_readiness'](self.checks)['artifacts_ready'])
+        self.assertFalse(DOCTOR['profile_readiness'](self.checks)['full_ready'])
+
+    def test_headless_runtime_without_an_origin_scope_is_not_ready(self):
+        self.checks['headless_scope_valid'] = False
+        self.assertFalse(DOCTOR['selected_readiness'](self.checks, 'headless', ['mcp__headless__headless_open']))
+        self.assertFalse(DOCTOR['profile_readiness'](self.checks)['headless_ready'])
+
+    def test_only_selected_server_executables_gate_subset_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / 'mcp.full.json'
+            config.write_text(json.dumps({'mcpServers': {'semantic': {'command': '/missing/semantic'},
+                                                         'headless': {'command': '/missing/node'}}}))
+            runner = {'validate_config': mock.Mock(), 'config_path': lambda profile: config}
+            with mock.patch.object(DOCTOR['shutil'], 'which', return_value=None) as lookup:
+                self.assertEqual(DOCTOR['validate_profile_config'](runner, 'full', ['Read']), {'mcpServers': {}})
+                lookup.assert_not_called()
+                with self.assertRaisesRegex(ValueError, 'missing'):
+                    DOCTOR['validate_profile_config'](runner, 'full', ['mcp__semantic__semantic_outline'])

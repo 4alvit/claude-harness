@@ -1,305 +1,153 @@
-# Local Claude worker capabilities
+# Exact capabilities and compact delegation
 
-Checked on 2026-10-01. Actual compatibility is determined by `tools/list` from the
-local Peekaboo **4.5.0**, not by documentation for its current development branch.
-This research used only MCP startup, `initialize`, and `tools/list`: it did not
-read personal tabs, the clipboard, application content, or account data.
+The parent discovers five coordinator tools, then requests only the metadata it
+needs through `harness_capabilities`. Worker catalogs are built from the selected
+profile and exact `only_tools`; a recipe or skill never grants an omitted tool.
+The execution path is shared by Codex, OpenCode, agy and Claude CLI parent clients.
+Client registration remains in [installation](INSTALLATION.md). Detailed native
+operations, Chrome permission semantics, CLI examples, prior observed limits and
+application integration guidance are preserved in
+[native and Chrome capability details](CAPABILITY_DETAILS.md).
 
-Every launch explicitly pins a reviewed free model selected for the profile;
-see [model routing](MODELS.md). A broader toolset does
-not improve the model itself: keep long tasks divided into small steps, with time
-limits and a verifiable result.
+## One source of operational requirements
 
-## Three independent kinds of access
+`lib/tool_capabilities.py` describes image requirements, server ownership,
+coordinator modes and desktop coordination. `bin/harness` still owns the reviewed
+exact profile catalog. Every published tool must have capability and trusted
+instruction mappings. Unknown server mappings fail before launch.
 
-1. **Native desktop:** Peekaboo discovers windows, reads Accessibility and OCR,
-   captures screenshots, and interacts with macOS. This also works with apps that
-   have no DOM, including the iPhone Mirroring window. The user has already
-   verified iTerm2 permissions through `doctor`.
-2. **Chrome:** after the extension is loaded, the browser bridge uses its API to
-   manage tabs, groups, and pages. It does not need to move the shared pointer for
-   every web operation.
-3. **Application API:** an application exposes specific operations, such as
-   saving an IGW connection or checking fresh telemetry. This API needs separate
-   development and validation; GUI access does not create it automatically.
+At run preparation, the runner computes requirements from the actual selected
+tools and records `capability_requirements` in `command.json` and `status.json`.
+It validates the generated profile configuration, then writes private
+`mcp.run.json` with only selected servers. Automated runs additionally include
+the single reporting server. Interactive sessions use the same server filtering.
+Omitted native tools are removed with `--tools`; omitted MCP tools are explicitly
+denied. No broad server permission, fallback model or new account is introduced.
 
-The harness profile determines which tools Claude can use. A tool being available
-in Peekaboo does not mean it is exposed to a particular worker. See the
-[README](../README.md) for current launch commands and [CLAUDE.md](../CLAUDE.md)
-for the worker contract.
+For example, `full` with only `Read` starts no task MCP servers, uses a text route
+by default and does not reserve the desktop. `artifacts` with only
+`artifact_sheet_read` likewise has no image requirement. Selecting
+`artifact_render_pdf`, `headless_screenshot`, or Peekaboo `see`/`image` requires
+an image-capable reviewed model. Native `Read` is classified as text retrieval;
+if a task intentionally reads image files through it, explicitly select a
+reviewed image-capable model. Tool metadata cannot infer the type of a future
+path argument.
 
-## Gaps closed in the second expansion
+The default route is `qwen` for an image requirement, `nemotron` for text-only
+research/services, and `north` for other text-only work. An explicit route is
+never replaced: incompatible or unavailable routes fail with evidence. Every
+real run still validates a fresh public catalog and zero pricing; offline
+planning is not live availability. See [model policy](MODELS.md).
 
-Compared with the original terminal worker, the harness now exposes these
-additional operations through explicit profiles:
+Native `Write`, `Glob` or `Grep` selects standard CLI mode with existing isolation
+guards, because the reviewed CLI omits those tools in bare mode. Other subsets
+retain bare mode. Actual CLI loopback tests, not only fake runner tests, establish
+this compatibility behavior.
 
-- Chrome history navigation, page/element scrolling, native select controls,
-  checkbox/radio state, and validated form submission. Extension 1.1.0 publishes
-  17 operations and reports its actual loaded catalog to diagnostics.
-- Browser ownership continuity between finished runs, optional bounded historical
-  context, recent-run listing, and cooperative cancellation of an owned worker.
-- Exact `--only-tools` subsets for individual tasks. A live model ignored a
-  prompt-only prohibition on closing its disposable tab; the narrowed rerun
-  exposed only status/tabs/group_update and preserved the tab. Its result was
-  independently verified, including the real CLI tool catalog.
-- Desktop text clipboard get/set and graceful quit/relaunch of one exact app.
-  Neither belongs in read-only observations. See [native access](NATIVE_ACCESS.md).
-- Public search and page retrieval through the research profile, with source
-  compatibility checks and bounded public-network access. This fills an observed
-  gap: built-in WebFetch/WebSearch were absent from the tested bare CLI.
+## Read, edit and act
 
-Files, shell commands, local artifact generation, named Shortcuts, and ordinary
-CLI/API integrations are also available through workspace/full. The new
-`artifacts` profile gives document tasks a smaller, structured interface without
-granting Bash. It supports PDF/DOCX/XLSX/PPTX creation and inspection, bounded
-spreadsheet reads, and PDF page images. It does not add Office GUI control,
-formula recalculation, or arbitrary document conversion.
+Profile discovery returns each tool's `coordinator_modes`, `read_only`,
+`requires_image` and server, alongside the exact names. These describe admission,
+not an assertion that a specific task succeeded.
 
-Five maintained local skill packs turn the existing tools into repeatable
-workflows for office files, research, browser tasks, native apps, and repositories.
-Use `bin/harness skills` and repeatable `--skill NAME` for run or interactive
-sessions. The runner records the instructions and hashes; adding a skill cannot
-expand the tool profile. See [SKILLS.md](SKILLS.md) for the local format, examples,
-and which Codex capabilities still require separate integrations.
+- `read` permits only reviewed read operations. Workspace defaults are
+  `Read,Glob,Grep`; every other profile requires explicit names unless supplied
+  by an opted-in recipe.
+- `edit` is restricted to workspace tools in an isolated clean Git worktree.
+- `act` supports explicit scoped non-workspace operations. `workspace` and
+  `full` cannot use `act`; full-profile tasks that need mutations require an
+  appropriately scoped direct runner or distinct coordinator stages.
 
-Use the existing tool that gives the clearest verifiable result, and keep
-desktop-affecting shell tasks under full.
+Peekaboo's `observe` server restricts arguments as well as names. A tool name
+such as `app` in the broader desktop profile does not inherit that read guarantee.
+Chrome/Peekaboo selections reserve the shared desktop; `full` with `Bash` retains
+that reservation conservatively. Headless sessions do not reserve the desktop.
+Locks coordinate cooperating harness processes; they are not an OS sandbox.
 
-Implementation and live validation are distinct. [VALIDATION.md](VALIDATION.md)
-records which operations have actually run on this Mac; mocked tests do not prove
-that every application or web page accepts synthetic input.
+The optional `semantic` profile exposes only outline, definition and reference
+retrieval. Its server snapshots the authorized source scope. The `headless`
+profile exposes scoped task-owned browser operations; its isolated session must
+be opened through an action before snapshot inspection. See the respective
+[semantic](SEMANTIC.md) and [headless](HEADLESS_BROWSER.md) references
+for local prerequisites and operational limits. Headless origin scope comes from
+host configuration, not worker arguments; a selected headless server records
+its canonical origin allowlist in run requirements and freezes it in the private
+MCP configuration. No configured origin means operations cannot start.
 
-## Ready-to-use delegation examples
+## Skills and recipes through the existing MCP catalog
 
-The orchestrator or the user can run these commands in iTerm2. The harness adds
-the reviewed profile-specific model argument itself; the task prompt does
-not need to repeat the model. These examples were not executed during research.
+Discover metadata only when relevant:
 
-Open an application and verify its window:
-
-```bash
-~/victron/claude-harness/bin/harness run --profile desktop --prompt 'Open TextEdit. Use the window list and a fresh observation to verify that the app is ready. Do not create or modify documents.'
+```json
+{"topic":"skills","query":"review","limit":3}
 ```
 
-Inspect the state of a specific application:
-
-```bash
-~/victron/claude-harness/bin/harness run --profile observe --prompt 'Find the iPhone Mirroring window and read its connection state. Capture only that window if AX is insufficient. Do not click anything. Report if the window is absent.'
+```json
+{"topic":"recipes","limit":3}
 ```
 
-After connecting the Chrome bridge, create task tabs:
+Use `next_offset` as the next request's `offset`; a null value ends pagination.
+Skill discovery returns names and short descriptions, never Markdown bodies.
+Recipes return their exact profile/mode/tools, skill names, timeout/turn ceilings,
+acceptance floor and source hash. None of this metadata is injected into workers
+unless the parent selects it. The initial five-tool catalog remains below
+5,000 serialized JSON bytes in the regression suite; byte counts are not tokens.
 
-```bash
-~/victron/claude-harness/bin/harness run --profile browser --prompt 'Open https://example.com/ in a new tab and place it in a blue group named "Claude: check". Verify the URL and group name. Work only with the tab you created.'
+A recipe supplies defaults and ceilings. Explicit tool and skill arrays may
+narrow it, but cannot add entries; explicit timeout and turns may only decrease.
+The profile and mode cannot change. To perform a different task, submit a
+separately scoped request without that recipe. The task's concrete acceptance
+criteria remain required through MCP and are supplemented by the recipe floor.
+
+```json
+{
+  "idempotency_key":"diagnose-widget-1",
+  "recipe":"repository-diagnosis",
+  "task":"Read src/widget.py and its direct callers. Explain why empty input produces an exception. Do not change files.",
+  "workdir":"/absolute/path/to/project",
+  "only_tools":["Read"],
+  "timeout":90,
+  "max_turns":5,
+  "acceptance_criteria":"Identify the observed failing path and cite the current source locations; separate assumptions from evidence."
+}
 ```
 
-Inspect a project and identify its standard checks without desktop access:
+Maintained recipes are `repository-diagnosis`, `review-code`, `simplify-code`,
+`public-research`, `document-draft` and `static-diagram`. They are intentionally
+small task shapes, not a second workflow engine. The durable implementation →
+checks → review workflow remains [coordinator-workflow](CODE_WORKFLOWS.md).
 
-```bash
-~/victron/claude-harness/bin/harness run --profile workspace --workdir ~/victron/inverter-desktop --prompt 'Read the project instructions and package.json. Report the exact TypeScript check and build commands available in this project. Do not run installation, build, or mutating commands.'
-```
+Without a recipe, select zero to eight skill names using `skills`. Omission and
+an empty array inject no skill body. Selected files together must fit 64 KiB,
+which is a hard input bound rather than a recommended context target. The new
+engineering/document/diagram skills are short original instructions, not copies
+of complete third-party plugin catalogs.
 
-To perform the build, replace the task with an explicit instruction to run the
-selected check and specify whether dependency installation is allowed.
-`--workdir` sets the working directory; it does not isolate the filesystem.
-`workspace` does not hold the shared desktop lock, and its contract prohibits GUI
-control through Bash. Use `full` for a combined task and describe both sets of
-authorized changes explicitly.
+Submission stores the exact UTF-8 skill source and SHA-256 in the resolved job
+request. The worker receives a private frozen selection, never a fresh lookup of
+a queued name. The runner validates each hash and parses those bytes; final
+coordinator evidence must match the resulting skill metadata. Recipe content and
+hash are also persisted. Reusing an idempotency key returns that original job
+even after local skills/recipes change. A new job key deliberately selects the
+currently installed versions. See [skill loading](SKILLS.md).
 
-`/usr/bin/shortcuts help`, `list --help`, and `run --help` were checked locally.
-The command is available. No personal shortcut names were listed, and no shortcut
-was executed. Syntax for a future explicitly authorized task:
+## Diagnosis and upgrade checks
 
-```bash
-/usr/bin/shortcuts list --folder-name 'Claude Tasks' --show-identifiers
-/usr/bin/shortcuts run 'REVIEWED_SHORTCUT_NAME' --input-path '/ABSOLUTE/PATH/input.txt' --output-path '/ABSOLUTE/PATH/output.pdf'
-```
+Run `bin/setup` after upgrading or moving the checkout, then drain existing work
+and reconnect each parent MCP server using the existing pool identity. Source
+updates alone do not refresh running processes. Verify profile discovery and
+`bin/harness-mcp --allow-root /absolute/workspace --check` from the intended
+installation before a scoped task.
 
-The `Claude Tasks` folder and the shortcut name in the second example are proposed
-conventions, not a claim that they already exist. Specify the real name or ID,
-the reviewed behavior, and the permitted input and output in the task. A shortcut
-may interact with applications: such a run requires `full` and the desktop lease,
-even if the command looks like an ordinary CLI operation. `workspace` is enough
-for independent file conversion.
+If an exact tool is rejected, inspect the selected profile and mode. If a recipe
+rejects an override, narrow the override or submit an explicitly scoped request
+without it; do not edit the recipe merely to bypass its ceiling. Missing optional
+semantic/browser dependencies should be fixed only when that adapter is needed.
+Unused adapters do not start in a narrow run.
 
-Desktop/full exposes `clipboard` with explicit text get/set; full also has Bash.
-For example, a task can request copying supplied nonsecret text. Reading the
-clipboard exposes its contents to the model, so it is never a diagnostic or a
-prerequisite for typing. Responses are bounded to 32,768 text characters and
-nontext payloads are removed. The native `prefer` argument is a format preference,
-not a strict guarantee of clipboard representation. This is not a secret broker.
-
-## What the installed Peekaboo already provides
-
-**Observation and precise verification.** `app/list`, `window/list`, `menu/list`,
-`dialog/list`, `inspect_ui`, `see`, `image`, and `permissions` provide different
-levels of detail about one target. Read AX first, then capture the specific window
-if needed. `verify_state` checks 1–8 conditions on a window and its elements:
-existence, window bounds, field value, enabled state, or selection. It does not
-change focus or repeat an action. Its outcomes are `satisfied`, `unsatisfied`, and
-`unknown`, with a 10-second limit and a requirement for stable observations. This
-provides stronger evidence than a fixed pause after Save: a tool exit code does
-not prove that saving succeeded.
-
-Local check on 2026-10-01: `space/list` and `dock/list` returned without errors.
-`verify_state/window_exists` on the test Demo app, using both its name and exact
-PID, returned `unknown`: Peekaboo could not establish complete application
-enumeration or process generation. This proves neither absence of the window nor
-successful verification. In that situation, inspect the same target through
-`inspect_ui`/`see`; do not repeat the preceding mutation.
-
-**Input.** In addition to mouse and keyboard operations, `set_value` and `action`
-provide Accessibility operations, and `paste` supports text delivery. With an
-exact target window, `paste` can deliver text without changing the clipboard.
-An indeterminate outcome means that a text prefix may already have reached the
-field. Pasting a file or the current clipboard receives no reliable application
-acknowledgment, so a fresh observation is mandatory. Use explicit text,
-`window_id`, and an exact `app`/`pid`; never replay the request blindly. These
-semantics were confirmed against the local catalog; see the general model in
-[Peekaboo MCP](https://peekaboo.sh/MCP.html).
-
-**Applications and URLs.** `app/launch` starts an application; `app/open` accepts
-`openTargets` containing URLs or paths. Cold launch, opening a target, and starting
-a new instance require `foreground:true`. For an ordinary link, specify the
-intended application and exact HTTPS URL. Custom URL schemes can trigger actions;
-allow only the schemes actually needed by the task. Desktop/full also permits
-graceful quit/relaunch when the task calls for it, using one exact `name` selector
-(application name, bundle ID, or `PID:<positive integer>`). Force/all operations
-remain rejected. Relaunch must use `foreground:true`; unsaved-document dialogs
-still need a fresh observation and a task-specific decision.
-[App documentation](https://peekaboo.sh/commands/app.html).
-
-**Windows and desktops.** `window` supports move, resize, set-bounds, minimize,
-restore, maximize, focus, and close. Prefer `window_id` for reliable targeting,
-then observe again after geometry changes. `space` supports list, switch, and
-move-window; switching and moving with follow change the desktop visible to the
-user. `dock` supports list, launch, right-click, hide, and show. A dedicated window
-and tab group are more useful for repeatable tasks; reserve Space switching for
-a profile specifically intended to organize the workspace.
-[Window](https://peekaboo.sh/commands/window.html),
-[Spaces](https://peekaboo.sh/commands/space.html).
-
-**File dialogs.** `dialog/file` can choose a path and filename in
-NSOpenPanel/NSSavePanel and press the selected confirmation button. This can read,
-upload, overwrite, or save a file; it does more than enter text. It requires
-foreground access. The task must name the exact permitted file or directory, and
-the result must be checked after Save. System dialogs and web page dialogs are
-separate surfaces.
-[Dialog documentation](https://peekaboo.sh/commands/dialog.html).
-
-**Clipboard.** Native MCP provides get, set, clear, save, and restore. Reading may
-expose an accidentally copied password to the model, while clear/restore change
-the shared clipboard. Do not automatically include clipboard access in the
-observation profile. For text transfer, prefer explicit `paste/text` or a local
-secret broker. Newer documentation describes a separate clipboard-read policy;
-do not assume that TCC Screen Recording/Accessibility grants it automatically.
-Do not apply the newer `clipboard/status` action to local MCP 4.5: that action is
-absent from its catalog.
-[Clipboard documentation](https://peekaboo.sh/commands/clipboard.html).
-
-## Chrome: tab groups and page content
-
-Groups are a separate browser capability. `chrome.tabs` creates and groups tabs,
-while `chrome.tabGroups` controls a group's title, color, collapsed state, and
-position. Each worker should own its created tabs and group; an existing tab must
-be handed over explicitly. IDs are valid within a browser session and are not
-permanent bookmarks.
-[Tabs API](https://developer.chrome.com/docs/extensions/reference/api/tabs),
-[Tab Groups API](https://developer.chrome.com/docs/extensions/reference/api/tabGroups).
-
-DOM access requires separate permission. `activeTab` grants temporary access after
-the user invokes the extension; changing origin ends that grant. An explicitly
-permitted origin is convenient for repeatable runs. Chrome requires a user gesture
-for `permissions.request`; a local CLI cannot simply declare access granted.
-Tab organization and permission to read pages must not be treated as one grant.
-[activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab),
-[Optional permissions](https://developer.chrome.com/docs/extensions/reference/api/permissions).
-
-Native Messaging connects the extension and a local process through stdio. Its
-manifest permits a specific extension origin; the host path must be absolute on
-macOS. The protocol measures UTF-8 message length in bytes, not characters, and
-limits host-to-Chrome messages to 1 MiB. It suits small commands and responses;
-long page content must be bounded. A website tab must not gain the ability to send
-arbitrary commands to the local host.
-[Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging).
-
-A second diagnostic path is the installed Peekaboo `browser` tool over Chrome
-DevTools MCP. The local catalog provides status/connect, pages, navigation,
-snapshot, fields, clicks, console/network, upload_file, and performance_trace.
-It has no tab group API. `connect` requires separate Chrome remote-debugging
-approval. Page IDs and element UIDs are bound to the MCP session and observation
-freshness; obtain them from that session's results. `call` includes
-`evaluate_script` and should not be exposed merely to support ordinary forms.
-This is a useful future profile for debugging your own web app, separate from the
-everyday Chrome bridge. Documentation on main may already refer to another Chrome
-DevTools MCP version, so check arguments and versions against the installed catalog.
-[Peekaboo browser](https://peekaboo.sh/commands/browser.html).
-
-## Next improvements in reliability
-
-These are development directions, not claims that the adapters are already installed.
-
-- **IGW adapter.** `inverter-desktop/src-tauri/src/lib.rs` contains Tauri commands
-  for configuration and gateway connections. This is internal application IPC,
-  not an existing external HTTP/MCP API. A useful next step is a narrow local
-  adapter that validates fields, saves through the application's normal storage
-  mechanism, reads back nonsecret settings, and verifies fresh telemetry. Do not
-  edit the encrypted store externally or combine connection configuration with
-  inverter control commands. The GUI remains an available verification path.
-- **Secrets by reference.** The worker receives a secret's name; a local broker
-  inserts it only into the permitted field or connection and returns confirmation.
-  It does not return the value through MCP, logs, or the JSON report. Until such
-  a broker exists, a masked field on screen does not by itself protect a password.
-- **Named actions.** Shortcuts can export PDFs, convert files, and perform actions
-  in supporting applications. Apple provides `shortcuts run` with input/output
-  paths. Expose specific names and typed arguments to Claude; arbitrary shell
-  access is not necessary just to run a reviewed shortcut.
-  [Apple Shortcuts CLI](https://support.apple.com/en-gb/guide/shortcuts-mac/apd455c82f02/mac).
-- **Task files.** Use separate inbox/outbox directories per run, bounded paths,
-  type/size and SHA-256 checks, and inspection of a prepared file before sending
-  it. Upload/import requires an explicit list of permitted files; access to a
-  dialog does not authorize reading the user's entire directory tree.
-- **Task queue and cancellation.** Use one shared-desktop worker, separate browser
-  sessions, and parallel code workers. Release the lease on completion, timeout,
-  or cancellation. Run listing, cooperative `stop`, and browser continuation are
-  implemented; a persistent queue/scheduler is not. After interrupting a save or installation, inspect the actual
-  state first; an automatic retry can duplicate the action.
-- **Consistent results.** Save status, actual changes, evidence, the required next
-  step, and enough state to continue. An independent verifier helps distinguish a
-  confident model response from an observed result.
-
-## Portability limits
-
-`fcc-claude` can call local MCP servers; Claude Code documents stdio/network MCP
-connections and separate authentication. However, Codex tool sessions, its
-internal `cua_repl`, built-in connector tokens, and task-creation UI are not an
-exportable local server for Claude. For Google, GitHub, and other services, connect
-a supported API/MCP with its own authorization or delegate a specific browser
-step. Do not copy internal cookies or tokens from another client.
-[Claude Code MCP](https://code.claude.com/docs/en/mcp).
-
-Codex task/sidebar controls and its private browser session remain client features.
-Public MCP servers and ordinary CLIs can be configured separately for Claude;
-private client tokens cannot be transplanted. Image generation is also separate
-from screen vision: an image-generation service needs its own supported API and
-authorization. The free OpenRouter route is not an OpenAI image API credential.
-Artifacts built with local Python/Node tools are already available in workspace.
-
-Chrome main-frame DOM control does not yet include Shadow DOM, iframe traversal,
-trusted keyboard events, native file uploads, automatic adoption of page-created
-popup tabs, or browser network/performance tracing. Native desktop tools can serve
-an explicitly authorized GUI task, but cannot be used to evade a denied site or
-tool permission. Dedicated integration work remains necessary for those APIs.
-
-iPhone Mirroring forwards clicks, scrolling, and keyboard input to a connected
-iPhone while it stays locked near the Mac. Touch ID, physical unlocking, and
-camera/microphone access through mirroring remain platform limitations. GUI
-control does not replace iOS app signing or make an arbitrary IPA link
-installable. App Store/TestFlight and developer installation are different
-workflows; the task must specify the intended distribution channel.
-[Apple iPhone Mirroring](https://support.apple.com/en-us/120421).
-
-A harness profile restricts exposed tools and arguments, but is not an isolated
-virtual machine. A macOS app with Accessibility access can affect other apps
-through their UI. Instructions, allowlists, and result checks reduce mistakes;
-full isolation requires a separate user/test environment and separate accounts.
+For a context admission rejection, reduce selected tools/skills and use bounded
+retrieval or a fresh handoff. A recipe's turn/time ceiling is not a provider token
+budget. For missing reports, inspect preserved evidence and use the separate
+[report recovery workflow](RESULTS.md); never repeat task actions just to obtain
+a report. A process completion or a structurally valid report is still not
+independent acceptance.

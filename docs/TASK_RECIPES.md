@@ -27,8 +27,8 @@ model execution and host acceptance are separate steps.
 - **Parent MCP:** durable jobs, idempotent submission, isolated workspace edits,
   bounded waiting and compact results shared by supported parent clients. The
   API supports compact `handoff_from` and ownership-only
-  `continue_browser_from` job references; it does not load direct-runner skills
-  or full conversation history.
+  `continue_browser_from` job references, pinned `skills`, and bounded `recipe`
+  selection. It does not load full conversation history.
 - **Host `bin/coordinator-workflow`:** a saved implementation → checks → review
   → repair loop with explicit budgets, candidate versions and recovery. Its
   manifest stays outside worker prompts and parent MCP schemas. Use
@@ -308,8 +308,9 @@ artifacts, `edit` accepts only workspace, and `act` rejects workspace and full.
 The combined mutating `full` recipe therefore requires the direct runner or
 separate scoped jobs with an explicitly reviewed handoff.
 
-There is no MCP `dry_run`, `skills`, `skill`, `context_from`, `continue_browser`
-or per-job token-budget field. Unknown fields fail validation. Use direct CLI
+There is no MCP `dry_run`, singular `skill`, `context_from`, `continue_browser`
+or per-job token-budget field. Use the plural `skills` array or an explicit
+`recipe` for selected workflow instructions. Unknown fields fail validation. Use direct CLI
 when these supported direct-runner features are required; do not smuggle CLI
 flags into MCP JSON or tell the worker to launch another worker.
 
@@ -513,3 +514,45 @@ published, those checks are not a blind benchmark for future models. Use fresh
 held-out cases and repeated tasks before claiming a quality improvement. A
 worker's `succeeded` report, valid JSON, a connected MCP client or green
 infrastructure CI alone does not establish successful delivery.
+
+## Discover recipes without loading every skill
+
+The same five MCP tools work in Codex, OpenCode, agy and Claude CLI clients:
+
+```json
+{"topic":"recipes","limit":5}
+```
+
+Pass that to `harness_capabilities`. Use `{"topic":"skills","query":"review"}`
+for small metadata-only skill discovery. Submit a selected recipe:
+
+```json
+{
+  "task":"Diagnose the stated regression in lib/model_policy.py. Read only the relevant source and report evidence; make no changes.",
+  "recipe":"repository-diagnosis",
+  "workdir":"/absolute/path/to/claude-harness",
+  "model":"north",
+  "acceptance_criteria":"Identify the affected condition with exact source locations and distinguish reproduced behavior from hypotheses.",
+  "idempotency_key":"diagnose-model-policy-001"
+}
+```
+
+Replace the target with a real reported regression. A recipe supplies fixed
+profile/mode, permitted tools, skills and budget ceilings. Explicit overrides
+may narrow its tools, skills and budgets; a different capability needs a new
+explicit request without that recipe. Submit `skills:["code-review"]` without a
+recipe when selecting a maintained skill directly. No skill selected means no
+skill body is added; selection does not expose additional tools. Skill bytes
+and hashes are frozen at submission, including for queued jobs.
+
+For a direct CLI task, existing repeatable `--skill NAME` remains supported.
+Inspect `bin/harness run --help` before mixing CLI flags with MCP fields: `recipe`
+is a coordinator feature, not a generic CLI switch. Use
+`harness_result`/`harness_wait` for bounded reports and inspect actual evidence
+before acceptance; do not paste the whole parent conversation into the task.
+
+Focused capability examples and their independent checks are maintained in
+[semantic queries](SEMANTIC.md), [headless browser](HEADLESS_BROWSER.md),
+[finished documents](OFFICE_DELIVERY.md), [report recovery](RESULTS.md), and the
+[frozen evaluation guide](DELIVERY_EVALUATION.md). Keep those manuals out of
+ordinary worker startup context; load the one relevant workflow only.

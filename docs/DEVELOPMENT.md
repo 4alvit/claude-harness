@@ -99,7 +99,7 @@ projection; byte heuristics must never be described as exact token counts.
 The current [CI workflow](../.github/workflows/tests.yml) runs on PRs, pushes to
 `main` and manual dispatch. It uses Ubuntu, Python 3.14, Node 24, pinned Actions
 commits, Poppler/DejaVu and the pinned requirements. Its fixture job has a
-15-minute limit. It does not install the proprietary Claude CLI, run macOS GUI
+25-minute limit, including pinned headless Chromium and LibreOffice fixture installation. It does not install the proprietary Claude CLI, run macOS GUI
 tasks or validate provider/account readiness. Documentation-only PR updates
 still trigger this workflow. No package-publish or release workflow is installed.
 
@@ -174,3 +174,5 @@ on another machine, or publish an installable package. Follow the
 [upgrade procedure](INSTALLATION.md#upgrade-an-existing-installation) for each
 installation. The repository has no package-version/tag release mechanism to
 invoke; adding one is a separate change.
+
+Optional live fixtures use `HARNESS_TEST_HEADLESS=1` and `HARNESS_TEST_SOFFICE=/absolute/path/to/soffice`. CI installs these runtimes and runs their local fixtures; it does not call public models. The delivery corpus runner is a separate explicit evaluation command, never an implicit part of ordinary tests.
