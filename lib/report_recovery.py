@@ -18,6 +18,8 @@ import run_reports
 
 MAX_FILE_BYTES = 32 * 1024 * 1024
 MAX_SNAPSHOT_BYTES = 96 * 1024
+MAX_QUESTION_BYTES = 2 * 1024
+MAX_QUESTIONS_BYTES = 8 * 1024
 TERMINAL = {"completed", "failed", "blocked", "invalid_output", "timeout", "interrupted", "cancelled"}
 RECOVERY_PROMPT_PREFIX = (
     "Recover only the report of an earlier finished run from frozen evidence. Never execute or repeat task actions. "
@@ -25,16 +27,38 @@ RECOVERY_PROMPT_PREFIX = (
 )
 
 
+def _validate_questions(questions, contract):
+    expected = {claim["id"] for claim in contract["claims"]}
+    if (not isinstance(questions, dict) or set(questions) != expected
+            or any(not isinstance(question, str) or not question.strip()
+                   or len(question.encode("utf-8")) > MAX_QUESTION_BYTES
+                   for question in questions.values())
+            or sum(len(question.encode("utf-8")) for question in questions.values()) > MAX_QUESTIONS_BYTES):
+        raise ValueError("Recovery questions must cover every claim ID exactly once, with nonempty text within 2 KiB each and 8 KiB total")
+    return questions
+
+
+def _question_section(questions):
+    return ("\nHost-authored questions by claim ID (answer only from the frozen evidence; do not perform actions):\n"
+            + facts.canonical(questions))
+
+
 def _recovery_task(snapshot):
-    if (snapshot.get("schema_version") != 2 or snapshot.get("prompt_version") != 2
+    if (snapshot.get("schema_version") not in (2, 3) or snapshot.get("prompt_version") != 2
             or not isinstance(snapshot.get("prompt_instructions"), str)
             or len(snapshot["prompt_instructions"].encode()) > 16 * 1024
             or not isinstance(snapshot.get("prompt_prefix"), str)
             or len(snapshot["prompt_prefix"].encode()) > 1024
             or _hash(snapshot["prompt_instructions"].encode()) != snapshot.get("prompt_instructions_sha256")):
         raise ValueError("Recovery needs valid versioned prompt evidence; prepare a fresh snapshot")
+    question_section = ""
+    if snapshot["schema_version"] == 3:
+        questions = _validate_questions(snapshot.get("questions"), snapshot["contract"])
+        if _hash(facts.canonical(questions).encode()) != snapshot.get("questions_sha256"):
+            raise ValueError("Recovery question evidence changed")
+        question_section = _question_section(questions)
     task = (snapshot["prompt_prefix"] + snapshot["prompt_instructions"]
-            + "\nFrozen source excerpts:\n" + facts.canonical(snapshot["sources"]))
+            + question_section + "\nFrozen source excerpts:\n" + facts.canonical(snapshot["sources"]))
     if _hash(task.encode()) != snapshot.get("prompt_sha256"):
         raise ValueError("Recovery prompt evidence changed")
     return task
@@ -100,9 +124,9 @@ def prepare(root, run_id, manifest):
             or status.get("mode") != "run" or type(status.get("process_exit_code")) is not int
             or not status.get("finished_at") or result.get("status") != status["status"]):
         raise ValueError("Recovery requires a finished automated run with consistent terminal evidence")
-    if (not isinstance(manifest, dict) or set(manifest) != {"sources", "contract"}
+    if (not isinstance(manifest, dict) or set(manifest) != {"sources", "contract", "questions"}
             or not isinstance(manifest["sources"], list) or not 1 <= len(manifest["sources"]) <= 24):
-        raise ValueError("Recovery manifest requires sources and a fact contract")
+        raise ValueError("Recovery manifest requires sources, a fact contract and host-authored questions")
     sources, provenance = {}, {}
     for item in manifest["sources"]:
         if not isinstance(item, dict) or set(item) != {"id", "path", "start_byte", "max_bytes"}:
@@ -124,14 +148,17 @@ def prepare(root, run_id, manifest):
         sources[item["id"]] = raw[start:end].decode("utf-8")
         provenance[name] = observed
     facts.validate_contract(manifest["contract"], sources)
+    questions = _validate_questions(manifest["questions"], manifest["contract"])
     provenance["status.json"] = {"sha256": _hash(status_raw), "bytes": len(status_raw)}
     provenance["result.json"] = {"sha256": _hash(result_raw), "bytes": len(result_raw)}
     instructions = facts.report_instructions(manifest["contract"])
-    task = RECOVERY_PROMPT_PREFIX + instructions + "\nFrozen source excerpts:\n" + facts.canonical(sources)
-    snapshot = {"schema_version": 2, "source_run_id": run_id, "source_status": status["status"],
+    task = (RECOVERY_PROMPT_PREFIX + instructions + _question_section(questions)
+            + "\nFrozen source excerpts:\n" + facts.canonical(sources))
+    snapshot = {"schema_version": 3, "source_run_id": run_id, "source_status": status["status"],
                 "prompt_version": facts.REPORT_PROMPT_VERSION, "prompt_template_sha256": facts.REPORT_PROMPT_SHA256,
                 "prompt_prefix": RECOVERY_PROMPT_PREFIX, "prompt_instructions": instructions,
                 "prompt_instructions_sha256": _hash(instructions.encode()), "prompt_sha256": _hash(task.encode()),
+                "questions": questions, "questions_sha256": _hash(facts.canonical(questions).encode()),
                 "source_process_exit_code": status["process_exit_code"], "source_files": provenance,
                 "sources": sources, "contract": manifest["contract"], "selection": manifest["sources"]}
     raw = facts.canonical(snapshot).encode()
@@ -178,6 +205,7 @@ def record(root, recovery_id, report, *, recovery_run_id=None, stage_completed=T
     receipt = {"schema_version": 1, "recovery_id": recovery_id, "source_run_id": snapshot["source_run_id"],
                "recovery_run_id": recovery_run_id, "report": report, "fact_validation": verdict,
                "prompt_version": snapshot["prompt_version"], "prompt_sha256": snapshot["prompt_sha256"],
+               "recovery_schema_version": snapshot["schema_version"], "questions_sha256": snapshot.get("questions_sha256"),
                "source_status": snapshot["source_status"], "original_run_unchanged": True,
                "delivery_contract_passed": stage_completed and original_completed and verdict["contract_passed"],
                "independently_accepted": False}

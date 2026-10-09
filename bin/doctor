@@ -78,6 +78,18 @@ def validate_profile_config(runner, profile, selected=None):
     return effective
 
 
+def probe_optional_backend(command, configuration, server_name):
+    """Use the same inherited and per-server environment as the selected worker."""
+    overrides = (configuration or {}).get('mcpServers', {}).get(server_name, {}).get('env', {})
+    if (not isinstance(overrides, dict)
+            or any(not isinstance(key, str) or not isinstance(value, str)
+                   for key, value in overrides.items())):
+        raise ValueError('Configured MCP environment must contain string names and values')
+    environment = os.environ.copy()
+    environment.update(overrides)
+    return subprocess.run(command, capture_output=True, text=True, timeout=30, env=environment)
+
+
 def selected_readiness(checks, profile, selected):
     """A selected text tool does not inherit optional visual/backend dependencies."""
     base = dict(checks)
@@ -249,7 +261,7 @@ def main():
             checks[name + '_available'] = False
             continue
         try:
-            proc = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            proc = probe_optional_backend(command, selected_config, name)
             details = json.loads(proc.stdout)
             checks[name + '_adapter'] = details
             checks[name + '_available'] = proc.returncode == 0 and details.get('compatible') is True

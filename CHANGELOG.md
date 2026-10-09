@@ -13,6 +13,8 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   model image requirements, read/edit/act compatibility and launched MCP servers.
 - Add a report-only recovery stage over frozen historical evidence, separate
   from the original run, and deterministic source-bound quote/number contracts.
+  New snapshots bind explicit per-claim questions and exact prompt versions;
+  earlier versioned snapshots retain their original prompts unchanged.
   Neither a recovered report nor a passing contract is independent acceptance.
 - Add hashed per-file diff bundles, complete file-coverage claims and validated
   finding coordinates to new durable review workflows. Preserve legacy workflow
@@ -27,6 +29,8 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   development-only Promptfoo adapter, plus installation, examples, limits and
   troubleshooting for every new capability. The shared worker contract is
   unchanged; skills remain opt-in and do not grant permissions.
+- Make `doctor --only-tools` check the selected capabilities and honor each
+  optional backend's configured environment, matching worker execution.
 
 ## Unreleased — convenient local access
 

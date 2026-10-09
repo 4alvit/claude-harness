@@ -7,12 +7,13 @@ constant, a negative sensor value, Unicode quotation and untrusted source text.
 They test factual extraction and report delivery. They do not measure general
 coding quality, GUI skill, provider intelligence or parity with another agent.
 
-The corpus is pinned by `corpus.sha256`. Evaluator/prompt version 2 explicitly
+The corpus is pinned by `corpus.sha256`; changing either file is an explicit
+reviewed dataset revision. Evaluator/prompt version 2 explicitly
 requires a string containing serialized JSON, exact quote-kind values and the
 shortest complete supporting sentence. Earlier unversioned attempts used
 ambiguous wording for the summary type and quote values; retain them as a
-separate baseline and do not combine them into version 2 success rates. Changing either file is an explicit
-reviewed dataset revision. Expected answers remain in the host process, outside
+separate baseline and do not combine them into version 2 success rates.
+Expected answers remain in the host process, outside
 each worker's fresh fixture directory. Workers receive only the question, source
 filenames and the output schema. Each attempt uses the actual `bin/harness`
 runner with the exact `Read` tool, six turns and an explicit reviewed model. It

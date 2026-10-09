@@ -25,7 +25,9 @@ class RecoveryTests(unittest.TestCase):
         (self.source / "stdout.jsonl").write_text("Billing starts on day 17.")
         self.contract = {"version": 1, "claims": [{"id": "billing-day", "source": "plan", "kind": "number",
                            "quote": "Billing starts on day 17.", "value": "17"}]}
-        self.manifest = {"sources": [{"id": "plan", "path": "stdout.jsonl", "start_byte": 0, "max_bytes": 100}], "contract": self.contract}
+        self.manifest = {"sources": [{"id": "plan", "path": "stdout.jsonl", "start_byte": 0, "max_bytes": 100}],
+                         "contract": self.contract,
+                         "questions": {"billing-day": "What day does billing start? Quote the shortest complete supporting sentence."}}
         self.report = {"outcome": "succeeded", "summary": json.dumps({"facts": [{"id": "billing-day", "source": "plan",
                        "quote": "Billing starts on day 17.", "value": "17"}]}), "evidence": ["Frozen source"], "changes": [], "blockers": []}
 
@@ -44,11 +46,76 @@ class RecoveryTests(unittest.TestCase):
     def test_prepared_prompt_is_pinned_when_runtime_prompt_builder_changes(self):
         identifier = self.prepare()
         directory, snapshot = recovery.load(self.root, identifier)
+        self.assertEqual(snapshot["schema_version"], 3)
         self.assertEqual(snapshot["prompt_version"], 2)
         expected = (directory / "task.md").read_text()
+        self.assertIn(self.manifest["questions"]["billing-day"], expected)
+        self.assertNotIn('"quote":', expected.split("Frozen source excerpts:")[0])
+        self.assertNotIn('"value":', expected.split("Frozen source excerpts:")[0])
         with mock.patch.object(recovery.facts, "report_instructions", return_value="SUBSTITUTED PROMPT"):
             self.assertEqual(recovery._recovery_task(recovery.load(self.root, identifier)[1]), expected)
         self.assertEqual(snapshot["prompt_sha256"], recovery._hash(expected.encode()))
+
+    def test_questions_required_complete_and_bounded(self):
+        for questions in (None, {}, {"other": "What day?"}, {"billing-day": " "},
+                          {"billing-day": 17}, {"billing-day": "\u00e9" * 1025},
+                          {"billing-day": "What day?", "extra": "What time?"}):
+            with self.subTest(questions=questions):
+                self.manifest["questions"] = questions
+                with self.assertRaisesRegex(ValueError, "questions"):
+                    self.prepare()
+        del self.manifest["questions"]
+        with self.assertRaisesRegex(ValueError, "questions"):
+            self.prepare()
+        self.manifest["contract"]["claims"] = [dict(self.contract["claims"][0], id=f"c{i}") for i in range(5)]
+        self.manifest["questions"] = {f"c{i}": "Q" * 1700 for i in range(5)}
+        with self.assertRaisesRegex(ValueError, "8 KiB"):
+            self.prepare()
+
+    def test_opaque_claims_with_distinct_questions_have_distinct_prompts(self):
+        (self.source / "stdout.jsonl").write_text("Billing starts on day 17. Retry interval is 30 seconds.")
+        self.contract["claims"][0]["id"] = "c1"
+        self.manifest["questions"] = {"c1": "What day does billing start? Quote the shortest complete supporting sentence."}
+        first_id = self.prepare()
+        _, first = recovery.load(self.root, first_id)
+        self.contract["claims"][0].update(quote="Retry interval is 30 seconds.", value="30")
+        self.manifest["questions"] = {"c1": "What is the retry interval in seconds? Quote the shortest complete supporting sentence."}
+        second_id = self.prepare()
+        _, second = recovery.load(self.root, second_id)
+        self.assertEqual(first["prompt_instructions"], second["prompt_instructions"])
+        self.assertNotEqual(first["prompt_sha256"], second["prompt_sha256"])
+        self.assertNotEqual(first["questions_sha256"], second["questions_sha256"])
+        self.assertNotEqual(first_id, second_id)
+        self.assertIn("What day does billing start?", recovery._recovery_task(first))
+        self.assertIn("What is the retry interval in seconds?", recovery._recovery_task(second))
+
+    def test_question_mutation_fails_even_if_new_question_digest_is_supplied(self):
+        _, snapshot = recovery.load(self.root, self.prepare())
+        snapshot["questions"]["billing-day"] = "What time does billing start?"
+        with self.assertRaisesRegex(ValueError, "question evidence"):
+            recovery._recovery_task(snapshot)
+        snapshot["questions_sha256"] = recovery._hash(recovery.facts.canonical(snapshot["questions"]).encode())
+        with self.assertRaisesRegex(ValueError, "prompt evidence"):
+            recovery._recovery_task(snapshot)
+
+    def test_schema_two_snapshot_load_and_render_remain_byte_identical(self):
+        _, snapshot = recovery.load(self.root, self.prepare())
+        snapshot["schema_version"] = 2
+        del snapshot["questions"]
+        del snapshot["questions_sha256"]
+        expected = (snapshot["prompt_prefix"] + snapshot["prompt_instructions"]
+                    + "\nFrozen source excerpts:\n" + recovery.facts.canonical(snapshot["sources"]))
+        snapshot["prompt_sha256"] = recovery._hash(expected.encode())
+        raw = recovery.facts.canonical(snapshot).encode()
+        identifier = "recovery-" + recovery._hash(raw)
+        directory = self.root / ".state" / "report-recovery" / identifier
+        directory.mkdir()
+        (directory / "snapshot.json").write_bytes(raw)
+        (directory / "task.md").write_text(expected)
+        with mock.patch.object(recovery.facts, "report_instructions", return_value="NEW INSTRUCTIONS"):
+            _, loaded = recovery.load(self.root, identifier)
+            self.assertEqual(recovery._recovery_task(loaded).encode(), expected.encode())
+        self.assertEqual((directory / "snapshot.json").read_bytes(), raw)
 
     def test_failed_original_cannot_become_successful_through_recovery(self):
         self.status.update(status="failed", process_exit_code=1)

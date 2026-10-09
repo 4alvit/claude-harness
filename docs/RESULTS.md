@@ -251,6 +251,9 @@ Create a private manifest whose source paths are relative to the original run:
   "sources": [
     {"id":"plan","path":"stdout.jsonl","start_byte":0,"max_bytes":4096}
   ],
+  "questions": {
+    "billing-day":"What day does billing start? Quote only the shortest complete supporting sentence."
+  },
   "contract": {
     "version":1,
     "claims":[
@@ -261,8 +264,19 @@ Create a private manifest whose source paths are relative to the original run:
 }
 ```
 
-Replace the example with an actual retained excerpt and host-checked facts. Byte
-slices must begin/end at UTF-8 boundaries. Source files are bounded at 32 MiB,
+Replace the example with an actual retained excerpt and host-checked facts.
+Every new manifest must include a host-authored question for each contract claim
+ID, with no missing or additional IDs. Questions must be nonempty UTF-8 text,
+at most 2 KiB each and 8 KiB combined. Describe exactly which fact and quote extent
+is needed, without giving the expected answer. A claim ID alone is not a question:
+an ID such as `c1` cannot distinguish a billing day from a retry interval in the
+same excerpt. Questions are instructions to extract a report from frozen evidence,
+never permission to perform the original task again. The model receives the
+questions and claim IDs/source IDs/kinds; expected quotes and values stay in the
+host's contract. The host remains responsible for making each question precise
+enough to identify its pinned quote and value.
+
+Byte slices must begin/end at UTF-8 boundaries. Source files are bounded at 32 MiB,
 selected source text at 64 KiB and the complete frozen snapshot at 96 KiB. A
 larger transcript needs a smaller retained artifact or a narrower task, not an
 unbounded retry. Credentials must not be included in excerpts.
@@ -275,12 +289,17 @@ bin/recover-report run recovery-REPLACE_WITH_RETURNED_SHA256 --model north --tim
 ```
 
 Preparation rejects changed content when the same source file supplies multiple
-excerpts. It freezes selected text, source-file hashes, the contract, source
+excerpts. It freezes selected text, source-file hashes, the contract, questions, source
 status and process exit in `.state/report-recovery/<recovery-id>/snapshot.json`.
-Its content hash is the recovery ID. Version 2 snapshots retain their exact
-prompt bytes even if the runtime instruction builder changes. An older prepared
-snapshot without versioned prompt evidence cannot be dispatched by this version;
-prepare a new snapshot from the same unchanged source and retain the old one. `run` starts at most one new harness run
+Its content hash is the recovery ID. New schema-3 snapshots include the questions
+and their digest in the reconstructed prompt and task hash. Shared reporting
+instructions retain their separate `prompt_version:2`. Existing schema-2 snapshots
+remain readable and render exactly their original prompt; questions are never
+silently added to historical snapshots. Inspect a legacy snapshot before using it:
+if its fact request is ambiguous, prepare a new schema-3 snapshot with explicit
+questions and retain the old evidence. A snapshot without versioned prompt
+evidence cannot be dispatched; prepare a new snapshot from the same unchanged
+source and retain the old one. `run` starts at most one new harness run
 with `--report-only --profile workspace --max-turns 3`: it has the reporting
 control tool and **zero task tools**. No skill, previous conversation, browser
 session or live workspace context is inherited. The model sees only the bounded

@@ -178,8 +178,11 @@ edits, not arbitrary absolute-path writes or network effects.
 profile is available through this coordinator only with a permitted exact
 `read` subset. Split code and GUI mutations into separately scoped jobs, or use
 the direct runner's explicitly authorized `full` workflow with its desktop lock.
-Direct-runner options such as skills, historical context, browser continuation,
-interactive sessions and alternate proxy ports are not MCP submission fields.
+Use the MCP fields `skills`, `recipe`, `handoff_from` and
+`continue_browser_from` for selected instructions and bounded continuation.
+The direct runner's CLI spellings (`--skill`, `--context-from` and
+`--continue-browser`) are not MCP fields. Interactive sessions and alternate
+proxy ports remain direct-runner options.
 
 An illustrative call (replace the repository path and use a fresh logical-task
 key when the task itself changes):

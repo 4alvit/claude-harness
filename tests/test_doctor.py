@@ -1,5 +1,6 @@
 """Readiness must validate the loaded extension, not just its connection."""
 import json
+import os
 import tempfile
 from unittest import mock
 from pathlib import Path
@@ -32,6 +33,45 @@ class BrowserReadinessTests(unittest.TestCase):
             '1.1.0', ['browser_submit'])
         self.assertTrue(result['compatible'])
         self.assertIsNone(result['next_step'])
+
+
+class OptionalProbeEnvironmentTests(unittest.TestCase):
+    def test_probe_uses_only_selected_server_overrides_and_keeps_inheritance(self):
+        configuration = {'mcpServers': {
+            'semantic': {'env': {'SERENA_EXECUTABLE': '/configured/serena'}},
+            'headless': {'env': {'HEADLESS_PLAYWRIGHT_ROOT': '/configured/playwright',
+                                 'PLAYWRIGHT_BROWSERS_PATH': '/configured/browsers'}}}}
+        inherited = {'SERENA_EXECUTABLE': '/inherited/serena',
+                     'HEADLESS_PLAYWRIGHT_ROOT': '/inherited/playwright',
+                     'PLAYWRIGHT_BROWSERS_PATH': '/inherited/browsers',
+                     'DOCTOR_TEST_INHERITED': 'preserved'}
+        keys = list(inherited)
+        command = [sys.executable, '-c',
+                   'import json,os; print(json.dumps({k:os.environ.get(k) for k in ' + repr(keys) + '}))']
+        with mock.patch.dict(os.environ, inherited):
+            for server_name in ('semantic', 'headless'):
+                with self.subTest(server=server_name):
+                    result = DOCTOR['probe_optional_backend'](command, configuration, server_name)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(result.stdout),
+                                     {**inherited, **configuration['mcpServers'][server_name]['env']})
+                    self.assertEqual({key: os.environ[key] for key in keys}, inherited)
+
+    def test_probe_without_config_preserves_host_environment(self):
+        with mock.patch.dict(os.environ, {'DOCTOR_TEST_INHERITED': 'preserved'}):
+            result = DOCTOR['probe_optional_backend'](
+                [sys.executable, '-c', 'import os; print(os.environ["DOCTOR_TEST_INHERITED"])'],
+                None, 'semantic')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), 'preserved')
+
+    def test_invalid_config_environment_rejects_before_launch_without_echoing_values(self):
+        for overrides in ('secret-config-value', {'SECRET': ['secret-config-value']}):
+            with self.subTest(overrides_type=type(overrides).__name__):
+                with mock.patch.object(DOCTOR['subprocess'], 'run') as launch:
+                    with self.assertRaisesRegex(ValueError, '^Configured MCP environment must contain string names and values$'):
+                        DOCTOR['probe_optional_backend']([], {'mcpServers': {'semantic': {'env': overrides}}}, 'semantic')
+                    launch.assert_not_called()
 
 
 class ProfileReadinessTests(unittest.TestCase):
