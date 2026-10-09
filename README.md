@@ -97,6 +97,10 @@ For cross-CLI delegation, connect `bin/harness-mcp --allow-root /absolute/projec
 as a stdio MCP server in the parent client. Generate the matching format with
 `bin/coordinator-config --client opencode --allow-root /absolute/project`
 (also `claude`, `agy`, `codex`). See the [complete setup](docs/COORDINATOR.md).
+The [operation/runtime guide](docs/OPERATIONS_AND_RUNTIME.md) documents the
+shared CLI/MCP contracts, on-demand discovery, stale-process checks and lazy
+Workbench result panels. The parent catalog remains five tools; detailed schemas
+are loaded only when requested.
 Before changing an existing installation, follow the
 [upgrade procedure](docs/INSTALLATION.md#upgrade-an-existing-installation): drain
 work, stop every parent connection sharing the pool, stop the proxy, then update

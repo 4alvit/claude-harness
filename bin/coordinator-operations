@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Discover or invoke the same bounded coordinator operations used by parent MCP clients."""
+import argparse
+import os
+from pathlib import Path
+import stat
+import sys
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+from coordinator_operations import build_registry
+from operation_contracts import MAX_INPUT_BYTES, dumps, parse_json
+
+
+def read_input(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        status = os.fstat(stream.fileno())
+        if not stat.S_ISREG(status.st_mode) or status.st_size > MAX_INPUT_BYTES:
+            raise ValueError("Input must be a regular JSON file of at most 128 KiB")
+        raw = stream.read(MAX_INPUT_BYTES + 1)
+    if len(raw) > MAX_INPUT_BYTES:
+        raise ValueError("Input exceeds 128 KiB")
+    return parse_json(raw)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state-dir", type=Path, default=ROOT / ".state/coordinator")
+    commands = parser.add_subparsers(dest="command", required=True)
+    listing = commands.add_parser("list", help="List bounded operation metadata without opening a pool")
+    listing.add_argument("--query", default="")
+    listing.add_argument("--limit", type=int, default=10)
+    listing.add_argument("--offset", type=int, default=0)
+    describe = commands.add_parser("describe", help="Show exact input and output schemas without opening a pool")
+    describe.add_argument("name")
+    execute = commands.add_parser("execute", help="Invoke one operation against an existing pool's unchanged policy")
+    execute.add_argument("name")
+    execute.add_argument("--input-file", type=Path, required=True)
+    args = parser.parse_args()
+    if os.environ.get("HARNESS_RUN_DIR") or os.environ.get("CLAUDE_HARNESS_CURRENT_RUN_ID"):
+        parser.error("Delegated workers cannot operate a coordinator; use the trusted parent CLI")
+    os.umask(0o077)
+    try:
+        registry = build_registry()
+        if args.command == "list":
+            result = registry.list(query=args.query, limit=args.limit, offset=args.offset)
+        elif args.command == "describe":
+            result = registry.describe(args.name)
+        else:
+            # Validate before opening the pool, so invalid requests cannot mutate
+            # its state. Reopen preserves its saved roots, capacity and interpreter.
+            from operation_contracts import validate
+            arguments = read_input(args.input_file)
+            validate(arguments, registry.describe(args.name)["input_schema"])
+            from coordinator_jobs import Store
+            if args.name == "coordinator.capabilities" and arguments.get("topic") == "runtime":
+                # Runtime diagnosis must also work for missing/incompatible pools.
+                # Dispatch and output validation still use the same registry.
+                store = SimpleNamespace(runtime_status=lambda: Store.inspect_runtime(args.state_dir))
+            else:
+                store = Store.reopen(args.state_dir)
+            result = build_registry(store).execute(args.name, arguments)
+        print(dumps(result))
+        return 0
+    except Exception:
+        # Do not echo JSON, filesystem contents, credentials or arbitrary backend errors.
+        print(dumps({"ok": False, "error": "Coordinator operation failed; inspect the documented contract and retained job evidence before retrying."}))
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
