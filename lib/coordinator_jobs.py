@@ -35,6 +35,7 @@ import verified_memory
 import skills as local_skills
 import task_recipes
 import tool_capabilities
+import runtime_identity
 
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 ACTIVE = ("dispatching", "running", "cancelling", "uncertain")
@@ -45,6 +46,9 @@ MAX_TASK_BYTES = 32 * 1024
 MAX_CRITERIA_BYTES = 8 * 1024
 MAX_OUTSTANDING = 100
 START_GRACE_SECONDS = 10
+
+# Freeze before any Store is constructed; cached modules cannot relabel themselves.
+_RUNTIME = runtime_identity.capture(SOURCE_ROOT, {"lib/coordinator_jobs.py": sys._getframe().f_code})
 
 
 def _now():
@@ -125,6 +129,13 @@ class Store:
 
     def __init__(self, state_dir, *, harness_root=SOURCE_ROOT, allowed_roots, max_running=2,
                  runner_command=None):
+        self.runtime = _RUNTIME
+        self.runtime.assert_current()
+        self._initializing = True
+        prospective_db = Path(state_dir).expanduser() / "jobs.sqlite3"
+        version = runtime_identity.pool_version(prospective_db)
+        if version is not None and version != self.runtime.compatibility_version:
+            raise runtime_identity.RuntimeMismatchError("Incompatible coordinator pool version; preserve its state")
         self.state_dir = _private_directory(state_dir)
         self.harness_root = Path(harness_root).expanduser().resolve(strict=True)
         roots = sorted({str(Path(root).expanduser().resolve(strict=True)) for root in allowed_roots})
@@ -141,7 +152,13 @@ class Store:
         if self.db_path.is_symlink():
             raise ValueError("Coordinator database must not be a symlink")
         with self._db() as db:
-            db.executescript("""
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS runtime_compatibility "
+                       "(id INTEGER PRIMARY KEY CHECK(id=1), compatibility_version INTEGER NOT NULL)")
+            db.execute("INSERT OR IGNORE INTO runtime_compatibility VALUES(1,?)",
+                       (self.runtime.compatibility_version,))
+            runtime_identity.check_pool(db, self.runtime.compatibility_version)
+            schema = """
                 CREATE TABLE IF NOT EXISTS configuration (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS jobs (
                     job_id TEXT PRIMARY KEY, idempotency_key TEXT UNIQUE NOT NULL,
@@ -158,24 +175,72 @@ class Store:
                     candidate_id TEXT PRIMARY KEY, source_job_id TEXT UNIQUE NOT NULL, manifest TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS browser_lineages (
                     session_id TEXT PRIMARY KEY, head_job_id TEXT UNIQUE NOT NULL);
-            """)
-            db.execute("BEGIN IMMEDIATE")
+            """
+            for statement in schema.split(";"):
+                if statement.strip():
+                    db.execute(statement)
             if "execution_timeout" not in {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}:
                 db.execute("ALTER TABLE jobs ADD COLUMN execution_timeout REAL")
             existing = db.execute("SELECT value FROM configuration WHERE id=1").fetchone()
             if existing is not None and json.loads(existing["value"]) != self.config:
                 raise ValueError("This state directory already has different coordinator startup policy")
             db.execute("INSERT OR IGNORE INTO configuration(id,value) VALUES(1,?)", (_json(self.config),))
-            db.commit()
+            self._commit_write(db)
         self.db_path.chmod(0o600)
+        self._initializing = False
+
+    @classmethod
+    def inspect_runtime(cls, state_dir):
+        """Diagnose an absent/incompatible pool without enrollment or writes."""
+        instance = cls.__new__(cls)
+        instance.runtime = _RUNTIME
+        instance.db_path = Path(state_dir).expanduser().absolute() / "jobs.sqlite3"
+        return instance.runtime_status()
+
+    def runtime_status(self):
+        """Read-only diagnostics stay available when this participant is stale."""
+        state = self.runtime.status()
+        try:
+            version = runtime_identity.pool_version(self.db_path)
+            compatible = version == self.runtime.compatibility_version
+            reason = None if compatible else "Coordinator pool compatibility differs or is missing"
+        except (OSError, sqlite3.Error, runtime_identity.RuntimeMismatchError):
+            version, compatible = None, False
+            reason = "Coordinator pool compatibility cannot be read"
+        return {**state, "pool_compatibility_version": version, "pool_compatible": compatible,
+                "mutation_allowed": state["mutation_allowed"] and compatible,
+                "reason": state["reason"] or reason}
+
+    def assert_runtime_current(self):
+        self.runtime.assert_current()
+        if not self._initializing:
+            version = runtime_identity.pool_version(self.db_path)
+            if version != self.runtime.compatibility_version:
+                raise runtime_identity.RuntimeMismatchError("Incompatible coordinator pool version; preserve its state")
+
+    def _begin_write(self, db):
+        self.assert_runtime_current()
+        db.execute("BEGIN IMMEDIATE")
+        runtime_identity.check_pool(db, self.runtime.compatibility_version)
+
+    def _commit_write(self, db):
+        self.runtime.assert_current()
+        runtime_identity.check_pool(db, self.runtime.compatibility_version)
+        db.commit()
 
     @contextmanager
-    def _db(self, timeout=2):
-        db = sqlite3.connect(self.db_path, timeout=timeout, isolation_level=None)
+    def _db(self, timeout=2, *, readonly=False):
+        if readonly:
+            db = sqlite3.connect(self.db_path.as_uri() + "?mode=ro", uri=True,
+                                 timeout=timeout, isolation_level=None)
+        else:
+            self.assert_runtime_current()
+            db = sqlite3.connect(self.db_path, timeout=timeout, isolation_level=None)
         db.row_factory = sqlite3.Row
         db.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
-        db.execute("PRAGMA journal_mode=WAL")
-        db.execute("PRAGMA synchronous=FULL")
+        if not readonly:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=FULL")
         try:
             yield db
         finally:
@@ -187,7 +252,7 @@ class Store:
         db_path = path / "jobs.sqlite3"
         if db_path.is_symlink():
             raise ValueError("Coordinator database must not be a symlink")
-        with closing(sqlite3.connect(db_path)) as db:
+        with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)) as db:
             config = json.loads(db.execute("SELECT value FROM configuration WHERE id=1").fetchone()[0])
         return cls(path, harness_root=config["harness_root"], allowed_roots=config["allowed_roots"],
                    max_running=config["max_running"], runner_command=config["runner_command"])
@@ -199,7 +264,7 @@ class Store:
         if not isinstance(job_id, str) or not re.fullmatch(JOB_PATTERN, job_id):
             raise ValueError("Invalid coordinator job_id")
         if db is None:
-            with self._db() as connection:
+            with self._db(readonly=True) as connection:
                 return self._job(job_id, connection)
         row = db.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
         if row is None:
@@ -217,7 +282,7 @@ class Store:
                 "reason": row["reason"], "independently_accepted": False}
 
     def capabilities(self):
-        return {"protocol_version": 1, "allowed_roots": [str(root) for root in self.allowed_roots],
+        return {"runtime": self.runtime_status(), "protocol_version": 1, "allowed_roots": [str(root) for root in self.allowed_roots],
                 "max_running": self.max_running, "modes": ["read", "edit", "act"],
                 "profiles": list(_catalog()), "max_outstanding": MAX_OUTSTANDING,
                 "max_task_utf8_bytes": MAX_TASK_BYTES, "max_acceptance_utf8_bytes": MAX_CRITERIA_BYTES,
@@ -238,6 +303,7 @@ class Store:
                model=None, timeout=None, max_turns=None, acceptance_criteria="", mode=None, base_commit=None,
                continue_browser_from=None, handoff_from=None, candidate_id=None, dispatch_deadline=None,
                skills=None, recipe=None):
+        self.assert_runtime_current()
         recipe_intent = {"task": task, "profile": profile, "mode": mode,
                          "only_tools": sorted(only_tools) if isinstance(only_tools, (list, tuple)) and all(isinstance(t, str) for t in only_tools) else only_tools,
                          "skills": skills, "recipe": recipe, "model": model, "timeout": timeout,
@@ -384,14 +450,14 @@ class Store:
         # Catch files changing while the snapshots and compact summary were read.
         self._verify_sources(request)
         with self._db() as db:
-            db.execute("BEGIN IMMEDIATE")
+            self._begin_write(db)
             existing = db.execute("SELECT * FROM jobs WHERE idempotency_key=?", (idempotency_key,)).fetchone()
             if existing:
                 if existing["fingerprint"] != fingerprint:
                     raise ValueError("idempotency_key already identifies a different task payload")
                 result = self._summary(dict(existing))
                 result["deduplicated"] = True
-                db.commit()
+                self._commit_write(db)
                 return result
             outstanding = db.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('queued','dispatching','running','cancelling','uncertain')").fetchone()[0]
             if outstanding >= MAX_OUTSTANDING:
@@ -412,7 +478,7 @@ class Store:
             db.execute("""INSERT INTO jobs(job_id,idempotency_key,fingerprint,request,run_id,state,created_at,updated_at)
                           VALUES(?,?,?,?,?,'queued',?,?)""", (job_id, idempotency_key, fingerprint, _json(request), run_id, timestamp, timestamp))
             self._event(db, job_id, "queued", {"profile": profile, "mode": mode})
-            db.commit()
+            self._commit_write(db)
         self._dispatch_queued()
         result = self._summary(self._job(job_id))
         result["deduplicated"] = False
@@ -594,6 +660,7 @@ class Store:
 
     def capture_candidate(self, job_id):
         """Seal one successful edit's actual files; never imply independent acceptance."""
+        self.assert_runtime_current()
         source = self._completed_source(job_id)
         request = json.loads(source["request"])
         if request["mode"] != "edit" or request["profile"] != "workspace":
@@ -638,11 +705,11 @@ class Store:
                 raise ValueError("Candidate source changed during capture")
             code_candidates.git(repo, "update-ref", "refs/harness/candidates/" + candidate_id, commit)
             with self._db() as db:
-                db.execute("BEGIN IMMEDIATE")
+                self._begin_write(db)
                 db.execute("INSERT INTO code_candidates(candidate_id,source_job_id,manifest) VALUES(?,?,?)",
                            (candidate_id, job_id, _json(manifest)))
                 self._event(db, job_id, "candidate_captured", {"candidate_id": candidate_id, "commit": commit})
-                db.commit()
+                self._commit_write(db)
             return {"candidate_id": candidate_id, **metadata}
         finally:
             lock.close()
@@ -682,7 +749,7 @@ class Store:
     def list(self, limit=20):
         if type(limit) is not int or not 1 <= limit <= 20:
             raise ValueError("limit must be between 1 and 20")
-        with self._db() as db:
+        with self._db(readonly=True) as db:
             return [self._summary(dict(row)) for row in db.execute("SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,))]
 
     def _directory(self, job_id):
@@ -691,15 +758,15 @@ class Store:
 
     def _terminal(self, job_id, state, reason, result=None):
         with self._db() as db:
-            db.execute("BEGIN IMMEDIATE")
+            self._begin_write(db)
             row = self._job(job_id, db)
             if row["state"] in TERMINAL:
-                db.commit()
+                self._commit_write(db)
                 return
             db.execute("UPDATE jobs SET state=?,reason=?,result=?,updated_at=? WHERE job_id=?",
                        (state, reason[:2000], _json(result) if result is not None else None, _now(), job_id))
             self._event(db, job_id, state, {"reason": reason[:2000]})
-            db.commit()
+            self._commit_write(db)
 
     def _prelaunch_failure(self, row):
         """Only an identity-bound runner attestation proves no task was attempted."""
@@ -819,9 +886,12 @@ class Store:
         return {"finished": False, "process_status": status.get("status")}
 
     def _reconcile(self, row, *, owned_exit_code=None):
+        self.assert_runtime_current()
         job_id = row["job_id"]
         try:
             evidence = self._run_evidence(row)
+        except runtime_identity.RuntimeMismatchError:
+            raise
         except (ValueError, OSError, json.JSONDecodeError):
             self._uncertain(job_id, "Runner evidence could not be verified; inspect retained files before any retry")
             return
@@ -902,15 +972,16 @@ class Store:
 
     def _uncertain(self, job_id, reason):
         with self._db() as db:
-            db.execute("BEGIN IMMEDIATE")
+            self._begin_write(db)
             row = self._job(job_id, db)
             if row["state"] not in TERMINAL and row["state"] != "uncertain":
                 db.execute("UPDATE jobs SET state='uncertain',reason=?,updated_at=? WHERE job_id=?", (reason, _now(), job_id))
                 self._event(db, job_id, "uncertain", {"reason": reason})
-            db.commit()
+            self._commit_write(db)
 
     def tick(self):
         """Reconcile and reserve capacity atomically, then launch outside the DB."""
+        self.assert_runtime_current()
         with self._db() as db:
             rows = [dict(row) for row in db.execute("SELECT * FROM jobs WHERE state IN ('dispatching','running','cancelling','uncertain')")]
         for row in rows:
@@ -918,9 +989,10 @@ class Store:
         return self._dispatch_queued()
 
     def _dispatch_queued(self):
+        self.assert_runtime_current()
         reserved = []
         with self._db() as db:
-            db.execute("BEGIN IMMEDIATE")
+            self._begin_write(db)
             active = db.execute("SELECT request FROM jobs WHERE state IN ('dispatching','running','cancelling','uncertain')").fetchall()
             capacity = max(0, self.max_running - len(active))
             def desktop_request(row):
@@ -947,7 +1019,7 @@ class Store:
                 db.execute("UPDATE jobs SET state='dispatching',dispatch_time=?,updated_at=? WHERE job_id=?", (time.time(), _now(), job_id))
                 self._event(db, job_id, "dispatching")
                 reserved.append(job_id)
-            db.commit()
+            self._commit_write(db)
         for job_id in reserved:
             try:
                 self._launch(job_id)
@@ -956,6 +1028,7 @@ class Store:
         return {"dispatched": reserved}
 
     def _launch(self, job_id):
+        self.assert_runtime_current()
         directory = self._directory(job_id)
         with (directory / "worker.log").open("ab") as output:
             (directory / "worker.log").chmod(0o600)
@@ -974,7 +1047,7 @@ class Store:
         while True:
             # Waiting never performs subprocess work or reconciles other jobs.
             # SQLite contention is bounded by this same caller deadline.
-            with self._db(timeout=min(0.1, max(0, deadline - time.monotonic()))) as db:
+            with self._db(timeout=min(0.1, max(0, deadline - time.monotonic())), readonly=True) as db:
                 row = self._job(job_id, db)
                 events = [dict(value) for value in db.execute("SELECT cursor,at,type,data FROM events WHERE job_id=? AND cursor>? ORDER BY cursor LIMIT 51", (job_id, cursor))]
             more = len(events) > 50
@@ -1006,11 +1079,11 @@ class Store:
                                "resolved_request_sha256": hashlib.sha256(row["request"].encode()).hexdigest()},
                 "acceptance_criteria": request["acceptance_criteria"][:2048],
                 "acceptance_criteria_truncated": len(request["acceptance_criteria"]) > 2048,
-                "evidence_directory": str(self._directory(job_id)), "filesystem_not_sandbox": True}
+                "evidence_directory": str(self.state_dir / "jobs" / job_id), "filesystem_not_sandbox": True}
 
     def cancel(self, job_id):
         with self._db() as db:
-            db.execute("BEGIN IMMEDIATE")
+            self._begin_write(db)
             row = self._job(job_id, db)
             if row["state"] not in TERMINAL and not row["cancel_requested"]:
                 state = "cancelled" if row["state"] == "queued" else "uncertain" if row["state"] == "uncertain" else "cancelling"
@@ -1030,7 +1103,7 @@ class Store:
                 if released:
                     event["browser_lineage_released"] = True
                 self._event(db, job_id, "cancel_requested", event)
-            db.commit()
+            self._commit_write(db)
         return self._summary(self._job(job_id))
 
     def resolve_uncertain(self, job_id, *, reason, evidence_paths):
@@ -1043,6 +1116,7 @@ class Store:
             raise ValueError("Resolution requires a nonempty explanation of at most 2000 characters")
         if not isinstance(evidence_paths, (list, tuple)) or not 1 <= len(evidence_paths) <= 8:
             raise ValueError("Resolution requires 1..8 existing evidence files within this job or run")
+        self.assert_runtime_current()
         row = self._job(job_id)
         if row["state"] != "uncertain":
             raise ValueError("Only uncertain jobs can be resolved by the host operator")
@@ -1075,7 +1149,7 @@ class Store:
                 if status["controller_live"] is not False:
                     raise ValueError("Cannot resolve while the runner controller remains live")
             with self._db() as db:
-                db.execute("BEGIN IMMEDIATE")
+                self._begin_write(db)
                 current = self._job(job_id, db)
                 if current["state"] != "uncertain":
                     raise ValueError("Job state changed during resolution; inspect its current state")
@@ -1086,12 +1160,13 @@ class Store:
                 db.execute("UPDATE jobs SET state='resolved_uncertain',reason=?,result=?,updated_at=? WHERE job_id=?",
                            (reason, _json(result), _now(), job_id))
                 self._event(db, job_id, "resolved_uncertain", {"uncertainty_retained": True, "reason": reason})
-                db.commit()
+                self._commit_write(db)
         finally:
             lease.close()
         return self._summary(self._job(job_id))
 
     def _prepare_workdir(self, request, directory):
+        self.assert_runtime_current()
         source = Path(request["workdir"]).resolve(strict=True)
         if not self._inside_roots(source):
             raise ValueError("Workspace no longer resolves inside its allowed root")
@@ -1117,26 +1192,27 @@ class Store:
 
     def work(self, job_id):
         """Detached entry point. A second worker can never launch the same job."""
+        self.assert_runtime_current()
         directory = self._directory(job_id)
         lease = _lease(directory / "worker.lock")
         if lease is None:
             return
         try:
             with self._db() as db:
-                db.execute("BEGIN IMMEDIATE")
+                self._begin_write(db)
                 row = self._job(job_id, db)
                 if row["state"] not in {"dispatching", "cancelling"} or row["launch_intent"]:
-                    db.commit()
+                    self._commit_write(db)
                     return
                 if row["cancel_requested"]:
-                    db.commit()
+                    self._commit_write(db)
                     self._terminal(job_id, "cancelled", "Cancelled before runner launch")
                     return
                 # Claim before any worktree mutation: a crash during setup also
                 # requires inspection rather than duplicate setup or execution.
                 db.execute("UPDATE jobs SET launch_intent=1,worker_pid=?,updated_at=? WHERE job_id=?", (os.getpid(), _now(), job_id))
                 self._event(db, job_id, "worker_started")
-                db.commit()
+                self._commit_write(db)
             request = json.loads(row["request"])
             launched = False
             try:
@@ -1148,10 +1224,10 @@ class Store:
                 task = self._task_text(request)
                 _write_private(directory / "task.md", task)
                 with self._db() as db:
-                    db.execute("BEGIN IMMEDIATE")
+                    self._begin_write(db)
                     current = self._job(job_id, db)
                     db.execute("UPDATE jobs SET execution_workdir=?,updated_at=? WHERE job_id=?", (str(workdir), _now(), job_id))
-                    db.commit()
+                    self._commit_write(db)
                 if current["cancel_requested"]:
                     self._terminal(job_id, "cancelled", "Cancelled before runner launch; any prepared worktree is retained")
                     return
@@ -1200,16 +1276,17 @@ class Store:
                             code_candidates.verify_checkout(workdir, request["code_candidate"]["commit"], request["code_candidate"]["tree"])
                         if request.get("dispatch_deadline") is not None:
                             with self._db() as db:
-                                db.execute("BEGIN IMMEDIATE")
+                                self._begin_write(db)
                                 remaining = request["dispatch_deadline"] - time.time()
                                 if remaining < .1:
                                     raise ValueError("Workflow time budget expired before runner launch")
                                 actual_timeout = min(request["timeout"], remaining)
                                 db.execute("UPDATE jobs SET execution_timeout=?,updated_at=? WHERE job_id=?",
                                            (actual_timeout, _now(), job_id))
-                                db.commit()
+                                self._commit_write(db)
                             command[command.index("--timeout") + 1] = str(actual_timeout)
                             command.extend(["--deadline", str(request["dispatch_deadline"])])
+                        self.assert_runtime_current()
                         process = subprocess.Popen(command, cwd=self.harness_root, stdin=subprocess.DEVNULL,
                                                    stdout=output, stderr=errors, start_new_session=True, env=environment,
                                                    close_fds=True, pass_fds=(lease.fileno(), execution.fileno(), receipt_fd))
@@ -1221,19 +1298,20 @@ class Store:
                         if receipt_fd is not None:
                             os.close(receipt_fd)
                     with self._db() as db:
-                        db.execute("BEGIN IMMEDIATE")
+                        self._begin_write(db)
                         current = self._job(job_id, db)
                         state = "cancelling" if current["cancel_requested"] else "running"
                         changed = db.execute("UPDATE jobs SET state=?,runner_pid=?,updated_at=? WHERE job_id=? AND state IN ('dispatching','cancelling')",
                                              (state, process.pid, _now(), job_id)).rowcount
                         if changed:
                             self._event(db, job_id, "runner_started", {"run_id": row["run_id"]})
-                        db.commit()
+                        self._commit_write(db)
                     while process.poll() is None:
                         current = self._job(job_id)
                         if current["cancel_requested"]:
                             self._reconcile(current)
                         time.sleep(0.15)
+                    self.assert_runtime_current()
                     _write_private(directory / "runner-exit.json", _json({"run_id": row["run_id"], "exit_code": process.returncode}))
                     current = self._job(job_id)
                     evidence = self._run_evidence(current)
@@ -1246,6 +1324,8 @@ class Store:
                             self._terminal(job_id, "failed", "Runner rejected configuration before any task launch", prelaunch)
                         else:
                             self._uncertain(job_id, "Runner exited without verified final evidence; descendants or partial actions may remain")
+            except runtime_identity.RuntimeMismatchError:
+                raise
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 current = self._job(job_id)
                 if launched or current["runner_pid"] is not None:

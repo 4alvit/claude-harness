@@ -1,0 +1,170 @@
+// Loaded only when the owner opens a job. Never interpret report or artifact text as HTML.
+export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, providerName, timestamp,
+  runningJobStates, completeJobStates, copyText, toast, refreshState, getAuthGeneration }) {
+  const stylesheet = el('link'); stylesheet.rel = 'stylesheet';
+  stylesheet.href = new URL('./job-detail.css', import.meta.url).href; document.head.append(stylesheet);
+  const dialog = $('job-detail-dialog'), panel = $('job-result-panel');
+  let session = null;
+  const alive = (value) => session === value && value?.auth === getAuthGeneration() && dialog.open;
+  const endpoint = (value) => `/api/jobs/${encodeURIComponent(value.id)}`;
+  const button = (label, action, className = 'button secondary') => {
+    const node = el('button', className, label); node.type = 'button'; node.addEventListener('click', action); return node;
+  };
+  function clear() {
+    if (session) for (const url of session.urls) URL.revokeObjectURL(url);
+    session = null; panel.replaceChildren();
+    for (const id of ['job-detail-output', 'job-detail-task', 'job-detail-meta', 'job-detail-note']) $(id).replaceChildren();
+    $('job-output-copy').disabled = true; formError('job-detail-error', '');
+  }
+  function close() { clear(); dialog.close(); $('resolve-dialog').close(); }
+  function open(job) {
+    clear();
+    session = { id: job.id, auth: getAuthGeneration(), busy: false, action: false, signature: '', preview: 0, urls: new Set() };
+    panel.append(el('p', 'result-status', 'Loading report and artifacts…'));
+    $('job-raw-details').open = false; renderJob(job);
+    if (!dialog.open) dialog.showModal();
+    refresh();
+  }
+  function renderJob(job) {
+    const status = jobStatus(job), meta = [statusBadge(status), el('span', '', providerName(job.provider_id)), el('span', '', timestamp(job.created_at)?.toLocaleString() || '')];
+    if (job.exit_code !== undefined && job.exit_code !== null) meta.push(el('span', '', `Exit code ${job.exit_code}`));
+    $('job-detail-meta').replaceChildren(...meta); $('job-detail-task').textContent = job.task || '';
+    let output = job.output;
+    if (output === undefined && (job.stdout !== undefined || job.stderr !== undefined)) output = [job.stdout, job.stderr].filter(Boolean).join('\n');
+    if (output === undefined && job.result !== undefined) output = job.result;
+    if (output !== undefined && typeof output !== 'string') output = JSON.stringify(output, null, 2);
+    $('job-detail-output').textContent = output || (runningJobStates.has(status) ? 'Waiting for output…' : 'No output was returned.'); $('job-output-copy').disabled = !output;
+    $('job-cancel').hidden = !runningJobStates.has(status); $('job-cancel').disabled = session.action || ['cancelling', 'canceling'].includes(status);
+    $('job-accept').hidden = !completeJobStates.has(status); $('job-accept').disabled = session.action;
+    $('job-resolve').hidden = status !== 'uncertain'; $('job-resolve').disabled = session.action;
+    const truncated = job.output_truncated || job.truncated || job.stdout_truncated || job.stderr_truncated;
+    const seconds = Number(job.timeout_seconds) || 600, limit = seconds % 60 === 0 ? `${seconds / 60} minute` : `${seconds} second`;
+    const note = status === 'accepted' ? 'You marked this result as reviewed and accepted.' : completeJobStates.has(status) ? 'The process completed. Review the task, evidence and output before accepting the result.' : runningJobStates.has(status) ? `This job has a ${limit} limit. You can close this view while it runs.` : 'Review the output and any error before starting another job.';
+    $('job-detail-note').textContent = `${note}${truncated ? ' Output is truncated to the host’s display limit.' : ''}`;
+    formError('job-detail-error', ['failed', 'error', 'timed_out', 'timeout', 'uncertain'].includes(status) ? (job.error || job.reason) : '');
+  }
+  async function refresh() {
+    const value = session;
+    if (!alive(value) || value.busy) return;
+    value.busy = true;
+    try {
+      await Promise.all([
+        api(endpoint(value)).then((payload) => { if (alive(value)) renderJob(payload.job || payload); })
+          .catch((error) => { if (alive(value)) formError('job-detail-error', error); }),
+        api(`${endpoint(value)}/result`).then((payload) => {
+          if (!alive(value)) return;
+          if (String(payload.job_id) !== String(value.id)) throw new Error('The host returned a result for another job. Refresh before reviewing.');
+          const signature = JSON.stringify(payload);
+          if (value.signature !== signature) { value.signature = signature; renderResult(value, payload); }
+          panel.querySelector('.result-error')?.remove();
+        }).catch((error) => {
+          if (!alive(value)) return;
+          if (!value.signature) panel.replaceChildren();
+          panel.querySelector('.result-error')?.remove();
+          const notice = el('p', 'result-error form-error', `Report and artifacts unavailable. ${error.message} Raw output remains below.`);
+          notice.setAttribute('role', 'status'); panel.prepend(notice);
+        }),
+      ]);
+    } finally { value.busy = false; }
+  }
+  function renderResult(value, result) {
+    value.preview++;
+    panel.replaceChildren();
+    const heading = el('div', 'result-heading'); heading.append(el('h3', '', 'Result'));
+    heading.append(el('span', `result-review${result.independently_accepted ? ' accepted' : ''}`, result.independently_accepted ? 'Accepted by owner' : 'Needs independent review'));
+    panel.append(heading, el('p', 'result-status', result.independently_accepted ? 'Owner acceptance is recorded separately from the worker report.' : 'A worker report and process completion do not establish that the task succeeded.'));
+    for (const notice of result.notices || []) panel.append(el('p', 'result-notice', notice));
+    if (result.report) {
+      const report = result.report, card = el('section', 'result-report');
+      const source = result.report_source ? ` · ${result.report_source}` : '';
+      card.append(el('p', 'result-source', `Worker report${source}`), el('h4', '', String(report.outcome || 'Outcome not reported').replaceAll('_', ' ')), el('p', 'result-summary', report.summary || 'No summary was provided.'));
+      for (const [key, title] of [['evidence', 'Evidence reported'], ['changes', 'Changes reported'], ['blockers', 'Blockers']]) {
+        if (!Array.isArray(report[key]) || !report[key].length) continue;
+        const list = el('ul', 'result-list');
+        for (const item of report[key]) list.append(el('li', '', item));
+        card.append(el('h5', '', title), list);
+      }
+      panel.append(card);
+    } else panel.append(el('p', 'result-status', 'No structured report is available. Inspect the raw output and task evidence.'));
+    const artifacts = Array.isArray(result.artifacts) ? result.artifacts : [];
+    panel.append(el('h4', 'result-artifacts-heading', `Artifacts (${artifacts.length}${result.artifacts_truncated ? '+' : ''})`));
+    if (!artifacts.length) panel.append(el('p', 'result-status', 'No retained artifacts are available for this job.'));
+    const list = el('ul', 'result-artifacts'), preview = el('section', 'result-preview'); preview.hidden = true;
+    preview.setAttribute('aria-label', 'Artifact preview'); preview.setAttribute('aria-live', 'polite');
+    for (const artifact of artifacts) {
+      const row = el('li'), copy = el('div', 'result-artifact-copy');
+      copy.append(el('strong', '', artifact.name), el('span', '', `${artifact.media_type} · ${formatBytes(artifact.bytes)}`));
+      if (artifact.sha256) { const hash = el('span', 'result-hash', `SHA-256 ${artifact.sha256}`); hash.title = artifact.sha256; copy.append(hash); }
+      const actions = el('div', 'result-artifact-actions');
+      if (artifact.preview_kind === 'text' || (artifact.preview_kind === 'image' && raster(artifact.media_type))) {
+        const show = button('Preview', () => loadArtifact(value, artifact, preview, false)); show.setAttribute('aria-label', `Preview ${artifact.name}`); actions.append(show);
+      }
+      const download = button('Download', () => loadArtifact(value, artifact, preview, true), 'text-button'); download.setAttribute('aria-label', `Download ${artifact.name}`); actions.append(download);
+      row.append(copy, actions); list.append(row);
+    }
+    panel.append(list, preview);
+    if (result.artifacts_truncated) panel.append(el('p', 'result-notice', 'The artifact list reached the host’s display limit. Inspect retained run files for additional outputs.'));
+  }
+  const raster = (type) => ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(String(type).split(';')[0].toLowerCase());
+  const formatBytes = (bytes) => Number.isFinite(bytes) ? bytes < 1024 ? `${bytes} B` : bytes < 1024 ** 2 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / 1024 ** 2).toFixed(1)} MiB` : 'Size unavailable';
+  async function loadArtifact(value, artifact, preview, download) {
+    const token = ++value.preview;
+    const current = () => alive(value) && token === value.preview && preview.isConnected;
+    const heading = el('div', 'result-heading');
+    heading.append(el('h4', '', artifact.name), button('Close preview', () => { value.preview++; preview.hidden = true; preview.replaceChildren(); }, 'text-button'));
+    preview.hidden = false; preview.replaceChildren(heading, el('p', 'result-status', download ? 'Preparing download…' : 'Loading preview…'));
+    try {
+      const blob = await api(`${endpoint(value)}/artifacts/${encodeURIComponent(artifact.id)}`, { responseType: 'blob', headers: { Accept: '*/*' } });
+      if (!current()) return;
+      if (download) {
+        // A download is an explicit user action; it is never navigated or embedded.
+        const url = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' })); value.urls.add(url);
+        const link = el('a'); link.href = url; link.download = String(artifact.name || 'artifact').replaceAll(/[\\/]/g, '_'); document.body.append(link); link.click(); link.remove();
+        setTimeout(() => { URL.revokeObjectURL(url); value.urls.delete(url); }, 1000);
+        preview.replaceChildren(heading, el('p', 'result-status', 'Download started.'));
+      } else if (artifact.preview_kind === 'text') {
+        const text = await blob.slice(0, 256 * 1024).text();
+        if (!current()) return;
+        const output = el('pre', 'result-text', text || '(Empty file)'); output.tabIndex = 0;
+        preview.replaceChildren(heading, output);
+        if (blob.size > 256 * 1024) preview.append(el('p', 'result-notice', 'Preview limited to the first 256 KiB. Download the file for the full content.'));
+      } else {
+        if (!raster(blob.type) || blob.size > 8 * 1024 ** 2) throw new Error('Inline images must be PNG, JPEG, GIF or WebP up to 8 MiB. Download this artifact to inspect it.');
+        const source = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error('Could not read image bytes.')); reader.readAsDataURL(blob); });
+        if (!current()) return;
+        const image = el('img', 'result-image'); image.alt = artifact.name; image.src = source;
+        image.addEventListener('error', () => { if (current()) preview.replaceChildren(heading, el('p', 'form-error', 'The image could not be decoded. Download it to inspect the file.')); });
+        preview.replaceChildren(heading, image);
+      }
+    } catch (error) { if (current()) { const message = el('p', 'form-error', error.message); message.setAttribute('role', 'alert'); preview.replaceChildren(heading, message); } }
+  }
+  async function act(action, body = {}) {
+    const value = session;
+    if (!alive(value) || value.action) return;
+    value.action = true; formError('job-detail-error', '');
+    for (const name of ['cancel', 'accept', 'resolve']) $(`job-${name}`).disabled = true;
+    try {
+      await api(`${endpoint(value)}/${action}`, { method: 'POST', body });
+      if (!alive(value)) return;
+      if (action === 'resolve') $('resolve-dialog').close();
+      value.action = false; await refresh(); await refreshState();
+      if (alive(value)) toast(action === 'accept' ? 'Result marked as reviewed and accepted.' : action === 'resolve' ? 'Inspection recorded. The workspace queue is released.' : 'Cancellation requested.');
+    } catch (error) { if (alive(value)) formError(action === 'resolve' ? 'resolve-form-error' : 'job-detail-error', error); }
+    finally {
+      value.action = false;
+      if (alive(value)) for (const name of ['cancel', 'accept', 'resolve']) $(`job-${name}`).disabled = false;
+    }
+  }
+  $('job-output-copy').addEventListener('click', () => copyText($('job-detail-output').textContent, 'Job output copied.'));
+  for (const action of ['cancel', 'accept']) $(`job-${action}`).addEventListener('click', () => act(action));
+  $('job-resolve').addEventListener('click', () => { $('resolve-note').value = ''; formError('resolve-form-error', ''); $('resolve-dialog').showModal(); });
+  $('resolve-form').addEventListener('submit', async (event) => {
+    event.preventDefault(); const submit = $('resolve-form').querySelector('[type=submit]');
+    if (submit.disabled) return;
+    const note = $('resolve-note').value.trim();
+    if (note.length < 10) { formError('resolve-form-error', 'Record at least 10 characters describing your inspection.'); return; }
+    submit.disabled = true; try { await act('resolve', { note }); } finally { submit.disabled = false; }
+  });
+  dialog.addEventListener('close', clear);
+  return { open, close, refresh };
+}

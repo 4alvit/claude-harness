@@ -1,5 +1,57 @@
 # Validation on this Mac
 
+## 2026-10-09 — runtime identity, operation contracts and result panels
+
+This change was developed over `1f04c2a` in the separate
+`codex/runtime-operations` worktree. It adds no PhreshOS dependency and does not
+deploy source into the running primary installation. Source publication and a
+real client reconnect remain separate acceptance steps.
+
+- The parent MCP catalog remains five tools, measured at 4,118 serialized JSON
+  bytes versus 4,028 before this change. The shared worker `CLAUDE.md` remains
+  exactly 3,020 bytes. Full operation schemas are discovered on demand.
+- The focused combined runtime/coordinator/report/continuation/artifact run
+  passed 64 tests. Additional contract/MCP tests cover strict input/output
+  schemas, side-effect-free discovery, saved pool policy, nested-worker refusal,
+  actual CLI/MCP parity and output preservation. A second review caught raw NUL
+  and worst-case JSON-escaping regressions; both are fixed and have tests.
+- The browser suite passed all four Chromium fixtures: lazy module/style loads,
+  report and raster/text rendering, inert HTML/SVG, downloads, raw output,
+  changed selection, expired/new sessions and cancel/accept/resolve actions.
+  Desktop and 390px screenshots were inspected. The browser fixture mocks HTTP;
+  separate real aiohttp tests exercise authenticated, content-bound artifact bytes
+  and the shared operation registry. Neither fixture uses a live model or a
+  personal browser profile.
+- Initial JavaScript, including the shared chunk, is 333,439 raw / 85,773 gzip
+  bytes, down from 335,773 / 86,083. All initial assets shrink by 263 gzip bytes;
+  the entire UI including deferred assets grows by 4,599 gzip bytes. These are
+  build measurements, not estimated network transfer savings.
+- Optional-runtime validation initially used a nonexistent LibreOffice path
+  and omitted the Serena environment's `bin` from its language-server PATH.
+  Both actual office tests then passed using the bundled `soffice`; the real
+  Python/Go/TypeScript definition/reference fixture passed with the corrected
+  PATH. These were test-environment corrections, not harness source fixes.
+
+For the complete local suite, use the reviewed installed runtimes and include
+the Python language server as well as Go and TypeScript. This Mac's reproducible
+command, from the development checkout, is:
+
+```bash
+HARNESS_ARTIFACT_PYTHON="$HOME/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3" \
+HARNESS_TEST_CLAUDE_CLI=/opt/homebrew/bin/claude \
+HARNESS_TEST_SOFFICE="$HOME/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/soffice" \
+HARNESS_TEST_HEADLESS=1 PLAYWRIGHT_BROWSERS_PATH="$PWD/.vendor/playwright" \
+HARNESS_TEST_SERENA=1 SERENA_EXECUTABLE="$PWD/.vendor/serena-env/bin/serena" \
+SERENA_LANGUAGE_PATH="$PWD/.vendor/serena-env/bin:$PWD/.vendor/semantic-node/node_modules/.bin:$PWD/.vendor/semantic-bin" \
+bash scripts/test.sh -v
+```
+
+Paths are host-specific; install the reviewed dependencies before using them.
+Linux CI also builds the UI and runs its four browser fixtures. An unguarded
+legacy coordinator cannot be retroactively fenced by a merged source change;
+follow [runtime upgrade verification](OPERATIONS_AND_RUNTIME.md#runtime-compatibility-and-safe-upgrades)
+before claiming that an existing parent session runs this implementation.
+
 ## 2026-10-09 — scoped capability and delivery expansion
 
 Development started from `40b7946` in an isolated feature worktree. The running
