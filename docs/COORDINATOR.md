@@ -127,6 +127,7 @@ the coordinator to a worker profile.
 Official client references: [OpenCode local MCP](https://opencode.ai/docs/mcp-servers/),
 [Claude Code MCP](https://code.claude.com/docs/en/mcp),
 [Antigravity MCP](https://www.agy.dev/docs/cli/mcp),
+[Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp?surface=cli),
 and the [MCP stdio specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports).
 
 ## Five tools, on-demand detail

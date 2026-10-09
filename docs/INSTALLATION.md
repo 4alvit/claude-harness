@@ -617,6 +617,23 @@ skills or arbitrary worker arguments. Reuse the same environment across clients
 sharing one coordinator pool. Generated MCP config does not install runtimes or
 copy authentication. Run the relevant fixture before claiming live readiness.
 
+Persist the variables on each existing parent entry:
+
+- Codex: `[mcp_servers.fcc-harness.env]` in `~/.codex/config.toml`.
+- Claude CLI and AGY: the `env` object of `mcpServers["fcc-harness"]`.
+- OpenCode: the `environment` object of `mcp["fcc-harness"]`.
+
+Use the absolute paths from the component installation guides and the same
+values in every client. Preserve the entry's command, arguments, `PATH`, state
+directory and concurrency settings: changing the interpreter can conflict with
+the pool's recorded runner identity. Reconnect already-running clients after
+editing; a terminal export does not update a running desktop process. Per-server
+`env` in generated worker profiles is supported by the runner and `doctor`, but
+`bin/setup` regenerates those files, so parent configuration is the persistent
+location. Leave headless origins unconfigured until selecting an authorized
+application, then configure only its required exact origins before using that
+profile.
+
 `bin/doctor --profile full --only-tools Read --model north` checks the selected
 text task's requirements; selecting a broad profile alone does not imply that a
 narrow task needs every optional backend. `doctor` continues to report the

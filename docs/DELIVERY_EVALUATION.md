@@ -7,6 +7,11 @@ constant, a negative sensor value, Unicode quotation and untrusted source text.
 They test factual extraction and report delivery. They do not measure general
 coding quality, GUI skill, provider intelligence or parity with another agent.
 
+The [October 9 validation record](VALIDATION.md#frozen-delivery-pilot) and
+[machine-readable pilot summary](../evals/delivery/results/2026-10-09-v2.json)
+report all 72 version-2 attempts, including failures. They are observations of
+that frozen cohort, not an expected pass rate for new work.
+
 The corpus is pinned by `corpus.sha256`; changing either file is an explicit
 reviewed dataset revision. Evaluator/prompt version 2 explicitly
 requires a string containing serialized JSON, exact quote-kind values and the

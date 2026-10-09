@@ -56,7 +56,9 @@ class DeliveryTests(unittest.TestCase):
             result=self.call('artifact_office_convert',{'path':source,'operation':'pdf','filename':fmt+'.pdf'})
             self.assertGreater(result['pages'],0); self.assertFalse(result['visually_verified'])
             text=self.call('artifact_inspect',{'path':result['path']})['text']
-            self.assertIn('DELIVERY-COUNT-37',text)
+            # PDF extractors can insert spaces between positioned glyph runs
+            # with different platform fonts; the marker's characters must survive.
+            self.assertIn('DELIVERY-COUNT-37',''.join(text.split()))
             render=self.call('artifact_render_pdf',{'path':result['path'],'page':1,'filename':fmt+'.png'})
             self.assertGreater(render['width'],100)
     @unittest.skipUnless(SOFFICE and Path(SOFFICE).is_file(),'Set HARNESS_TEST_SOFFICE for real LibreOffice fixture')
