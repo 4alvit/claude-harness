@@ -6,6 +6,10 @@ operation see [maintenance](MAINTENANCE.md); for failures see
 Replace sample paths with real absolute paths. Never put account keys in task
 files, prompts, screenshots, versioned configuration or published diagnostics.
 
+The [runtime/operations guide](OPERATIONS_AND_RUNTIME.md) covers the bundled
+host CLIs, result-panel build, per-client runtime verification and the first
+upgrade to compatibility fencing. No PhreshOS dependency is installed.
+
 ## Supported and reviewed environment
 
 The complete local installation is supported and exercised on **Apple Silicon

@@ -5,6 +5,11 @@ Use this guide from the harness repository root. Commands with `JOB_ID`,
 current job. The examples describe operator actions; they are not instructions
 to put in every worker's prompt.
 
+For stale runtime fingerprints, incompatible pool epochs, missing result
+chunks or rejected artifact previews, see the explicit recovery steps and
+limits in [Operation contracts and runtime identity](OPERATIONS_AND_RUNTIME.md).
+Preserve the original job ID and evidence before retrying.
+
 For installation and upgrades, start with [INSTALLATION.md](INSTALLATION.md)
 and [coordinator setup](COORDINATOR.md#install-for-a-coordinator). The
 [API reference](COORDINATOR_API.md) lists exact fields, defaults and bounds. For the

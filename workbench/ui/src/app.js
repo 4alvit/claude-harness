@@ -8,7 +8,7 @@ const state = { projects: [], providers: [], terminals: [], jobs: [], commands: 
 let projectId = null, authenticated = false, refreshing = false, refreshAgain = false;
 let activeTerminal = null, socket = null, terminal = null, fitAddon = null, terminalObserver = null;
 let reconnectTimer = null, retryCount = 0, terminalGeneration = 0;
-let selectedJob = null, jobDetailBusy = false, closeTerminalId = null, jobAttempt = null, signatures = {};
+let jobPanel = null, jobPanelLoad = null, jobOpenGeneration = 0, closeTerminalId = null, jobAttempt = null, signatures = {};
 let selectedPlan = null, planDetailBusy = false, planActionBusy = false, planAttempt = null, planFormProject = null, environmentFormProject = null, environmentAttempt = null;
 let fileEnvironmentId = null;
 let authGeneration = 0, accessGeneration = 0, accessData = null, accessLoading = false, accessActionBusy = false, accessConfirmation = null;
@@ -79,18 +79,20 @@ function changed(key, value) {
   signatures[key] = signature; return true;
 }
 async function api(path, options = {}) {
+  const generation = authGeneration, { responseType, ...requestOptions } = options;
   const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), 20000);
   try {
     const headers = { Accept: 'application/json', ...options.headers };
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';
     if (options.method && options.method !== 'GET' && state.csrf_token) headers['X-CSRF-Token'] = state.csrf_token;
-    const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store', ...options, headers, signal: controller.signal, body: options.body === undefined ? undefined : JSON.stringify(options.body) });
+    const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store', ...requestOptions, headers, signal: controller.signal, body: options.body === undefined ? undefined : JSON.stringify(options.body) });
+    if (response.ok && responseType === 'blob') return await response.blob();
     const responseText = await response.text();
     let payload; try { payload = JSON.parse(responseText); } catch { payload = { message: responseText.slice(0, 2000) }; }
     if (!response.ok) {
       const reason = payload.error?.message || payload.error || payload.detail || payload.message || `Request failed (${response.status}).`;
       const error = new Error(typeof reason === 'string' ? reason : JSON.stringify(reason)); error.status = response.status;
-      if (response.status === 401 && path !== '/api/login') showLogin(authenticated ? 'Your session expired. Enter your access token to reconnect.' : '');
+      if (response.status === 401 && generation === authGeneration && path !== '/api/login') showLogin(authenticated ? 'Your session expired. Enter your access token to reconnect.' : '');
       throw error;
     }
     return payload;
@@ -107,7 +109,7 @@ function connectionHealth(connected) {
   if (!connected) $('connection-banner').textContent = 'Connection interrupted. Reconnecting to the host; existing sessions may still be running.';
 }
 function showLogin(message = '') {
-  authGeneration++; state.csrf_token = ''; accessData = null;
+  authGeneration++; jobOpenGeneration++; jobPanel?.close(); state.csrf_token = ''; accessData = null;
   authenticated = false; disposeTerminal(); $('app').hidden = true; $('boot-screen').hidden = true; $('login-screen').hidden = false;
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   formError('login-error', message); setTimeout(() => $('login-token').focus(), 0);
@@ -123,7 +125,7 @@ async function refreshState() {
     state.csrf_token = data.csrf_token || ''; state.version = data.version || ''; authenticated = true;
     $('app').hidden = false; $('boot-screen').hidden = true; $('login-screen').hidden = true; connectionHealth(true);
     if (!project()) { projectId = state.projects[0]?.id ?? null; signatures = {}; }
-    render(); if ($('job-detail-dialog').open && selectedJob) refreshJobDetail();
+    render(); jobPanel?.refresh();
     if ($('plan-detail-dialog').open && selectedPlan) refreshPlanDetail();
   } catch (error) {
     if (error.status !== 401) {
@@ -445,28 +447,16 @@ function updatePlanProviderNote() {
 }
 function openPlanForm() { if (!projectReady()) return; planFormProject = projectId; updatePlanProviders(); updatePlanCount(); formError('plan-form-error', ''); $('plan-dialog').showModal(); }
 function openEnvironmentForm() { if (!project() || projectType() === 'vm') return; environmentFormProject = projectId; $('environment-project-label').textContent = `Source: ${project().name}. Only files in the committed HEAD are copied.`; formError('environment-form-error', ''); $('environment-dialog').showModal(); }
-function openJob(job) { selectedJob = job.id; formError('job-detail-error', ''); renderJobDetail(job); $('job-detail-dialog').showModal(); refreshJobDetail(); }
-async function refreshJobDetail() {
-  if (jobDetailBusy || !selectedJob) return; const id = selectedJob; jobDetailBusy = true;
-  try { const payload = await api(`/api/jobs/${encodeURIComponent(id)}`); if (selectedJob === id && $('job-detail-dialog').open) renderJobDetail(payload.job || payload); }
-  catch (error) { if (selectedJob === id) formError('job-detail-error', error); } finally { jobDetailBusy = false; }
-}
-function renderJobDetail(job) {
-  const status = jobStatus(job), meta = [statusBadge(status), el('span', '', providerName(job.provider_id)), el('span', '', timestamp(job.created_at)?.toLocaleString() || '')];
-  if (job.exit_code !== undefined && job.exit_code !== null) meta.push(el('span', '', `Exit code ${job.exit_code}`));
-  $('job-detail-meta').replaceChildren(...meta); $('job-detail-task').textContent = job.task || '';
-  let output = job.output;
-  if (output === undefined && (job.stdout !== undefined || job.stderr !== undefined)) output = [job.stdout, job.stderr].filter(Boolean).join('\n');
-  if (output === undefined && job.result !== undefined) output = typeof job.result === 'string' ? job.result : JSON.stringify(job.result, null, 2);
-  if (output !== undefined && typeof output !== 'string') output = JSON.stringify(output, null, 2);
-  $('job-detail-output').textContent = output || (runningJobStates.has(status) ? 'Waiting for output…' : 'No output was returned.'); $('job-output-copy').disabled = !output;
-  $('job-cancel').hidden = !runningJobStates.has(status); $('job-cancel').disabled = ['cancelling', 'canceling'].includes(status); $('job-accept').hidden = !completeJobStates.has(status); $('job-resolve').hidden = status !== 'uncertain';
-  const truncated = job.output_truncated || job.truncated || job.stdout_truncated || job.stderr_truncated;
-  const limitSeconds = Number(job.timeout_seconds) || 600;
-  const limit = limitSeconds % 60 === 0 ? `${limitSeconds / 60} minute` : `${limitSeconds} second`;
-  const note = status === 'accepted' ? 'You marked this result as reviewed and accepted.' : completeJobStates.has(status) ? 'The process completed. Review the task and output before accepting the result.' : runningJobStates.has(status) ? `This job has a ${limit} limit. You can close this view while it runs.` : 'Review the output and any error before starting another job.';
-  $('job-detail-note').textContent = `${note}${truncated ? ' Output is truncated to the host’s display limit.' : ''}`;
-  formError('job-detail-error', ['failed', 'error', 'timed_out', 'timeout', 'uncertain'].includes(status) ? (job.error || job.reason) : '');
+async function openJob(job) {
+  const generation = authGeneration, request = ++jobOpenGeneration;
+  try {
+    jobPanelLoad ||= import('./job-detail.js').catch((error) => { jobPanelLoad = null; throw error; });
+    const module = await jobPanelLoad;
+    if (!authenticated || generation !== authGeneration || request !== jobOpenGeneration) return;
+    jobPanel ||= module.createJobPanel({ $, el, api, formError, statusBadge, jobStatus, providerName, timestamp,
+      runningJobStates, completeJobStates, copyText, toast, refreshState, getAuthGeneration: () => authGeneration });
+    jobPanel.open(job);
+  } catch (error) { if (generation === authGeneration && request === jobOpenGeneration) toast('Could not load the result view. Refresh the page and try again.', true); }
 }
 async function copyText(text, success) {
   if (!text) { toast('Select some terminal text to copy.'); return; }
@@ -672,20 +662,6 @@ $('terminal-paste').addEventListener('click', async () => {
 });
 $('terminal-interrupt').addEventListener('click', () => sendInput('\u0003')); $('terminal-reconnect').addEventListener('click', () => { retryCount = 0; connectTerminal(); });
 for (const button of $('terminal-keyboard').querySelectorAll('button')) button.addEventListener('click', () => sendInput(button.dataset.key.replace(/\\u001b/g, '\u001b').replace(/\\u0003/g, '\u0003').replace(/\\u0004/g, '\u0004').replace(/\\t/g, '\t')));
-$('job-output-copy').addEventListener('click', () => copyText($('job-detail-output').textContent, 'Job output copied.'));
-for (const action of ['cancel', 'accept']) $(`job-${action}`).addEventListener('click', async () => {
-  const button = $(`job-${action}`); button.disabled = true; formError('job-detail-error', '');
-  try { await api(`/api/jobs/${encodeURIComponent(selectedJob)}/${action}`, { method: 'POST', body: {} }); await refreshJobDetail(); await refreshState(); toast(action === 'accept' ? 'Result marked as reviewed and accepted.' : 'Cancellation requested.'); }
-  catch (error) { formError('job-detail-error', error); } finally { button.disabled = false; }
-});
-$('job-resolve').addEventListener('click', () => { $('resolve-note').value = ''; formError('resolve-form-error', ''); $('resolve-dialog').showModal(); });
-actionForm('resolve-form', 'resolve-form-error', async () => {
-  const note = $('resolve-note').value.trim();
-  if (note.length < 10) throw new Error('Record at least 10 characters describing your inspection.');
-  await api(`/api/jobs/${encodeURIComponent(selectedJob)}/resolve`, { method: 'POST', body: { note } });
-  $('resolve-dialog').close(); await refreshJobDetail(); await refreshState(); toast('Inspection recorded. The workspace queue is released.');
-});
-$('job-detail-dialog').addEventListener('close', () => { selectedJob = null; });
 $('plan-detail-dialog').addEventListener('close', () => { selectedPlan = null; });
 for (const action of ['run', 'cancel', 'accept']) $(`plan-${action}`).addEventListener('click', async () => {
   if (!selectedPlan || planActionBusy) return; const id = selectedPlan; planActionBusy = true;

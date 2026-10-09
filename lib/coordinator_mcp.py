@@ -17,132 +17,23 @@ MAX_CONTROL_REQUESTS = 2
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 
 
-def schema(properties, required=()):
-    return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
+from coordinator_operations import MCP_NAMES, build_registry, mcp_tools, schema, string, integer
+from operation_contracts import parse_json, validate
 
-
-def string(limit=512, **extra):
-    return {"type": "string", "minLength": 1, "maxLength": limit, **extra}
-
-
-def integer(low, high):
-    return {"type": "integer", "minimum": low, "maximum": high}
-
-
-def tool(name, description, properties, required=(), read=False, idempotent=False):
-    return {"name": name, "description": description, "inputSchema": schema(properties, required),
-            "annotations": {"readOnlyHint": read, "destructiveHint": not read,
-                            "idempotentHint": idempotent, "openWorldHint": not read}}
-
-
-TOOLS = [
-    tool("harness_capabilities", "Discover profiles/tools, models, jobs, memory, skills or recipes on demand. Start with summary.", {
-        "topic": string(enum=["summary", "profile", "models", "jobs", "memory", "skills", "recipes"]),
-        "profile": string(40), "repo": string(4096), "query": string(256), "limit": integer(1, 10), "offset": integer(0, 10000)}, read=True),
-    tool("harness_submit", "Queue a bounded FCC worker. Reuse the same idempotency key for retries. Read workspace tasks cannot edit; edit tasks use a clean Git worktree. Results need independent acceptance.", {
-        "idempotency_key": string(128), "task": string(32768), "workdir": string(4096),
-        "profile": string(40), "mode": string(enum=["read", "edit", "act"]),
-        "only_tools": {"type": "array", "items": string(120), "minItems": 1, "maxItems": 32, "uniqueItems": True},
-        "model": string(160), "timeout": {"type": "number", "minimum": 1, "maximum": 7200},
-        "skills": {"type": "array", "items": string(63), "minItems": 0, "maxItems": 8, "uniqueItems": True},
-        "recipe": string(63),
-        "max_turns": integer(1, 100), "acceptance_criteria": string(8192), "base_commit": string(64),
-        "continue_browser_from": string(80), "handoff_from": string(80), "candidate_id": string(80)},
-        ("idempotency_key", "task", "workdir", "acceptance_criteria"), idempotent=True),
-    tool("harness_wait", "Wait up to 20 seconds for job events after cursor. Keep the returned cursor; reconnect using the same job ID.", {
-        "job_id": string(80), "cursor": integer(0, 2147483647), "timeout": {"type": "number", "minimum": 0, "maximum": 20}},
-        ("job_id",)),
-    tool("harness_result", "Read a bounded job report and artifact references. Process completion and worker success are not independent acceptance.", {
-        "job_id": string(80)}, ("job_id",)),
-    tool("harness_cancel", "Request cooperative cancellation. Already dispatched actions may be partial; inspect evidence before retrying.", {
-        "job_id": string(80)}, ("job_id",), idempotent=True),
-]
+TOOLS = mcp_tools()
 BY_NAME = {entry["name"]: entry for entry in TOOLS}
-
-
-def validate(value, definition):
-    """Validate this deliberately small schema subset without an extra dependency."""
-    kind = definition["type"]
-    if kind == "object":
-        if not isinstance(value, dict) or set(value) - set(definition["properties"]):
-            raise ValueError("Expected an object with documented fields only")
-        if not set(definition["required"]).issubset(value):
-            raise ValueError("Missing required fields")
-        for key, item in value.items():
-            validate(item, definition["properties"][key])
-    elif kind == "string":
-        if not isinstance(value, str) or not definition.get("minLength", 0) <= len(value) <= definition["maxLength"] or "\x00" in value:
-            raise ValueError("String is empty, invalid or exceeds its bound")
-        if "enum" in definition and value not in definition["enum"]:
-            raise ValueError("Unsupported selection")
-    elif kind in {"integer", "number"}:
-        if type(value) not in ((int,) if kind == "integer" else (int, float)) or not definition["minimum"] <= value <= definition["maximum"]:
-            raise ValueError("Number is outside its documented bound")
-    elif kind == "array":
-        if not isinstance(value, list) or not definition["minItems"] <= len(value) <= definition["maxItems"]:
-            raise ValueError("Array is outside its documented bound")
-        for item in value:
-            validate(item, definition["items"])
-        if definition.get("uniqueItems") and len(set(value)) != len(value):
-            raise ValueError("Array must contain unique items")
 
 
 class Server:
     def __init__(self, store):
         self.store = store
+        self.operations = build_registry(store)
         self.initialized = False
 
     def dispatch(self, name, arguments):
-        if name not in BY_NAME:
+        if not isinstance(name, str) or name not in MCP_NAMES:
             raise ValueError("Tool is absent from the coordinator catalog")
-        validate(arguments, BY_NAME[name]["inputSchema"])
-        if name == "harness_capabilities":
-            topic = arguments.get("topic", "summary")
-            if topic == "summary":
-                return {**self.store.capabilities(), "max_wait_seconds": 20,
-                        "queue_progress": "Connected MCP servers reconcile every two seconds; reconnect to resume queued dispatch."}
-            if topic in {"skills", "recipes"}:
-                import skills
-                import task_recipes
-                page = {"query": arguments.get("query", ""), "limit": arguments.get("limit", 10),
-                        "offset": arguments.get("offset", 0)}
-                return (skills.discover(self.store.harness_root / "skills", **page)
-                        if topic == "skills" else task_recipes.discover(**page))
-            if topic == "jobs":
-                return {"jobs": self.store.list(limit=arguments.get("limit", 10))}
-            if topic == "models":
-                import model_policy
-                return {"models": model_policy.REGISTRY, "default_policy": "exact-tool modality and profile default; explicit route; no paid fallback",
-                        "availability": "Registry only. Submission/runner checks a fresh public catalog before inference."}
-            if topic == "profile":
-                # Import the runner as definitions only: it never executes main here.
-                import runpy
-                runner = runpy.run_path(str(ROOT / "bin/harness"), run_name="coordinator_catalog")
-                profile = arguments.get("profile", "workspace")
-                if profile not in runner["PROFILES"]:
-                    raise ValueError("Unknown profile")
-                import tool_capabilities
-                names = runner["permitted_tools"](profile)
-                return {"profile": profile, "tools": names,
-                        "tool_capabilities": [tool_capabilities.describe(name, profile) for name in names],
-                        "exact_tool_requirements": tool_capabilities.requirements(profile, names),
-                        "desktop_lock": runner["uses_desktop_lock"](profile),
-                        "filesystem_not_sandbox": True}
-            if topic == "memory":
-                import verified_memory
-                repo = Path(arguments.get("repo", "")).expanduser().resolve()
-                if not arguments.get("repo") or not any(repo.is_relative_to(root) for root in self.store.allowed_roots):
-                    raise ValueError("Memory requires a repository within the configured roots")
-                return verified_memory.search(ROOT, repo=str(repo), query=arguments.get("query", ""), limit=arguments.get("limit", 5))
-        if name == "harness_submit":
-            return self.store.submit(**arguments)
-        if name == "harness_wait":
-            return self.store.wait(**arguments)
-        if name == "harness_result":
-            return self.store.result(**arguments)
-        if name == "harness_cancel":
-            return self.store.cancel(**arguments)
-        raise ValueError("Unsupported operation")
+        return self.operations.execute(MCP_NAMES[name], arguments)
 
     def handle(self, request):
         invalid = request_error(request)
@@ -212,18 +103,6 @@ def encode_response(response):
             identity = None
         return json.dumps(rpc_error(identity, -32000, "Response exceeds 64 KiB; inspect local evidence instead"))
     return text
-
-
-def parse_json(line):
-    def unique(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("Duplicate key")
-            result[key] = value
-        return result
-    return json.loads(line, object_pairs_hook=unique,
-                      parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Nonfinite number")))
 
 
 def main():

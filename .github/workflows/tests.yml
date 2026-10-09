@@ -43,6 +43,7 @@ jobs:
           npm ci --ignore-scripts
           npm run check
           npm run build
+          npm run test:browser
       - name: Run offline fixtures
         run: |
           FCC_PYTHON="$(command -v python)"

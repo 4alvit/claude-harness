@@ -5,6 +5,10 @@ agent jobs. It runs on the same machine as the command-line tools. Its first
 supported deployment is a local Mac; the Linux procedure below uses the same
 loopback service behind an SSH tunnel.
 
+[Result panels and operation contracts](OPERATIONS_AND_RUNTIME.md#workbench-results-and-artifacts)
+cover the lazy report/artifact viewer, shared read-only HTTP/CLI schemas,
+evidence checks, preview bounds and troubleshooting.
+
 ## What works
 
 - Real xterm.js terminals connected through WebSockets to a private tmux server.

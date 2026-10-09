@@ -6,6 +6,12 @@ starts `bin/harness-mcp` over standard input/output. They share a private SQLite
 job store and the existing runner. They do not need one another's SDK, account,
 conversation history or plugins.
 
+[Runtime and operation contracts](OPERATIONS_AND_RUNTIME.md) explain the shared
+MCP/CLI schema registry, on-demand discovery, frozen process identity and
+compatibility checks. Guarded stale processes refuse mutations; the first
+upgrade from an unguarded version still requires reconnecting every shared-pool
+client, including idle ones.
+
 FCC is the execution route: Claude Code runs against an explicitly selected,
 reviewed free OpenRouter model. It does not turn that model into an Anthropic
 Claude model or guarantee equal reasoning quality. Delegate small, observable

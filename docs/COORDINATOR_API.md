@@ -4,8 +4,14 @@ This reference describes the implemented local coordinator contract. Read
 [COORDINATOR.md](COORDINATOR.md) for architecture and delegation policy,
 [INSTALLATION.md](INSTALLATION.md) for client registration and upgrades, and
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for operational recovery. The authoritative
-schemas and validation are in [coordinator_mcp.py](../lib/coordinator_mcp.py);
+schemas are in [coordinator_operations.py](../lib/coordinator_operations.py),
+shared validation in [operation_contracts.py](../lib/operation_contracts.py),
+and the MCP adapter in [coordinator_mcp.py](../lib/coordinator_mcp.py);
 job policy and persistence are in [coordinator_jobs.py](../lib/coordinator_jobs.py).
+
+See [operation/runtime reference](OPERATIONS_AND_RUNTIME.md) for host CLI usage,
+`harness_capabilities` topics `operations` and `runtime`, exact schema discovery
+and compatibility diagnostics. The parent MCP surface remains five tools.
 
 Use [task recipes](TASK_RECIPES.md) for parent prompts and concrete submissions,
 and [portable evaluation examples](examples/delivery-evaluation/README.md) for
@@ -79,15 +85,17 @@ that the delegated task succeeded.
 
 All arguments are optional:
 
-- `topic`: `summary` by default; also `profile`, `models`, `jobs`, `memory`, `skills` or `recipes`.
+- `topic`: `summary` by default; also `profile`, `models`, `jobs`, `memory`, `skills`, `recipes`, `operations` or `runtime`.
 - `profile`: at most 40 characters; defaults to `workspace` for topic `profile`.
 - `repo`: at most 4,096 characters. Required for topic `memory`; must resolve to
   an existing repository directory within an allowed root.
 - `query`: at most 256 characters and, for memory search, at most 512 UTF-8 bytes.
   If supplied through MCP it must be nonempty; omit it to retrieve recent records
   without a text filter.
-- `limit`: integer from 1 through 10. Defaults to 10 for jobs/skills/recipes, 5 for memory.
-- `offset`: integer from 0 through 10,000, used for skills/recipes metadata pagination; default 0.
+- `limit`: integer from 1 through 10. Defaults to 10 for jobs/skills/recipes/operations, 5 for memory.
+- `offset`: integer from 0 through 10,000, used for skills/recipes/operations metadata pagination; default 0.
+- `name`: at most 120 characters; with topic `operations`, describe that exact
+  operation's input/output schemas instead of listing metadata.
 
 `summary` returns pool policy, supported profiles/modes, current limits and
 acceptance boundaries. `profile` returns the exact profile tool catalog and
@@ -97,10 +105,14 @@ from their selected subset. Submission mode can narrow that catalog further. `mo
 or provider health. The runner and proxy validate fresh model metadata before
 inference. `jobs` returns recent job summaries; it is not a complete paginated
 history API. `memory` performs the bounded, hash-validated search described below.
-`skills` returns names and descriptions only; `recipes` returns bounded task
+`skills` returns names, descriptions and path/hash/size metadata without skill
+bodies; `recipes` returns bounded task
 shapes and hashes. Both accept query/limit/offset and return `next_offset`, with
 null marking the last page. They do not inject worker context automatically.
 See [exact capabilities](CAPABILITIES.md) for recipe semantics and examples.
+`operations` discovers the shared CLI/MCP contracts without expanding the initial
+tool catalog. `runtime` reports the loaded process identity and pool compatibility;
+`summary` includes the same runtime metadata. See [runtime diagnostics](OPERATIONS_AND_RUNTIME.md#runtime-compatibility-and-safe-upgrades).
 
 After upgrading, use `{"topic":"summary"}` from the actual parent chat. The
 deployed feature descriptors include `continue_browser_from`, `handoff_from`,
