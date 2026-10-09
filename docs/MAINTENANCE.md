@@ -86,7 +86,8 @@ roots, state directory, pool limits and runner Python executable. A lost dispatc
 reason to replay mutations. Inspect result evidence before independent acceptance.
 
 The proxy now enforces model-aware admission on initial and continued requests.
-After an upgrade, finish active runs before `bin/proxy stop` / `bin/proxy start`.
+Before an upgrade, finish active runs and disconnect parents as described below;
+stop the proxy before changing source, then restart it after setup.
 `doctor` and runner preflight require `context_admission_policy: 1`. Budget
 rejections need a narrower task/tool selection or bounded handoff; do not bypass
 the policy, change routes silently or count UTF-8 bytes as exact model tokens.
