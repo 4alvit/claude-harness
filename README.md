@@ -97,12 +97,15 @@ For cross-CLI delegation, connect `bin/harness-mcp --allow-root /absolute/projec
 as a stdio MCP server in the parent client. Generate the matching format with
 `bin/coordinator-config --client opencode --allow-root /absolute/project`
 (also `claude`, `agy`, `codex`). See the [complete setup](docs/COORDINATOR.md).
-After upgrading the proxy, restart it when no run is active: the runner now
-requires context admission policy 1, as well as per-run model routing.
-Reconnect the existing `fcc-harness` entry in the parent as well. In the verified
-desktop interface, switch it off and on; there was no Restart button. Confirm
-the new fields with `harness_capabilities` in the same chat before submitting
-work. See [client reconnection](docs/INSTALLATION.md#reconnect-the-parent-mcp-client).
+Before changing an existing installation, follow the
+[upgrade procedure](docs/INSTALLATION.md#upgrade-an-existing-installation): drain
+work, stop every parent connection sharing the pool, stop the proxy, then update
+source and run setup. Restart the proxy and reconnect every parent before
+resuming work. The runner requires context admission policy 1 and per-run model
+routing. In the verified desktop interface, switch the existing `fcc-harness`
+entry off and on; there was no Restart button. Confirm the new fields with
+`harness_capabilities` in each actual parent session before submitting work.
+See [client reconnection](docs/INSTALLATION.md#reconnect-the-parent-mcp-client).
 
 `setup` installs the tested Peekaboo 4.5.0 locally in `.vendor`, verifies the
 archive SHA-256, and generates MCP configurations with absolute paths.

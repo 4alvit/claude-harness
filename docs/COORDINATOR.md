@@ -65,8 +65,10 @@ Use `candidate_id` for a retained immutable code version or the host workflow
 CLI to manage candidate stages. The next stage still has its own task, tool
 subset and budget; none of these fields imports the parent's conversation.
 
-After a server upgrade, [reconnect the actual parent](INSTALLATION.md#reconnect-the-parent-mcp-client)
-and request summary capabilities in that chat. The verified desktop app uses
+Follow the [upgrade procedure](INSTALLATION.md#upgrade-an-existing-installation)
+to drain work and stop every parent sharing the pool before changing source.
+After setup, [reconnect every parent](INSTALLATION.md#reconnect-the-parent-mcp-client)
+and request summary capabilities in each actual session. The verified desktop app uses
 the existing server's off/on switch. Check for `candidate_id`, `workflow`,
 `handoff_from` and `continue_browser_from`, rather than relying on the unchanged
 MCP `serverInfo.version` value. Standalone discovery is a separate connection.

@@ -39,14 +39,23 @@ print(directory / "fixture.json")
 PY
 ```
 
-## 2. Reconnect the actual parent
+## 2. Reconnect every parent sharing the pool
+
+First confirm that the upgrade's
+[all-client disconnection precondition](../../INSTALLATION.md#step-2-disconnect-stop-and-back-up)
+was verified. An idle old stdio server can still reconcile jobs after the checkout
+changes. This walkthrough's new connection cannot replace another client's
+already-loaded code. Account for every client sharing the state directory;
+reconnect each to the upgraded source, or keep unused entries disabled, before
+submitting this acceptance job.
 
 In the desktop app's **Settings → MCP servers**, switch the existing
 **fcc-harness** entry off and on. The verified interface had no Restart button.
 Keep the saved server definition and pool policy. Other clients may require
 reopening their CLI session; see [reconnection](../../INSTALLATION.md#reconnect-the-parent-mcp-client).
 
-Call **harness_capabilities** in the same chat:
+In each reconnected parent, call **harness_capabilities** from the same chat or
+CLI session that will submit work:
 
 ```json
 {"topic": "summary"}
@@ -57,6 +66,9 @@ The successful response must include `continue_browser_from`, `handoff_from`,
 Its profiles must include `semantic` and `headless`. Check the allowed
 roots too. A `Transport closed` response means this chat is still disconnected,
 even if `bin/proxy status` or a separately launched MCP client works.
+When automation is denied access to the parent app, its owner must perform the
+off/on step manually. Until this same-chat call succeeds, record the connection
+as unverified; do not claim that the current chat refreshed.
 
 Also call `harness_capabilities` with `{"topic":"skills","limit":2}` and
 `{"topic":"recipes","limit":2}`. These return bounded discovery metadata;

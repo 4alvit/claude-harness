@@ -421,7 +421,32 @@ an external action did not happen, or rewrite historical evidence to mark it don
 ### Step 2: disconnect, stop and back up
 
 Disable `fcc-harness` in every connected parent and prevent automatic
-reconnection during maintenance. Only after work is quiescent:
+reconnection during maintenance. Verify this precondition before changing source:
+an idle parent still has a live stdio server that can reconcile jobs in its shared
+pool. Updating checkout files or connecting one fresh client does not replace
+those already-loaded processes. This procedure requires a maintenance window;
+it does not provide a zero-downtime upgrade.
+
+Inventory the coordinator processes and their parent PIDs before disconnection,
+then repeat the inventory after disabling the entries:
+
+```bash
+ps -axo pid=,ppid=,lstart=,command= | rg '[/]bin/harness-mcp([[:space:]]|$)'
+```
+
+Match each process's installation path, parent client and configured state
+directory to the pool being upgraded, including entries that use its default
+state directory. Adapt the filter if a configured launcher uses a different
+command; an empty match by itself does not establish a clean stop. Every matching
+old server must have exited, and no parent must recreate it while maintenance is
+in progress. This inventory is not a
+loaded-code version check: a process can still run old Python modules from a
+path whose files have changed. If you cannot account for all pool readers or
+verify that they stopped, record that the precondition is unmet and complete
+disconnection before proceeding. Do not infer a clean stop from an empty job
+queue, a UI toggle alone or one successful new connection.
+
+Only after work is quiescent and all relevant parent servers have stopped:
 
 ```bash
 bin/proxy stop
@@ -479,8 +504,11 @@ for the selected profile. Readiness of unrelated default profiles is separate.
 
 ### Step 5: reconnect and verify actual execution
 
-Re-enable each parent entry and follow [off/on reconnection](#reconnect-the-parent-mcp-client).
-Verify the new capability fields in the actual parent, retrieve retained jobs,
+Re-enable every parent entry sharing the pool and follow
+[off/on reconnection](#reconnect-the-parent-mcp-client). Account for all of the
+entries disabled in Step 2 before resuming submissions; leave unused clients
+disabled until they can reconnect to the upgraded installation. Verify the new
+capability fields in each actual parent, retrieve retained jobs,
 then perform the [three-row acceptance example](examples/post-upgrade/README.md).
 Inspect the observed reads, structured report, arithmetic and unchanged input.
 For code delivery, follow the [complete workflow example](examples/code-workflow/README.md).
@@ -490,6 +518,10 @@ Record the installed SHA, preserved pool policy, proxy readiness, current-chat
 discovery and acceptance evidence separately from historical `.runs`. A passing
 standalone server check followed by `Transport closed` in the chat means the
 installation is ready but that chat still needs reconnection.
+If desktop automation is denied access to the parent app, its owner must perform
+the off/on step manually. Report that connection as unverified until a tool call
+succeeds in the same chat. For mixed-version symptoms, see
+[task-evidence mismatch after an upgrade](TROUBLESHOOTING.md#after-an-upgrade-old-and-new-coordinators-share-a-pool).
 
 ## Backups, relocation and rollback
 
