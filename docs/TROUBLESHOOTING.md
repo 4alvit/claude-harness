@@ -396,6 +396,41 @@ It retains the reservation and never automatically replays the job. Inspect:
    report, if they exist.
 4. The actual files/app/service affected by the task, independently of its prose.
 
+### After an upgrade: old and new coordinators share a pool
+
+A running parent stdio server retains its imported Python code after the checkout
+is updated. Even an idle connection can reconcile shared-pool jobs. One newly
+connected parent does not replace older readers of the same pool, and matching
+paths/startup policy do not establish matching loaded code.
+
+One reproducible failure is `Runner task evidence does not match the submitted
+task`: an older task builder reconstructs the task without
+the recipe acceptance floor, while the new run's retained task correctly
+includes it. The old comparison can mark an otherwise valid run `uncertain`.
+The observed upgrade case had a 160-character recipe acceptance addition; its
+length is specific to that recipe, not a fixed limit. Compare the saved request,
+both retained task files and the old/new `_task_text` implementations before
+attributing a mismatch to this cause. Events do not record the writing server's
+PID, so the event alone cannot identify which old process wrote it.
+
+Pause new submissions and follow the
+[all-client disconnection checks](INSTALLATION.md#step-2-disconnect-stop-and-back-up).
+Reconnect every client sharing the pool against the upgraded source, keeping the
+same state directory and policy. Retrieve `harness_result` for the **same job ID**
+and inspect its existing run ID, report and event history. A current coordinator
+can reconcile the already-completed run without executing the task again; the
+earlier uncertainty event remains part of its history. This is not a guarantee
+that every uncertain job will complete. If the mismatch persists with consistent
+loaded versions, continue the evidence inspection and host resolution below.
+
+Do not submit a replacement job, change its idempotency key, replay the original
+action or edit evidence to resolve this symptom. A fresh standalone MCP check
+does not establish that the original chat or every other pool reader refreshed.
+If UI access to a parent is denied, its owner must reconnect it manually; keep
+that connection's status unverified until a call succeeds from the same chat.
+
+### Resolve remaining uncertainty after inspection
+
 After establishing that the old runner/controller and relevant task descendants
 are no longer active, inspect any partial effects and record a
 bounded inspection file **inside that job's evidence directory or run directory**.

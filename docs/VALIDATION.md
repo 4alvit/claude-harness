@@ -51,8 +51,10 @@ The first Linux run exercised 798 tests with twelve explicit optional skips
 assertion: font layout inserted a space inside the control marker. The fixture
 now compares all marker characters after whitespace normalization, retaining
 the content check. All eight Office tests passed again locally after that
-test-only correction. Current Linux results are attached to
-[PR #10](https://github.com/4alvit/claude-harness/pull/10).
+test-only correction. The final Linux PR run passed **798 tests in 207.258
+seconds, with twelve explicit optional skips**. See the
+[successful fixture job](https://github.com/4alvit/claude-harness/actions/runs/37927824358/job/113811351180)
+and [merged PR #10](https://github.com/4alvit/claude-harness/pull/10).
 
 Private per-attempt logs and generated files remain under `.state`/`.runs` and
 are not distributed with the repository. No Workbench frontend source or bundle
@@ -129,6 +131,58 @@ report recovery, not repair or acceptance of the original task. Both development
 probes are retained and excluded from the 72-attempt baseline. Independent checks
 are recorded privately in `.state/delivery-recovery-v2-verification.json` and
 `.state/delivery-recovery-schema3-verification.json`.
+
+
+### Installed upgrade and live recipe acceptance
+
+The maintained installation was fast-forwarded from `97c686a` to the verified
+PR #10 merge commit `8b0b88d`. Setup regenerated its local MCP profiles, the
+proxy was restarted, and the FCC client/vision compatibility checks and Read
+profile diagnostics passed. Optional runtime paths were saved for Codex,
+Claude CLI, agy and OpenCode. The existing interpreter, allowed root, shared
+pool and concurrency policy were preserved. Local configuration and database
+backups were retained outside Git.
+
+The installed checkout also passed nine headless tests without skips (including
+three real Chromium fixture/cancellation cases), eight Office tests including
+DOCX/PPTX to PDF/PNG and XLSX recalculation, ten semantic scope tests, and nine
+actual Serena queries across Python, Go and TypeScript. These used the saved
+client runtime paths and the installed headless dependency directory, not a
+fallback to the development worktree. The private combined log is
+`.state/post-upgrade-optional-tests.log`.
+
+A fresh stdio connection to that installed shared pool discovered all five
+parent tools, the new profiles, skills and recipes. It submitted one Nemotron
+read task with `repository-diagnosis`, an explicitly reduced `Read` tool subset,
+and the pinned `engineering-diagnosis` skill. Run
+`20261009T121323Z-d54d141d` returned the correct row count (3), displayed total
+(80), computed total (81) and discrepancy (1). Independent inspection verified
+one Read call, one reporting call, no tool errors, the unchanged source hash,
+the pinned skill metadata and the final completed job. There was one model
+attempt and no replay. The coordinator correctly retains
+`independently_accepted:false`; this host inspection does not silently publish
+an acceptance-memory receipt.
+
+This also exposed an upgrade-order mistake: old parent MCP processes were
+still connected to the same pool. The job briefly became `uncertain` before
+its current supervisor recorded completion. Checking the retained evidence
+with old `97c686a` validation reproduces a task-text mismatch: that version
+expects 692 characters, while the new recipe adds a 160-character acceptance
+floor. Current validation accepts the actual 852-character task. The events do
+not identify the writer PID, so no individual old process is attributed. Both
+the transient event and the final result are preserved. This is why the
+[upgrade procedure](INSTALLATION.md#upgrade-an-existing-installation) requires
+all parent connections to stop before changing source; creating one fresh
+connection does not remove old background reconcilers.
+
+The current desktop chat's original MCP connection was still stale at this
+checkpoint. A fresh stdio acceptance run does not prove that chat reconnected.
+Its existing server entry still needs to be switched off and on, along with
+other clients sharing the pool. Computer-use access to the Codex app was
+blocked, so automatic UI reconnection was not performed. Private evidence is
+retained in `.state/scoped-mcp-acceptance.json` (the initial observation),
+`.state/scoped-mcp-acceptance-verification.json` (final independent checks),
+and the unchanged job/run directories.
 
 
 ## 2026-10-08: access management, Mac launcher and startup recovery
