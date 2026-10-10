@@ -1,5 +1,70 @@
 # Validation on this Mac
 
+## 2026-10-10 — retained evidence and native delivery
+
+Development used an isolated worktree from `66d2396`. It did not update the
+primary installation, running proxy, Workbench or existing parent MCP sessions.
+Three agents implemented and cross-reviewed the backends and integration;
+operator documentation remains outside the default worker context.
+
+The parent MCP catalog remains **five tools and 4,118 serialized JSON bytes**,
+identical to the base revision. Shared `CLAUDE.md` remains **3,020 bytes** and a
+workspace/Read worker's assembled static instructions remain **4,546 bytes**.
+The selected evidence instruction file is 887 bytes; the new optional
+specification-conformance skill is 1,029 bytes. These are UTF-8 byte measurements,
+not token counts or complete provider request sizes. No dependency or frontend
+JavaScript source/build input changes are included.
+
+An isolated setup fixture generated all 12 profile configurations. Candidate
+`doctor --profile evidence --model north` reported the selected backend ready,
+with exactly three evidence tools, no native task tools, no image requirement
+and no desktop lock. This is candidate readiness, not a parent-client reconnect.
+
+Independent visual review covered all four diagram layouts and a five-slide
+native PowerPoint fixture converted through the guarded LibreOffice path.
+The fixture contains native column/line charts, a table, text columns and notes;
+its tariff inputs and day-17 billing-cycle text are examples, not a current
+utility-plan import or bill calculation. Chart caches, literal embedded workbook
+cells and native shape types were checked separately from visual layout.
+
+Cross-review fixed a trailing-newline slide overflow, exact-character-boundary
+inspection falsely reporting complete output, incomplete imported chart-value
+previews, stale full-profile test configuration and diagnostics probing a host
+interpreter instead of the configured MCP executable. Embedded chart-workbook
+checks reject unexpected parts, duplicate relationship IDs, hidden out-of-range
+cells, formulas, names and external content.
+
+Three live North attempts used the same synthetic 459,021-byte, 9,000-line log,
+with one known protocol error near its end. The first two found the correct
+packet and source hash but confused the query-match range with the full error
+line; one also changed a printed identifier. Those are failed citation
+acceptance attempts, despite their successful process/self-report status.
+The evidence API was then extended to provide separately labelled, bounded
+whole-line citations. The third attempt returned the exact original line, packet,
+source hash and full line range `[453288, 453360)`. Independent byte comparison
+confirmed them. However, its report still blurred complete search coverage with
+reading the entire file, and it required corrections to optional report arguments.
+This is a citation improvement, not a full task-acceptance pass. Retained runs and all attempts remain outside Git; later
+results do not overwrite earlier evidence. Model quality and universal context
+savings are not established by this fixture.
+
+The bundled Office runtime passed **50 targeted tests** without skips, including
+actual guarded conversion and PDF rendering. The installed Claude CLI passed
+**11 loopback catalog tests**; these make no live model request. The first
+standalone catalog invocation omitted the repository library path and failed
+one import; rerunning with the correct path passed. An initial full-suite run
+used a cached, stale full-profile fixture and failed six runner cases; these
+were fixed and independently passed all 66 runner tests before the final suite.
+
+The final required suite completed **905 tests in 264.497 seconds**, with no
+failures/errors and 14 explicit optional-runtime skips. Direct native Office
+checks skipped in the FCC interpreter are covered by the separate 50-test
+bundled-runtime run above. Unavailable optional backends are not new acceptance
+claims. Documentation verification covered 17 changed/new guides: 319 local
+links, 47 anchors, 31 JSON examples and 82 shell blocks. Pure validators also
+accepted two PPTX examples, five diagrams and eight recipe submissions.
+
+
 ## 2026-10-09 — installed rollout and complete-build diagnostics
 
 The primary installation was fast-forwarded from `1f04c2a` to merged revision
