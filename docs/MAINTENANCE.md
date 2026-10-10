@@ -40,7 +40,8 @@ moving an installation with durable jobs or worktrees.
    operations; do not reinstall or reset permissions on every task.
 2. Choose a profile for the task. Use `workspace` for file/code work,
    `browser` for Chrome tabs/pages, `desktop` for native GUI or iPhone Mirroring,
-   `research` for public web search/fetch, `artifacts` for scoped office/PDF work,
+   `research` for public web search/fetch, `evidence` for bounded local text search,
+   `artifacts` for scoped office/PDF work,
    `services` for configured service reads, `services-write` for explicitly
    authorized service mutations, and `full` when a task spans capabilities. Use `observe` for native
    read-only inspection. `bin/harness profiles` prints exact allowed tool names.

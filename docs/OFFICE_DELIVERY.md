@@ -52,7 +52,7 @@ relationships and active document content. The validator joins fragmented Word
 field instructions before rejecting DDE and external include/link fields. It
 also refuses embedded SVG/HTML parts (including renamed parts identified by
 content type), active-object relationships, and external URI targets even when
-a package omits `TargetMode`. Flatten such content into a reviewed raster image
+a package omits `TargetMode`. A narrow exception permits passive, internally referenced chart XLSX data in PPTX: one bounded literal worksheet, no formulas, names, external links or arbitrary embedded objects. See [native presentations](NATIVE_PRESENTATIONS.md). Flatten unsupported content into a reviewed raster image
 or remove the active part before conversion. Spreadsheet conversion is bounded to
 20,000 cells. Supported formula functions are `SUM`, `AVERAGE`, `MIN`, `MAX`,
 `COUNT`, `COUNTA`, `ROUND`, `ABS`, `IF`, `AND`, `OR`, and `NOT`, plus ordinary
@@ -69,6 +69,10 @@ ceiling, and the MCP process stops dispatching more operations when its 128 KiB
 text allowance cannot accommodate another maximum response. Use a bounded
 follow-up instead of asking for entire workbooks.
 
+## Native PowerPoint delivery
+
+`artifact_create` retains the existing title/bullets PPTX input and adds native editable charts, tables, two-column text, notes and bounded style settings. `artifact_inspect` reports bounded chart series/category values, table text and notes; truncation remains explicit. See [complete schema and examples](NATIVE_PRESENTATIONS.md). Rendering is a separate verification step.
+
 ## Static diagrams
 
 `mcp__artifacts__artifact_diagram` accepts a structured diagram:
@@ -83,9 +87,7 @@ follow-up instead of asking for entire workbooks.
 ```
 
 Choose `.svg` or `.html`. The output contains no JavaScript or remote resources;
-labels are escaped as text. There are 1–12 nodes and at most 24 edges in a fixed
-three-column layout. Complex crossing edges may need a different arrangement or
-a custom diagram produced through the workspace tools. Always inspect the saved
+labels are escaped as text. The default `grid` layout keeps the 1–12 node and 24-edge limits. Optional `sequence` (up to six participants), `deployment` (up to four groups), and `changes` (before/after membership) layouts use the same bounded tool. See [layout schemas and examples](DIAGRAM_LAYOUTS.md). Complex graphs may still require a custom diagram. Always inspect the saved
 visual before accepting it; structure validation cannot prove a good layout.
 
 The maintained `document-delivery` and `static-diagrams` skills are original,

@@ -46,8 +46,9 @@ profile, limits, and run evidence are supplied together.
 - [code-simplification](../skills/code-simplification/SKILL.md): reduce complexity while preserving provider behavior and public contracts.
 - [static-diagrams](../skills/static-diagrams/SKILL.md): self-contained accessible HTML/SVG with no default JavaScript or remote assets.
 - [document-delivery](../skills/document-delivery/SKILL.md): verify generated document contents and distinguish structural, rendering and calculation evidence.
+- [spec-conformance](../skills/spec-conformance/SKILL.md): requirement-by-requirement evidence and declared provider coverage for an explicit candidate. Missing evidence remains unverified. Select through the `review-spec` recipe.
 
-These five additional packs are original project instructions. They use a small,
+These six additional packs are original project instructions. They use a small,
 self-contained workflow instead of importing a third-party plugin's entire
 catalog, dependencies or account configuration.
 

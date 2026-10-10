@@ -49,7 +49,7 @@ REGISTRY = {
     "free": {"id": "openrouter/free", "image": True, "role": "Explicit nondeterministic free router"},
 }
 IMAGE_PROFILES = {"observe", "desktop", "artifacts", "full"}
-PROFILES = IMAGE_PROFILES | {"workspace", "browser", "research", "services", "services-write", "semantic", "headless"}
+PROFILES = IMAGE_PROFILES | {"workspace", "browser", "research", "services", "services-write", "semantic", "headless", "evidence"}
 
 
 class ModelPolicyError(ValueError):

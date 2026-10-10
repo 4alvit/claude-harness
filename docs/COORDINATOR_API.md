@@ -144,7 +144,7 @@ Optional arguments:
 
 - `profile`: default `workspace`, at most 40 characters. Supported profiles are
   `observe`, `desktop`, `workspace`, `browser`, `research`, `artifacts`, `services`,
-  `services-write`, `semantic`, `headless` and `full`.
+  `services-write`, `semantic`, `headless`, `evidence` and `full`.
 - `mode`: default `read`; alternatives are `edit` and `act`, with the restrictions
   below.
 - `only_tools`: 1–32 unique exact tool names from the selected profile, each at

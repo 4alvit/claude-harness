@@ -8,11 +8,11 @@ import stat
 
 
 PROFILES = frozenset({"observe", "desktop", "workspace", "browser", "research",
-                      "artifacts", "services", "services-write", "semantic", "headless", "full"})
+                      "artifacts", "services", "services-write", "semantic", "headless", "evidence", "full"})
 NATIVE_TOOLS = frozenset({"Read", "Edit", "Write", "Glob", "Grep", "Bash"})
 SERVER_SECTIONS = {"peekaboo": "desktop", "chrome": "browser", "web": "research",
-                   "artifacts": "artifacts", "services": "services", "semantic": "semantic", "headless": "headless"}
-SECTION_ORDER = ("desktop", "browser", "workspace", "research", "artifacts", "services", "semantic", "headless")
+                   "artifacts": "artifacts", "services": "services", "semantic": "semantic", "headless": "headless", "evidence": "evidence"}
+SECTION_ORDER = ("desktop", "browser", "workspace", "research", "artifacts", "services", "semantic", "headless", "evidence")
 MAX_CONTEXT_BYTES = 64 * 1024
 REPORT_TOOL = "mcp__reporting__report_result"
 

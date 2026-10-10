@@ -6,7 +6,16 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
-## Unreleased — scoped capabilities and verifiable delivery
+## Unreleased — retained evidence and richer delivery
+
+- Add the optional text-only `evidence` profile with immutable, per-run snapshots, literal search and exact byte/line provenance. No external database, model or global hooks are required.
+- Extend PPTX creation with native editable charts, literal chart workbooks, tables, two-column layouts, notes and bounded styling. Inspect chart data and permit only validated passive chart workbooks during Office conversion.
+- Add bounded sequence, deployment and before/after diagram layouts without JavaScript or external assets.
+- Add `review-spec`, `evidence-diagnosis`, `native-presentation` and `structured-diagram` recipes. Keep detailed context opt-in and the parent MCP catalog at five tools.
+- Fix exact-boundary truncation reporting during artifact inspection and probe the configured optional MCP runtime in diagnostics.
+- Regenerate configs using setup after the documented drain/upgrade procedure and reconnect each parent. Existing running sessions do not gain new schemas automatically.
+
+## Previous delivery improvements
 
 - Make Workbench diagnostics reject incomplete split builds, including missing
   result-panel/shared chunks and invalid manifests. Document per-client runtime

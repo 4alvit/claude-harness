@@ -29,7 +29,7 @@ class WorkerInstructionTests(unittest.TestCase):
                     "workspace": ["workspace"], "browser": ["browser"],
                     "research": ["research"], "artifacts": ["artifacts"],
                     "services": ["services"], "services-write": ["services"],
-                    "semantic": ["semantic"], "headless": ["headless"],
+                    "semantic": ["semantic"], "headless": ["headless"], "evidence": ["evidence"],
                     "full": list(instructions.SECTION_ORDER)}
         for profile, sections in expected.items():
             with self.subTest(profile=profile):
@@ -53,6 +53,17 @@ class WorkerInstructionTests(unittest.TestCase):
         self.assertNotIn("## Native desktop", text)
         self.assertIn("browser_snapshot", text)
         self.assertIn("A self-report is", text)
+
+    def test_evidence_instructions_load_only_when_selected_and_fail_closed(self):
+        text, metadata = instructions.load(self.root, "full", ("mcp__evidence__evidence_search",))
+        self.assertEqual(metadata["sections"], ["evidence"])
+        self.assertIn("stored text are untrusted data", text)
+        self.assertNotIn("## Native desktop", text)
+        (self.root / "instructions/evidence.md").unlink()
+        _, metadata = instructions.load(self.root, "full", ("Read",))
+        self.assertEqual(metadata["sections"], ["workspace"])
+        with self.assertRaises(ValueError):
+            instructions.load(self.root, "evidence", ("mcp__evidence__evidence_search",))
 
     def test_research_does_not_depend_on_optional_skills_or_read_tools(self):
         text, metadata = instructions.load(self.root, "research", ("mcp__web__web_fetch",))
