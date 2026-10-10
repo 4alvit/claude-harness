@@ -154,11 +154,13 @@ class RunnerTests(unittest.TestCase):
         (self.root / "mcp.browser.json").write_text(json.dumps({"mcpServers": {"chrome": {"command": "/fixture/chrome"}}}))
         (self.root / "mcp.research.json").write_text(json.dumps({"mcpServers": {"web": {"command": "/fixture/web"}}}))
         (self.root / "mcp.artifacts.json").write_text(json.dumps({"mcpServers": {"artifacts": {"command": "/fixture/artifacts"}}}))
+        (self.root / "mcp.evidence.json").write_text(json.dumps({"mcpServers": {"evidence": {"command": "/fixture/evidence"}}}))
         (self.root / "mcp.full.json").write_text(json.dumps({"mcpServers": {
             "peekaboo": {"command": "/fixture/peekaboo"}, "chrome": {"command": "/fixture/chrome"},
             "web": {"command": "/fixture/web"}, "artifacts": {"command": "/fixture/artifacts"},
             "services": {"command": str(self.root / "integrations/services-mcp"), "args": ["--mode", "read"]},
-            "semantic": {"command": "/fixture/semantic"}, "headless": {"command": "/fixture/headless"}}}))
+            "semantic": {"command": "/fixture/semantic"}, "headless": {"command": "/fixture/headless"},
+            "evidence": {"command": "/fixture/evidence"}}}))
         for profile, mode in (("services", "read"), ("services-write", "write")):
             (self.root / f"mcp.{profile}.json").write_text(json.dumps({"mcpServers": {"services": {
                 "command": str(self.root / "integrations/services-mcp"), "args": ["--mode", mode]}}}))
@@ -220,6 +222,28 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result["model_selection"]["required_capabilities"], ["text", "tools"])
         config = json.loads((Path(result["artifacts"]) / "mcp.run.json").read_text())
         self.assertEqual(set(config["mcpServers"]), {"reporting"})
+
+    def test_evidence_subset_has_only_requested_tools_scoped_roots_and_text_context(self):
+        workdir = self.root / "scoped evidence inputs"
+        workdir.mkdir()
+        selected = "mcp__evidence__evidence_index,mcp__evidence__evidence_search"
+        process, result = self.run_task("structured", "--profile", "evidence", "--only-tools", selected,
+                                        "--workdir", str(workdir), "--model", "north")
+        self.assertEqual(process.returncode, 0)
+        self.assertFalse(result["uses_desktop_lock"])
+        self.assertEqual(result["model_selection"]["required_capabilities"], ["text", "tools"])
+        self.assertEqual(result["worker_instructions"]["sections"], ["evidence"])
+        received = json.loads((workdir / "received.json").read_text())
+        argv = received["argv"]
+        self.assertEqual(argv[argv.index("--tools") + 1], "")
+        self.assertEqual(argv[argv.index("--allowedTools") + 1].split(","),
+                         selected.split(",") + ["mcp__reporting__report_result"])
+        self.assertIn("mcp__evidence__evidence_read", argv[argv.index("--disallowedTools") + 1])
+        self.assertEqual(received["workdir_env"], str(workdir))
+        self.assertEqual(received["artifact_dir_env"], result["artifact_directory"])
+        config = json.loads((Path(result["artifacts"]) / "mcp.run.json").read_text())
+        self.assertEqual(set(config["mcpServers"]), {"evidence", "reporting"})
+        self.assertEqual(result["task_outcome"], "succeeded")
 
     def test_frozen_skills_do_not_read_the_replaced_source(self):
         namespace = runpy.run_path(str(self.runner))

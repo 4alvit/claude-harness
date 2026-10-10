@@ -856,6 +856,21 @@ for disabling access and handling address changes.
   `requires_image` discovery metadata. A screenshot/PDF-image tool still needs
   an image-capable route. Use a narrower text subset when appropriate; never
   silently change the requested model.
+- **Evidence is missing or the manual check differs from worker readiness:**
+  follow [retained evidence troubleshooting](EVIDENCE_SEARCH.md#troubleshooting-and-verification).
+  `HARNESS_EVIDENCE_PYTHON` affects only `evidence/evidence-mcp`; an invalid
+  explicit override fails without fallback. Generated profiles instead pin the
+  setup-time `FCC_PYTHON` or setup interpreter. Check that command and regenerate
+  profiles after an intentional installation change. A manual wrapper check
+  cannot establish that the generated worker command is valid.
+- **Evidence returns no matches, an offset error or a snapshot failure:** a
+  zero-match result is a valid literal, case-sensitive search, not a tool error.
+  Use returned byte offsets rather than character counts; copied IDs from other
+  runs are not authorization to their stores. Smaller scoped inputs/pages are
+  required for size limits. Preserve suspect snapshots on tamper/integrity
+  errors rather than rewriting hashes. An indexed log or matching excerpt is
+  not independent acceptance; the [evidence guide](EVIDENCE_SEARCH.md) documents
+  completeness flags, retention and every recovery category.
 - **Semantic tool cannot start or says source changed:** follow [SEMANTIC.md](SEMANTIC.md).
   Check the installed executable and language server paths. New source requires
   a fresh session; do not patch the private snapshot or reuse stale query pages.
@@ -867,6 +882,31 @@ for disabling access and handling address changes.
   [OFFICE_DELIVERY.md](OFFICE_DELIVERY.md). Check `HARNESS_SOFFICE`, unsupported
   active content/formulas and the explicit 25-second conversion limit. Use the
   original intact file; do not disable package checks or silently omit formulas.
+- **Native PPTX creation or inspection does not establish visual quality:**
+  [native presentations](NATIVE_PRESENTATIONS.md) require the artifact runtime's
+  existing `pptx` and `openpyxl` modules. Compare embedded chart data, categories
+  and table cells against the supplied inputs; a two-decimal display format
+  does not replace exact tariff values. Split over-dense slides, including text
+  with trailing line breaks. For visual delivery, select conversion/rendering
+  explicitly and review the result. The `native-presentation` recipe includes
+  only creation and inspection, so adding a renderer requires a different
+  explicitly scoped submission, not a hidden fallback.
+- **A structured diagram is rejected or arrows overlap:** check the selected
+  layout's fields, node/edge limits, IDs and phase membership in
+  [diagram layouts](DIAGRAM_LAYOUTS.md#verification-and-troubleshooting).
+  Rewiring uses removed/added edges; changing a label does not change endpoints.
+  Self-messages belong to `sequence`. Split a crowded view rather than claiming
+  a crossing is a connection or requesting an uninstalled external renderer.
+  Structural success still leaves visual review pending.
+- **Specification review is incomplete or a recipe override is rejected:**
+  `review-spec` fixes a read-only workspace catalog and the
+  [`spec-conformance` skill](../skills/spec-conformance/SKILL.md). Supply numbered
+  requirements, an exact candidate and the relevant providers. Mark absent
+  runtime evidence `not verified`; source inspection cannot claim tests were
+  run. Recipe overrides can narrow tools, skills and budgets but cannot add
+  Bash, another skill or more time. Use a separate authorized task for execution
+  or repair; keep the original review evidence. See
+  [focused recipes](TASK_RECIPES.md#focused-evidence-review-and-document-recipes).
 - **Missing report after completed actions:** inspect the original run before
   retrying anything. [Report recovery](RESULTS.md) has an explicit frozen-evidence
   workflow. Its worker has only the reporting tool; the recovery receipt neither

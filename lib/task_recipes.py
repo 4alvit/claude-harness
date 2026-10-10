@@ -6,6 +6,28 @@ import hashlib
 import json
 
 RECIPES = {
+    "evidence-diagnosis": {
+        "description": "Find failures in a retained text snapshot without filling context with the entire log.",
+        "profile": "evidence", "mode": "read",
+        "only_tools": ["mcp__evidence__evidence_index", "mcp__evidence__evidence_search", "mcp__evidence__evidence_read"],
+        "skills": ["engineering-diagnosis"], "timeout": 240, "max_turns": 12,
+        "acceptance": "Cite source hashes and exact ranges; distinguish matched excerpts from complete inspection and hypotheses from observed failures."},
+    "review-spec": {
+        "description": "Check numbered requirements and supported provider behavior against an explicit candidate.",
+        "profile": "workspace", "mode": "read", "only_tools": ["Read", "Glob", "Grep"],
+        "skills": ["spec-conformance"], "timeout": 240, "max_turns": 12,
+        "acceptance": "Return a requirement-by-requirement coverage ledger with candidate evidence, declared provider coverage and explicit unverified items."},
+    "native-presentation": {
+        "description": "Create and inspect editable PowerPoint charts, tables and text from supplied data.",
+        "profile": "artifacts", "mode": "act",
+        "only_tools": ["mcp__artifacts__artifact_create", "mcp__artifacts__artifact_inspect"],
+        "skills": ["document-delivery"], "timeout": 300, "max_turns": 12,
+        "acceptance": "Verify slide text, table cells and chart series against supplied data; disclose whether independent rendering and visual review were performed."},
+    "structured-diagram": {
+        "description": "Create a bounded grid, sequence, deployment or before/after diagram from supplied relationships.",
+        "profile": "artifacts", "mode": "act", "only_tools": ["mcp__artifacts__artifact_diagram"],
+        "skills": ["static-diagrams"], "timeout": 180, "max_turns": 8,
+        "acceptance": "Preserve supplied relationships and phase membership; return the saved SVG/HTML and distinguish structural validation from visual review."},
     "repository-diagnosis": {
         "description": "Trace a reported defect to source evidence without changing files.",
         "profile": "workspace", "mode": "read", "only_tools": ["Read", "Glob", "Grep"],

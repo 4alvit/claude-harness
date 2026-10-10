@@ -1,0 +1,21 @@
+#!/bin/bash
+set -euo pipefail
+task_evidence_root="$(cd "$(dirname "$0")" && pwd)"
+if [[ "${HARNESS_EVIDENCE_PYTHON+x}" == x ]]; then
+  task_evidence_python="$HARNESS_EVIDENCE_PYTHON"
+  if [[ "$task_evidence_python" != /* || ! -f "$task_evidence_python" || ! -x "$task_evidence_python" ]]; then
+    echo "HARNESS_EVIDENCE_PYTHON must name an existing absolute Python executable; explicit overrides never fall back." >&2
+    exit 2
+  fi
+else
+  task_evidence_python="$HOME/.local/share/uv/tools/free-claude-code/bin/python"
+  if [[ ! -f "$task_evidence_python" || ! -x "$task_evidence_python" ]]; then
+    task_evidence_python="$(command -v python3 || true)"
+  fi
+  if [[ ! -f "$task_evidence_python" || ! -x "$task_evidence_python" ]]; then
+    echo "Evidence Python is unavailable. Set HARNESS_EVIDENCE_PYTHON to an existing absolute Python executable." >&2
+    exit 2
+  fi
+fi
+umask 077
+exec "$task_evidence_python" "$task_evidence_root/evidence_mcp.py" "$@"

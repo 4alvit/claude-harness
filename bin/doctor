@@ -47,6 +47,7 @@ def profile_readiness(checks):
     artifacts = bool(base and checks.get('artifacts_available') and checks.get('office_converter_available'))
     services = bool(base and checks.get('services_available'))
     semantic = bool(base and checks.get('semantic_available'))
+    evidence = bool(base and checks.get('evidence_available'))
     headless = bool(base and checks.get('headless_available') and checks.get('headless_scope_valid'))
     ready = {
         'screen_only_ready': bool(native and permissions.get('screen_recording') and valid.get('observe')),
@@ -58,8 +59,9 @@ def profile_readiness(checks):
         'services_ready': services and bool(valid.get('services')),
         'services-write_ready': services and bool(valid.get('services-write')),
         'semantic_ready': semantic and bool(valid.get('semantic')),
+        'evidence_ready': evidence and bool(valid.get('evidence')),
         'headless_ready': headless and bool(valid.get('headless')),
-        'full_ready': desktop and browser and research and artifacts and services and semantic and headless and bool(valid.get('full')),
+        'full_ready': desktop and browser and research and artifacts and services and semantic and headless and evidence and bool(valid.get('full')),
     }
     for key in ready:
         profile = 'observe' if key == 'screen_only_ready' else key.removesuffix('_ready')
@@ -80,13 +82,24 @@ def validate_profile_config(runner, profile, selected=None):
 
 def probe_optional_backend(command, configuration, server_name):
     """Use the same inherited and per-server environment as the selected worker."""
-    overrides = (configuration or {}).get('mcpServers', {}).get(server_name, {}).get('env', {})
+    server = (configuration or {}).get('mcpServers', {}).get(server_name, {})
+    overrides = server.get('env', {})
     if (not isinstance(overrides, dict)
             or any(not isinstance(key, str) or not isinstance(value, str)
                    for key, value in overrides.items())):
         raise ValueError('Configured MCP environment must contain string names and values')
     environment = os.environ.copy()
     environment.update(overrides)
+    if 'command' in server:
+        executable, arguments = server['command'], server.get('args', [])
+        if (not isinstance(executable, str) or not executable
+                or not isinstance(arguments, list) or any(not isinstance(value, str) for value in arguments)):
+            raise ValueError('Configured MCP command and arguments must contain strings')
+        # Generated Python backends use an explicit "mcp" subcommand; the
+        # headless adapter and shell launchers instead use their default mode.
+        # Probe the configured executable and script, not another host runtime.
+        arguments = arguments[:-1] if arguments and arguments[-1] == 'mcp' else arguments
+        command = [executable, *arguments, command[-1]]
     return subprocess.run(command, capture_output=True, text=True, timeout=30, env=environment)
 
 
@@ -101,6 +114,7 @@ def selected_readiness(checks, profile, selected):
                  'chrome': checks.get('chrome_connected') and checks.get('chrome_runtime', {}).get('compatible'),
                  'web': checks.get('web_available'), 'artifacts': checks.get('artifacts_available'),
                  'services': checks.get('services_available'), 'semantic': checks.get('semantic_available'),
+                 'evidence': checks.get('evidence_available'),
                  'headless': checks.get('headless_available') and checks.get('headless_scope_valid')}
     ready = ready and all(available.get(server, False) for server in required['mcp_servers'])
     if 'peekaboo' in required['mcp_servers']:
@@ -254,6 +268,7 @@ def main():
         checks['artifacts_error'] = f'{type(error).__name__}: {error}'
     for name, command in {
         'semantic': [os.environ.get('FCC_PYTHON', sys.executable), str(ROOT / 'semantic/semantic_mcp.py'), 'check'],
+        'evidence': [os.environ.get('FCC_PYTHON', sys.executable), str(ROOT / 'evidence/evidence_mcp.py'), 'check'],
         'headless': [shutil.which('node') or 'node', str(ROOT / 'headless/headless-mcp.mjs'), '--check'],
     }.items():
         # Optional backends are never launched by diagnostics for another subset.

@@ -20,6 +20,17 @@ import tool_capabilities as capabilities
 
 
 class CapabilityTests(unittest.TestCase):
+    def test_evidence_profile_is_text_only_and_does_not_expand_other_runs(self):
+        selected = ['mcp__evidence__evidence_index', 'mcp__evidence__evidence_search', 'mcp__evidence__evidence_read']
+        requirements = capabilities.requirements('evidence', selected)
+        self.assertEqual(requirements['mcp_servers'], ['evidence'])
+        self.assertFalse(requirements['requires_image'])
+        self.assertFalse(requirements['desktop_lock'])
+        self.assertIn('read', capabilities.allowed_modes('evidence', selected))
+        config = {'mcpServers': {'evidence': {'command': '/evidence'}, 'artifacts': {'command': '/artifacts'}}}
+        self.assertEqual(capabilities.filter_config(config, 'full', ['mcp__artifacts__artifact_inspect']),
+                         {'mcpServers': {'artifacts': {'command': '/artifacts'}}})
+
     def test_exact_text_subset_does_not_inherit_full_vision_or_gui(self):
         required = capabilities.requirements('full', ['Read'])
         self.assertFalse(required['requires_image'])
@@ -120,6 +131,27 @@ class PinnedContextTests(unittest.TestCase):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 self.submit(recipe='repository-diagnosis', **extra)
 
+    def test_delivery_recipes_submit_with_pinned_skills_and_narrow_text_capabilities(self):
+        for name in ('evidence-diagnosis', 'review-spec', 'native-presentation', 'structured-diagram'):
+            with self.subTest(recipe=name):
+                recipe = task_recipes.get(name)
+                submitted = self.store.submit(task='Use only the supplied synthetic fixture.', workdir=self.root,
+                                              idempotency_key='recipe-' + name, recipe=name,
+                                              acceptance_criteria='Preserve the supplied data exactly.')
+                request = json.loads(self.store._job(submitted['job_id'])['request'])
+                self.assertEqual(request['profile'], recipe['profile'])
+                self.assertEqual(request['mode'], recipe['mode'])
+                self.assertEqual(request['only_tools'], sorted(recipe['only_tools']))
+                self.assertEqual(request['timeout'], recipe['timeout'])
+                self.assertEqual(request['max_turns'], recipe['max_turns'])
+                self.assertEqual(request['selected_model'], model_policy.select_model(
+                    'north', recipe['profile'], offline=True, require_image=False)['fcc_model'])
+                self.assertEqual([item['name'] for item in skills.restore(request['pinned_skills'])], recipe['skills'])
+                self.assertIn(recipe['acceptance'], self.store._task_text(request))
+                with self.assertRaisesRegex(ValueError, 'cannot add capabilities'):
+                    self.store.submit(task='Do not broaden capabilities.', workdir=self.root,
+                                      idempotency_key='widen-' + name, recipe=name, only_tools=['Bash'])
+
     def test_recipe_retry_returns_pinned_version_after_catalog_change(self):
         first = self.submit(recipe='repository-diagnosis')
         request = json.loads(self.store._job(first['job_id'])['request'])
@@ -138,7 +170,7 @@ class PinnedContextTests(unittest.TestCase):
         self.assertTrue(all(set(item) == {'name', 'description'} for item in first['skills']))
         self.assertFalse(first['automatically_injected'])
         recipes = server.dispatch('harness_capabilities', {'topic': 'recipes', 'query': 'diagnosis'})
-        self.assertEqual([item['name'] for item in recipes['recipes']], ['repository-diagnosis'])
+        self.assertEqual([item['name'] for item in recipes['recipes']], ['evidence-diagnosis', 'repository-diagnosis'])
         self.assertEqual(len(coordinator_mcp.TOOLS), 5)
         self.assertLess(len(json.dumps(coordinator_mcp.TOOLS).encode()), 5000)
 
