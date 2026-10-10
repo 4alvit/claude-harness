@@ -1,5 +1,72 @@
 # Validation on this Mac
 
+## 2026-10-09 — installed rollout and complete-build diagnostics
+
+The primary installation was fast-forwarded from `1f04c2a` to merged revision
+`08f2610`. Before changing source, process and lease checks found no parent MCP
+servers, coordinator workers, active CLI parents or queued/active jobs. Codex's
+entry was already disabled. The owned proxy and Workbench service were stopped
+through their lifecycle helpers, and private host-state/source/Git backups were
+made. The running Workbench VM disk was deliberately excluded from the backup
+and left unchanged; this was not a VM snapshot.
+
+The Workbench service and managed Mac app previously pointed to the separate
+`claude-harness-workbench` checkout at `b900b19`. They were deliberately moved
+to the primary installation using the same state directory, interpreter, PATH
+and configuration. Only the service working directory changed. The old checkout,
+running VM and retained tmux shell were preserved. UI check/build and all four
+Chromium result-panel fixtures passed. No runtime dependency was added.
+
+Authenticated HTTP checks on the installed service verified all six built
+HTML/JS/CSS files against their disk SHA-256, all three read-only operations,
+schema discovery and a retained structured report. Its GET result matched the
+registry POST result. Anonymous access failed, and the temporary session cookie
+was rejected after logout. This retained job had no eligible artifacts, so this
+live check did not exercise artifact-byte delivery; the prior fixtures cover it.
+Snapshot comparison preserved all 11 Workbench jobs, two plans, 49 historical
+coordinator jobs, their pool policy, and all 1,156 historical run files. The
+historical uncertain job was neither replayed nor relabelled.
+
+The restarted proxy passed the FCC compatibility checks; both installed
+tokenizer diagnostics were ready and the selected workspace/Read profile was
+ready. One fresh standalone stdio MCP connection exposed the five tools and
+new operation schemas, returned matching loaded/current source hashes and
+revision `08f2610`, and reported compatibility epoch `1` with all three runtime
+readiness booleans true. The pool's recorded runner interpreter was preserved.
+This proves the installed server path, **not a reconnect of the disabled Codex
+chat or untested Claude/agy/OpenCode sessions**.
+
+One live North read attempt used the synthetic three-row fixture. The worker
+read the correct file once, returned three rows and a total of 81, and preserved
+the input. Its first reporting call supplied an object-valued summary and was
+rejected with `INVALID_REPORT`; its second call corrected the summary to a
+string and produced a valid successful report. No task action was repeated.
+Independent inspection therefore verified the arithmetic and final report,
+but the walkthrough's stricter single-report/no-tool-error checks **failed**.
+This attempt is retained as a correction-path observation, not an error-free
+acceptance pass or a general model-quality claim.
+
+A follow-up fixes `workbench doctor` so an incomplete split build cannot report
+ready: the bounded manifest, mandatory result assets and every listed output
+must exist as nonempty regular files. Fifteen focused owner-operation tests
+passed, including missing shared/deferred chunks, malformed manifests, symlinks,
+FIFOs, empty files and read-only behavior. No worker instructions, tool catalogs
+or JavaScript source changed in this follow-up. The installation and post-upgrade
+guides now require per-client runtime identity checks and document deliberate
+service/app relocation with retained state.
+
+The follow-up's full local fixture suite completed **836 tests in 211.845
+seconds**, with zero failures/errors and 14 explicit optional-runtime skips.
+The separate four Chromium result-panel tests passed against the installed UI
+build. Skipped integrations are not new live acceptance evidence. Documentation
+validation checked 59 local links/anchors, balanced fences, 47 Bash blocks and
+seven JSON examples; an independent review found no remaining mismatch in the
+changed implementation or upgrade instructions.
+
+Private backups, process/runtime checks, per-attempt evidence and HTTP results
+are retained outside the repository under the host's `harness-upgrades` state
+directory; credentials and historical task contents are not published here.
+
 ## 2026-10-09 — runtime identity, operation contracts and result panels
 
 This change was developed over `1f04c2a` in the separate

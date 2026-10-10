@@ -422,6 +422,12 @@ and inspect `execution_may_be_live` and `host_checks_may_be_live`. A driver
 interrupt is not worker cancellation. Never infer that a missing process means
 an external action did not happen, or rewrite historical evidence to mark it done.
 
+If Workbench is installed, also record its service's checkout, Python interpreter
+and state directory, and the Mac app's launcher path. They can point to a different
+worktree from the current shell. Use the [Workbench inventory and relocation
+procedure](WORKBENCH.md#upgrade-or-relocate-an-existing-macos-service). Stop new
+Workbench submissions and inspect its active/queued jobs and plans separately.
+
 ### Step 2: disconnect, stop and back up
 
 Disable `fcc-harness` in every connected parent and prevent automatic
@@ -461,6 +467,23 @@ This stops only the owned proxy on 18082. Follow the
 Git/worktree relationships. Keep the backup outside the checkout and private.
 Do not copy a live SQLite database as if it were a coherent backup.
 
+For an installed Workbench service, also stop it through its existing checkout
+before changing that checkout's source or UI assets. Set `workbench_state` to
+its recorded state directory; the value below is the default, not a new instance:
+
+```bash
+workbench_state="$HOME/.local/state/harness-workbench"
+/absolute/current/workbench-checkout/bin/workbench-service stop --state-dir "$workbench_state"
+```
+
+Replace the checkout path before running the command. The macOS helper controls
+one fixed per-user service; `--state-dir` does not select a second service label.
+Stopping disables launchd's automatic restart and preserves state and tmux
+sessions. Graceful shutdown cancels running supervised jobs; finish or explicitly
+cancel and inspect them first. Queued work remains eligible on the next start.
+Back up the existing Workbench state, including `config.json`, while stopped.
+For a foreground or Linux installation, use its existing service lifecycle instead.
+
 ### Step 3: install the approved main revision
 
 Confirm that local source is clean and the intended PR is merged. For a clean
@@ -481,7 +504,7 @@ use `git switch --track -c main origin/main`. If another worktree owns `main`,
 inspect that checkout rather than overriding the ownership guard. The October 6
 upgrade moved from the merged coordinator feature branch to `main` this way.
 
-### Step 4: prepare dependencies and restart the proxy
+### Step 4: prepare dependencies and restart services
 
 Review changed requirements. Preserve the coordinator's interpreter identity.
 Install only the intended optional tokenizer backend/assets using the
@@ -506,14 +529,52 @@ otherwise record the explicit fallback. Both FCC checks must remain compatible.
 the preceding stop/start sequence. `doctor` must report `profile_ready: true`
 for the selected profile. Readiness of unrelated default profiles is separate.
 
+If Workbench's installed service already points to this upgraded checkout,
+rebuild its UI while it is stopped, then start the existing service with the same
+state directory recorded in Step 2:
+
+```bash
+(
+  set -e
+  cd workbench/ui
+  npm ci --ignore-scripts
+  npm run check
+  npm run build
+)
+```
+
+After the build succeeds:
+
+```bash
+bin/workbench-service start --state-dir "$workbench_state"
+bin/workbench doctor --state-dir "$workbench_state" --json
+```
+
+Run the start command only after a successful build. `start` does not replace an
+already-running service; the earlier stop is required. If the service or Mac app
+points to another checkout, follow [deliberate relocation](WORKBENCH.md#upgrade-or-relocate-an-existing-macos-service)
+instead of assuming these commands retarget it. Reload browser tabs after startup
+and inspect the result panels. Workbench health and built assets do not prove that
+parent MCP connections have refreshed.
+
 ### Step 5: reconnect and verify actual execution
 
 Re-enable every parent entry sharing the pool and follow
 [off/on reconnection](#reconnect-the-parent-mcp-client). Account for all of the
 entries disabled in Step 2 before resuming submissions; leave unused clients
-disabled until they can reconnect to the upgraded installation. Verify the new
-capability fields in each actual parent, retrieve retained jobs,
-then perform the [three-row acceptance example](examples/post-upgrade/README.md).
+disabled until they can reconnect to the upgraded installation. In **each actual
+parent session**, call `harness_capabilities` with `{"topic":"runtime"}`. Require
+`runtime.source_matches_loaded`, `runtime.pool_compatible` and
+`runtime.mutation_allowed` to be true, and `compatibility_version` and
+`pool_compatibility_version` to match the reviewed epoch (currently `1`). Compare
+`source_root`, `source_revision` and `loaded_source_sha256` with the intended
+installation; record each connection's `instance_id`, `pid` and `started_at`.
+`current_source_sha256` must equal `loaded_source_sha256`. Old summary fields
+alone cannot establish that the runtime guard is loaded, and
+`legacy_participants_fenced: false` is expected: old processes are not fenced
+retroactively. Retrieve retained jobs, then perform the
+[three-row acceptance example](examples/post-upgrade/README.md), which includes
+the installation fingerprint baseline and bounded operation discovery.
 Inspect the observed reads, structured report, arithmetic and unchanged input.
 For code delivery, follow the [complete workflow example](examples/code-workflow/README.md).
 Neither example is run merely by upgrading source.

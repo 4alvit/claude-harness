@@ -54,14 +54,62 @@ In the desktop app's **Settings → MCP servers**, switch the existing
 Keep the saved server definition and pool policy. Other clients may require
 reopening their CLI session; see [reconnection](../../INSTALLATION.md#reconnect-the-parent-mcp-client).
 
-In each reconnected parent, call **harness_capabilities** from the same chat or
-CLI session that will submit work:
+Record an installation baseline from the intended, reviewed checkout. Set
+`coordinator_state` to the **existing** pool shared by the parents; the value
+below is its default. Use the pool's reviewed Python interpreter if it differs
+from the maintained FCC environment shown here:
+
+```bash
+coordinator_state="$harness_root/.state/coordinator"
+runtime_python="$HOME/.local/share/uv/tools/free-claude-code/bin/python"
+git -C "$harness_root" rev-parse HEAD > "$acceptance_root/installation-revision.txt"
+printf '%s\n' '{"topic":"runtime"}' > "$acceptance_root/runtime-request.json"
+"$runtime_python" "$harness_root/bin/coordinator-operations" \
+  --state-dir "$coordinator_state" execute coordinator.capabilities \
+  --input-file "$acceptance_root/runtime-request.json" \
+  > "$acceptance_root/installation-runtime.json"
+```
+
+This CLI operation is read-only: it does not create or enroll a pool. Before
+the first guarded parent reconnects, an older pool can report no compatibility
+epoch and `pool_compatible: false`; do not reset it. Normal parent startup
+enrolls the compatible pool. The baseline identifies the intended source, not
+the code already loaded in another client. Preserve it privately.
+
+In **each** reconnected parent, call **harness_capabilities** from the same chat
+or CLI session that will submit work:
+
+```json
+{"topic": "runtime"}
+```
+
+Accept that connection only when all of these checks pass:
+
+- `runtime.source_matches_loaded`, `runtime.pool_compatible` and
+  `runtime.mutation_allowed` are `true`.
+- `compatibility_version` and `pool_compatibility_version` are the reviewed
+  epoch, currently `1`.
+- `source_root`, `source_revision` and `loaded_source_sha256` match the baseline
+  from the intended installation, and the revision matches
+  `installation-revision.txt`. `current_source_sha256` equals the loaded hash.
+- The reply includes `instance_id`, `pid`, `started_at`, `loaded_code_sha256`
+  and `loaded_code_scope`. Save this reply under the client's name so each
+  connection is accounted for. Instance IDs and PIDs need not match across
+  clients or the standalone baseline.
+
+The source hash covers the coordinator/runner sources, not all dependencies or
+UI assets; see [runtime scope](../../OPERATIONS_AND_RUNTIME.md#runtime-compatibility-and-safe-upgrades).
+`legacy_participants_fenced: false` is expected and does not excuse an old
+participant still running. A missing runtime topic or mismatched source means
+the connection has not passed, even if earlier feature names are present.
+
+Then call **harness_capabilities** in that same parent:
 
 ```json
 {"topic": "summary"}
 ```
 
-The successful response must include `continue_browser_from`, `handoff_from`,
+The summary must include `continue_browser_from`, `handoff_from`,
 `max_handoff_utf8_bytes: 12288`, `candidate_id`, `workflow` and `optional_context`.
 Its profiles must include `semantic` and `headless`. Check the allowed
 roots too. A `Transport closed` response means this chat is still disconnected,
@@ -70,7 +118,10 @@ When automation is denied access to the parent app, its owner must perform the
 off/on step manually. Until this same-chat call succeeds, record the connection
 as unverified; do not claim that the current chat refreshed.
 
-Also call `harness_capabilities` with `{"topic":"skills","limit":2}` and
+Verify the new contract discovery with `harness_capabilities`
+`{"topic":"operations","name":"coordinator.result"}`; it must return that
+operation's input and output schemas without submitting a job. Also call
+`harness_capabilities` with `{"topic":"skills","limit":2}` and
 `{"topic":"recipes","limit":2}`. These return bounded discovery metadata;
 they do not load instructions into a worker. See [selected skills and recipes](../../TASK_RECIPES.md)
 for optional follow-up submissions. The basic read below intentionally uses
