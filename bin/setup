@@ -57,6 +57,8 @@ def main():
     artifacts = {'command': str(ROOT / 'artifacts/artifacts-mcp'), 'args': []}
     semantic = {'command': os.environ.get('FCC_PYTHON', sys.executable),
                 'args': [str(ROOT / 'semantic/semantic_mcp.py'), 'mcp']}
+    evidence = {'command': os.environ.get('FCC_PYTHON', sys.executable),
+                'args': [str(ROOT / 'evidence/evidence_mcp.py'), 'mcp']}
     headless = {'command': shutil.which('node') or 'node', 'args': [str(ROOT / 'headless/headless-mcp.mjs')]}
     services = service_profiles.mcp_config(ROOT, 'services')['mcpServers']['services']
     services_write = service_profiles.mcp_config(ROOT, 'services-write')['mcpServers']['services']
@@ -66,12 +68,13 @@ def main():
         'mcp.workspace.json': {},
         'mcp.browser.json': {'chrome': chrome},
         'mcp.semantic.json': {'semantic': semantic},
+        'mcp.evidence.json': {'evidence': evidence},
         'mcp.headless.json': {'headless': headless},
         'mcp.research.json': {'web': web},
         'mcp.artifacts.json': {'artifacts': artifacts},
         'mcp.services.json': {'services': services},
         'mcp.services-write.json': {'services': services_write},
-        'mcp.full.json': {'peekaboo': desktop, 'chrome': chrome, 'web': web, 'artifacts': artifacts, 'services': services, 'semantic': semantic, 'headless': headless},
+        'mcp.full.json': {'peekaboo': desktop, 'chrome': chrome, 'web': web, 'artifacts': artifacts, 'services': services, 'semantic': semantic, 'headless': headless, 'evidence': evidence},
     }
     for name, servers in configurations.items():
         config = {'mcpServers': servers}

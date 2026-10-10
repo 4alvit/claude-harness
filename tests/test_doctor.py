@@ -36,6 +36,28 @@ class BrowserReadinessTests(unittest.TestCase):
 
 
 class OptionalProbeEnvironmentTests(unittest.TestCase):
+    def test_probe_uses_configured_interpreter_and_script(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / 'configured evidence.py'
+            script.write_text('import json,sys; print(json.dumps({"mode": sys.argv[1]}))')
+            configuration = {'mcpServers': {'evidence': {
+                'command': sys.executable, 'args': [str(script), 'mcp']}}}
+            result = DOCTOR['probe_optional_backend'](
+                ['/missing/host-python', '/missing/evidence.py', 'check'], configuration, 'evidence')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), {'mode': 'check'})
+
+    def test_probe_does_not_mask_broken_configured_runtime(self):
+        configuration = {'mcpServers': {'evidence': {'command': '/missing/configured-python', 'args': []}}}
+        with self.assertRaises(FileNotFoundError):
+            DOCTOR['probe_optional_backend']([sys.executable, '-V', 'check'], configuration, 'evidence')
+
+    def test_probe_preserves_node_script_and_uses_check_flag(self):
+        configuration = {'mcpServers': {'headless': {'command': '/configured/node', 'args': ['/configured/headless.mjs']}}}
+        with mock.patch.object(DOCTOR['subprocess'], 'run') as launch:
+            DOCTOR['probe_optional_backend'](['/host/node', '/host/headless.mjs', '--check'], configuration, 'headless')
+        self.assertEqual(launch.call_args.args[0], ['/configured/node', '/configured/headless.mjs', '--check'])
+
     def test_probe_uses_only_selected_server_overrides_and_keeps_inheritance(self):
         configuration = {'mcpServers': {
             'semantic': {'env': {'SERENA_EXECUTABLE': '/configured/serena'}},
@@ -82,12 +104,12 @@ class ProfileReadinessTests(unittest.TestCase):
             'permissions': {'required_permissions_granted': True, 'event_synthesizing': True, 'screen_recording': True},
             'chrome_connected': True, 'chrome_runtime': {'compatible': True},
             'web_available': True, 'artifacts_available': True,
-            'services_available': True, 'reporting_available': True, 'semantic_available': True, 'headless_available': True,
+            'services_available': True, 'reporting_available': True, 'semantic_available': True, 'headless_available': True, 'evidence_available': True,
             'office_converter_available': True, 'headless_scope_valid': True,
             'model_profiles': {name: {'verified': True} for name in
-                               ['observe', 'desktop', 'workspace', 'browser', 'research', 'artifacts', 'services', 'services-write', 'semantic', 'headless', 'full']},
+                               ['observe', 'desktop', 'workspace', 'browser', 'research', 'artifacts', 'services', 'services-write', 'semantic', 'headless', 'evidence', 'full']},
             'profile_configs': {name: {'valid': True} for name in
-                                ['observe', 'desktop', 'workspace', 'browser', 'research', 'artifacts', 'services', 'services-write', 'semantic', 'headless', 'full']},
+                                ['observe', 'desktop', 'workspace', 'browser', 'research', 'artifacts', 'services', 'services-write', 'semantic', 'headless', 'evidence', 'full']},
         }
 
     def test_missing_artifact_runtime_does_not_block_other_profiles(self):

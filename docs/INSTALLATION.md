@@ -199,7 +199,7 @@ bin/doctor --profile workspace --model north
 ```
 
 `setup` verifies the downloaded Peekaboo archive, installs it under `.vendor/`,
-writes `.state/peekaboo.json`, and generates nine ignored `mcp*.json` files for
+writes `.state/peekaboo.json`, and generates twelve ignored `mcp*.json` files for
 this checkout. It does not install Python/FCC/Claude/Chrome, sign in to services,
 grant permissions or install a login service. Do not substitute an unreviewed
 Homebrew Peekaboo build for the pinned local binary.
@@ -259,6 +259,20 @@ these base prerequisites. Read the [artifact limits](../artifacts/README.md).
 Explicit DOCX/PPTX-to-PDF conversion and XLSX recalculation additionally require
 [LibreOffice configuration](OFFICE_DELIVERY.md); they are not performed by an
 ordinary inspection or range read.
+
+[Native editable presentations](NATIVE_PRESENTATIONS.md) use the same artifact
+runtime and its existing `python-pptx`/`openpyxl` libraries. Charts retain an
+embedded literal-data workbook; tables and text remain editable. No template
+download, Office GUI automation or new package is required. Creation and data
+inspection can use a text-only model; adding `artifact_render_pdf` requires an
+image-capable route. Conversion/rendering and actual visual acceptance remain
+separate from creating a valid PPTX.
+
+[Structured diagrams](DIAGRAM_LAYOUTS.md) extend the existing `artifact_diagram`
+tool with `grid`, `sequence`, `deployment` and `changes` layouts. They produce
+static SVG/HTML from supplied relationships using local Python code. Do not
+install Graphviz, Inkscape or a remote renderer for these layouts. A saved
+artifact's structural metadata does not establish that its layout was reviewed.
 
 Public research uses the [web adapter](../web/README.md); it does not reuse a
 signed-in browser. Configure service providers with the scoped mechanisms in
@@ -692,11 +706,40 @@ procedure remains a host deployment and does not install the Mac VZ backend.
 
 ## Optional scoped capabilities
 
-After upgrading, run `bin/setup` to generate `mcp.semantic.json` and
-`mcp.headless.json` as well as the existing profiles. They are local absolute
-paths, not portable files to commit. Restart parent MCP connections after
+After upgrading, run `bin/setup` to generate `mcp.semantic.json`,
+`mcp.headless.json` and `mcp.evidence.json` as well as the existing profiles. They
+are local absolute paths, not portable files to commit. Restart parent MCP connections after
 upgrading the coordinator so its new `skills`/`recipe` fields are discovered.
 The coordinator still has five tools and uses the same durable state/pool.
+
+[Retained evidence search](EVIDENCE_SEARCH.md) requires no additional package.
+Its `evidence` profile exposes three text-only tools for bounded UTF-8 snapshot
+indexing, literal search and byte-page retrieval. The runner supplies the task
+workdir and current run artifact directory; the private store remains with that
+run. It does not intercept every tool response or load whole logs into the
+initial prompt. Check the manual adapter and generated worker environment:
+
+```bash
+evidence/evidence-mcp check
+bin/doctor --profile evidence --model north
+```
+
+Generated evidence commands pin `FCC_PYTHON` from setup, or setup's interpreter
+when that variable is absent. `HARNESS_EVIDENCE_PYTHON` applies only to the manual
+wrapper: an invalid explicit override fails, and fallback is available only
+when it is unset. See the [interpreter rules](EVIDENCE_SEARCH.md#installation-and-capability-selection)
+before diagnosing a difference between a manual check and a worker launch.
+
+The maintained `evidence-diagnosis`, `native-presentation`, `structured-diagram`
+and `review-spec` recipes need no additional parent MCP tools. Discover them
+with `harness_capabilities` using `{"topic":"recipes","limit":10}` after
+reconnecting existing clients. The `review-spec` recipe loads the local
+[`spec-conformance` skill](../skills/spec-conformance/SKILL.md) only for the
+selected task. It compares numbered requirements and declared provider behavior
+against an explicit candidate; it does not automatically discover every
+requirement, run tests with a read-only catalog, or accept its own findings.
+See [focused delivery recipes](TASK_RECIPES.md#focused-evidence-review-and-document-recipes)
+for complete submission examples and smaller tool subsets.
 
 Install only the optional runtimes you intend to use:
 

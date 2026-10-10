@@ -33,6 +33,11 @@ remain the worker's default guidance.
 
 ## Coordinate and verify workers
 
+- [Evidence and delivery extensions](EVIDENCE_AND_DELIVERY.md): cross-client recipes, architecture, verification, compact context and publishing.
+- [Retained evidence search](EVIDENCE_SEARCH.md): immutable text snapshots, literal search, exact ranges and continuation.
+- [Native presentations](NATIVE_PRESENTATIONS.md): editable charts/tables, schema, examples, rendering and limits.
+- [Diagram layouts](DIAGRAM_LAYOUTS.md): sequence, deployment and before/after static diagrams.
+
 - [Operation contracts and runtime identity](OPERATIONS_AND_RUNTIME.md): shared
   CLI/MCP/HTTP schemas, lazy Workbench result panels, evidence-bound artifacts,
   compatible pool participants, upgrade diagnostics and examples.

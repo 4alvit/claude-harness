@@ -73,11 +73,11 @@ PPTX uses slides:
 }
 ```
 
-Decks support 1–30 slides. Titles are at most 100 characters; each slide supports up to eight bullets of at most 300 characters, with a bounded estimated body length. The fixed layout is 16:9 with a title and body. For DOCX/PPTX visual review, explicitly convert to PDF with `artifact_office_convert`, then render pages with `artifact_render_pdf`. Text inspection and successful conversion alone do not prove layout quality.
+Decks support 1–30 slides in 16:9 format. The default title/bullets layout remains supported. Slides can also contain editable native charts, tables or two text columns, with speaker notes and restrained deck-wide styling. Strict text, cell and geometry budgets reject oversized content. See [native presentations](../docs/NATIVE_PRESENTATIONS.md) for the exact schemas, bounds and examples. For DOCX/PPTX visual review, explicitly convert to PDF with `artifact_office_convert`, then render pages with `artifact_render_pdf`. Text inspection and successful conversion alone do not prove layout quality.
 
 All creation specifications are limited to 200,000 UTF-8 bytes and 100,000 text characters. Successful creation returns `path`, `format`, `size_bytes`, `sha256`, `simple_structure: true`, and `recalculated: false`.
 
-`artifact_inspect` takes `path` and optional `max_chars` (1–24,000, default 12,000). It returns bounded extracted text, format metadata, and `truncated` plus `untrusted_content: true`. PDF text, DOCX paragraphs/tables, PPTX text frames, and a small XLSX preview are supported. DOCX text is extracted as paragraphs followed by tables, not full document order. XLSX inspection previews at most 20 rows and 12 columns per sheet; use `artifact_sheet_read` for a specific range. Images, charts, notes, comments, and complex layout are not comprehensively interpreted.
+`artifact_inspect` takes `path` and optional `max_chars` (1–24,000, default 12,000). It returns bounded extracted text, format metadata, and `truncated` plus `untrusted_content: true`. PDF text, DOCX paragraphs/tables, PPTX text frames plus bounded native chart/table/notes previews, and a small XLSX preview are supported. DOCX text is extracted as paragraphs followed by tables, not full document order. XLSX inspection previews at most 20 rows and 12 columns per sheet; use `artifact_sheet_read` for a specific range. Images, comments, arbitrary chart types and complex layout are not comprehensively interpreted. Native chart inspection exposes saved values, not independent recalculation; compare them with the supplied inputs.
 
 `artifact_sheet_read` takes `path`, optional `sheet`, required `range`, and optional `max_cells` (1–1,000, default 200). The range must be a single uppercase A1 cell or rectangle such as `A1:D20`. Whole rows, whole columns, named ranges, multiple ranges, and ranges outside Excel bounds are rejected. Omitted `sheet` selects the first sheet. Every requested coordinate is returned across response pages, with null for blank cells.
 
@@ -110,3 +110,5 @@ The tests cover all four actual output formats, Cyrillic PDF text extraction, re
 ## Explicit delivery tools
 
 See [finished documents and diagrams](../docs/OFFICE_DELIVERY.md) for `artifact_office_convert`, `artifact_diagram`, optional LibreOffice installation, paged `artifact_sheet_read` responses, and real-render verification. Ordinary reads still never execute or recalculate formulas.
+
+The diagram tool supports `grid`, `sequence`, `deployment` and `changes` layouts. See [diagram layouts](../docs/DIAGRAM_LAYOUTS.md) for supported fields and examples. Output is static SVG or HTML with no JavaScript.
