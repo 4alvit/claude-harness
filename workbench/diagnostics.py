@@ -1,11 +1,48 @@
 """Read-only diagnostics that never echo configuration or authentication data."""
+import json
+import os
 from pathlib import Path
+import re
 import stat
 
 from .access import server_health
 from .config import read_config
 from .network import lan_status
 from .runtime import owner_info
+
+
+def _ui_assets_ready(directory):
+    """Check the complete split build without opening executable UI content."""
+    try:
+        # Match the HTTP server's manifest size/name limits. A nonblocking,
+        # no-follow open also keeps damaged local builds from hanging doctor.
+        fd = os.open(directory / "asset-manifest.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size >= 32768:
+                return False
+            data = stream.read(32768)
+        if len(data) >= 32768:
+            return False
+        manifest = json.loads(data)
+        if not isinstance(manifest, dict) or type(manifest.get("version")) is not int or manifest["version"] != 1:
+            return False
+        assets = manifest.get("assets")
+        if (manifest.get("entry") != "app.js" or not isinstance(assets, list) or not 1 <= len(assets) <= 64
+                or not all(isinstance(name, str) and re.fullmatch(r"[a-zA-Z0-9_-]+\.(js|css)", name) for name in assets)):
+            return False
+        if (len(set(assets)) != len(assets) or not {"app.js", "app.css", "job-detail.css"}.issubset(assets)
+                or not any(re.fullmatch(r"job-detail-[a-zA-Z0-9_-]+\.js", name) for name in assets)):
+            return False
+        # lstat rejects symlinks just as the public asset handler does; special
+        # files and empty/incomplete outputs are not usable build artifacts.
+        for name in ["index.html", *assets]:
+            info = (directory / name).lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size == 0:
+                return False
+        return True
+    except (OSError, ValueError, RecursionError):
+        return False
 
 
 def diagnose(state, port=18787, *, root=None, config=None):
@@ -22,9 +59,9 @@ def diagnose(state, port=18787, *, root=None, config=None):
         report["config_valid"] = True
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         report["errors"].append("Configuration is missing or invalid. Inspect config.json or run bin/workbench init for a new installation.")
-    report["ui_built"] = all((root / "workbench/ui/dist" / name).is_file() for name in ("index.html", "app.js", "app.css"))
+    report["ui_built"] = _ui_assets_ready(root / "workbench/ui/dist")
     if not report["ui_built"]:
-        report["errors"].append("UI assets are missing. Run npm ci and npm run build in workbench/ui.")
+        report["errors"].append("UI assets or the build manifest are missing, invalid or incomplete. Run npm ci and npm run build in workbench/ui.")
     try:
         owner = owner_info(state)
         report["owner_running"] = owner["running"]
