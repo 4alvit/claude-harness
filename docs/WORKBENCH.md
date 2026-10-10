@@ -130,7 +130,8 @@ bin/workbench-service uninstall
 
 Stopping or uninstalling preserves the private state and tmux sessions. Graceful
 shutdown cancels running supervised jobs and leaves queued jobs for the next start.
-Before moving the checkout, uninstall and install the service from its new path.
+For an upgrade or a change of checkout, follow the
+[service procedure below](#upgrade-or-relocate-an-existing-macos-service).
 HTTP output goes to `service.stdout.log` and `service.stderr.log` under the state
 directory. Request logging is disabled to avoid logging WebSocket CSRF tokens.
 
@@ -168,6 +169,96 @@ both installation commands for custom state. The Mac helper uses local port
 shortcut after stopping the old service. Startup errors open a local diagnostic
 page with the next command to run.
 
+### Upgrade or relocate an existing macOS service
+
+First identify what is installed. Updating the checkout in your terminal does
+not update a service or app bound to a different worktree. These read-only
+commands show the recorded service working directory, interpreter/state arguments
+and the app's launcher, without dumping the instance configuration:
+
+```bash
+workbench_plist="$HOME/Library/LaunchAgents/local.claude-harness.workbench.plist"
+plutil -extract WorkingDirectory raw -o - "$workbench_plist"
+plutil -extract ProgramArguments json -o - "$workbench_plist"
+sed -n '1,8p' "$HOME/Applications/Harness Workbench.app/Contents/MacOS/launcher"
+```
+
+Skip the launcher read if the app was not installed. There is one fixed per-user
+launchd label and app destination; passing a different `--state-dir` to `stop`,
+`start` or `uninstall` does not select another label. Record the current paths
+before proceeding. The plist and launcher show startup configuration, not the
+revision already loaded in a running process.
+
+For an upgrade that retains the same checkout, follow the
+[installation stop/build/start sequence](INSTALLATION.md#step-4-prepare-dependencies-and-restart-services).
+For a deliberate move to another reviewed checkout, replace all placeholder paths
+below with the recorded source, intended target and **same existing** state:
+
+```bash
+workbench_previous="/absolute/current/service-checkout"
+workbench_target="/absolute/reviewed/target-checkout"
+workbench_state="/absolute/existing/workbench-state"
+export FCC_PYTHON="/absolute/reviewed/python"
+```
+
+Preserve the recorded Python interpreter and service PATH unless changing them
+is part of the reviewed upgrade. Check that the target contains the intended
+revision and required local setup. Finish or explicitly cancel and inspect all
+active Workbench jobs/plans, and account for queued work before stopping: starting
+the service resumes dispatch. Prevent new submissions during maintenance.
+
+```bash
+"$workbench_previous/bin/workbench-service" stop --state-dir "$workbench_state"
+```
+
+While stopped, make a private backup of the existing state/configuration and
+preserve referenced workspace/Git metadata. Do not run `workbench init`, replace
+`config.json`, reset either checkout or delete historical jobs to perform an
+upgrade. Build the target's UI before installing its service:
+
+```bash
+(
+  set -e
+  cd "$workbench_target/workbench/ui"
+  npm ci --ignore-scripts
+  npm run check
+  npm run build
+)
+```
+
+After the build succeeds, remove only the old service registration and install
+the target against the preserved state:
+
+```bash
+(
+  set -e
+  "$workbench_previous/bin/workbench-service" uninstall --state-dir "$workbench_state"
+  "$workbench_target/bin/workbench-service" install --state-dir "$workbench_state"
+  "$workbench_target/bin/workbench-service" install-app --state-dir "$workbench_state"
+  "$workbench_target/bin/workbench-service" status --state-dir "$workbench_state"
+  "$workbench_target/bin/workbench" doctor --state-dir "$workbench_state" --json
+)
+```
+
+Run each command only after the preceding one succeeds. `install` starts the
+service immediately through launchd; a second `start` is unnecessary. An existing
+different service definition is deliberately rejected until `uninstall` removes
+its registration. `uninstall` preserves state and tmux sessions. `install-app`
+updates this project's managed app to the new checkout/interpreter and refuses
+to overwrite an unrelated app. It is optional if no Mac shortcut is wanted.
+
+Repeat the inventory, confirm the intended paths, and compare the service PID
+with the owner/health PID reported by `doctor`. Reload the browser and inspect
+retained jobs and result panels. A healthy endpoint alone is not evidence that
+every parent MCP client reconnected; perform the separate
+[per-client runtime checks](examples/post-upgrade/README.md#2-reconnect-every-parent-sharing-the-pool).
+
+Relocating the HTTP service does not rewrite provider command paths, coordinator
+pool policy, historical artifact paths or Git worktree relationships. Inspect
+those references separately and retain the previous checkout while anything
+still depends on it. Keeping the same state retains configuration and history;
+it is not a migration of those external paths.
+
 ### Check instance health
 
 ```bash
@@ -176,7 +267,8 @@ bin/workbench doctor --json
 bin/workbench lan-status
 ```
 
-`doctor` checks configuration, built UI assets, the loopback health endpoint,
+`doctor` checks configuration, the complete UI build manifest and its listed
+assets (including deferred result panels), the loopback health endpoint,
 the responding PID against the selected state's owner lock, and LAN certificate
 health. It is read-only and does not start a service or probe provider accounts,
 remaining quota or credentials. JSON includes the responding version and PID.
