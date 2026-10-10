@@ -163,20 +163,83 @@ class OwnerOperationsTests(unittest.TestCase):
             "projects": {"demo": {"path": str(self.root)}}, "commands": {}, "providers": {}}))
         assets = self.root / "workbench/ui/dist"
         assets.mkdir(parents=True)
-        for name in ("index.html", "app.js", "app.css"):
-            (assets / name).touch()
+        names = ["app.js", "app.css", "job-detail.css", "job-detail-FIXTURE.js", "chunk-FIXTURE.js"]
+        for name in ["index.html", *names]:
+            (assets / name).write_text("fixture")
+        (assets / "asset-manifest.json").write_text(json.dumps({"version": 1, "entry": "app.js", "assets": names}))
+
+    def ui_report(self):
+        with patch("workbench.diagnostics.server_health", return_value=None):
+            return diagnose(self.state, root=self.root)
+
+    def test_doctor_rejects_missing_deferred_and_shared_build_outputs(self):
+        self.config()
+        assets = self.root / "workbench/ui/dist"
+        self.assertTrue(self.ui_report()["ui_built"])
+        for name in ("job-detail.css", "job-detail-FIXTURE.js", "chunk-FIXTURE.js", "asset-manifest.json"):
+            with self.subTest(name=name):
+                path = assets / name
+                original = path.read_bytes()
+                path.unlink()
+                report = self.ui_report()
+                self.assertFalse(report["ui_built"])
+                self.assertTrue(any("build manifest" in error for error in report["errors"]))
+                path.write_bytes(original)
+        self.assertTrue(self.ui_report()["ui_built"])
+
+    def test_doctor_rejects_invalid_or_incomplete_build_manifest(self):
+        self.config()
+        path = self.root / "workbench/ui/dist/asset-manifest.json"
+        manifest = json.loads(path.read_text())
+        cases = [None, [], {}, {**manifest, "version": True}, {**manifest, "entry": "other.js"},
+                 {**manifest, "assets": ["app.js", "app.css"]},
+                 {**manifest, "assets": [*manifest["assets"], "../outside.js"]},
+                 {**manifest, "assets": [*manifest["assets"], "app.js"]},
+                 {**manifest, "assets": [*manifest["assets"], 7]}]
+        for value in cases:
+            with self.subTest(value=value):
+                path.write_text(json.dumps(value))
+                self.assertFalse(self.ui_report()["ui_built"])
+        for raw in (b"{", b"\xff", b" " * 32768, b"[" * 2000):
+            with self.subTest(length=len(raw)):
+                path.write_bytes(raw)
+                self.assertFalse(self.ui_report()["ui_built"])
+
+    def test_doctor_rejects_nonregular_empty_and_linked_build_outputs(self):
+        self.config()
+        assets = self.root / "workbench/ui/dist"
+        for name in ("job-detail-FIXTURE.js", "asset-manifest.json"):
+            path = assets / name
+            original = path.read_bytes()
+            for kind in ("symlink", "fifo", "empty", "directory"):
+                with self.subTest(name=name, kind=kind):
+                    path.unlink()
+                    if kind == "symlink":
+                        path.symlink_to(assets / "app.js")
+                    elif kind == "fifo":
+                        os.mkfifo(path)
+                    elif kind == "directory":
+                        path.mkdir()
+                    else:
+                        path.touch()
+                    self.assertFalse(self.ui_report()["ui_built"])
+                    path.rmdir() if kind == "directory" else path.unlink()
+                    path.write_bytes(original)
 
     def test_doctor_is_read_only_checks_pid_and_omits_secrets(self):
         self.config()
         write_private(self.state / "login-token", "PRIVATE_OWNER_TOKEN")
         with instance_lock(self.state), patch("workbench.diagnostics.server_health", return_value={"version": "0.4", "pid": os.getpid()}):
             before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.state.iterdir()}
+            assets = self.root / "workbench/ui/dist"
+            ui_before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in assets.iterdir()}
             report = diagnose(self.state, root=self.root)
             self.assertTrue(report["healthy"], report)
             self.assertNotIn("PRIVATE_OWNER_TOKEN", json.dumps(report) + summary(report))
             self.assertFalse(report["lan"]["enabled"])
             after = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.state.iterdir()}
             self.assertEqual(before, after)
+            self.assertEqual(ui_before, {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in assets.iterdir()})
         with patch("workbench.diagnostics.server_health", return_value={"version": "0.4", "pid": os.getpid()}):
             report = diagnose(self.state, root=self.root)
         self.assertFalse(report["healthy"])

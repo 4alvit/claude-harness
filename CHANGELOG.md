@@ -8,6 +8,9 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 
 ## Unreleased — scoped capabilities and verifiable delivery
 
+- Make Workbench diagnostics reject incomplete split builds, including missing
+  result-panel/shared chunks and invalid manifests. Document per-client runtime
+  fingerprint checks and controlled service/app relocation with existing state.
 - Add frozen coordinator runtime identity and compatible-pool write guards.
   Observed source drift stops mutations/reconciliation while retaining read-only
   diagnostics; legacy unguarded processes still require a full client reconnect.
