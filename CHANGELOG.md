@@ -19,7 +19,8 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   cannot leave a successful effective task outcome.
 - Bound the complete canonical verification export, including generated quotes,
   to 256 KiB. Keep duplicate report submissions stable during concurrent atomic
-  publication without weakening record integrity checks.
+  publication without weakening record integrity checks. Repeated verification
+  does not accumulate duplicate Python module-search paths in the coordinator.
 - Document installation, rejected-report recovery, claim limits and repeatable
   prompts in the [verification walkthrough](docs/examples/evidence-verification/README.md).
   Existing run evidence is preserved, not backfilled or silently accepted.

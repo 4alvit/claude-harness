@@ -52,6 +52,18 @@ class ReceiptTests(unittest.TestCase):
         self.assertFalse(inspected["narrative_verified"])
         self.assertFalse(inspected["independently_accepted"])
 
+    def test_repeated_verification_does_not_grow_module_search_path(self):
+        original = list(sys.path)
+        self.addCleanup(lambda: sys.path.__setitem__(slice(None), original))
+        library_root = str(ROOT / "lib")
+        sys.path[:] = [entry for entry in sys.path if entry != library_root]
+        claims = [{"source_id": self.source_id, "read_complete": False, "citations": []}]
+        for _ in range(5):
+            self.assertEqual(receipts.inspect_evidence(self.artifacts)["status"], "verified")
+            self.assertTrue(receipts.verify_evidence_report(self.artifacts, claims)["claims_verified"])
+        self.assertEqual(sys.path.count(library_root), 1)
+        self.assertEqual(len(sys.path), len([entry for entry in original if entry != library_root]) + 1)
+
     def test_rejected_admission_and_failed_persistence_do_not_count(self):
         before = self.session.output_bytes
         with self.assertRaises(RuntimeError):

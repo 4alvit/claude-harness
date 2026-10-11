@@ -101,6 +101,13 @@ final boundary regressions and the installed Claude CLI checks. The complete
 Linux suite and Workbench build also run in CI on the pushed revision; consult
 the current PR check rather than an earlier green head.
 
+A subsequent resource check reproduced one duplicate Python module-search
+path per adapter reload. The import path is now inserted only when absent;
+a ten-verification regression checks that it stays bounded. All 79 evidence
+tests passed with this small follow-up, which did not change claim semantics.
+The 968-test local result above precedes this follow-up; CI on the pushed head
+includes the additional regression.
+
 ## 2026-10-10 — evidence coverage and report follow-up
 
 This follow-up is based on `7139fd6`, after PR #14 merged. Three independent

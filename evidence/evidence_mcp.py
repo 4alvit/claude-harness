@@ -13,7 +13,9 @@ import secrets
 import stat
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+LIBRARY_ROOT = str(Path(__file__).resolve().parents[1] / "lib")
+if LIBRARY_ROOT not in sys.path:
+    sys.path.insert(0, LIBRARY_ROOT)
 import evidence_receipts
 
 MAX_FILE = 8 * 1024**2
