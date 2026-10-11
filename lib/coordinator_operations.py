@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from operation_contracts import Operation, Registry
+from evidence_task_contracts import CONTRACT_SCHEMA
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -105,6 +106,7 @@ OPERATIONS = (
         "only_tools": {**array(string(120), 32, 1), "uniqueItems": True},
         "model": string(160), "timeout": {"type": "number", "minimum": 1, "maximum": 7200},
         "skills": {**array(string(63), 8), "uniqueItems": True}, "recipe": string(63),
+        "evidence_contract": CONTRACT_SCHEMA,
         "max_turns": integer(1, 100), "acceptance_criteria": string(8192), "base_commit": string(64),
         "continue_browser_from": string(80), "handoff_from": string(80), "candidate_id": string(80)},
         ("idempotency_key", "task", "workdir", "acceptance_criteria")), SUBMIT_OUTPUT, None, idempotent=True),

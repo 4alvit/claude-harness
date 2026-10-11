@@ -28,6 +28,7 @@ import threading
 import uuid
 
 import code_candidates
+import evidence_task_contracts
 import launch_lifetime
 import run_reports
 import stage_handoff
@@ -302,7 +303,7 @@ class Store:
     def submit(self, *, task, workdir, idempotency_key, profile=None, only_tools=None,
                model=None, timeout=None, max_turns=None, acceptance_criteria="", mode=None, base_commit=None,
                continue_browser_from=None, handoff_from=None, candidate_id=None, dispatch_deadline=None,
-               skills=None, recipe=None):
+               skills=None, recipe=None, evidence_contract=None):
         self.assert_runtime_current()
         recipe_intent = {"task": task, "profile": profile, "mode": mode,
                          "only_tools": sorted(only_tools) if isinstance(only_tools, (list, tuple)) and all(isinstance(t, str) for t in only_tools) else only_tools,
@@ -311,6 +312,10 @@ class Store:
                          "base_commit": base_commit, "continue_browser_from": continue_browser_from,
                          "handoff_from": handoff_from, "candidate_id": candidate_id,
                          "dispatch_deadline": dispatch_deadline}
+        if evidence_contract is not None:
+            evidence_task_contracts.validate_contract(evidence_contract)
+            evidence_contract = json.loads(_json(evidence_contract))
+            recipe_intent["evidence_contract"] = evidence_contract
         # Recipe definitions may evolve after submission. Compare the original
         # caller intent before reading a new recipe or skill version on retries.
         if recipe is not None and isinstance(idempotency_key, str) and isinstance(workdir, (str, Path)):
@@ -369,6 +374,9 @@ class Store:
         request = {"task": task, "workdir": str(directory), "profile": profile, "only_tools": sorted(only_tools),
                    "model": model, "timeout": float(timeout), "max_turns": max_turns,
                    "acceptance_criteria": acceptance_criteria, "mode": mode, "base_commit": base_commit}
+        if evidence_contract is not None:
+            run_reports.validate_evidence_contract(evidence_contract, directory, only_tools)
+            request["evidence_contract"] = evidence_contract
         if skills:
             request["skills"] = list(skills)
         if selected_recipe:
@@ -401,6 +409,8 @@ class Store:
                 if existing["fingerprint"] != fingerprint:
                     raise ValueError("idempotency_key already identifies a different task payload")
                 return {**self._summary(dict(existing)), "deduplicated": True}
+        if acceptance_criteria:
+            request["task_prompt_version"] = 2
         # This is a reviewed route plan, not a live availability/pricing claim.
         # The runner still validates the fresh public catalog before inference.
         from model_policy import select_model
@@ -488,7 +498,10 @@ class Store:
     def _task_text(request):
         text = request["task"]
         if request["acceptance_criteria"]:
-            text += "\n\nAcceptance criteria (the coordinator verifies independently):\n" + request["acceptance_criteria"]
+            label = ("Caller-supplied review criteria (require independent review):"
+                     if request.get("task_prompt_version") == 2 else
+                     "Acceptance criteria (the coordinator verifies independently):")
+            text += "\n\n" + label + "\n" + request["acceptance_criteria"]
         if request.get("recipe_snapshot"):
             text += "\n\nRecipe acceptance floor (in addition to this task's criteria):\n" + request["recipe_snapshot"]["acceptance"]
         if request.get("stage_handoff"):
@@ -816,6 +829,11 @@ class Store:
         request = json.loads(row["request"])
         if status.get("profile") != request["profile"]:
             raise ValueError("Runner evidence profile does not match its job")
+        evidence_contract = request.get("evidence_contract")
+        contract_sha256 = (evidence_task_contracts.contract_digest(evidence_contract)
+                           if evidence_contract is not None else None)
+        if status.get("evidence_contract_sha256") != contract_sha256:
+            raise ValueError("Runner evidence contract does not match its submitted job")
         if not row["launch_intent"]:
             raise ValueError("Runner evidence appeared before this job was claimed")
         expected_task = self._task_text(request)
@@ -859,6 +877,8 @@ class Store:
             result = _read_json(directory / "result.json", 1048576)
             if result.get("status") != status["status"]:
                 raise ValueError("Runner status and result disagree")
+            if result.get("evidence_contract_sha256") != contract_sha256:
+                raise ValueError("Runner result contract does not match its submitted job")
             report = result.get("worker_report")
             if report is not None:
                 try:
@@ -868,11 +888,15 @@ class Store:
             process_completed = (status["status"] == "completed"
                                  and type(status.get("exit_code")) is int and status["exit_code"] == 0)
             outcome = report["outcome"] if process_completed and report else "unverified"
-            if process_completed and any("task_outcome" in record and record["task_outcome"] != outcome
-                                         for record in (status, result)):
-                raise ValueError("Runner task outcome disagrees with its validated report")
+            context_path = directory / run_reports.CONTEXT_FILE
+            if evidence_contract is not None or context_path.exists() or context_path.is_symlink():
+                try:
+                    pinned_contract = run_reports.load_evidence_contract(directory)
+                except run_reports.ReportError as error:
+                    raise ValueError("Runner pinned evidence contract could not be verified") from error
+                if pinned_contract != evidence_contract:
+                    raise ValueError("Runner pinned evidence contract differs from its submitted job")
             try:
-                context_path = directory / run_reports.CONTEXT_FILE
                 # A legacy run without reporting context has no new evidence
                 # contract. New runs pin that contract in their private context.
                 if (not context_path.exists() and not context_path.is_symlink()
@@ -886,6 +910,27 @@ class Store:
                 if process_completed:
                     raise ValueError("Runner evidence claims could not be verified") from error
                 verification = {"status": "invalid", "claims_verified": False}
+            task_verification = None
+            if evidence_contract is not None:
+                checked_task = (verification or {}).get("task_verification") or {}
+                if checked_task.get("contract_sha256") != contract_sha256:
+                    checked_task = {}
+                requirements_passed = checked_task.get("requirements_passed") is True
+                contract_passed = bool(process_completed and report and report["outcome"] == "succeeded"
+                                       and type(status.get("process_exit_code")) is int
+                                       and status["process_exit_code"] == 0 and requirements_passed)
+                task_verification = {
+                    "contract_sha256": contract_sha256,
+                    "requirements_passed": requirements_passed,
+                    "contract_passed": contract_passed,
+                    "requirements": [{key: entry[key] for key in ("id", "kind", "passed", "code") if key in entry}
+                                     for entry in checked_task.get("requirements", [])],
+                    "narrative_verified": False, "independently_accepted": False}
+                if outcome == "succeeded" and not contract_passed:
+                    outcome = "unverified"
+            if process_completed and any("task_outcome" in record and record["task_outcome"] != outcome
+                                         for record in (status, result)):
+                raise ValueError("Runner task outcome disagrees with its validated report")
             if verification is not None:
                 # Recompute from source receipts, never copy a stored claim of
                 # verification. Full canonical facts remain in result.json.
@@ -910,6 +955,7 @@ class Store:
                     "runner_model": status["model"], "resolved_upstream_model": None,
                     "task_outcome": outcome, "worker_report": compact,
                     "evidence_verification": verification,
+                    "task_verification": task_verification,
                     # Derive from terminal evidence, including older runs that
                     # predate diagnostics. Do not trust an arbitrary stored blob.
                     "diagnostic": run_reports.result_diagnostic(status["status"], result.get("claude_result"),
@@ -960,6 +1006,8 @@ class Store:
             if owned_exit_code not in (None, 0) and state == "completed":
                 state = "failed"
                 evidence["task_outcome"] = "unverified"
+                if evidence.get("task_verification") is not None:
+                    evidence["task_verification"]["contract_passed"] = False
                 evidence["reason"] = "Runner process exited unsuccessfully despite published completion evidence"
             self._terminal(job_id, state, evidence["reason"], evidence)
             return
@@ -1113,6 +1161,8 @@ class Store:
                                "browser_continuation": request.get("browser_continuation"),
                                "handoff_from": request.get("handoff_from"),
                                "stage_handoff": request.get("stage_handoff", {}).get("metadata"),
+                               "evidence_contract_sha256": (evidence_task_contracts.contract_digest(request["evidence_contract"])
+                                                            if request.get("evidence_contract") else None),
                                "resolved_request_sha256": hashlib.sha256(row["request"].encode()).hexdigest()},
                 "acceptance_criteria": request["acceptance_criteria"][:2048],
                 "acceptance_criteria_truncated": len(request["acceptance_criteria"]) > 2048,
@@ -1273,6 +1323,11 @@ class Store:
                            "--only-tools", ",".join(request["only_tools"]), "--timeout", str(request["timeout"]),
                            "--max-turns", str(request["max_turns"])]
                 command.extend(["--model", request["selected_model"]])
+                if request.get("evidence_contract") is not None:
+                    run_reports.validate_evidence_contract(request["evidence_contract"], workdir, request["only_tools"])
+                    contract_path = directory / "evidence-contract.json"
+                    _write_private(contract_path, _json(request["evidence_contract"]))
+                    command.extend(["--evidence-contract", str(contract_path)])
                 if request.get("pinned_skills"):
                     local_skills.restore(request["pinned_skills"])
                     skills_path = directory / "skills.json"

@@ -8,6 +8,12 @@ small pages with verifiable source locations. They do not execute commands,
 fetch URLs, invoke hooks, summarize content with another model, or promote
 results into accepted memory.
 
+For tasks that require an entire cited line, a complete read or an exact literal
+scan of the full source, add an optional
+[host-authored evidence contract](EVIDENCE_TASK_CONTRACTS.md). It checks those
+requirements against canonical retained evidence before effective success,
+without treating the worker's prose as verified or granting additional tools.
+
 This addresses the useful retrieval idea behind
 [context-mode](https://github.com/mksglu/context-mode) with a deliberately smaller,
 dependency-free adapter. No upstream source is copied and no advertised context

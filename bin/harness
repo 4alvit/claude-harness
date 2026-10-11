@@ -170,6 +170,7 @@ def parser() -> argparse.ArgumentParser:
         run = commands.add_parser(mode, help=help_text)
         if mode == "run":
             run.add_argument("--report-only", action="store_true", help="report recovery with zero task tools; workspace, at most 3 turns, no skill/history/browser context")
+            run.add_argument("--evidence-contract", type=Path, help="host-authored JSON requirements pinned before launch; requires the selected evidence tools")
             run.add_argument("--run-id", help="preassigned coordinator run ID; existing evidence is never reused")
             run.add_argument("--deadline", type=absolute_deadline,
                              help="absolute Unix deadline; preflight consumes this budget and late worker launch is refused")
@@ -610,7 +611,8 @@ def run_task(args: argparse.Namespace) -> int:
         raise ValueError("run-id must have format YYYYMMDDTHHMMSSZ-xxxxxxxx (lowercase hex)")
     inherited_fds = launch_lifetime.inherited_leases(os.environ, assigned_run_id)
     if getattr(args, "report_only", False) and (args.profile != "workspace" or args.only_tools is not None
-            or args.skill or args.skills_file or args.context_from or args.continue_browser or args.max_turns > 3):
+            or args.skill or args.skills_file or args.context_from or args.continue_browser or args.max_turns > 3
+            or getattr(args, "evidence_contract", None)):
         raise ValueError("report-only requires workspace, at most 3 turns and no tools, skills or prior context")
     task = load_task(args)
     selected = () if getattr(args, "report_only", False) else selected_tools(args.profile, args.only_tools)
@@ -629,6 +631,14 @@ def run_task(args: argparse.Namespace) -> int:
     skill_context = local_skills.context(loaded_skills)
     validate_config(args.profile)
     workdir = resolve_workdir(args.workdir)
+    evidence_contract = None
+    contract_sha256 = None
+    if getattr(args, "evidence_contract", None) is not None:
+        import evidence_task_contracts
+        evidence_contract = run_reports.read_evidence_contract(args.evidence_contract)
+        run_reports.validate_evidence_contract(evidence_contract, workdir, selected)
+        contract_sha256 = evidence_task_contracts.contract_digest(evidence_contract)
+        instructions += "\n\n" + evidence_task_contracts.contract_instructions(evidence_contract)
     inherited_browser_session = continued_browser_session(args.continue_browser, args.profile) if args.continue_browser else None
     input_text = historical_context(args.context_from) + task if args.context_from else task
     if loaded_skills:
@@ -692,7 +702,8 @@ def run_task(args: argparse.Namespace) -> int:
     args.mcp_config_path = directory / "mcp.run.json"
     evidence_required = any(tool.startswith("mcp__evidence__") for tool in selected)
     if not interactive:
-        report_nonce = run_reports.prepare_run(directory, run_id, evidence_required=evidence_required)
+        report_nonce = run_reports.prepare_run(directory, run_id, evidence_required=evidence_required,
+                                               evidence_contract=evidence_contract)
         args.control_tools = (run_reports.TOOL_NAME,)
         configuration["mcpServers"]["reporting"] = run_reports.server_config(ROOT)
         instructions += (
@@ -763,6 +774,8 @@ def run_task(args: argparse.Namespace) -> int:
         "lock_file": str(args.lock_file.expanduser()) if uses_desktop_lock(args.profile, selected) else None,
         "transcript_captured": not interactive,
     }
+    if evidence_contract is not None:
+        metadata["evidence_contract_sha256"] = contract_sha256
 
     def finish(status: str, exit_code: int, reason: str, event=None) -> int:
         report = None
@@ -782,6 +795,9 @@ def run_task(args: argparse.Namespace) -> int:
         verification = None
         if report_nonce is not None:
             try:
+                pinned_contract = run_reports.load_evidence_contract(directory)
+                if pinned_contract != evidence_contract:
+                    raise run_reports.ReportError("INVALID_RECORD", "Pinned evidence contract changed after launch")
                 verification = run_reports.verify_evidence_report(directory, report, required=evidence_required)
             except run_reports.ReportError as error:
                 report_error = str(error)
@@ -791,6 +807,20 @@ def run_task(args: argparse.Namespace) -> int:
         if report_error is not None and status == "completed":
             status, exit_code, reason = "invalid_output", 1, "structured report failed validation; no legacy fallback accepted"
         outcome = report["outcome"] if status == "completed" and report else "unverified"
+        contract_fields = {}
+        if evidence_contract is not None:
+            checked_task = (verification or {}).get("task_verification")
+            if not isinstance(checked_task, dict) or checked_task.get("contract_sha256") != contract_sha256:
+                checked_task = evidence_task_contracts.evaluate([], [], evidence_contract)
+            contract_passed = bool(status == "completed" and type(exit_code) is int and exit_code == 0
+                                   and type(metadata.get("process_exit_code")) is int
+                                   and metadata["process_exit_code"] == 0 and report_error is None
+                                   and report and report["outcome"] == "succeeded"
+                                   and checked_task.get("requirements_passed") is True)
+            contract_fields = {"evidence_contract_sha256": contract_sha256,
+                               "task_verification": {**checked_task, "contract_passed": contract_passed}}
+            if outcome == "succeeded" and not contract_passed:
+                outcome = "unverified"
         diagnostic = run_reports.result_diagnostic(status, event, report, report_error)
         if diagnostic and diagnostic["code"] == "context_budget_exceeded":
             reason = "harness context admission rejected accumulated input; inspect evidence and narrow the next task"
@@ -800,12 +830,14 @@ def run_task(args: argparse.Namespace) -> int:
                         report_error=report_error, diagnostic=diagnostic, independently_accepted=False,
                         evidence_verification=verification,
                         finished_at=now(), exit_code=exit_code, reason=reason)
+        metadata.update(contract_fields)
         write_json(directory / "status.json", metadata)
         write_json(directory / "result.json", {"status": status, "task_outcome": outcome,
                                                "reason": reason, "worker_report": report, "claude_result": event,
                                                "report_source": report_source, "report_error": report_error,
                                                "diagnostic": diagnostic,
                                                "evidence_verification": verification,
+                                               **contract_fields,
                                                "independently_accepted": False})
         emit(metadata)
         return exit_code
