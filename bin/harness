@@ -690,8 +690,9 @@ def run_task(args: argparse.Namespace) -> int:
         if origins is not None:
             headless["env"] = {**scoped_env, "CLAUDE_HARNESS_HEADLESS_ORIGINS": json.dumps(origins)}
     args.mcp_config_path = directory / "mcp.run.json"
+    evidence_required = any(tool.startswith("mcp__evidence__") for tool in selected)
     if not interactive:
-        report_nonce = run_reports.prepare_run(directory, run_id)
+        report_nonce = run_reports.prepare_run(directory, run_id, evidence_required=evidence_required)
         args.control_tools = (run_reports.TOOL_NAME,)
         configuration["mcpServers"]["reporting"] = run_reports.server_config(ROOT)
         instructions += (
@@ -778,6 +779,15 @@ def run_task(args: argparse.Namespace) -> int:
             report = worker_report(event)
             if report is not None:
                 report_source = "legacy_final_json"
+        verification = None
+        if report_nonce is not None:
+            try:
+                verification = run_reports.verify_evidence_report(directory, report, required=evidence_required)
+            except run_reports.ReportError as error:
+                report_error = str(error)
+                verification = {"status": "invalid", "claims_verified": False,
+                                "narrative_verified": False, "independently_accepted": False,
+                                "error": str(error)}
         if report_error is not None and status == "completed":
             status, exit_code, reason = "invalid_output", 1, "structured report failed validation; no legacy fallback accepted"
         outcome = report["outcome"] if status == "completed" and report else "unverified"
@@ -788,12 +798,14 @@ def run_task(args: argparse.Namespace) -> int:
             reason = "Claude finished without a valid structured report; task outcome remains unverified"
         metadata.update(status=status, task_outcome=outcome, report_source=report_source,
                         report_error=report_error, diagnostic=diagnostic, independently_accepted=False,
+                        evidence_verification=verification,
                         finished_at=now(), exit_code=exit_code, reason=reason)
         write_json(directory / "status.json", metadata)
         write_json(directory / "result.json", {"status": status, "task_outcome": outcome,
                                                "reason": reason, "worker_report": report, "claude_result": event,
                                                "report_source": report_source, "report_error": report_error,
                                                "diagnostic": diagnostic,
+                                               "evidence_verification": verification,
                                                "independently_accepted": False})
         emit(metadata)
         return exit_code

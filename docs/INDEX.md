@@ -7,6 +7,10 @@ remain the worker's default guidance.
 
 ## Install, operate and publish
 
+- [Evidence report verification](examples/evidence-verification/README.md):
+  install the complete change, run bounded test prompts, and distinguish
+  checked source facts from unverified model conclusions.
+
 - [Harness Workbench](WORKBENCH.md): browser terminals, local Git workspaces,
   bounded jobs, provider limits, macOS service/app shortcut, read-only diagnostics
   and Linux SSH deployment.

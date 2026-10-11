@@ -56,6 +56,63 @@ repeating an application mutation.
 
 ## Runner behavior and review
 
+### Evidence-selected reports
+
+When any retained-evidence tool is selected, a new run pins
+`evidence_required: true` in its private reporting context. Only that run's
+reporting catalog adds the required `evidence_claims` array. Each observed
+source has one `{source_id, read_complete, citations}` claim. `read_complete`
+means cumulative `evidence_read` coverage, not a full search or complete search
+excerpts. Each citation supplies `byte_start` and `byte_end`; the host derives
+the exact quotation and physical line numbers from the retained bytes.
+Optional `quote` and the optional pair `line_start`/`line_end` are additional
+assertions and must match exactly if supplied. Prefer range-only citations to
+avoid retyping source text. There are at most 32 sources, 16 citations
+per source and 2,048 characters per quotation; the existing 96 KiB report limit
+also applies. The canonical inspection plus checked claims is capped at 256 KiB
+of UTF-8 JSON, including text generated from range-only references. Repeating a
+large range cannot bypass this output bound. See the [complete contract](EVIDENCE_SEARCH.md) and
+[runnable walkthrough](examples/evidence-verification/README.md).
+
+The reporting adapter verifies these claims against private response receipts
+and retained source bytes before its exclusive report write. False, missing,
+unreturned or stale claims return `INVALID_REPORT`, `recorded: false`; correct
+only report arguments. The instructions permit at most two corrections; the
+hard execution bounds are the configured max-turns and timeout, not a separate
+per-report attempt counter. A non-succeeded report
+may use `evidence_claims: []`, for example when input retrieval was blocked.
+That exception never produces a verified-claims result. No whole-file read is
+required merely to report a narrow lookup accurately.
+
+Finalization repeats the check against the latest receipts, including for
+legacy final JSON, so that neither a fallback nor reads after publication can
+bypass the contract. If a supplied report fails final verification, a normally
+completed process becomes `invalid_output`; an existing process failure remains
+a failure. A process ending without any valid stored or fallback report remains
+`completed` with an `unverified` task outcome and the missing-report diagnostic. Original
+stored reports are never rewritten. Ordinary profiles keep their original
+catalog and historical runs without the new context are not migrated.
+
+`result.json` and status metadata expose `evidence_verification`. Its `status`
+describes receipt inspection (`verified`, `unavailable` or `invalid`), while
+`claims_verified` separately records a successful structured claim check. These
+are distinct from the worker's task outcome. Canonical `claims` include source
+hashes, coverage and exact citation locations. The coordinator recomputes a
+compact result rather than trusting a stored verification flag. Full evidence
+remains in the referenced run files.
+
+`narrative_verified` and `independently_accepted` remain false. In particular,
+an accurate structured claim does not validate contradictory free text, a
+query-count assertion, the absence of other errors or a causal diagnosis.
+Consumers should use canonical checked facts for coverage/citations and apply
+a separate task-specific acceptance check to conclusions. Receipts attest
+locally admitted responses, not acknowledgement by the model, and are not an
+authentication boundary against the same OS user or a worker with arbitrary
+filesystem-writing tools. Multiple evidence-server sessions remain separate;
+claim verification rejects a combined session history.
+
+### Common result lifecycle
+
 Automated runs add a `reporting` server to their private `mcp.run.json`; static
 profile configurations remain unchanged. `--only-tools` continues to constrain
 task actions. The reporting control tool is added separately, recorded in

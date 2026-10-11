@@ -56,6 +56,18 @@ class InstalledClaudeCatalogTests(unittest.TestCase):
                 for call in result["provider_calls"]:
                     self.assertTrue(call["appended_system_prompt_present"], result)
 
+    def test_evidence_report_schema_is_delivered_only_for_selected_context(self):
+        for required in (False, True):
+            with self.subTest(evidence_required=required):
+                result = self.check([], bare=True, isolated_context=True, reporting_evidence=required)
+                self.assertEqual(result["init_tools"], ["mcp__reporting__report_result"])
+                self.assertGreaterEqual(len(result["provider_calls"]), 2)
+                for call in result["provider_calls"]:
+                    self.assertEqual(len(call["reporting_schemas"]), 1)
+                    schema = call["reporting_schemas"][0]
+                    self.assertEqual("evidence_claims" in schema["required"], required)
+                    self.assertEqual("evidence_claims" in schema["properties"], required)
+
     def test_reviewed_bare_mode_omits_write_even_when_explicitly_selected(self):
         # This detects the installed release's behavior that originally escaped
         # mocked runner checks. A future CLI fix requires reviewing this contract.

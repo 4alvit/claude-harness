@@ -9,8 +9,12 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import stat
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import evidence_receipts
 
 MAX_FILE = 8 * 1024**2
 MAX_STORE = 32 * 1024**2
@@ -219,6 +223,9 @@ class Session:
         # Only admitted responses contribute. Snapshots survive a reconnect;
         # the new process must not claim text returned by the previous one.
         self.coverage = {}
+        self.receipt_session = secrets.token_hex(16)
+        self.receipt_sequence = 0
+        self.receipt_hash = None
 
     @contextmanager
     def store(self):
@@ -253,7 +260,8 @@ class Session:
             fail("PATH_ESCAPE", "Parent traversal is unsupported; use a path within an allowed root.")
         path = candidate if candidate.is_absolute() else self.workdir / candidate
         root = next((root for root in (self.artifacts, self.workdir) if path.is_relative_to(root) and path != root), None)
-        if root is None or ".evidence" in path.relative_to(root).parts:
+        if root is None or any(part in {".evidence", evidence_receipts.RECEIPT_DIRECTORY}
+                               for part in path.relative_to(root).parts):
             fail("PATH_ESCAPE", "Input must be below the workdir or current run artifacts, excluding evidence storage.")
         fd = open_directory(root)
         source = None
@@ -351,6 +359,10 @@ class Session:
     def retrieve(self, name, value):
         with self.store() as directory:
             header, data = self.load(value["source_id"], directory)
+        return self.retrieve_snapshot(name, value, header, data)
+
+    def retrieve_snapshot(self, name, value, header, data):
+        """Pure retrieval reused by the host verifier without filesystem writes."""
         offset = value["offset"]
         check_offset(data, offset)
         result = self.provenance(value["source_id"], header)
@@ -434,6 +446,17 @@ class Session:
             fail("SESSION_LIMIT", "Returning this evidence would exceed the 256 KiB session budget; request a smaller page.")
         if admit is not None:
             admit(result)
+        # Keep machine-verifiable receipts separate from worker-authored reports.
+        # Failed persistence means this response is not admitted or counted.
+        try:
+            with self.store():
+                receipt_hash = evidence_receipts.record_response(
+                    self.artifacts, self.workdir, self.receipt_session,
+                    self.receipt_sequence + 1, self.receipt_hash, name, value, result)
+        except evidence_receipts.EvidenceVerificationError as error:
+            fail(error.code, str(error))
+        self.receipt_sequence += 1
+        self.receipt_hash = receipt_hash
         self.coverage[result["source_id"]] = pending_coverage
         self.output_bytes += size
         return result

@@ -20,6 +20,17 @@ TOOL = {"name": "report_result", "description": (
     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False}}
 
 
+def tool_definition():
+    required = False
+    directory = os.environ.get("HARNESS_RUN_DIR")
+    if directory:
+        try:
+            required = run_reports.evidence_required(Path(directory))
+        except run_reports.ReportError:
+            pass  # Calls fail closed on invalid/missing context; discovery stays read-only.
+    return {**TOOL, "inputSchema": run_reports.report_schema(required)}
+
+
 def dispatch(name: object, arguments: object) -> dict:
     try:
         if name != TOOL["name"]:
@@ -46,7 +57,7 @@ def handle(request: object) -> dict | None:
         result = {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}},
                   "serverInfo": {"name": "claude-harness-reporting", "version": "1.0.0"}}
     elif method == "tools/list":
-        result = {"tools": [TOOL]}
+        result = {"tools": [tool_definition()]}
     elif method == "ping":
         result = {}
     elif method == "tools/call":

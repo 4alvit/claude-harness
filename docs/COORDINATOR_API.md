@@ -436,6 +436,21 @@ that an artifact was created or verified. Reasons are also bounded to 2,000
 characters. Read only the needed local evidence when the compact result is
 insufficient.
 
+Newly reconciled final results validate the worker-report schema and derive
+`task_outcome` from normal process completion and that report. Conflicting
+duplicated outcome fields prevent successful reconciliation. A nonzero runner
+exit observed after result publication leaves the effective outcome unverified.
+
+For receipt-backed evidence runs, `result.evidence_verification` contains
+`status`, `claims_verified`, `source_count` and `citation_count`, plus
+`narrative_verified: false` and `independently_accepted: false`. The coordinator
+recomputes these fields from retained receipts; it does not trust a stored
+verification flag. Generic runs use null. Full canonical source/citation facts
+remain in the referenced `result.json`; compact worker reports omit
+`evidence_claims` and set `truncated: true` when nonempty claims are omitted.
+Legacy runs without the new pinned reporting contract are not retroactively
+required to produce receipts. See [evidence reporting](RESULTS.md#evidence-selected-reports).
+
 Newly reconciled final results include `result.diagnostic`: null or a compact
 `code`, `source`, `retryable_unchanged: false`, and `next_action`. Known codes are
 `context_budget_exceeded`, `max_turns_exceeded`, `invalid_worker_report`, and
