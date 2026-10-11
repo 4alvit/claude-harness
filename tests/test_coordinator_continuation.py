@@ -250,7 +250,7 @@ class CoordinatorContinuationTests(unittest.TestCase):
             with self.subTest(outcome=outcome):
                 path, original = self.change_json(parent, 'result.json', lambda value: value.update(task_outcome=outcome))
                 try:
-                    with self.assertRaisesRegex(ValueError, 'successful execution'):
+                    with self.assertRaisesRegex(ValueError, 'task outcome disagrees with its validated report'):
                         self.submit('bad-' + outcome, handoff_from=parent['job_id'])
                 finally:
                     path.write_bytes(original)
@@ -289,7 +289,7 @@ class CoordinatorContinuationTests(unittest.TestCase):
             with self.subTest(report=report):
                 path, original = self.change_json(parent, 'result.json', lambda value: value.update(worker_report=report))
                 try:
-                    with self.assertRaisesRegex(ValueError, 'schema|requires evidence'):
+                    with self.assertRaisesRegex(ValueError, 'worker report fails the published schema'):
                         self.submit('malformed-' + str(index), continue_browser_from=parent['job_id'])
                 finally:
                     path.write_bytes(original)

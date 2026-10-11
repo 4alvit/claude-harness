@@ -6,6 +6,37 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — evidence report verification
+
+- Retain bounded, run-bound evidence response receipts and reconstruct their
+  coverage from immutable snapshots. Verify structured source coverage and
+  exact citations before report publication and again at run completion.
+  Required claims appear only in evidence-selected worker catalogs. Canonical
+  results supply exact quotations and physical line numbers from byte ranges;
+  supplied quote/line assertions are checked, and free-text diagnosis remains unverified.
+- Recompute compact evidence verification in the coordinator. Validate terminal
+  reports and outcome consistency; a failed worker or a late runner failure
+  cannot leave a successful effective task outcome.
+- Bound the complete canonical verification export, including generated quotes,
+  to 256 KiB. Keep duplicate report submissions stable during concurrent atomic
+  publication without weakening record integrity checks. Repeated verification
+  does not accumulate duplicate Python module-search paths in the coordinator.
+- Document installation, rejected-report recovery, claim limits and repeatable
+  prompts in the [verification walkthrough](docs/examples/evidence-verification/README.md).
+  Existing run evidence is preserved, not backfilled or silently accepted.
+
+## Unreleased — evidence coverage correction
+
+- Separate evidence query coverage, returned text and read-page coverage with
+  bounded per-source session counters and explicitly scoped completeness flags.
+  Rejected output never advances coverage; whole-text delivery still does not
+  establish review, diagnosis or independent acceptance. Add repeatable coverage
+  fixtures and focused reporting guidance without expanding the parent catalog.
+- Clarify required report arrays and omission of unused `next_action`, including
+  actionable validation errors; retain strict schema and single-assignment
+  report semantics. Verify selected instructions reach the installed CLI's
+  initial and continuation requests through a local provider fixture.
+
 ## Unreleased — retained evidence and richer delivery
 
 - Add the optional text-only `evidence` profile with immutable, per-run snapshots, literal search and exact byte/line provenance. No external database, model or global hooks are required.

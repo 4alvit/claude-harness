@@ -30,12 +30,68 @@ REPORT_SCHEMA = {
     "properties": {
         "outcome": {"type": "string", "enum": list(OUTCOMES)},
         "summary": {"type": "string", "minLength": 1, "maxLength": 4000},
-        **{name: {"type": "array", "maxItems": 64,
+        **{name: {"type": "array", "maxItems": 64, "description": description,
                   "items": {"type": "string", "minLength": 1, "maxLength": 2048}}
-           for name in ("evidence", "changes", "blockers")},
-        "next_action": {"type": "string", "minLength": 1, "maxLength": 2000},
+           for name, description in (
+               ("evidence", "Required list. Use [] when none; succeeded requires observed evidence."),
+               ("changes", "Required list. Use [] when no changes were made."),
+               ("blockers", "Required list. Use [] when no blockers remain."))},
+        "next_action": {"type": "string", "minLength": 1, "maxLength": 2000,
+                        "description": "Optional concrete follow-up. Omit this field when none; do not use null or an empty string."},
     },
 }
+
+# This extension is advertised only to runs selecting retained-evidence tools.
+# Keeping it out of REPORT_SCHEMA preserves the other profiles' startup catalog.
+EVIDENCE_CLAIMS_SCHEMA = {
+    "type": "array", "maxItems": 32,
+    "description": "One claim per indexed source. read_complete means all bytes returned by evidence_read, not searched. Empty only when not succeeded. Cite returned byte ranges; the host derives quotes and physical lines.",
+    "items": {"type": "object", "additionalProperties": False,
+              "required": ["source_id", "read_complete", "citations"], "properties": {
+                  "source_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                  "read_complete": {"type": "boolean"},
+                  "citations": {"type": "array", "maxItems": 16, "items": {
+                      "type": "object", "additionalProperties": False,
+                      "required": ["byte_start", "byte_end"], "properties": {
+                          "byte_start": {"type": "integer", "minimum": 0},
+                          "byte_end": {"type": "integer", "minimum": 1},
+                          "quote": {"type": "string", "minLength": 1, "maxLength": 2048,
+                                    "description": "Optional exact-text assertion; omit to let the host quote the retained range."},
+                          "line_start": {"type": "integer", "minimum": 1},
+                          "line_end": {"type": "integer", "minimum": 1},
+                      }}}}}}
+
+
+def report_schema(evidence_required=False):
+    if not evidence_required:
+        return REPORT_SCHEMA
+    return {**REPORT_SCHEMA, "required": [*REPORT_SCHEMA["required"], "evidence_claims"],
+            "properties": {**REPORT_SCHEMA["properties"], "evidence_claims": EVIDENCE_CLAIMS_SCHEMA}}
+
+
+def validate_evidence_claims(value):
+    """Shape only; receipt-backed validation happens separately at publication."""
+    invalid = ReportError("INVALID_REPORT", "evidence_claims must match the published source/citation schema; omit line numbers or supply both physical line_start and line_end.")
+    if not isinstance(value, list) or len(value) > 32:
+        raise invalid
+    for claim in value:
+        if (not isinstance(claim, dict) or set(claim) != {"source_id", "read_complete", "citations"}
+                or not isinstance(claim["source_id"], str) or not re.fullmatch(r"[0-9a-f]{64}", claim["source_id"])
+                or type(claim["read_complete"]) is not bool
+                or not isinstance(claim["citations"], list) or len(claim["citations"]) > 16):
+            raise invalid
+        for citation in claim["citations"]:
+            required = {"byte_start", "byte_end"}
+            if (not isinstance(citation, dict) or not required <= set(citation)
+                    or set(citation) - (required | {"quote", "line_start", "line_end"})
+                    or type(citation["byte_start"]) is not int or type(citation["byte_end"]) is not int
+                    or not 0 <= citation["byte_start"] < citation["byte_end"] <= 8 * 1024**2
+                    or ("quote" in citation and (not isinstance(citation["quote"], str)
+                        or not 1 <= len(citation["quote"]) <= 2048 or "\x00" in citation["quote"]))
+                    or (("line_start" in citation) != ("line_end" in citation))
+                    or any(type(citation[key]) is not int or citation[key] < 1
+                           for key in ("line_start", "line_end") if key in citation)):
+                raise invalid
 
 
 class ReportError(ValueError):
@@ -92,7 +148,13 @@ def _encoded(value: object) -> bytes:
 def validate_report(value: object) -> dict:
     """Validate both structured MCP reports and parsed legacy final JSON."""
     required = {"outcome", "summary", "evidence", "changes", "blockers"}
-    if not isinstance(value, dict) or not required.issubset(value) or set(value) - (required | {"next_action"}):
+    if not isinstance(value, dict):
+        raise ReportError("INVALID_REPORT", "Report fields must match the published schema exactly.")
+    missing = required - set(value)
+    if missing:
+        raise ReportError("INVALID_REPORT", "Report is missing required fields: " + ", ".join(sorted(missing))
+                          + ". Include every required field; use [] for empty lists.")
+    if set(value) - (required | {"next_action", "evidence_claims"}):
         raise ReportError("INVALID_REPORT", "Report fields must match the published schema exactly.")
     if not isinstance(value["outcome"], str) or value["outcome"] not in OUTCOMES:
         raise ReportError("INVALID_REPORT", "Report outcome is unsupported.")
@@ -107,7 +169,9 @@ def validate_report(value: object) -> dict:
         if not isinstance(items, list) or len(items) > 64 or any(not valid_text(item, 2048) for item in items):
             raise ReportError("INVALID_REPORT", f"Report {field} must contain at most 64 nonempty strings of at most 2048 characters.")
     if "next_action" in value and not valid_text(value["next_action"], 2000):
-        raise ReportError("INVALID_REPORT", "Report next_action must be nonempty and at most 2000 characters.")
+        raise ReportError("INVALID_REPORT", "Omit optional next_action when no follow-up is needed; otherwise supply a nonempty string of at most 2000 characters.")
+    if "evidence_claims" in value:
+        validate_evidence_claims(value["evidence_claims"])
     if value["outcome"] == "succeeded" and (not value["evidence"] or value["blockers"]):
         raise ReportError("INVALID_REPORT", "Succeeded requires evidence and no unresolved blockers.")
     if value["outcome"] in {"blocked", "needs_input"} and not value["blockers"]:
@@ -215,7 +279,9 @@ def _context(fd: int, path: Path, run_id: str | None = None, nonce: str | None =
     context = _read_json(fd, CONTEXT_FILE, 4096)
     details = os.fstat(fd)
     expected_keys = {"schema_version", "run_id", "nonce", "directory_device", "directory_inode"}
-    if (set(context) != expected_keys or type(context["schema_version"]) is not int or context["schema_version"] != 1
+    if (set(context) - {"evidence_required"} != expected_keys
+            or ("evidence_required" in context and context["evidence_required"] is not True)
+            or type(context["schema_version"]) is not int or context["schema_version"] != 1
             or context["run_id"] != path.name or (run_id is not None and context["run_id"] != run_id)
             or not isinstance(context["nonce"], str) or not re.fullmatch(r"[0-9a-f]{64}", context["nonce"])
             or type(context["directory_device"]) is not int or context["directory_device"] != details.st_dev
@@ -226,7 +292,7 @@ def _context(fd: int, path: Path, run_id: str | None = None, nonce: str | None =
     return context
 
 
-def prepare_run(directory: Path, run_id: str) -> str:
+def prepare_run(directory: Path, run_id: str, *, evidence_required: bool = False) -> str:
     """Exclusively create context and return a fresh nonce for the runner."""
     path, fd = _open_directory(directory)
     try:
@@ -241,11 +307,43 @@ def prepare_run(directory: Path, run_id: str) -> str:
             raise ReportError("REPORT_EXISTS", "Run directory already contains a report.")
         nonce = secrets.token_hex(32)
         details = os.fstat(fd)
-        _write_exclusive(fd, CONTEXT_FILE, {"schema_version": 1, "run_id": run_id, "nonce": nonce,
-                                          "directory_device": details.st_dev, "directory_inode": details.st_ino})
+        context = {"schema_version": 1, "run_id": run_id, "nonce": nonce,
+                   "directory_device": details.st_dev, "directory_inode": details.st_ino}
+        if evidence_required:
+            context["evidence_required"] = True
+        _write_exclusive(fd, CONTEXT_FILE, context)
         return nonce
     finally:
         os.close(fd)
+
+
+def evidence_required(directory: Path) -> bool:
+    path, fd = _open_directory(directory)
+    try:
+        return _context(fd, path).get("evidence_required", False)
+    finally:
+        os.close(fd)
+
+
+def verify_evidence_report(directory: Path, report: dict | None, *, required=False) -> dict | None:
+    """Recompute narrowly scoped facts; prose and task acceptance remain unverified."""
+    if not required and (report is None or "evidence_claims" not in report):
+        return None
+    import evidence_receipts
+    artifacts = Path(directory) / "artifacts"
+    if report is None:
+        return evidence_receipts.inspect_evidence(artifacts)
+    if required and "evidence_claims" not in report:
+        raise ReportError("INVALID_REPORT", "evidence_claims is required for this run. Include every indexed source, read_complete from coverage.read_tool_complete, and exact returned citations; use [] only for a non-succeeded report.")
+    claims = report.get("evidence_claims", [])
+    if not claims:
+        if report["outcome"] == "succeeded":
+            raise ReportError("INVALID_REPORT", "Succeeded evidence reports require source claims backed by retained tool receipts.")
+        return evidence_receipts.inspect_evidence(artifacts)
+    try:
+        return evidence_receipts.verify_evidence_report(artifacts, claims)
+    except evidence_receipts.EvidenceVerificationError as error:
+        raise ReportError("INVALID_REPORT", str(error)) from error
 
 
 def store_report(directory: Path, value: object) -> dict:
@@ -254,12 +352,26 @@ def store_report(directory: Path, value: object) -> dict:
     path, fd = _open_directory(directory)
     try:
         context = _context(fd, path)
+        # Check exclusive assignment before potentially changed tool evidence.
+        # An already recorded report is never a reason to repeat task actions.
+        # Presence is sufficient here: a concurrent publisher briefly holds
+        # two links while removing its temporary name. Do not read its record.
+        try:
+            os.stat(REPORT_FILE, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            raise ReportError("INVALID_RECORD", "Report record could not be checked safely.") from error
+        else:
+            raise ReportError("REPORT_EXISTS", "A report already exists; reports cannot be replaced or replayed.")
+        verification = verify_evidence_report(path, report, required=context.get("evidence_required", False))
         record = {"schema_version": 1, "run_id": context["run_id"], "nonce": context["nonce"],
                   "reported_at": dt.datetime.now(dt.timezone.utc).isoformat(),
                   "report_sha256": hashlib.sha256(_encoded(report)).hexdigest(), "report": report}
         _write_exclusive(fd, REPORT_FILE, record)
         return {"ok": True, "recorded": True, "outcome": report["outcome"],
                 "run_id": path.name, "independently_verified": False,
+                "evidence_claims_verified": bool(verification and verification["claims_verified"]),
                 "message": "Worker self-report recorded. The orchestrator must inspect independent evidence."}
     finally:
         os.close(fd)

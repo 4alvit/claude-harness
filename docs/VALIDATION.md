@@ -1,5 +1,208 @@
 # Validation on this Mac
 
+## 2026-10-10 — mechanically checked evidence reports
+
+This follow-up starts from `bceb18d` on PR #15. Three agent workstreams audited
+receipt integrity, coordinator acceptance boundaries and independent live
+results. Development and live workers used the separate evidence checkout;
+the installed main checkout, proxy and connected coordinator were not upgraded.
+
+New evidence-selected reports require structured source claims. The host
+reconstructs admitted responses from retained snapshots, checks read coverage,
+quotes and physical lines, and generates canonical facts. Finalization and
+coordinator reconciliation repeat the check. False supplied quotations or line
+numbers are rejected; range-only citations avoid retyping exact text. One
+receipt replay produces inspection and checked claims from the same state.
+Process failure remains failure even when a stored claim is valid.
+
+Ten live trials were retained, with unchanged synthetic tasks and inputs,
+explicit `north`/`nemotron` free routes, the three exact evidence tools,
+180-second timeouts and eight-turn limits. There was no automatic fallback.
+Independent assessment compared source hashes, actual UTF-8 bytes, physical
+lines and interval unions directly with transcripts, rather than using the
+new verifier to judge itself. All ten source/observation checks passed and
+the inputs remained unchanged. This does not mean ten tasks passed.
+
+- The initial required-quote cohort contained four North and two Nemotron
+  runs. Four processes completed normally; five final structured claims were
+  valid, including one whose process later exceeded the turn limit. Four
+  tasks passed manual assessment when canonical host facts were included;
+  only three worker reports were self-contained. Twelve reporting attempts
+  included seven rejected submissions. Two runs were error-free task passes.
+- The final optional-quote cohort repeated all four cases with North. All
+  four processes completed and all four structured claim sets were true.
+  Three tasks passed manual content assessment. In the original lookup, the
+  model selected the query's 20-byte span instead of supplying the requested
+  complete ERROR-line range; this remained a task failure despite a truthful
+  citation. Nine reporting attempts included five rejections, and only two
+  tasks passed without a tool error. The small-file case exceeded the prompted
+  two-correction instruction; the hard limit remains max-turns/timeout.
+
+Across both cohorts: nine final claim sets were mechanically verified, eight
+processes completed, seven tasks passed manual assessment with host facts, six
+raw reports were self-contained, and four tasks passed without errors. These
+small functional cohorts changed schema/instructions and are not a model
+ranking or proof of unrestricted autonomous acceptance. `narrative_verified`
+and `independently_accepted` remain false in every machine result. The checking
+mechanism proves bounded reference facts, not relevance, requested-task
+coverage or exhaustive diagnosis.
+
+Initial run IDs: `20261011T004706Z-0bc33f34`,
+`20261011T004707Z-72a25fd4`, `20261011T004739Z-04a639d2`,
+`20261011T004801Z-617a466d`, `20261011T004831Z-8e775be6`,
+`20261011T004832Z-d8f2ae2d`. Final-cohort IDs:
+`20261011T005210Z-b23be201`, `20261011T005210Z-4eead8d7`,
+`20261011T005210Z-edbe70c9`, `20261011T005210Z-5c97a649`.
+UTC IDs fall on October 10 in America/Los_Angeles. The
+[generator](examples/evidence-coverage/generate.py) and
+[verification walkthrough](examples/evidence-verification/README.md) reproduce
+the task shapes; private run files and all-attempt assessments are archived
+locally, not committed or rewritten.
+
+Compared with `bceb18d`, the generic compact report schema remains 950 UTF-8
+bytes. The selected evidence schema is 1,924 bytes; its capability instructions
+grow from 1,516 to 1,773 bytes. The shared contract remains 3,020 bytes and the
+parent catalog remains five tools. These are byte measurements, not token
+counts. No JavaScript or runtime dependencies were added. Installed-Claude
+loopback checks verify both the selected schema and instructions on initial
+and continuation requests.
+
+Two initial-cohort workers performed additional read/search calls after a
+rejected report instead of limiting recovery to report arguments. Those
+instruction violations remain in the audit; no mutation tool was available.
+
+The full local suite passed **964 tests in 240.818 seconds**, with 14 explicit
+optional-runtime skips. The installed Claude CLI checks passed in that run. The first
+full pass had seven assertion failures because stronger coordinator validation
+rejected malformed/inconsistent evidence before the old expected error path;
+the three message assertions were corrected without weakening any rejection.
+Skipped integrations are not counted as live acceptance.
+
+A final hardening change caps the combined canonical inspection and claims at
+256 KiB, including quotations expanded from range-only references and the final
+verification flags. All 78 focused evidence tests passed after that change.
+An independent boundary test caught a flag appended after the first cap check;
+the complete inspection is now bounded before return. Rechecking all ten original
+retained runs with the final verifier reproduced their stored verification
+objects exactly; this is a compatibility recheck, not ten additional live
+trials or new independent acceptance. Archived run copies were compared
+byte-for-byte with the originals.
+
+The subsequent 966-test full run exposed one concurrent-publication race:
+a duplicate report could be rejected as `INVALID_RECORD` while the winner
+briefly held its publication link and temporary link. The duplicate check now
+tests no-follow path presence without reading that in-progress record; exclusive
+publication and strict validation when reading records are unchanged. A
+deterministic regression holds that exact link window open.
+
+The final local suite completed **968 tests in 240.400 seconds: 954 passed,
+14 optional-runtime checks skipped, zero failures**. This run includes both
+final boundary regressions and the installed Claude CLI checks. The complete
+Linux suite and Workbench build also run in CI on the pushed revision; consult
+the current PR check rather than an earlier green head.
+
+A subsequent resource check reproduced one duplicate Python module-search
+path per adapter reload. The import path is now inserted only when absent;
+a ten-verification regression checks that it stays bounded. All 79 evidence
+tests passed with this small follow-up, which did not change claim semantics.
+The 968-test local result above precedes this follow-up; CI on the pushed head
+includes the additional regression.
+
+## 2026-10-10 — evidence coverage and report follow-up
+
+This follow-up is based on `7139fd6`, after PR #14 merged. Three independent
+agent workstreams reviewed evidence semantics, report validation and live
+acceptance. The main installed checkout/proxy/coordinator was not upgraded.
+Candidate workers used a separate development checkout and the existing proxy;
+all live tasks used synthetic files, exact evidence-only tool allowlists,
+explicit free model routes, 180-second timeouts and eight-turn limits.
+
+The evidence adapter now distinguishes query scanning, a page reaching EOF,
+read-page coverage and all returned source text. Coverage unions count overlap
+once, stay scoped to one source ID and evidence-server process, and advance only
+after payload and MCP wire admission. Review and diagnosis remain unestablished.
+The 34 focused evidence tests passed. Independent checks also compared 320
+per-operation coverage results against byte-set unions and exercised a real
+64 KiB wire rejection; a separate 1,000-case interval-union check passed.
+
+Report validation stays strict and single-assignment. Optional `next_action`
+now explains omission; required arrays explain `[]`, and missing-field errors
+name only known schema fields without echoing arbitrary input. All 41 targeted
+report-related tests passed. A new installed-Claude loopback test verifies the
+exact selected evidence instructions on initial and continuation requests in
+both bare and standard modes. Offline FCC conversion also preserved both saved
+prompt forms. These reconstruct the local delivery path; historical outbound
+provider bodies were not retained, so upstream receipt is not retrospectively
+proven.
+
+The shared contract remains 3,020 UTF-8 bytes and workspace/Read instructions
+remain 4,546. Selected evidence instructions changed from 887 to 1,516 bytes.
+Compact evidence tool metadata grew by 124 bytes and reporting metadata by 323
+bytes; the reporting increase applies to every worker. The five-tool parent
+catalog is unchanged at 4,118 bytes using the earlier JSON measurement format.
+These are serialized byte measurements, not token usage or a context-saving
+benchmark. No dependency or frontend JavaScript changes are included.
+
+
+
+Nine live trials were retained across the instruction refinements, not selected
+from an unreported set. All nine tool traces passed independent byte/text and
+coverage-union comparison against the generated source files; inputs remained
+unchanged. However, all nine workers reported succeeded while only **three of
+nine** met the substantive task acceptance checks:
+
+- North: **one of six** passed, the 123-byte full-read control. Four long-log
+  trials still confused a printed record ID with a physical line number; two
+  also omitted the requested completeness answer. The no-hit trial falsely
+  said the complete log was read despite zero returned source bytes. The first
+  long-log trial needed one report correction for omitted required arrays.
+- Nemotron: **two of three** passed, the original lookup and the variant with a
+  different error outside the target excerpt. Both supplied correct citations
+  and explicitly said the complete log was not read. The no-hit trial returned
+  the correct zero count but omitted the requested reading-completeness answer
+  after reading only 16,384 of 459,008 bytes. It is a failed acceptance trial.
+- All three Nemotron reports omitted the instructed byte-count template; its
+  two substantive task passes are not claims of exact-format compliance.
+  The model routes and task mix differ, and instruction wording changed during
+  the North trials. These small functional trials are not a comparative model
+  benchmark or proof of general reliability. Defaults and fallback policy remain
+  unchanged.
+
+Run IDs in order: `20261011T000059Z-062feb31`,
+`20261011T000120Z-7734f9f6`, `20261011T000152Z-44f4e3b3`,
+`20261011T000153Z-b6fc1ffa`, `20261011T000231Z-198f4835`,
+`20261011T000232Z-2ae61c6c`, `20261011T000315Z-3fb54c07`,
+`20261011T000336Z-0a50bd7c`, and `20261011T000337Z-11a15d39`.
+These are UTC run IDs from October 10 in the local America/Los_Angeles timezone.
+The original fixture/task was reused byte-for-byte; generated variants and the
+independent oracle are documented in the [coverage examples](examples/evidence-coverage/README.md).
+
+The fix makes retrieval coverage mechanically observable and report validation
+errors actionable. It does not make arbitrary model prose trustworthy or enable
+unconditional autonomous acceptance. Hosts should evaluate the tool coverage
+and cited source directly; the generic report schema still does not validate
+natural-language completeness claims. Original runs remain self-reports with
+`independently_accepted:false`, including the separately inspected task passes.
+
+
+The stable local full-suite run completed **917 tests in 235.246 seconds** with
+14 optional-runtime skips and one failure: a continuation test still expected
+the old generic schema-error wording. Its assertion was updated for the new
+missing-field error; all **18 continuation tests** then passed. The installed
+CLI checks, including the new prompt-transport case, passed in that full run.
+An earlier mid-edit run was invalidated by 101 intended source-drift guard
+errors plus an already updated instruction-text assertion; it is not acceptance
+for the final source. The pushed head also runs the complete
+[CI workflow](../.github/workflows/tests.yml); consult its current check result.
+Documentation links, anchors, JSON examples, shell syntax and generator syntax
+were checked independently. Skipped Office/Serena integrations are not new
+live acceptance claims.
+
+Private source, run transcripts, mechanical checks and independent all-attempt
+acceptance results are retained with this development run and its local archive;
+none are added to Git. The [repeatable generator](examples/evidence-coverage/generate.py)
+contains only synthetic inputs.
+
 ## 2026-10-10 — retained evidence and native delivery
 
 Development used an isolated worktree from `66d2396`. It did not update the

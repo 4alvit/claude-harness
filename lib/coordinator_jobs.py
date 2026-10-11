@@ -860,6 +860,40 @@ class Store:
             if result.get("status") != status["status"]:
                 raise ValueError("Runner status and result disagree")
             report = result.get("worker_report")
+            if report is not None:
+                try:
+                    report = run_reports.validate_report(report)
+                except run_reports.ReportError as error:
+                    raise ValueError("Runner worker report fails the published schema") from error
+            process_completed = (status["status"] == "completed"
+                                 and type(status.get("exit_code")) is int and status["exit_code"] == 0)
+            outcome = report["outcome"] if process_completed and report else "unverified"
+            if process_completed and any("task_outcome" in record and record["task_outcome"] != outcome
+                                         for record in (status, result)):
+                raise ValueError("Runner task outcome disagrees with its validated report")
+            try:
+                context_path = directory / run_reports.CONTEXT_FILE
+                # A legacy run without reporting context has no new evidence
+                # contract. New runs pin that contract in their private context.
+                if (not context_path.exists() and not context_path.is_symlink()
+                        and any(tool.startswith("mcp__evidence__") for tool in actual_tools)
+                        and any(record.get("evidence_verification") is not None for record in (status, result))):
+                    raise run_reports.ReportError("MISSING_CONTEXT", "Evidence reporting context is missing")
+                required = (run_reports.evidence_required(directory)
+                            if context_path.exists() or context_path.is_symlink() else False)
+                verification = run_reports.verify_evidence_report(directory, report, required=required)
+            except run_reports.ReportError as error:
+                if process_completed:
+                    raise ValueError("Runner evidence claims could not be verified") from error
+                verification = {"status": "invalid", "claims_verified": False}
+            if verification is not None:
+                # Recompute from source receipts, never copy a stored claim of
+                # verification. Full canonical facts remain in result.json.
+                verification = {"status": verification["status"],
+                                "claims_verified": verification.get("claims_verified") is True,
+                                "source_count": len(verification.get("sources", [])),
+                                "citation_count": sum(len(claim["citations"]) for claim in verification.get("claims", [])),
+                                "narrative_verified": False, "independently_accepted": False}
             compact = None
             if isinstance(report, dict):
                 compact = {"outcome": report.get("outcome"), "summary": str(report.get("summary", ""))[:2000]}
@@ -868,13 +902,14 @@ class Store:
                     compact[name] = [str(value)[:512] for value in values[:4]] if isinstance(values, list) else []
                 compact["truncated"] = len(str(report.get("summary", ""))) > 2000 or any(isinstance(report.get(name), list) and
                                             (len(report[name]) > 4 or any(len(str(value)) > 512 for value in report[name]))
-                                            for name in ("evidence", "changes", "blockers"))
+                                            for name in ("evidence", "changes", "blockers")) or bool(report.get("evidence_claims"))
                 if isinstance(report.get("next_action"), str):
                     compact["next_action"] = report["next_action"][:512]
                     compact["truncated"] = compact["truncated"] or len(report["next_action"]) > 512
             return {"finished": True, "process_status": status["status"], "exit_code": status.get("exit_code"),
                     "runner_model": status["model"], "resolved_upstream_model": None,
-                    "task_outcome": result.get("task_outcome", "unverified"), "worker_report": compact,
+                    "task_outcome": outcome, "worker_report": compact,
+                    "evidence_verification": verification,
                     # Derive from terminal evidence, including older runs that
                     # predate diagnostics. Do not trust an arbitrary stored blob.
                     "diagnostic": run_reports.result_diagnostic(status["status"], result.get("claude_result"),
@@ -919,10 +954,12 @@ class Store:
                     owned_exit_code = receipt["exit_code"]
             evidence["runner_exit_observed"] = owned_exit_code is not None
             evidence["runner_exit_code"] = owned_exit_code
-            state = ("completed" if evidence["process_status"] == "completed" and evidence.get("exit_code") == 0
+            state = ("completed" if evidence["process_status"] == "completed"
+                     and type(evidence.get("exit_code")) is int and evidence["exit_code"] == 0
                      else "cancelled" if evidence["process_status"] == "cancelled" else "failed")
             if owned_exit_code not in (None, 0) and state == "completed":
                 state = "failed"
+                evidence["task_outcome"] = "unverified"
                 evidence["reason"] = "Runner process exited unsuccessfully despite published completion evidence"
             self._terminal(job_id, state, evidence["reason"], evidence)
             return

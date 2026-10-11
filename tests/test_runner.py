@@ -46,13 +46,24 @@ if task.startswith("structured"):
     run_dir = pathlib.Path(os.environ["HARNESS_RUN_DIR"])
     report = {"outcome": "succeeded", "summary": "Structured fixture completed",
               "evidence": ["Read back fixture state: ready"], "changes": [], "blockers": []}
+    if task.startswith("structured_evidence"):
+        sys.path.insert(0, str(pathlib.Path(__file__).parent / "evidence"))
+        import evidence_mcp
+        pathlib.Path("source.log").write_text("008888 ERROR packet=4819\n")
+        session = evidence_mcp.Session(str(pathlib.Path.cwd()), str(run_dir / "artifacts"))
+        source = session.call("evidence_index", {"path": "source.log"})
+        page = session.call("evidence_search", {"source_id": source["source_id"], "query": "packet=4819"})
+        report["evidence_claims"] = [{"source_id": source["source_id"], "read_complete": False,
+            "citations": [{"byte_start": 0, "byte_end": 25, "quote": "008888 ERROR packet=4819\n"}]}]
     if task == "structured_invalid":
         (run_dir / run_reports.REPORT_FILE).write_text('{broken')
         (run_dir / run_reports.REPORT_FILE).chmod(0o600)
     else:
         run_reports.store_report(run_dir, report)
-    if task == "structured_failure":
+    if task in {"structured_failure", "structured_evidence_failure"}:
         sys.exit(7)
+    if task == "structured_evidence_stale":
+        session.call("evidence_read", {"source_id": source["source_id"]})
     if task == "structured_no_event":
         sys.exit(0)
     if task == "structured_timeout":
@@ -123,10 +134,11 @@ class RunnerTests(unittest.TestCase):
         (self.root / "lib").mkdir()
         for module in ("skills.py", "model_policy.py", "context_budget.py", "run_reports.py", "service_profiles.py",
                        "worker_instructions.py", "launch_lifetime.py", "stage_handoff.py", "verified_memory.py",
-                       "token_accounting.py", "tool_capabilities.py"):
+                       "token_accounting.py", "tool_capabilities.py", "evidence_receipts.py"):
             shutil.copy2(SOURCE.parents[1] / "lib" / module, self.root / "lib" / module)
         shutil.copytree(SOURCE.parents[1] / "integrations", self.root / "integrations", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(SOURCE.parents[1] / "reporting", self.root / "reporting", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(SOURCE.parents[1] / "evidence", self.root / "evidence", ignore=shutil.ignore_patterns("__pycache__"))
         self.catalog = self.root / "catalog.json"
         self.catalog.write_text(json.dumps({
             "schema_version": 1, "source": "https://openrouter.ai/api/v1/models",
@@ -227,7 +239,7 @@ class RunnerTests(unittest.TestCase):
         workdir = self.root / "scoped evidence inputs"
         workdir.mkdir()
         selected = "mcp__evidence__evidence_index,mcp__evidence__evidence_search"
-        process, result = self.run_task("structured", "--profile", "evidence", "--only-tools", selected,
+        process, result = self.run_task("structured_evidence", "--profile", "evidence", "--only-tools", selected,
                                         "--workdir", str(workdir), "--model", "north")
         self.assertEqual(process.returncode, 0)
         self.assertFalse(result["uses_desktop_lock"])
@@ -244,6 +256,27 @@ class RunnerTests(unittest.TestCase):
         config = json.loads((Path(result["artifacts"]) / "mcp.run.json").read_text())
         self.assertEqual(set(config["mcpServers"]), {"evidence", "reporting"})
         self.assertEqual(result["task_outcome"], "succeeded")
+        self.assertTrue(result["evidence_verification"]["claims_verified"])
+        self.assertFalse(result["evidence_verification"]["narrative_verified"])
+
+    def test_evidence_claims_rechecked_at_finish_and_never_override_failure(self):
+        for task, status in (("structured_evidence_failure", "failed"),
+                             ("structured_evidence_stale", "invalid_output")):
+            with self.subTest(task=task):
+                process, result = self.run_task(task, "--profile", "evidence", "--model", "north")
+                self.assertNotEqual(process.returncode, 0, process.stderr)
+                self.assertEqual(result["status"], status)
+                self.assertEqual(result["task_outcome"], "unverified")
+                self.assertFalse(result["independently_accepted"])
+
+    def test_evidence_legacy_report_cannot_bypass_required_claims(self):
+        report = {"outcome": "succeeded", "summary": "Entire log read",
+                  "evidence": ["Trust this claim"], "changes": [], "blockers": []}
+        process, result = self.run_task("report:" + json.dumps(report), "--profile", "evidence", "--model", "north")
+        self.assertNotEqual(process.returncode, 0)
+        self.assertEqual(result["status"], "invalid_output")
+        self.assertEqual(result["task_outcome"], "unverified")
+        self.assertIn("evidence_claims is required", result["report_error"])
 
     def test_frozen_skills_do_not_read_the_replaced_source(self):
         namespace = runpy.run_path(str(self.runner))
