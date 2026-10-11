@@ -68,6 +68,25 @@ class ReportingMCPTests(unittest.TestCase):
         self.assertEqual(value["code"], "MISSING_CONTEXT")
         self.assertIsNone(run_reports.read_report(self.directory, self.run_id, self.nonce))
 
+    def test_invalid_optional_follow_up_can_be_omitted_without_replaying_actions(self):
+        for invalid in (None, "", " "):
+            with self.subTest(next_action=invalid):
+                response = self.invoke([self.call({**SAMPLE, "next_action": invalid})])[0]["result"]
+                self.assertTrue(response["isError"])
+                value = json.loads(response["content"][0]["text"])
+                self.assertEqual(value["code"], "INVALID_REPORT")
+                self.assertFalse(value["recorded"])
+                self.assertIn("Omit optional next_action", value["error"])
+                self.assertIsNone(run_reports.read_report(self.directory, self.run_id, self.nonce))
+
+        output = self.invoke([self.call(), self.call(request_id=4)])
+        recorded = json.loads(output[0]["result"]["content"][0]["text"])
+        self.assertTrue(recorded["recorded"])
+        self.assertFalse(recorded["independently_verified"])
+        self.assertEqual(run_reports.read_report(self.directory, self.run_id, self.nonce), SAMPLE)
+        repeated = json.loads(output[1]["result"]["content"][0]["text"])
+        self.assertEqual(repeated["code"], "REPORT_EXISTS")
+
     def test_invalid_schema_and_tools_never_echo_sensitive_inputs(self):
         canary = "credential-test-value-do-not-echo"
         calls = [self.call({**SAMPLE, "password": canary}), self.call({**SAMPLE, "path": str(self.root / "outside")}),
@@ -78,6 +97,27 @@ class ReportingMCPTests(unittest.TestCase):
         self.assertNotIn(canary, json.dumps(output))
         self.assertIsNone(run_reports.read_report(self.directory, self.run_id, self.nonce))
         self.assertFalse((self.root / "outside").exists())
+
+    def test_missing_lists_name_only_known_fields_and_can_be_added_without_actions(self):
+        canary_key = "credential-in-unexpected-key"
+        canary_value = "credential-in-submitted-value"
+        incomplete = {key: value for key, value in SAMPLE.items() if key not in {"changes", "blockers"}}
+        for arguments in (incomplete, {**incomplete, canary_key: canary_value}):
+            response = self.invoke([self.call(arguments)])[0]["result"]
+            self.assertTrue(response["isError"])
+            value = json.loads(response["content"][0]["text"])
+            self.assertEqual(value["code"], "INVALID_REPORT")
+            self.assertFalse(value["recorded"])
+            self.assertIn("missing required fields: blockers, changes", value["error"])
+            self.assertIn("use [] for empty lists", value["error"])
+            self.assertNotIn(canary_key, json.dumps(response))
+            self.assertNotIn(canary_value, json.dumps(response))
+            self.assertIsNone(run_reports.read_report(self.directory, self.run_id, self.nonce))
+
+        response = self.invoke([self.call(SAMPLE)])[0]["result"]
+        self.assertFalse(response["isError"])
+        self.assertFalse(json.loads(response["content"][0]["text"])["independently_verified"])
+        self.assertEqual(run_reports.read_report(self.directory, self.run_id, self.nonce), SAMPLE)
 
     def test_malformed_duplicate_nonfinite_and_oversized_requests(self):
         for invalid in ('{"id":1,"id":2}\n', '{"id":1,"value":NaN}\n', '{broken\n', 'x' * (128 * 1024 + 1)):

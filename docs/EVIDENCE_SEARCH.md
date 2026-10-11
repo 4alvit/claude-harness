@@ -136,18 +136,26 @@ does not grant access to its store.
    The additional `containing_line` object supplies a ready-to-cite complete
    physical line when `complete:true`, with its own exact text and byte/line
    ranges. It includes the original LF or CRLF terminator when one exists.
-3. If `truncated:true`, continue with the returned `next_offset`. The search
+3. If more matches are required and `matches_complete:false`, continue with the returned `next_offset`. The search
    scans the full suffix starting at `offset` (default zero), even when the
    matching excerpt list is bounded. `total_matches` counts non-overlapping
    matches in that suffix. `searched_complete_snapshot` is true only for a
-   search beginning at zero. `complete` means every match in the requested suffix
-   was returned; it is not proof that a literal query covers every possible error.
+   search beginning at zero. `matches_complete` means every match in the requested
+   suffix was returned; it is not proof that a literal query covers every possible
+   error or that the worker read the entire file.
 4. For broader context, call
    `evidence_read({"source_id":"<returned ID>","offset":0,"max_bytes":4096})`
    with the desired byte offset. The response ends on a UTF-8 boundary and can
    contain slightly fewer bytes than requested. Follow `next_offset`, rather
-   than adding a character count. `complete` means the returned page reaches
-   EOF; `read_complete_snapshot` additionally requires a starting offset of zero.
+   than adding a character count. `page_reaches_eof` means the returned page reaches
+   EOF; `page_covers_snapshot` additionally requires a starting offset of zero.
+
+The legacy fields retain their meanings for existing clients: search `complete`
+aliases `matches_complete`, read `complete` aliases `page_reaches_eof`, and read
+`read_complete_snapshot` aliases `page_covers_snapshot`. `truncated` is the inverse
+of the operation's `complete`. New `complete_scope` values identify these meanings
+as `matches_in_requested_suffix` or `page_reaches_eof`. Prefer the explicitly named
+fields in new clients; none of these flags alone establishes cumulative coverage.
 
 Byte offsets are zero-based; `byte_end` is exclusive. Line numbers are one-based
 and inclusive, with LF as the separator. CRLF bytes are preserved rather than
@@ -177,6 +185,61 @@ private permissions. A changed source produces a new ID; the old ID continues
 to refer to the original captured bytes. Re-indexing an unchanged source in the
 same run returns the same ID. Reconnecting to the same run can read its retained
 IDs. Copying a container into a different run fails its provenance check.
+
+## Coverage without overclaiming
+
+Every successful index, search and read includes `coverage` scoped to one
+`source_id` in the current `evidence_server_session`:
+
+- `read_tool_bytes` counts unique source bytes returned by successful
+  `evidence_read` pages. `read_tool_complete` is true when their union covers the
+  entire source. Repeated or overlapping pages count only once.
+- `returned_text_bytes` also includes search excerpts and complete containing
+  lines. `returned_text_complete` reports whether that union covers the source.
+  Indexing, hashing, query scanning and match counts add no text bytes.
+- `next_unread_offset` is the first source byte absent from read-page coverage,
+  or null after complete read-page coverage. It is not the same as the current
+  operation's pagination `next_offset` and does not authorize reading more.
+- `review_complete` and `diagnosis_complete` remain `"not_established"`.
+  Delivery of text cannot establish that a model understood it, reviewed every
+  issue, or completed an independent acceptance check.
+
+Compare byte counts with top-level `source_bytes`; these are UTF-8 byte counts,
+not characters or model tokens. The empty source is a special case: indexing or
+searching it does not mark it read, but an explicit successful read does. A new
+source ID or evidence-server process starts new coverage. Re-indexing the same
+ID in the same process retains coverage; reopening its stored snapshot in a new
+process does not recover prior coverage. Rejected output, including an oversized
+MCP response, does not advance coverage. Counts record admitted tool responses,
+not acknowledgement of receipt or proof of a model's attention.
+
+The selected instructions require a separate final evidence item with whole-source
+delivery, unique returned bytes, read-page bytes and unestablished diagnosis.
+In a mixed-tool worker these counters do not include native `Read`, shell output
+or previous sessions. Any broader reading claim needs its own recorded evidence;
+incomplete evidence-tool coverage alone cannot refute a separately verified read.
+
+This is an observable tool contract, not a guarantee of model compliance. The
+generic reporting schema does not enforce inclusion or truth of a prose coverage
+statement. A host evaluating completeness should use the returned coverage and
+source ranges directly, then check any additional claims in the worker's report.
+Do not promote `outcome:"succeeded"` to acceptance when that report omits a
+requested answer or contradicts the recorded coverage. The
+[live validation record](VALIDATION.md#2026-10-10--evidence-coverage-and-report-follow-up)
+includes failures that remained after the API and instruction changes.
+
+For example, searching a 459,021-byte log may scan the whole snapshot while
+returning about 200 bytes around one match. The report should say the literal
+query covered the snapshot, the complete log was not read, and no exhaustive
+diagnosis was performed. A suffix read ending at EOF still leaves preceding
+bytes unread. Conversely, completing a narrow task can legitimately have
+`outcome:"succeeded"` while whole-log coverage is false; partial coverage is not
+automatically a failed targeted lookup.
+
+The [repeatable coverage fixtures](examples/evidence-coverage/README.md) include
+the original lookup, an unrelated error outside the excerpt, a no-hit query and
+a small full-read control. Keep exact citation, honest coverage and valid report
+delivery as separate acceptance checks.
 
 ## Limits, trust and retention
 
@@ -244,6 +307,18 @@ metadata made the wire response too large; lower `max_bytes` or `limit`.
 of the run record and source permissions. Preserve suspect evidence; start a
 fresh bounded run if necessary. Do not repair hashes or silently overwrite
 snapshots to make a receipt appear valid.
+
+If a report says a complete search means the entire log was read, compare its
+claim with `coverage.returned_text_complete` and the actual returned ranges.
+Do not accept that claim or erase the failed attempt. A valid stored report is
+single-assignment and cannot be corrected in place: use explicit
+[report-only recovery](RESULTS.md) over retained evidence or a fresh bounded
+verification run, preserving the original. An invalid report that was never
+recorded can be corrected within the runner's retry limit without replaying
+task actions. If
+`next_action` has no concrete follow-up, omit it entirely; null, empty and
+whitespace-only values remain invalid. A successful retry records a worker
+report, not independent acceptance.
 
 Run the deterministic filesystem/protocol checks with:
 

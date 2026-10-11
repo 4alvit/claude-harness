@@ -21,7 +21,8 @@ def check_catalog(cli: str, selected: list[str], *, deny: list[str] | None = Non
                   bare: bool = True, isolated_context: bool = False,
                   setting_sources: str | None = "", nested_read: bool = False,
                   forced_tool: str = "Write", thinking_before_tool: bool = False,
-                  bounded_read: bool = False, explicit_read_limit: bool = False) -> dict:
+                  bounded_read: bool = False, explicit_read_limit: bool = False,
+                  append_system_prompt: str | None = None) -> dict:
     if forced_tool not in {"Write", "Glob", "Grep"}:
         raise ValueError("Only the bounded Write, Glob, and Grep fixtures are supported")
     with tempfile.TemporaryDirectory(prefix="claude-tool-catalog-") as temporary:
@@ -89,6 +90,11 @@ def check_catalog(cli: str, selected: list[str], *, deny: list[str] | None = Non
                                               **({"text_blank": not block["text"].strip()} if isinstance(block.get("text"), str) else {})}
                                              for block in message.get("content", []) if isinstance(block, dict)]}
                                   for message in body.get("messages", [])]})
+                if append_system_prompt is not None:
+                    system = body.get("system", "")
+                    system_text = system if isinstance(system, str) else "\n\n".join(
+                        block.get("text", "") for block in system if block.get("type") == "text")
+                    calls[-1]["appended_system_prompt_present"] = append_system_prompt in system_text
                 write_turn = 2 if nested_read else 1
                 if bounded_read and len(calls) <= 2:
                     read_input = {"file_path": str(large_input)}
@@ -188,6 +194,8 @@ def check_catalog(cli: str, selected: list[str], *, deny: list[str] | None = Non
             args.append("--bare")
         if deny:
             args.extend(["--disallowedTools", ",".join(deny)])
+        if append_system_prompt is not None:
+            args.extend(["--append-system-prompt", append_system_prompt])
         try:
             result = subprocess.run(args, input="Execute only the synthetic server's bounded calls against its temporary fixture. Do nothing else.",
                                     capture_output=True, text=True, timeout=20, cwd=root, env=env)

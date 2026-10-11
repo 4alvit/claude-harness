@@ -289,7 +289,7 @@ class CoordinatorContinuationTests(unittest.TestCase):
             with self.subTest(report=report):
                 path, original = self.change_json(parent, 'result.json', lambda value: value.update(worker_report=report))
                 try:
-                    with self.assertRaisesRegex(ValueError, 'schema|requires evidence'):
+                    with self.assertRaisesRegex(ValueError, 'missing required fields|requires evidence'):
                         self.submit('malformed-' + str(index), continue_browser_from=parent['job_id'])
                 finally:
                     path.write_bytes(original)

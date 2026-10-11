@@ -41,6 +41,21 @@ class InstalledClaudeCatalogTests(unittest.TestCase):
         self.assertFalse(result["write_created"])
         self.assertTrue(result["tool_results"][0]["is_error"])
 
+    def test_selected_evidence_instructions_reach_each_provider_request(self):
+        import worker_instructions
+        root = Path(__file__).resolve().parents[1]
+        instructions, metadata = worker_instructions.load(root, "evidence", (
+            "mcp__evidence__evidence_index", "mcp__evidence__evidence_search", "mcp__evidence__evidence_read"))
+        self.assertEqual(metadata["sections"], ["evidence"])
+        sentinel = "HARNESS_EXPLICIT_COVERAGE_SENTINEL_87c41"
+        prompt = instructions + "\n" + sentinel
+        for bare in (True, False):
+            with self.subTest(bare=bare):
+                result = self.check([], bare=bare, isolated_context=True, append_system_prompt=prompt)
+                self.assertGreaterEqual(len(result["provider_calls"]), 2, result)
+                for call in result["provider_calls"]:
+                    self.assertTrue(call["appended_system_prompt_present"], result)
+
     def test_reviewed_bare_mode_omits_write_even_when_explicitly_selected(self):
         # This detects the installed release's behavior that originally escaped
         # mocked runner checks. A future CLI fix requires reviewing this contract.

@@ -30,10 +30,14 @@ REPORT_SCHEMA = {
     "properties": {
         "outcome": {"type": "string", "enum": list(OUTCOMES)},
         "summary": {"type": "string", "minLength": 1, "maxLength": 4000},
-        **{name: {"type": "array", "maxItems": 64,
+        **{name: {"type": "array", "maxItems": 64, "description": description,
                   "items": {"type": "string", "minLength": 1, "maxLength": 2048}}
-           for name in ("evidence", "changes", "blockers")},
-        "next_action": {"type": "string", "minLength": 1, "maxLength": 2000},
+           for name, description in (
+               ("evidence", "Required list. Use [] when none; succeeded requires observed evidence."),
+               ("changes", "Required list. Use [] when no changes were made."),
+               ("blockers", "Required list. Use [] when no blockers remain."))},
+        "next_action": {"type": "string", "minLength": 1, "maxLength": 2000,
+                        "description": "Optional concrete follow-up. Omit this field when none; do not use null or an empty string."},
     },
 }
 
@@ -92,7 +96,13 @@ def _encoded(value: object) -> bytes:
 def validate_report(value: object) -> dict:
     """Validate both structured MCP reports and parsed legacy final JSON."""
     required = {"outcome", "summary", "evidence", "changes", "blockers"}
-    if not isinstance(value, dict) or not required.issubset(value) or set(value) - (required | {"next_action"}):
+    if not isinstance(value, dict):
+        raise ReportError("INVALID_REPORT", "Report fields must match the published schema exactly.")
+    missing = required - set(value)
+    if missing:
+        raise ReportError("INVALID_REPORT", "Report is missing required fields: " + ", ".join(sorted(missing))
+                          + ". Include every required field; use [] for empty lists.")
+    if set(value) - (required | {"next_action"}):
         raise ReportError("INVALID_REPORT", "Report fields must match the published schema exactly.")
     if not isinstance(value["outcome"], str) or value["outcome"] not in OUTCOMES:
         raise ReportError("INVALID_REPORT", "Report outcome is unsupported.")
@@ -107,7 +117,7 @@ def validate_report(value: object) -> dict:
         if not isinstance(items, list) or len(items) > 64 or any(not valid_text(item, 2048) for item in items):
             raise ReportError("INVALID_REPORT", f"Report {field} must contain at most 64 nonempty strings of at most 2048 characters.")
     if "next_action" in value and not valid_text(value["next_action"], 2000):
-        raise ReportError("INVALID_REPORT", "Report next_action must be nonempty and at most 2000 characters.")
+        raise ReportError("INVALID_REPORT", "Omit optional next_action when no follow-up is needed; otherwise supply a nonempty string of at most 2000 characters.")
     if value["outcome"] == "succeeded" and (not value["evidence"] or value["blockers"]):
         raise ReportError("INVALID_REPORT", "Succeeded requires evidence and no unresolved blockers.")
     if value["outcome"] in {"blocked", "needs_input"} and not value["blockers"]:

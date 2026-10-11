@@ -871,6 +871,24 @@ for disabling access and handling address changes.
   errors rather than rewriting hashes. An indexed log or matching excerpt is
   not independent acceptance; the [evidence guide](EVIDENCE_SEARCH.md) documents
   completeness flags, retention and every recovery category.
+- **The quote is correct, but the worker claims to have read the whole log:**
+  compare the latest `coverage` object with the actual tool sequence. A full
+  literal search, all matches returned, a complete containing line or a page
+  reaching EOF does not establish whole-file reading. `read_tool_bytes` counts
+  unique read-page bytes; `returned_text_bytes` also counts search excerpts.
+  Both are scoped to this source and evidence-server process. Even complete
+  text delivery leaves review/diagnosis unestablished. Preserve the original
+  failed report and use the [coverage fixtures](examples/evidence-coverage/README.md)
+  to verify a correction. Do not mark independent acceptance from the worker's
+  `succeeded` outcome alone.
+- **Reporting rejects `next_action`:** omit this optional field when there is
+  no concrete follow-up. Null, empty and whitespace-only values are invalid.
+  Correct only the report; do not repeat task actions to fix its schema.
+- **Reporting says required fields are missing:** include `evidence`, `changes`
+  and `blockers` as arrays, using `[]` when empty. They are required even in a
+  read-only task; a succeeded report still needs observed evidence. A rejected
+  submission is not recorded. Fix it within the runner's retry limit rather
+  than replaying the task.
 - **Semantic tool cannot start or says source changed:** follow [SEMANTIC.md](SEMANTIC.md).
   Check the installed executable and language server paths. New source requires
   a fresh session; do not patch the private snapshot or reuse stale query pages.

@@ -17,6 +17,10 @@ framework. All four parent clients use the same five coordinator MCP tools.
    return exact source ranges and hashes, with separately labelled query spans
    and complete short-line citations. Search is deterministic literal
    matching, not semantic search, generated summaries or a vector database.
+   Session coverage separately counts unique read-page bytes and returned text
+   (including search excerpts). A full query scan does not imply full reading;
+   even complete text delivery does not establish review or diagnosis. See
+   [coverage semantics](EVIDENCE_SEARCH.md#coverage-without-overclaiming).
 4. The existing artifact backend produces native PPTX objects or bounded static
    diagrams from structured data. Conversion and inspection remain separate
    operations; neither alone proves a correct visual result.
