@@ -1,5 +1,91 @@
 # Validation on this Mac
 
+## 2026-10-11 — pinned evidence task requirements
+
+This follow-up starts from merged PR #15 (`8c622e1`) in a separate development
+checkout. Three agent workstreams implemented and independently reviewed
+receipt predicates, coordinator/process boundaries, and English documentation.
+The installed checkout remained at `66d2396`; source publication does not imply
+an upgraded proxy or reconnected parent MCP client.
+
+The host can now pin opt-in requirements for a complete physical-line citation,
+full `evidence_read` coverage, or a full-snapshot exact literal search. The
+runner and coordinator repeat receipt-based verification and compare the pinned
+contract identity. Successful predicates cannot override child/runner failure,
+missing or invalid reports, or cancelled execution. A truthful substring fails
+a whole-line requirement. Free-form narrative and independent acceptance remain
+explicitly unverified.
+
+Six direct-runner evidence trials used unchanged synthetic inputs and explicit
+`north`/`nemotron` free routes, with 180-second timeouts, 12-turn limits, and no
+automatic fallback. The initial four trials selected index/search for a
+490,005-byte, 10,000-line log and index/read for a 56-byte tariff fixture. Both
+log trials found the full ERROR line at physical line 8888 and counted three
+`packet=4819` occurrences. The initial North tariff run exhausted its turn limit
+while attempting invalid reports and remained `failed`/`unverified`; the
+Nemotron tariff run completed successfully.
+
+A subsequent two-run tariff cohort added the search tool and explicitly asked
+for the returned `containing_line` range before reporting. Both routes completed
+with passing contracts. This is a changed task/tool selection, not an identical
+retry or a controlled model comparison. All six attempts are retained; five
+passed the configured predicates and one failed. A successful final correction
+must not be mistaken for an error-free run. See the documented
+[read-and-cite recipe](EVIDENCE_TASK_CONTRACTS.md#what-can-be-required).
+
+Independent byte/line/count inspection confirmed five of six requested answers,
+with four error-free runs. There were eight report attempts and three rejected
+submissions. The North log run corrected duplicate source claims without more
+task calls. The failed North tariff run made eight additional read calls after
+its first reporting attempt, contrary to the reporting-only correction rule;
+that instruction is not a hard tool-call counter. Its final task remained
+unverified. All six original input hashes were unchanged. These small, changed
+cohorts are functional observations, not a general success-rate estimate.
+
+A separate live trial used the old installed coordinator with only
+native Read to review three documentation files. It returned no structured
+report, attributed one heading to the wrong file, and incorrectly called the
+retained narrative-verification limitation a contradiction. That trial was
+rejected; it did not supply implementation or documentation authority.
+
+One further North run exercised the new coordinator over real stdio MCP in an
+isolated one-slot pool. The host submitted the assisted tariff task twice with
+identical arguments and the same idempotency key: both responses identified one
+job/run, with the second marked deduplicated. The job completed with a passing
+contract, one report and no tool errors. Independent inspection confirmed all
+56 input bytes read, the complete billing line at `[17,32)` on physical line 2,
+the correct values, and one persisted job/worker launch. This is a separate
+one-run transport smoke, not part of the six-run comparison. Across this work
+there were eight live trials: seven evidence tasks and the rejected documentation
+trial. No native OpenCode/agy client session or production reconnection is implied
+by the stdio protocol test.
+
+The required offline suite ran **1,018 tests in 285.525 seconds**: **987 passed**,
+**31 were explicitly skipped**, and there were no failures. Skips covered 14
+installed-CLI checks, 13 optional native-presentation/chart dependency checks,
+three real LibreOffice cases and one optional Serena language-server case. Supplementary
+runs then passed all **14 installed-Claude CLI checks**, all **13 native
+presentation tests** and all **eight chart-workbook boundary tests** using the
+available artifact runtime. The latter two runs cover the 13 skipped dependency
+cases plus eight already-exercised validation cases; they are not 21 new tests.
+LibreOffice and the optional Serena language-server case remained untested
+locally; CI configures LibreOffice separately. Markdown examples, links and whitespace checks
+also passed. These checks do not require a live provider.
+
+The two-requirement contracts add 830 UTF-8 bytes (log) and 794 bytes (tariff) to
+the assembled worker instructions, with no change to ordinary no-contract
+worker context. The parent tool-definition array remains five tools and grows
+from 4,118 to 5,718 bytes when serialized with `json.dumps` default separators.
+These measurements exclude protocol wrappers and are not token counts or a
+promise of provider window capacity. No JavaScript or package dependency was
+added.
+
+Private evidence, all attempts, source oracles, and independent assessments are
+retained under `../../output/fcc-evidence-task-contracts-20261011/`; this path is
+local evidence, not a file shipped by cloning the repository. Original run
+directories and bound receipts are preserved. Older PR #15 archive copies were
+not rebound to new paths or presented as fresh replays.
+
 ## 2026-10-10 — mechanically checked evidence reports
 
 This follow-up starts from `bceb18d` on PR #15. Three agent workstreams audited

@@ -234,6 +234,7 @@ def _verified(artifact_dir):
                 replay = adapter.Session.__new__(adapter.Session)
                 replay.artifacts, replay.coverage = artifacts, {}
                 previous, workdir, sources, data_by_source = None, None, {}, {}
+                searches = []
                 output_bytes = 0
                 for sequence in range(1, head["sequence"] + 1):
                     raw, record = _read(session, f"{sequence:04}.json")
@@ -293,11 +294,17 @@ def _verified(artifact_dir):
                     sources[source_id] = {**replay.provenance(source_id, header), "session_id": session_id,
                                           "coverage": result["coverage"]}
                     data_by_source[source_id] = data
+                    if name == "evidence_search":
+                        # Retain bounded machine-derived scan facts, never the
+                        # potentially large excerpts, for opt-in requirements.
+                        searches.append({key: result[key] for key in (
+                            "source_id", "query", "search_byte_start", "search_byte_end",
+                            "searched_complete_snapshot", "total_matches")})
                     previous = digest(raw)
                 if previous != head["sha256"] or _read(session, "head.json")[0] != head_bytes:
                     reject()
                 states.append({"session_id": session_id, "sources": sources, "data": data_by_source,
-                               "ranges": replay.coverage})
+                               "ranges": replay.coverage, "searches": searches})
             finally:
                 os.close(session)
         if sorted(os.listdir(root)) != names:
@@ -404,12 +411,16 @@ def _verify_claims(states, claims):
         raise EvidenceVerificationError("INVALID_EVIDENCE_RECEIPTS", "Evidence claims could not be verified against retained receipts and source bytes; inspect the run without replaying actions.") from error
 
 
-def verify_evidence_report(artifact_dir, claims):
+def verify_evidence_report(artifact_dir, claims, *, contract=None):
     """Return canonical inspection and claims from one coherent receipt replay."""
     try:
         states = _verified(artifact_dir)
         verified = _verify_claims(states, claims)
-        return _bounded_export({**_inspection(states), "claims": verified, "claims_verified": True})
+        result = {**_inspection(states), "claims": verified, "claims_verified": True}
+        if contract is not None:
+            import evidence_task_contracts
+            result["task_verification"] = evidence_task_contracts.evaluate(states, verified, contract)
+        return _bounded_export(result)
     except EvidenceVerificationError:
         raise
     except (OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError) as error:

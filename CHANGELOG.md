@@ -6,6 +6,21 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — host-authored evidence task contracts
+
+- Add opt-in `--evidence-contract` for automated runs and `evidence_contract`
+  for coordinator submission. Pin source paths/hashes and bounded predicates
+  for a full physical-line citation, complete read coverage and exact full-source
+  literal search, then check them with the same canonical receipt replay.
+- Reject a succeeded report with unmet requirements; keep partial outcomes and
+  process failures distinct from successful predicates. Recompute contract
+  results at finalization and coordinator reconciliation. Free-form acceptance
+  criteria and narrative conclusions still require independent review.
+- Preserve five parent tools and the ordinary worker report schema. Document
+  per-run context selection, the parent catalog's added schema bytes, coherent
+  upgrades, CLI/MCP examples, result fields and troubleshooting in
+  [evidence task contracts](docs/EVIDENCE_TASK_CONTRACTS.md).
+
 ## Unreleased — evidence report verification
 
 - Retain bounded, run-bound evidence response receipts and reconstruct their

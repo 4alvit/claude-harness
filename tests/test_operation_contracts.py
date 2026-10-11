@@ -120,8 +120,26 @@ class CoordinatorOperationTests(unittest.TestCase):
         self.assertEqual(detail, build_registry().describe("coordinator.submit"))
         self.assertEqual(store.mock_calls, [])
         self.assertEqual(len(coordinator_mcp.TOOLS), 5)
-        self.assertLess(len(json.dumps(coordinator_mcp.TOOLS).encode()), 5000)
+        self.assertLess(len(json.dumps(coordinator_mcp.TOOLS).encode()), 6000)
         with self.assertRaises(ValueError): server.dispatch("coordinator.submit", {})
+
+    def test_evidence_contract_has_same_strict_schema_on_mcp_and_host_cli(self):
+        from evidence_task_contracts import CONTRACT_SCHEMA
+        definition = build_registry().describe("coordinator.submit")["input_schema"]
+        mcp_definition = next(tool["inputSchema"] for tool in coordinator_mcp.TOOLS
+                              if tool["name"] == "harness_submit")
+        self.assertEqual(definition["properties"]["evidence_contract"], CONTRACT_SCHEMA)
+        self.assertEqual(definition, mcp_definition)
+        base = {"idempotency_key": "task-contract", "task": "Inspect the error", "workdir": "/fixture",
+                "acceptance_criteria": "Return the requested facts"}
+        contract = {"version": 1, "requirements": [{"id": "line", "kind": "complete_line", "contains": "ERROR",
+                    "source_path": "/fixture/gateway.log", "source_sha256": "a" * 64}]}
+        validate(dict(base, evidence_contract=contract), definition)
+        validate(base, definition)
+        for invalid in ({}, {"version": 1, "requirements": []},
+                        {"version": 1, "requirements": [dict(contract["requirements"][0], approved=True)]}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                validate(dict(base, evidence_contract=invalid), definition)
 
     def test_stale_runtime_refuses_mutation_before_store_dispatch(self):
         store = mock.Mock()

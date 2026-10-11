@@ -747,6 +747,16 @@ in backups. No new package or daemon is required; historical runs are not
 backfilled. Follow the [verification walkthrough](examples/evidence-verification/README.md)
 after a coherent upgrade and record live acceptance separately from readiness.
 
+Optional [evidence task contracts](EVIDENCE_TASK_CONTRACTS.md) also require
+`lib/evidence_task_contracts.py` and the updated coordinator operation schema
+from that same revision. They add no dependency or setup service. After
+reconnecting, inspect `coordinator.submit` through the actual parent's
+`harness_capabilities` operation discovery and confirm `evidence_contract` is
+present. Direct runner help must show `--evidence-contract`. Preserve each run's
+private `evidence-contract.json` together with its reporting context, snapshots
+and receipts; do not attach a new contract to historical runs. The guide includes
+a small generated input and matching hash for a fresh bounded acceptance check.
+
 The maintained `evidence-diagnosis`, `native-presentation`, `structured-diagram`
 and `review-spec` recipes need no additional parent MCP tools. Discover them
 with `harness_capabilities` using `{"topic":"recipes","limit":10}` after

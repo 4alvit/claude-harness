@@ -172,7 +172,7 @@ class PinnedContextTests(unittest.TestCase):
         recipes = server.dispatch('harness_capabilities', {'topic': 'recipes', 'query': 'diagnosis'})
         self.assertEqual([item['name'] for item in recipes['recipes']], ['evidence-diagnosis', 'repository-diagnosis'])
         self.assertEqual(len(coordinator_mcp.TOOLS), 5)
-        self.assertLess(len(json.dumps(coordinator_mcp.TOOLS).encode()), 5000)
+        self.assertLess(len(json.dumps(coordinator_mcp.TOOLS).encode()), 6000)
 
 
 if __name__ == '__main__':

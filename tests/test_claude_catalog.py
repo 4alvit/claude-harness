@@ -68,6 +68,18 @@ class InstalledClaudeCatalogTests(unittest.TestCase):
                     self.assertEqual("evidence_claims" in schema["required"], required)
                     self.assertEqual("evidence_claims" in schema["properties"], required)
 
+    def test_opt_in_evidence_contract_reaches_initial_and_continued_requests(self):
+        import evidence_task_contracts
+        contract = {"version": 1, "requirements": [{"id": "whole-line", "kind": "complete_line",
+            "source_path": "/fixture/log.txt", "source_sha256": "0" * 64, "contains": "EXACT_LINE_CANARY"}]}
+        result = self.check([], bare=True, isolated_context=True, reporting_evidence=True,
+                            append_system_prompt=evidence_task_contracts.contract_instructions(contract))
+        self.assertGreaterEqual(len(result["provider_calls"]), 2)
+        self.assertEqual(result["init_tools"], ["mcp__reporting__report_result"])
+        for call in result["provider_calls"]:
+            self.assertTrue(call["appended_system_prompt_present"], result)
+            self.assertNotIn("evidence_contract", call["reporting_schemas"][0]["properties"])
+
     def test_reviewed_bare_mode_omits_write_even_when_explicitly_selected(self):
         # This detects the installed release's behavior that originally escaped
         # mocked runner checks. A future CLI fix requires reviewing this contract.
