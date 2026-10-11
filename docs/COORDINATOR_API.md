@@ -139,6 +139,7 @@ Required arguments:
   characters. It is resolved before execution. Use an absolute path.
 - `acceptance_criteria`: nonempty text, at most 8,192 UTF-8 bytes. These criteria
   are appended to the worker task, but the parent must actually perform the checks.
+  Their prose is not parsed or machine-verified by `evidence_contract`.
 
 Optional arguments:
 
@@ -159,6 +160,14 @@ Optional arguments:
 - `timeout`: execution timeout in seconds, from 1 through 7,200, default 600.
   Fractional values are allowed within this range. This is not a queue expiry.
 - `max_turns`: integer from 1 through 100, default 20.
+- `evidence_contract`: optional version 1 host-authored object, at most 24
+  requirements and 16 KiB of canonical UTF-8 JSON. Each requirement pins an
+  absolute normalized in-workdir source path and lowercase SHA-256, with kind
+  `complete_line`, `read_complete` or `literal_search`. Exact fields, byte limits
+  and executable examples are in [evidence task contracts](EVIDENCE_TASK_CONTRACTS.md).
+  This object requires the matching selected evidence tools and becomes part of
+  submission identity. It is distinct from the direct runner's file-path flag
+  `--evidence-contract`; a file path is not accepted in this MCP field.
 - `candidate_id`: an immutable code candidate captured by this store, at most
   80 characters. Workspace `read` and `edit` stages materialize that version in
   a fresh worktree; they must use its original repository and subdirectory.
@@ -450,6 +459,17 @@ remain in the referenced `result.json`; compact worker reports omit
 `evidence_claims` and set `truncated: true` when nonempty claims are omitted.
 Legacy runs without the new pinned reporting contract are not retroactively
 required to produce receipts. See [evidence reporting](RESULTS.md#evidence-selected-reports).
+
+For jobs with a selected evidence contract, `result.task_verification` contains
+`contract_sha256`, `requirements_passed`, process-aware `contract_passed`, and
+an ordered `requirements` list of `id`, `kind`, `passed` and failure `code` when
+applicable. It also retains `narrative_verified: false` and
+`independently_accepted: false`. Canonical citation/search detail remains in the
+runner result; the compact projection omits it. No selected contract yields no
+positive contract assertion. A failed process or unmet predicate prevents a
+claimed success, and a late nonzero runner exit clears `contract_passed`.
+The coordinator binds the stored request, runner metadata and private contract
+before replaying evidence; it does not trust a worker-supplied verification flag.
 
 Newly reconciled final results include `result.diagnostic`: null or a compact
 `code`, `source`, `retryable_unchanged: false`, and `next_action`. Known codes are

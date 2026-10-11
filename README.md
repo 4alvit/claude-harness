@@ -44,6 +44,11 @@ bounded page retrieval without borrowing a browser login.
 An artifact MCP reads and creates PDF, DOCX, XLSX, and PPTX files. Local skill
 packs supply reusable workflows selected explicitly with `--skill` or the coordinator's `skills` field. Discover compact recipes on demand with `harness_capabilities`.
 
+Optional [host-authored evidence task contracts](docs/EVIDENCE_TASK_CONTRACTS.md)
+check full-line citations, complete reads and exact full-source literal searches
+against pinned input hashes. These checks supplement source-claim verification;
+free-form conclusions still need independent review.
+
 Optional [retained evidence search](docs/EVIDENCE_SEARCH.md), [native editable presentations](docs/NATIVE_PRESENTATIONS.md), [sequence/deployment/change diagrams](docs/DIAGRAM_LAYOUTS.md), and [specification checks](docs/EVIDENCE_AND_DELIVERY.md) extend bounded delivery. See [complete recipes and acceptance](docs/EVIDENCE_AND_DELIVERY.md) for cross-client calls and upgrade checks.
 
 Optional [semantic source queries](docs/SEMANTIC.md), a [task-owned headless browser](docs/HEADLESS_BROWSER.md), and [Office conversion, recalculation and static diagrams](docs/OFFICE_DELIVERY.md) extend those tools without enlarging every worker's context. [Frozen delivery evaluations](docs/DELIVERY_EVALUATION.md) and [report-only recovery](docs/RESULTS.md) preserve evidence and keep independent acceptance separate.

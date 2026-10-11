@@ -39,6 +39,9 @@ remain the worker's default guidance.
 
 - [Evidence and delivery extensions](EVIDENCE_AND_DELIVERY.md): cross-client recipes, architecture, verification, compact context and publishing.
 - [Retained evidence search](EVIDENCE_SEARCH.md): immutable text snapshots, literal search, exact ranges and continuation.
+- [Evidence task contracts](EVIDENCE_TASK_CONTRACTS.md): optional host-authored
+  full-line/read/search predicates, pinned inputs, CLI/MCP examples, process
+  precedence, context cost and failure recovery.
 - [Native presentations](NATIVE_PRESENTATIONS.md): editable charts/tables, schema, examples, rendering and limits.
 - [Diagram layouts](DIAGRAM_LAYOUTS.md): sequence, deployment and before/after static diagrams.
 

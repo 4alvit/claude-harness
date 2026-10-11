@@ -55,11 +55,23 @@ if task.startswith("structured"):
         page = session.call("evidence_search", {"source_id": source["source_id"], "query": "packet=4819"})
         report["evidence_claims"] = [{"source_id": source["source_id"], "read_complete": False,
             "citations": [{"byte_start": 0, "byte_end": 25, "quote": "008888 ERROR packet=4819\n"}]}]
+        if task == "structured_evidence_legacy_substring":
+            report["evidence_claims"][0]["citations"] = [{"byte_start": 13, "byte_end": 24}]
     if task == "structured_invalid":
         (run_dir / run_reports.REPORT_FILE).write_text('{broken')
         (run_dir / run_reports.REPORT_FILE).chmod(0o600)
-    else:
+    elif task != "structured_evidence_legacy_substring":
         run_reports.store_report(run_dir, report)
+    if task == "structured_evidence_contract_swap":
+        import evidence_task_contracts
+        path = run_dir / run_reports.CONTRACT_FILE
+        contract = json.loads(path.read_text())
+        contract["requirements"][0]["contains"] = "ERROR"
+        path.write_text(json.dumps(contract))
+        context_path = run_dir / run_reports.CONTEXT_FILE
+        context = json.loads(context_path.read_text())
+        context["evidence_contract_sha256"] = evidence_task_contracts.contract_digest(contract)
+        context_path.write_text(json.dumps(context))
     if task in {"structured_failure", "structured_evidence_failure"}:
         sys.exit(7)
     if task == "structured_evidence_stale":
@@ -86,7 +98,7 @@ elif task == "failure":
     sys.exit(7)
 else:
     result = {"type": "result", "subtype": "success", "is_error": False, "result": "Fixture task completed"}
-    if task == "structured_invalid":
+    if task in {"structured_invalid", "structured_evidence_legacy_substring"}:
         result["result"] = json.dumps(report)
     if task in {"denied", "structured_denied"}:
         result["permission_denials"] = [{"tool_name": "Bash", "tool_input": {"command": "example"}}]
@@ -134,7 +146,8 @@ class RunnerTests(unittest.TestCase):
         (self.root / "lib").mkdir()
         for module in ("skills.py", "model_policy.py", "context_budget.py", "run_reports.py", "service_profiles.py",
                        "worker_instructions.py", "launch_lifetime.py", "stage_handoff.py", "verified_memory.py",
-                       "token_accounting.py", "tool_capabilities.py", "evidence_receipts.py"):
+                       "token_accounting.py", "tool_capabilities.py", "evidence_receipts.py",
+                       "evidence_task_contracts.py", "operation_contracts.py"):
             shutil.copy2(SOURCE.parents[1] / "lib" / module, self.root / "lib" / module)
         shutil.copytree(SOURCE.parents[1] / "integrations", self.root / "integrations", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(SOURCE.parents[1] / "reporting", self.root / "reporting", ignore=shutil.ignore_patterns("__pycache__"))
@@ -277,6 +290,77 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result["status"], "invalid_output")
         self.assertEqual(result["task_outcome"], "unverified")
         self.assertIn("evidence_claims is required", result["report_error"])
+
+    def evidence_contract_file(self, *, kind="complete_line", source=None):
+        requirement = {"id": "requested-fact", "kind": kind,
+                       "source_path": str(source or self.root / "source.log"),
+                       "source_sha256": hashlib.sha256(b"008888 ERROR packet=4819\n").hexdigest()}
+        if kind == "complete_line":
+            requirement["contains"] = "packet=4819"
+        elif kind == "literal_search":
+            requirement["query"] = "packet=4819"
+        path = self.root / "host-contract.json"
+        path.write_text(json.dumps({"version": 1, "requirements": [requirement]}))
+        return path
+
+    def test_pinned_contract_is_opt_in_and_preserves_canonical_facts(self):
+        contract = self.evidence_contract_file()
+        process, result = self.run_task("structured_evidence", "--profile", "evidence", "--model", "north",
+                                        "--evidence-contract", str(contract))
+        self.assertEqual(process.returncode, 0, result)
+        task = result["task_verification"]
+        self.assertTrue(task["contract_passed"])
+        self.assertTrue(task["requirements_passed"])
+        self.assertFalse(task["narrative_verified"])
+        self.assertFalse(task["independently_accepted"])
+        self.assertEqual(task["requirements"][0]["byte_end"], 25)
+        self.assertEqual(task["contract_sha256"], result["evidence_contract_sha256"])
+        pinned = Path(result["artifacts"]) / "evidence-contract.json"
+        self.assertEqual(json.loads(pinned.read_text()), json.loads(contract.read_text()))
+        self.assertEqual(stat.S_IMODE(pinned.stat().st_mode), 0o600)
+        prompt = (pinned.parent / "system-prompt.md").read_text()
+        self.assertIn("Host evidence requirements", prompt)
+        self.assertNotIn(json.loads(contract.read_text())["requirements"][0]["source_sha256"], prompt)
+        process, ordinary = self.run_task("structured_evidence", "--profile", "evidence", "--model", "north")
+        self.assertEqual(process.returncode, 0)
+        self.assertNotIn("task_verification", ordinary)
+        self.assertNotIn("evidence_contract_sha256", ordinary)
+
+    def test_contract_rejects_truthful_substring_in_legacy_final_report(self):
+        contract = self.evidence_contract_file()
+        process, result = self.run_task("structured_evidence_legacy_substring", "--profile", "evidence", "--model", "north",
+                                        "--evidence-contract", str(contract))
+        self.assertEqual(process.returncode, 0)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["task_outcome"], "unverified")
+        self.assertTrue(result["evidence_verification"]["claims_verified"])
+        self.assertFalse(result["task_verification"]["contract_passed"])
+        self.assertEqual(result["task_verification"]["requirements"][0]["code"], "complete_line_not_cited")
+
+    def test_contract_cannot_override_process_failure_or_private_context_change(self):
+        for scenario, status in (("failure", "failed"), ("contract_swap", "invalid_output")):
+            with self.subTest(scenario=scenario):
+                contract = self.evidence_contract_file()
+                process, result = self.run_task("structured_evidence_" + scenario, "--profile", "evidence", "--model", "north",
+                                                "--evidence-contract", str(contract))
+                self.assertNotEqual(process.returncode, 0)
+                self.assertEqual(result["status"], status)
+                self.assertEqual(result["task_outcome"], "unverified")
+                self.assertFalse(result["task_verification"]["contract_passed"])
+                if scenario == "failure":
+                    self.assertTrue(result["task_verification"]["requirements_passed"])
+
+    def test_contract_configuration_rejected_before_worker_launch(self):
+        cases = [(self.evidence_contract_file(source=self.root.parent / "outside.log"), ()),
+                 (None, ("--only-tools", "mcp__evidence__evidence_index"))]
+        for path, extra in cases:
+            with self.subTest(extra=extra):
+                path = path or self.evidence_contract_file()
+                process, result = self.run_task("structured_evidence", "--profile", "evidence", "--model", "north",
+                                                "--evidence-contract", str(path), *extra)
+                self.assertEqual(process.returncode, 2)
+                self.assertEqual(result["status"], "configuration_error")
+                self.assertFalse((self.root / "received.json").exists())
 
     def test_frozen_skills_do_not_read_the_replaced_source(self):
         namespace = runpy.run_path(str(self.runner))

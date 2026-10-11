@@ -50,6 +50,23 @@ flowchart TD
   V --> H[Opt-in verified observations]
 ```
 
+## Explicit evidence requirements
+
+For evidence tasks, `harness_submit` accepts an optional `evidence_contract`
+with pinned source paths and SHA-256 hashes. Its bounded predicates check an
+entire cited line, complete read coverage or an exact full-source literal scan.
+The coordinator pins the contract with the task, passes it to the runner and
+recomputes the result from retained evidence. Contract identity participates in
+idempotency, so changing it requires a new logical submission and key.
+
+This does not parse or prove free-form `acceptance_criteria`. Those criteria
+still describe the parent's review. `requirements_passed` records only the
+predicates; process-aware `contract_passed` cannot turn a failed process into a
+success. Neither flag validates the explanation or sets independent acceptance.
+See the [complete contract and cross-client examples](EVIDENCE_TASK_CONTRACTS.md).
+The five-tool parent catalog is preserved; the optional input schema adds bytes
+only to parent discovery, and worker contract instructions are selected per run.
+
 ## Continue work without replaying a conversation
 
 Submit the next bounded job with `continue_browser_from` to preserve browser
