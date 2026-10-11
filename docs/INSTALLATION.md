@@ -730,6 +730,23 @@ wrapper: an invalid explicit override fails, and fallback is available only
 when it is unset. See the [interpreter rules](EVIDENCE_SEARCH.md#installation-and-capability-selection)
 before diagnosing a difference between a manual check and a worker launch.
 
+Coverage-aware responses require the updated evidence adapter and selected
+`instructions/evidence.md` from the same checkout. After the normal upgrade,
+start a new worker and run the [coverage fixtures](examples/evidence-coverage/README.md).
+No package or snapshot migration is needed. Existing snapshots remain readable,
+but a new evidence-server process starts new coverage counters; old transcripts
+do not gain coverage fields retroactively. A published commit does not update
+an already running worker or coordinator.
+
+Receipt-backed report verification additionally requires the updated runner,
+`lib/run_reports.py`, `lib/evidence_receipts.py` and reporting adapter from that
+same revision. New evidence-selected runs retain `.evidence-receipts` alongside
+snapshots and advertise required `evidence_claims` in the reporting tool.
+Preserve both stores, the reporting context and original transcripts together
+in backups. No new package or daemon is required; historical runs are not
+backfilled. Follow the [verification walkthrough](examples/evidence-verification/README.md)
+after a coherent upgrade and record live acceptance separately from readiness.
+
 The maintained `evidence-diagnosis`, `native-presentation`, `structured-diagram`
 and `review-spec` recipes need no additional parent MCP tools. Discover them
 with `harness_capabilities` using `{"topic":"recipes","limit":10}` after

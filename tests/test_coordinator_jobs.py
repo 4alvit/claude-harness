@@ -215,7 +215,104 @@ class CoordinatorJobsTests(unittest.TestCase):
         result = self.finished(value["job_id"])
         self.assertEqual(result["state"], "failed")
         self.assertEqual(result["result"]["worker_report"]["outcome"], "succeeded")
+        self.assertEqual(result["result"]["task_outcome"], "unverified")
         self.assertFalse(result["independently_accepted"])
+
+    def test_terminal_report_is_validated_before_exposing_task_outcome(self):
+        job = self.submit()
+        self.finished(job["job_id"])
+        row = self.store._job(job["job_id"])
+        path = self.harness / ".runs" / row["run_id"] / "result.json"
+        original = json.loads(path.read_text())
+        for report in ("succeeded", {"outcome": "succeeded", "summary": "fixture"},
+                       dict(original["worker_report"], independently_verified=True)):
+            with self.subTest(report=report):
+                path.write_text(json.dumps(dict(original, worker_report=report)))
+                with self.assertRaisesRegex(ValueError, "published schema"):
+                    self.store._run_evidence(row)
+        path.write_text(json.dumps(dict(original, evidence_verification={"claims_verified": True,
+                                                                        "independently_accepted": True})))
+        self.assertIsNone(self.store._run_evidence(row)["evidence_verification"])
+        path.write_text(json.dumps(original))
+
+    def test_evidence_verification_recomputed_from_receipts_not_the_stored_blob(self):
+        import evidence_receipts
+
+        job = self.submit(profile="evidence", only_tools=["mcp__evidence__evidence_index", "mcp__evidence__evidence_read"])
+        self.finished(job["job_id"])
+        row = self.store._job(job["job_id"])
+        directory = self.harness / ".runs" / row["run_id"]
+        directory.chmod(0o700)
+        artifacts = directory / "artifacts"
+        artifacts.mkdir(mode=0o700)
+        jobs.run_reports.prepare_run(directory, row["run_id"], evidence_required=True)
+        text = "heading\n008888 ERROR packet=4819\n"
+        (self.workspace / "gateway.log").write_text(text)
+        session = evidence_receipts._adapter().Session(self.workspace, artifacts)
+        source = session.call("evidence_index", {"path": "gateway.log"})
+        session.call("evidence_read", {"source_id": source["source_id"]})
+        path = directory / "result.json"
+        result = json.loads(path.read_text())
+        result["worker_report"]["evidence_claims"] = [{"source_id": source["source_id"], "read_complete": True,
+            "citations": [{"byte_start": 8, "byte_end": len(text), "quote": text[8:], "line_start": 2, "line_end": 2}]}]
+        result["evidence_verification"] = {"claims_verified": False, "narrative_verified": True}
+        path.write_text(json.dumps(result))
+        observed = self.store._run_evidence(row)
+        self.assertTrue(observed["worker_report"]["truncated"])
+        verified = observed["evidence_verification"]
+        self.assertEqual(verified, {"status": "verified", "claims_verified": True, "source_count": 1,
+                                   "citation_count": 1, "narrative_verified": False, "independently_accepted": False})
+        context_path = directory / jobs.run_reports.CONTEXT_FILE
+        context = context_path.read_bytes()
+        context_path.unlink()
+        with self.assertRaisesRegex(ValueError, "evidence claims could not be verified"):
+            self.store._run_evidence(row)
+        context_path.write_bytes(context)
+        context_path.chmod(0o600)
+        result["worker_report"]["evidence_claims"][0]["read_complete"] = False
+        result["evidence_verification"]["claims_verified"] = True
+        path.write_text(json.dumps(result))
+        with self.assertRaisesRegex(ValueError, "evidence claims could not be verified"):
+            self.store._run_evidence(row)
+        # Invalid claims in a run that already failed remain a failed,
+        # unverified result rather than manufacturing process success.
+        status_path = directory / "status.json"
+        status = json.loads(status_path.read_text())
+        status.update(status="invalid_output", exit_code=1)
+        result.update(status="invalid_output", task_outcome="unverified")
+        status_path.write_text(json.dumps(status))
+        path.write_text(json.dumps(result))
+        failed = self.store._run_evidence(row)
+        self.assertEqual(failed["task_outcome"], "unverified")
+        self.assertEqual(failed["evidence_verification"]["status"], "invalid")
+        self.assertFalse(failed["evidence_verification"]["claims_verified"])
+
+    def test_completed_task_outcome_must_match_the_validated_report(self):
+        job = self.submit()
+        self.finished(job["job_id"])
+        row = self.store._job(job["job_id"])
+        directory = self.harness / ".runs" / row["run_id"]
+        originals = {name: json.loads((directory / name).read_text()) for name in ("status.json", "result.json")}
+        for name in originals:
+            with self.subTest(name=name):
+                (directory / name).write_text(json.dumps(dict(originals[name], task_outcome="blocked")))
+                with self.assertRaisesRegex(ValueError, "task outcome disagrees"):
+                    self.store._run_evidence(row)
+                (directory / name).write_text(json.dumps(originals[name]))
+        # Historical records may omit the duplicated outcome field. Derive it
+        # from validated evidence instead of trusting a missing/default value.
+        result = dict(originals["result.json"])
+        result.pop("task_outcome")
+        (directory / "result.json").write_text(json.dumps(result))
+        self.assertEqual(self.store._run_evidence(row)["task_outcome"], "succeeded")
+        result.update(worker_report=None, task_outcome="succeeded")
+        (directory / "result.json").write_text(json.dumps(result))
+        with self.assertRaisesRegex(ValueError, "task outcome disagrees"):
+            self.store._run_evidence(row)
+        result["task_outcome"] = "unverified"
+        (directory / "result.json").write_text(json.dumps(result))
+        self.assertEqual(self.store._run_evidence(row)["task_outcome"], "unverified")
+        (directory / "result.json").write_text(json.dumps(originals["result.json"]))
 
     def test_scope_tools_and_state_configuration_are_validated(self):
         with self.assertRaisesRegex(ValueError, "allowed workspace"):
@@ -361,6 +458,7 @@ class CoordinatorJobsTests(unittest.TestCase):
         self.assertEqual(result["state"], "failed")
         self.assertEqual(result["result"]["process_status"], "completed")
         self.assertEqual(result["result"]["runner_exit_code"], 7)
+        self.assertEqual(result["result"]["task_outcome"], "unverified")
         self.assertTrue(result["result"]["runner_exit_observed"])
         self.assertFalse(result["independently_accepted"])
 
