@@ -10,6 +10,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import run_reports as reports
@@ -98,6 +99,37 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(sum(result["ok"] is True for result in results), 1)
         self.assertEqual([result["code"] for result in results if not result["ok"]], ["REPORT_EXISTS"] * 7)
         self.assertTrue(self.read()["summary"].startswith("Concurrent report "))
+        self.assertEqual(list(self.directory.glob(".report-tmp-*")), [])
+
+    def test_competing_publish_during_temporary_hardlink_returns_report_exists(self):
+        original_link = os.link
+        observed = []
+        winner = sample()
+        winner["summary"] = "Winning report"
+        competitor = sample()
+        competitor["summary"] = "Competing report"
+        path = self.directory / reports.REPORT_FILE
+
+        def linked_before_temporary_unlink(source, destination, **kwargs):
+            original_link(source, destination, **kwargs)
+            if destination == reports.REPORT_FILE:
+                # The destination is published atomically, but its temporary
+                # name remains until _write_exclusive's finally block runs.
+                self.assertEqual(path.stat().st_nlink, 2)
+                published = path.read_bytes()
+                with self.assertRaises(reports.ReportError) as error:
+                    reports.store_report(self.directory, competitor)
+                self.assertEqual(error.exception.code, "REPORT_EXISTS")
+                self.assertEqual(path.read_bytes(), published)
+                observed.append(published)
+
+        with patch.object(reports.os, "link", side_effect=linked_before_temporary_unlink):
+            result = reports.store_report(self.directory, winner)
+        self.assertTrue(result["recorded"])
+        self.assertEqual(len(observed), 1)
+        self.assertEqual(path.stat().st_nlink, 1)
+        self.assertEqual(path.read_bytes(), observed[0])
+        self.assertEqual(self.read(), winner)
         self.assertEqual(list(self.directory.glob(".report-tmp-*")), [])
 
     def test_prepare_cannot_reuse_context_or_old_report(self):

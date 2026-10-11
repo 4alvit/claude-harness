@@ -146,7 +146,7 @@ class CodeCandidateTests(unittest.TestCase):
         value = json.loads(evidence.read_text())
         value['task_outcome'] = 'unverified'
         evidence.write_text(json.dumps(value))
-        with self.assertRaisesRegex(ValueError, 'successful execution'):
+        with self.assertRaisesRegex(ValueError, 'task outcome disagrees with its validated report'):
             self.store.capture_candidate(source['job_id'])
 
     def test_manifest_and_retention_ref_tampering_fail(self):

@@ -208,6 +208,130 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(result["total_matches"], 0)
         self.assertTrue(result["complete"])
 
+    def test_complete_query_scan_does_not_claim_full_log_was_read(self):
+        data = b"healthy\n" * 1000 + b"008888 ERROR packet=4819\n" + b"healthy\n" * 1000
+        indexed = self.index(data)
+        self.assertEqual(indexed["coverage"]["read_tool_bytes"], 0)
+        self.assertEqual(indexed["coverage"]["returned_text_bytes"], 0)
+        found = self.session.call("evidence_search", {"source_id": indexed["source_id"], "query": "ERROR"})
+        self.assertTrue(found["searched_complete_snapshot"])
+        self.assertTrue(found["matches_complete"])
+        self.assertEqual(found["complete_scope"], "matches_in_requested_suffix")
+        coverage = found["coverage"]
+        self.assertEqual(coverage["scope"], "evidence_server_session")
+        self.assertFalse(coverage["read_tool_complete"])
+        self.assertEqual(coverage["read_tool_bytes"], 0)
+        self.assertGreater(coverage["returned_text_bytes"], 0)
+        self.assertLess(coverage["returned_text_bytes"], len(data))
+        self.assertFalse(coverage["returned_text_complete"])
+        self.assertEqual(coverage["next_unread_offset"], 0)
+        self.assertEqual(coverage["review_complete"], "not_established")
+        self.assertEqual(coverage["diagnosis_complete"], "not_established")
+
+    def test_suffix_eof_and_empty_eof_pages_do_not_cover_unread_prefix(self):
+        source_id = self.index(b"0123456789")["source_id"]
+        eof = self.session.call("evidence_read", {"source_id": source_id, "offset": 10})
+        self.assertEqual(eof["coverage"]["read_tool_bytes"], 0)
+        self.assertFalse(eof["coverage"]["read_tool_complete"])
+        self.assertFalse(eof["coverage"]["returned_text_complete"])
+        suffix = self.session.call("evidence_read", {"source_id": source_id, "offset": 6})
+        self.assertTrue(suffix["complete"])
+        self.assertTrue(suffix["page_reaches_eof"])
+        self.assertFalse(suffix["page_covers_snapshot"])
+        self.assertFalse(suffix["read_complete_snapshot"])
+        self.assertEqual(suffix["complete_scope"], "page_reaches_eof")
+        self.assertEqual(suffix["coverage"]["read_tool_bytes"], 4)
+        self.assertEqual(suffix["coverage"]["next_unread_offset"], 0)
+        self.assertFalse(suffix["coverage"]["read_tool_complete"])
+
+    def test_read_coverage_unions_overlapping_out_of_order_pages_and_preserves_gaps(self):
+        source_id = self.index(b"0123456789abcdef")["source_id"]
+
+        def read(offset, count=4):
+            return self.session.call("evidence_read", {"source_id": source_id, "offset": offset, "max_bytes": count})
+
+        read(12)
+        read(0, 6)
+        overlap = read(2)
+        self.assertEqual(overlap["coverage"]["read_tool_bytes"], 10)
+        self.assertEqual(overlap["coverage"]["next_unread_offset"], 6)
+        self.assertFalse(overlap["coverage"]["read_tool_complete"])
+        final = read(6, 6)
+        self.assertFalse(final["page_reaches_eof"])
+        self.assertFalse(final["page_covers_snapshot"])
+        self.assertEqual(final["coverage"]["read_tool_bytes"], 16)
+        self.assertTrue(final["coverage"]["read_tool_complete"])
+        self.assertTrue(final["coverage"]["returned_text_complete"])
+        self.assertIsNone(final["coverage"]["next_unread_offset"])
+        self.assertEqual(final["coverage"]["review_complete"], "not_established")
+        repeated = read(0, 16)
+        self.assertEqual(repeated["coverage"], final["coverage"])
+        self.assertTrue(repeated["page_covers_snapshot"])
+
+    def test_search_can_return_all_small_source_text_without_a_read_tool_call(self):
+        source_id = self.index(b"ERROR detail\n")["source_id"]
+        result = self.session.call("evidence_search", {"source_id": source_id, "query": "ERROR"})
+        self.assertTrue(result["coverage"]["returned_text_complete"])
+        self.assertEqual(result["coverage"]["returned_text_bytes"], len(b"ERROR detail\n"))
+        self.assertFalse(result["coverage"]["read_tool_complete"])
+        self.assertEqual(result["coverage"]["read_tool_bytes"], 0)
+        page = self.session.call("evidence_read", {"source_id": source_id, "max_bytes": 4})
+        self.assertTrue(page["coverage"]["returned_text_complete"])
+        self.assertFalse(page["coverage"]["read_tool_complete"])
+        self.assertEqual(page["coverage"]["read_tool_bytes"], 4)
+        self.assertEqual(page["coverage"]["next_unread_offset"], 4)
+
+    def test_no_match_query_and_reindex_do_not_advance_text_coverage(self):
+        data = b"healthy\n" * 1000
+        source_id = self.index(data)["source_id"]
+        for query in ("ERROR", "failure", "alarm"):
+            result = self.session.call("evidence_search", {"source_id": source_id, "query": query})
+            self.assertTrue(result["searched_complete_snapshot"])
+            self.assertTrue(result["matches_complete"])
+            self.assertEqual(result["coverage"]["returned_text_bytes"], 0)
+            self.assertFalse(result["coverage"]["read_tool_complete"])
+        self.assertEqual(self.index(data)["coverage"], result["coverage"])
+
+    def test_empty_source_requires_explicit_read_before_read_coverage_is_complete(self):
+        indexed = self.index(b"")
+        self.assertFalse(indexed["coverage"]["read_tool_complete"])
+        self.assertFalse(indexed["coverage"]["returned_text_complete"])
+        self.assertEqual(indexed["coverage"]["next_unread_offset"], 0)
+        found = self.session.call("evidence_search", {"source_id": indexed["source_id"], "query": "x"})
+        self.assertEqual(found["coverage"], indexed["coverage"])
+        page = self.session.call("evidence_read", {"source_id": indexed["source_id"]})
+        self.assertTrue(page["coverage"]["read_tool_complete"])
+        self.assertTrue(page["coverage"]["returned_text_complete"])
+        self.assertEqual(page["coverage"]["read_tool_bytes"], 0)
+        self.assertIsNone(page["coverage"]["next_unread_offset"])
+
+    def test_coverage_isolated_by_source_and_reset_on_server_restart(self):
+        first = self.index(b"first source", "first.txt")
+        self.session.call("evidence_read", {"source_id": first["source_id"]})
+        second = self.index(b"second source", "second.txt")
+        self.assertEqual(second["coverage"]["read_tool_bytes"], 0)
+        self.assertTrue(self.session.call("evidence_index", {"path": "first.txt"})["coverage"]["read_tool_complete"])
+        changed = self.index(b"changed source", "first.txt")
+        self.assertEqual(changed["coverage"]["read_tool_bytes"], 0)
+        reopened = evidence.Session(self.work, self.artifacts)
+        suffix = reopened.call("evidence_read", {"source_id": first["source_id"], "offset": 6})
+        self.assertEqual(suffix["text"], "source")
+        self.assertEqual(suffix["coverage"]["read_tool_bytes"], 6)
+        self.assertFalse(suffix["coverage"]["read_tool_complete"])
+        self.assertEqual(suffix["coverage"]["next_unread_offset"], 0)
+
+    def test_utf8_coverage_counts_source_bytes_and_not_unicode_characters(self):
+        data = "A🙂é字\nB🙂\n".encode()
+        source_id = self.index(data)["source_id"]
+        offset = 0
+        while offset is not None:
+            page = self.session.call("evidence_read", {"source_id": source_id, "offset": offset, "max_bytes": 4})
+            self.assertEqual(page["coverage"]["read_tool_bytes"], page["byte_end"])
+            offset = page["next_offset"]
+        self.assertEqual(page["coverage"]["read_tool_bytes"], len(data))
+        self.assertTrue(page["coverage"]["read_tool_complete"])
+        self.assertIsNone(page["coverage"]["next_unread_offset"])
+
     def test_per_run_artifact_input_and_cross_run_isolation(self):
         (self.artifacts / "tool-output.txt").write_text("run evidence", encoding="utf-8")
         indexed = self.session.call("evidence_index", {"path": str(self.artifacts / "tool-output.txt")})
@@ -335,10 +459,31 @@ class EvidenceTests(unittest.TestCase):
 
     def test_session_call_and_serialized_output_budgets(self):
         source_id = self.index(b"x" * 200)["source_id"]
+        original_bytes = self.session.output_bytes
         with patch.object(evidence, "SESSION_OUTPUT", self.session.output_bytes + 10):
             self.error("SESSION_LIMIT", self.session.call, "evidence_read", {"source_id": source_id})
+        self.assertEqual(self.session.output_bytes, original_bytes)
+        page = self.session.call("evidence_read", {"source_id": source_id, "offset": 196})
+        self.assertEqual(page["coverage"]["read_tool_bytes"], 4)
+        self.assertFalse(page["coverage"]["read_tool_complete"])
         with patch.object(evidence, "SESSION_CALLS", self.session.calls):
             self.error("SESSION_LIMIT", self.session.call, "evidence_read", {"source_id": source_id})
+
+    def test_rejected_wire_response_does_not_commit_coverage_or_output_budget(self):
+        source_id = self.index(b"x" * 4000)["source_id"]
+        server = evidence.Server()
+        server.session = self.session
+        before = self.session.output_bytes
+        with patch.object(evidence, "MAX_RESPONSE", 1500):
+            response = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                      "params": {"name": "evidence_read", "arguments": {"source_id": source_id}}})
+        self.assertTrue(response["result"]["isError"])
+        self.assertEqual(json.loads(response["result"]["content"][0]["text"])["code"], "OUTPUT_LIMIT")
+        self.assertEqual(self.session.output_bytes, before)
+        page = self.session.call("evidence_read", {"source_id": source_id, "offset": 3996})
+        self.assertEqual(page["coverage"]["read_tool_bytes"], 4)
+        self.assertEqual(page["coverage"]["returned_text_bytes"], 4)
+        self.assertFalse(page["coverage"]["read_tool_complete"])
 
     def test_stdio_check_catalog_invalid_json_and_bounded_requests(self):
         script = [sys.executable, str(ROOT / "evidence/evidence_mcp.py")]

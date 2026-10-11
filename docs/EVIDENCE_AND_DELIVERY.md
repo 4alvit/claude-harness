@@ -17,11 +17,16 @@ framework. All four parent clients use the same five coordinator MCP tools.
    return exact source ranges and hashes, with separately labelled query spans
    and complete short-line citations. Search is deterministic literal
    matching, not semantic search, generated summaries or a vector database.
+   Session coverage separately counts unique read-page bytes and returned text
+   (including search excerpts). A full query scan does not imply full reading;
+   even complete text delivery does not establish review or diagnosis. See
+   [coverage semantics](EVIDENCE_SEARCH.md#coverage-without-overclaiming).
 4. The existing artifact backend produces native PPTX objects or bounded static
    diagrams from structured data. Conversion and inspection remain separate
    operations; neither alone proves a correct visual result.
-5. The worker submits the existing structured report. The parent verifies the
-   actual source ranges, values, files and rendering before acceptance. Retrieved
+5. The worker submits a structured report; selected evidence tools add required
+   source claims checked against retained response receipts. The parent verifies
+   task-specific values, files and rendering before acceptance. Retrieved
    text does not become trusted instructions or accepted memory.
 
 No external hooks intercept other clients. No automatic log capture, arbitrary
@@ -132,6 +137,15 @@ actual existing PPTX in its authorized working directory and exact conversion,
 inspection and rendering tools; use a reviewed image-capable model.
 
 ## Acceptance and troubleshooting
+
+New evidence-selected runs require structured source claims backed by private
+admitted-response receipts. The reporting adapter checks them before storage;
+the runner checks again at completion, and the coordinator recomputes its
+compact verification. The canonical result supplies coverage and physical
+citation lines independently of the worker's prose. A passed claim check is
+not general task acceptance: source relevance, query-count conclusions and
+diagnosis still need their own criteria. See the
+[verification architecture and examples](examples/evidence-verification/README.md).
 
 - **Missing tool/profile:** regenerate configuration and reconnect the actual
   parent. Check `harness_capabilities` in that session, not just a standalone CLI.

@@ -871,6 +871,39 @@ for disabling access and handling address changes.
   errors rather than rewriting hashes. An indexed log or matching excerpt is
   not independent acceptance; the [evidence guide](EVIDENCE_SEARCH.md) documents
   completeness flags, retention and every recovery category.
+- **The quote is correct, but the worker claims to have read the whole log:**
+  compare the latest `coverage` object with the actual tool sequence. A full
+  literal search, all matches returned, a complete containing line or a page
+  reaching EOF does not establish whole-file reading. `read_tool_bytes` counts
+  unique read-page bytes; `returned_text_bytes` also counts search excerpts.
+  Both are scoped to this source and evidence-server process. Even complete
+  text delivery leaves review/diagnosis unestablished. Preserve the original
+  failed report and use the [coverage fixtures](examples/evidence-coverage/README.md)
+  to verify a correction. Do not mark independent acceptance from the worker's
+  `succeeded` outcome alone.
+- **Reporting rejects `next_action`:** omit this optional field when there is
+  no concrete follow-up. Null, empty and whitespace-only values are invalid.
+  Correct only the report; do not repeat task actions to fix its schema.
+- **Reporting rejects `evidence_claims`:** new evidence-selected runs require
+  one claim per observed source. Use `coverage.read_tool_complete` for
+  `read_complete`, and returned byte ranges for quotations. Omit optional
+  `quote` to let the host supply exact text, including newlines. Printed record IDs
+  are not physical line numbers; omit both optional line fields when unknown.
+  Correct report arguments only. Missing/corrupt receipts or multiple evidence
+  sessions cannot be repaired by editing hashes or trusting prose. Preserve the
+  run and follow the [verification walkthrough](examples/evidence-verification/README.md).
+  A non-succeeded report may have an empty claim list, but that verifies nothing.
+- **Claims were verified, but the answer is wrong:** `claims_verified` covers
+  structured coverage and citations only. It does not certify free text,
+  query counts, causal reasoning or task completeness. Inspect canonical facts
+  in `result.json`; apply the task's acceptance criteria separately. A process
+  failure always retains an unverified effective task outcome.
+- **Reporting says required fields are missing:** include `evidence`, `changes`
+  and `blockers` as arrays, using `[]` when empty. They are required even in a
+  read-only task; a succeeded report still needs observed evidence. A rejected
+  submission is not recorded. Correct only its arguments. Instructions request
+  at most two corrections; `max_turns` and timeout enforce the hard run bounds,
+  without a separate reporting-call counter. Do not replay the task.
 - **Semantic tool cannot start or says source changed:** follow [SEMANTIC.md](SEMANTIC.md).
   Check the installed executable and language server paths. New source requires
   a fresh session; do not patch the private snapshot or reuse stale query pages.

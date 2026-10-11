@@ -7,6 +7,10 @@ remain the worker's default guidance.
 
 ## Install, operate and publish
 
+- [Evidence report verification](examples/evidence-verification/README.md):
+  install the complete change, run bounded test prompts, and distinguish
+  checked source facts from unverified model conclusions.
+
 - [Harness Workbench](WORKBENCH.md): browser terminals, local Git workspaces,
   bounded jobs, provider limits, macOS service/app shortcut, read-only diagnostics
   and Linux SSH deployment.
@@ -90,6 +94,8 @@ remain the worker's default guidance.
   recalculation, paged sheet evidence, and static HTML/SVG diagrams.
 - [Semantic code queries](SEMANTIC.md): optional Serena installation, snapshot
   scope, Python/Go/TypeScript symbol queries, limits and troubleshooting.
+- [Evidence coverage fixtures](examples/evidence-coverage/README.md): repeatable
+  exact-citation and honest-completeness checks for bounded log retrieval.
 - [Headless browser](HEADLESS_BROWSER.md): pinned optional Playwright runtime,
   task-owned sessions, origin constraints, frames, uploads and dialogs.
 - [Services](SERVICES.md), [Git hosts](GIT_HOSTS.md),
