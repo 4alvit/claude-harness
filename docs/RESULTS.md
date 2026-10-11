@@ -103,13 +103,40 @@ remains in the referenced run files.
 
 `narrative_verified` and `independently_accepted` remain false. In particular,
 an accurate structured claim does not validate contradictory free text, a
-query-count assertion, the absence of other errors or a causal diagnosis.
+prose query-count assertion, the absence of other errors or a causal diagnosis.
 Consumers should use canonical checked facts for coverage/citations and apply
 a separate task-specific acceptance check to conclusions. Receipts attest
 locally admitted responses, not acknowledgement by the model, and are not an
 authentication boundary against the same OS user or a worker with arbitrary
 filesystem-writing tools. Multiple evidence-server sessions remain separate;
 claim verification rejects a combined session history.
+
+### Optional host-authored evidence requirements
+
+`bin/harness run --evidence-contract PATH` and the parent's `harness_submit`
+`evidence_contract` object pin explicit requirements before dispatch. Version 1
+supports a complete physical-line citation, complete `evidence_read` coverage,
+and an exact full-source literal search with a canonical match count. The
+[task-contract guide](EVIDENCE_TASK_CONTRACTS.md) specifies each predicate, limits,
+examples and recovery. Free-form `acceptance_criteria` are still not evaluated
+by this mechanism.
+
+The worker report schema does not gain a task-verification field: the host
+checks ordinary evidence claims. Report publication rejects `succeeded` when
+required predicates fail. A truthful partial/blocked report may preserve the
+failure. Finalization rechecks the pinned contract and canonical evidence,
+including a legacy final-JSON report. An unmet contract prevents an effective
+`succeeded` outcome even if a process completed normally.
+
+Run results add `evidence_contract_sha256` and `task_verification` only when a
+contract was selected. `requirements_passed` describes the evidence predicates;
+`contract_passed` also requires normal successful process completion and a valid
+`succeeded` report. Their distinction matters when evidence was collected before
+a timeout or turn-limit failure. The predicate-only result nested under
+`evidence_verification.task_verification` does not assert process success.
+Coordinator results expose a compact recomputed view. All views retain
+`narrative_verified: false` and `independently_accepted: false`: even complete
+required evidence can accompany a wrong explanation.
 
 ### Common result lifecycle
 
@@ -140,8 +167,10 @@ At completion the runner uses the following precedence:
 
 The result records `report_source` as `report_result`, `legacy_final_json`, or
 null. `report_error` identifies invalid structured evidence without including
-raw private inputs. `task_outcome` describes the worker's claim only when the
-process completed normally; otherwise it remains `unverified`.
+raw private inputs. `task_outcome` preserves a valid report's outcome only after
+normal process completion. A claimed success additionally requires any selected
+evidence task contract to pass; otherwise that success becomes `unverified`.
+Partial or blocked reports may truthfully retain unmet requirements.
 `independently_accepted` remains false. A normal exit with ordinary prose and no
 valid report is `completed` with an `unverified` task outcome.
 
@@ -163,7 +192,9 @@ The coordinator includes the diagnostic when reconciling new final results,
 including runs whose runner predates this field. Already finalized database
 results and historical run files are not migrated or rewritten.
 
-Structured reporting validates format and run identity, not factual correctness.
+Generic structured reporting validates format and run identity, not factual
+correctness. Evidence-selected reporting additionally checks canonical source
+claims and any selected host-authored predicates, within the limits above.
 A cited historical size increase is not a future allowance; independently read
 the configured limits and measured build output. Likewise, a model training or
 preflight result is not authorization to publish. Verify the actual gate and

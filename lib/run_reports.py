@@ -19,6 +19,7 @@ import stat
 TOOL_NAME = "mcp__reporting__report_result"
 CONTEXT_FILE = "report-context.json"
 REPORT_FILE = "worker-report.json"
+CONTRACT_FILE = "evidence-contract.json"
 RUN_ID_PATTERN = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
 MAX_REPORT_BYTES = 96 * 1024
 MAX_RECORD_BYTES = MAX_REPORT_BYTES + 4096
@@ -279,8 +280,11 @@ def _context(fd: int, path: Path, run_id: str | None = None, nonce: str | None =
     context = _read_json(fd, CONTEXT_FILE, 4096)
     details = os.fstat(fd)
     expected_keys = {"schema_version", "run_id", "nonce", "directory_device", "directory_inode"}
-    if (set(context) - {"evidence_required"} != expected_keys
+    if (set(context) - {"evidence_required", "evidence_contract_sha256"} != expected_keys
             or ("evidence_required" in context and context["evidence_required"] is not True)
+            or ("evidence_contract_sha256" in context and (context.get("evidence_required") is not True
+                or not isinstance(context["evidence_contract_sha256"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", context["evidence_contract_sha256"])))
             or type(context["schema_version"]) is not int or context["schema_version"] != 1
             or context["run_id"] != path.name or (run_id is not None and context["run_id"] != run_id)
             or not isinstance(context["nonce"], str) or not re.fullmatch(r"[0-9a-f]{64}", context["nonce"])
@@ -292,25 +296,36 @@ def _context(fd: int, path: Path, run_id: str | None = None, nonce: str | None =
     return context
 
 
-def prepare_run(directory: Path, run_id: str, *, evidence_required: bool = False) -> str:
+def prepare_run(directory: Path, run_id: str, *, evidence_required: bool = False,
+                evidence_contract: dict | None = None) -> str:
     """Exclusively create context and return a fresh nonce for the runner."""
     path, fd = _open_directory(directory)
     try:
         if run_id != path.name:
             raise ReportError("CONTEXT_MISMATCH", "Run ID must match the run directory.")
         # An old/corrupt report must never become associated with a new context.
-        try:
-            os.stat(REPORT_FILE, dir_fd=fd, follow_symlinks=False)
-        except FileNotFoundError:
-            pass
-        else:
-            raise ReportError("REPORT_EXISTS", "Run directory already contains a report.")
+        for name in (REPORT_FILE, CONTEXT_FILE, CONTRACT_FILE):
+            try:
+                os.stat(name, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                raise ReportError("REPORT_EXISTS", "Run directory already contains reporting state.")
         nonce = secrets.token_hex(32)
         details = os.fstat(fd)
         context = {"schema_version": 1, "run_id": run_id, "nonce": nonce,
                    "directory_device": details.st_dev, "directory_inode": details.st_ino}
         if evidence_required:
             context["evidence_required"] = True
+        if evidence_contract is not None:
+            import evidence_task_contracts as contracts
+            if not evidence_required:
+                raise ReportError("INVALID_CONTRACT", "An evidence contract requires selected evidence tools.")
+            try:
+                context["evidence_contract_sha256"] = contracts.contract_digest(evidence_contract)
+            except (ValueError, TypeError, RecursionError) as error:
+                raise ReportError("INVALID_CONTRACT", "Evidence contract does not match the bounded host schema.") from error
+            _write_exclusive(fd, CONTRACT_FILE, evidence_contract)
         _write_exclusive(fd, CONTEXT_FILE, context)
         return nonce
     finally:
@@ -325,23 +340,118 @@ def evidence_required(directory: Path) -> bool:
         os.close(fd)
 
 
+def validate_evidence_contract(contract: dict, workdir: Path, tools) -> dict:
+    """Validate static scope/capabilities without reading or changing source files."""
+    import evidence_task_contracts as contracts
+    contracts.validate_contract(contract)
+    root = Path(workdir)
+    selected = set(tools)
+    if "mcp__evidence__evidence_index" not in selected:
+        raise ValueError("Evidence contracts require evidence_index in the selected tools")
+    for item in contract["requirements"]:
+        source = Path(item["source_path"])
+        if source == root or not source.is_relative_to(root):
+            raise ValueError("Evidence contract sources must be inside the declared workdir")
+        needed = {"read_complete": "mcp__evidence__evidence_read",
+                  "literal_search": "mcp__evidence__evidence_search"}.get(item["kind"])
+        if needed is not None and needed not in selected:
+            raise ValueError("Evidence contract requires a missing evidence tool")
+        if item["kind"] == "complete_line" and not selected.intersection(
+                {"mcp__evidence__evidence_read", "mcp__evidence__evidence_search"}):
+            raise ValueError("Complete-line evidence requires a read or search tool")
+    return contract
+
+
+def read_evidence_contract(path: Path) -> dict:
+    """Load bounded host input once; the run stores a private immutable copy."""
+    import evidence_task_contracts as contracts
+    try:
+        child = os.open(Path(path).expanduser(), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(child, "rb") as stream:
+            before = os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode) or before.st_size > 16 * 1024:
+                raise ValueError("Evidence contract must be a regular JSON file within 16 KiB")
+            raw = stream.read(16 * 1024 + 1)
+            after = os.fstat(stream.fileno())
+        if len(raw) > 16 * 1024 or (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+            raise ValueError("Evidence contract changed or exceeded its size bound")
+        def pairs(items):
+            result = {}
+            for key, value in items:
+                if key in result:
+                    raise ValueError("Duplicate evidence contract field")
+                result[key] = value
+            return result
+        value = json.loads(raw, object_pairs_hook=pairs,
+                           parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Nonfinite JSON")))
+        return contracts.validate_contract(value)
+    except (OSError, UnicodeError, RecursionError) as error:
+        raise ValueError("Evidence contract could not be read safely") from error
+
+
+def load_evidence_contract(directory: Path) -> dict | None:
+    """Require the pinned context and verify its private contract copy."""
+    import evidence_task_contracts as contracts
+    path, fd = _open_directory(directory)
+    try:
+        context = _context(fd, path)
+        expected = context.get("evidence_contract_sha256")
+        if expected is None:
+            try:
+                os.stat(CONTRACT_FILE, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                return None
+            except OSError as error:
+                raise ReportError("INVALID_CONTRACT", "Evidence contract could not be inspected safely.") from error
+            raise ReportError("INVALID_CONTRACT", "Unbound evidence contract exists in this run.")
+        contract = _read_json(fd, CONTRACT_FILE, 16 * 1024 + 1)
+        try:
+            actual = contracts.contract_digest(contract)
+        except ValueError as error:
+            raise ReportError("INVALID_CONTRACT", "Pinned evidence contract is invalid.") from error
+        if not hmac.compare_digest(expected, actual):
+            raise ReportError("INVALID_CONTRACT", "Pinned evidence contract fingerprint changed.")
+        return contract
+    finally:
+        os.close(fd)
+
+
 def verify_evidence_report(directory: Path, report: dict | None, *, required=False) -> dict | None:
     """Recompute narrowly scoped facts; prose and task acceptance remain unverified."""
-    if not required and (report is None or "evidence_claims" not in report):
+    context = Path(directory) / CONTEXT_FILE
+    contract_path = Path(directory) / CONTRACT_FILE
+    if context.exists() or context.is_symlink():
+        contract = load_evidence_contract(directory)
+    elif contract_path.exists() or contract_path.is_symlink():
+        raise ReportError("MISSING_CONTEXT", "Evidence contract has no pinned reporting context.")
+    else:
+        contract = None
+    if not required and contract is None and (report is None or "evidence_claims" not in report):
         return None
     import evidence_receipts
     artifacts = Path(directory) / "artifacts"
+    def inspect_without_claims():
+        try:
+            result = evidence_receipts.inspect_evidence(artifacts)
+            if contract is not None:
+                import evidence_task_contracts as contracts
+                result["task_verification"] = contracts.evaluate([], [], contract)
+                result = evidence_receipts._bounded_export(result)
+            return result
+        except evidence_receipts.EvidenceVerificationError as error:
+            raise ReportError("INVALID_REPORT", str(error)) from error
     if report is None:
-        return evidence_receipts.inspect_evidence(artifacts)
+        return inspect_without_claims()
     if required and "evidence_claims" not in report:
         raise ReportError("INVALID_REPORT", "evidence_claims is required for this run. Include every indexed source, read_complete from coverage.read_tool_complete, and exact returned citations; use [] only for a non-succeeded report.")
     claims = report.get("evidence_claims", [])
     if not claims:
         if report["outcome"] == "succeeded":
             raise ReportError("INVALID_REPORT", "Succeeded evidence reports require source claims backed by retained tool receipts.")
-        return evidence_receipts.inspect_evidence(artifacts)
+        return inspect_without_claims()
     try:
-        return evidence_receipts.verify_evidence_report(artifacts, claims)
+        return evidence_receipts.verify_evidence_report(artifacts, claims, contract=contract)
     except evidence_receipts.EvidenceVerificationError as error:
         raise ReportError("INVALID_REPORT", str(error)) from error
 
@@ -365,6 +475,14 @@ def store_report(directory: Path, value: object) -> dict:
         else:
             raise ReportError("REPORT_EXISTS", "A report already exists; reports cannot be replaced or replayed.")
         verification = verify_evidence_report(path, report, required=context.get("evidence_required", False))
+        task_verification = (verification or {}).get("task_verification")
+        if report["outcome"] == "succeeded" and task_verification and not task_verification["requirements_passed"]:
+            failures = [item for item in task_verification["requirements"] if not item["passed"]]
+            details = ", ".join(item["id"] + ":" + item["code"] for item in failures[:8])
+            if len(failures) > 8:
+                details += f", +{len(failures) - 8} more"
+            raise ReportError("INVALID_REPORT", "Pinned evidence requirements are unmet (" + details
+                              + "); correct only report arguments, or report a partial/blocked result without replaying task actions.")
         record = {"schema_version": 1, "run_id": context["run_id"], "nonce": context["nonce"],
                   "reported_at": dt.datetime.now(dt.timezone.utc).isoformat(),
                   "report_sha256": hashlib.sha256(_encoded(report)).hexdigest(), "report": report}

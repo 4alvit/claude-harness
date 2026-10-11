@@ -898,6 +898,23 @@ for disabling access and handling address changes.
   query counts, causal reasoning or task completeness. Inspect canonical facts
   in `result.json`; apply the task's acceptance criteria separately. A process
   failure always retains an unverified effective task outcome.
+- **A correct citation fails a host evidence requirement:** a truthful word
+  match is not a complete physical line; include the returned whole-line range
+  and its terminator. Read completion requires `evidence_read`, while a literal
+  search requirement needs the exact case-sensitive query from offset zero.
+  Inspect failed IDs/codes under `task_verification.requirements` and the
+  [contract troubleshooting guide](EVIDENCE_TASK_CONTRACTS.md#troubleshooting-and-verification).
+  Correct only reporting arguments from already admitted evidence, or report
+  partial/blocked; do not replay task actions after a report rejection.
+- **`requirements_passed` is true but the run is not successful:** this flag
+  checks canonical evidence predicates only. `contract_passed` also requires
+  normal process completion and a valid succeeded report. Timeout, cancellation,
+  a turn limit or a late nonzero exit takes precedence. Neither flag validates
+  prose or grants independent acceptance.
+- **The parent rejects `evidence_contract`:** inspect the schema through the
+  actual connected parent, not only a separate CLI process. Upgrade all
+  cooperating components and reconnect the parent; the [installation guide](INSTALLATION.md#upgrade-an-existing-installation)
+  describes how to preserve existing jobs and evidence.
 - **Reporting says required fields are missing:** include `evidence`, `changes`
   and `blockers` as arrays, using `[]` when empty. They are required even in a
   read-only task; a succeeded report still needs observed evidence. A rejected

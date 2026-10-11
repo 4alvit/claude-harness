@@ -42,7 +42,7 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(self.request("initialize", {"protocolVersion": protocol})["result"]["protocolVersion"], protocol)
         tools = self.request("tools/list")["result"]["tools"]
         self.assertEqual(len(tools), 5)
-        self.assertLess(len(json.dumps(tools).encode()), 5000)
+        self.assertLess(len(json.dumps(tools).encode()), 6000)
         self.assertTrue(all(not entry["inputSchema"]["additionalProperties"] for entry in tools))
         result = self.request("tools/call", {"name": "harness_capabilities"})
         value = json.loads(result["result"]["content"][0]["text"])
