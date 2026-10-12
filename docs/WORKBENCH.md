@@ -11,6 +11,10 @@ evidence checks, preview bounds and troubleshooting.
 
 ## What works
 
+- A cross-project [Attention panel](WORKBENCH_ATTENTION.md) for outstanding
+  inspections, failures, result reviews and plan proposals, with host-observed
+  queue reasons and output timing. It does not infer model progress from silence.
+
 - Real xterm.js terminals connected through WebSockets to a private tmux server.
   Closing a browser or restarting the HTTP service detaches the client; it does
   not kill the shell. Terminal resize, clipboard actions and mobile layouts are
@@ -437,8 +441,9 @@ on failed or uncertain work; they do not automatically retry or replan it.
 - Output: at most 256 KiB each for stdout and stderr. A flood terminates the job;
   it is not silently accepted as a complete result.
 - Queue: at most 100 outstanding jobs and 500 retained records. The dashboard
-  shows all active/uncertain jobs and 100 recent finished jobs without fetching every transcript. Archive private
-  state and initialize a new instance when the history cap is reached.
+  shows all active/uncertain jobs, unresolved completed/failed/timed-out jobs,
+  and up to 100 other recent jobs without fetching every transcript. Archive
+  private state and initialize a new instance when the history cap is reached.
 - Known quota/rate errors produce `quota_exhausted` and a provider cooldown
   (900 seconds by default). Other providers can continue. This is a retry delay,
   not a verified upstream quota-reset time. Remaining tokens are unknown.
@@ -447,6 +452,10 @@ on failed or uncertain work; they do not automatically retry or replan it.
   only after inspecting the prior attempt's effects.
 - A duplicate submission with the same idempotency key returns the original job;
   a changed request using that key is rejected.
+- After inspecting a failed or timed-out job, use **Review failure** and record
+  an inspection note to remove it from Attention. The original outcome and
+  evidence remain in history; this does not accept the result, retry it, resolve
+  uncertainty or dismiss its blocked parent plan. See [attention and activity](WORKBENCH_ATTENTION.md).
 - Provider configuration is fingerprinted at submission. A queued job cannot
   silently run with a changed model, command or environment after a restart.
 - If the service dies during execution, the old job becomes `uncertain` and

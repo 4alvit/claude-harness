@@ -9,7 +9,10 @@ import hashlib
 from pathlib import PurePosixPath
 import re
 
-from operation_contracts import dumps, validate
+if __package__:
+    from .operation_contracts import dumps, validate
+else:
+    from operation_contracts import dumps, validate
 
 MAX_CONTRACT_BYTES = 16 * 1024
 MAX_REQUIREMENTS = 24

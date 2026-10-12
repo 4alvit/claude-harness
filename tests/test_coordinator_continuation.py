@@ -175,6 +175,50 @@ class CoordinatorContinuationTests(unittest.TestCase):
         self.store.cancel(accepted[0]['job_id'])
         self.store.work(accepted[0]['job_id'])
 
+    def test_concurrent_occupancy_probes_do_not_report_each_other_as_owners(self):
+        path = self.root / 'probe.lock'
+        path.write_text('Retained owner metadata\n')
+        entered, release = threading.Event(), threading.Event()
+        flock = jobs.fcntl.flock
+
+        def hold_first_probe(stream, flags):
+            result = flock(stream, flags)
+            if not entered.is_set():
+                entered.set()
+                if not release.wait(5):
+                    raise RuntimeError('Fixture did not release the first probe')
+            return result
+
+        with mock.patch.object(jobs.fcntl, 'flock', side_effect=hold_first_probe):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                first = pool.submit(jobs._lease_held, path)
+                try:
+                    self.assertTrue(entered.wait(2))
+                    second = pool.submit(jobs._lease_held, path)
+                    self.assertFalse(second.result(timeout=2))
+                finally:
+                    release.set()
+                self.assertFalse(first.result(timeout=2))
+        self.assertEqual(path.read_text(), 'Retained owner metadata\n')
+
+    def test_occupancy_probe_preserves_exclusive_ownership_and_rejects_symlinks(self):
+        path = self.root / 'probe.lock'
+        path.write_text('Retained owner metadata\n')
+        owner = jobs._lease(path)
+        self.assertIsNotNone(owner)
+        try:
+            self.assertTrue(jobs._lease_held(path))
+            self.assertIsNone(jobs._lease(path))
+        finally:
+            owner.close()
+        self.assertFalse(jobs._lease_held(path))
+        self.assertEqual(path.read_text(), 'Retained owner metadata\n')
+        link = self.root / 'symlink.lock'
+        link.symlink_to(path)
+        with self.assertRaises(OSError):
+            jobs._lease_held(link)
+        self.assertEqual(path.read_text(), 'Retained owner metadata\n')
+
     def test_queued_cancellation_safely_releases_unclaimed_lineage(self):
         parent = self.source()
         with mock.patch.object(self.store, '_dispatch_queued'):
