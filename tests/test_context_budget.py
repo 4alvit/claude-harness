@@ -166,6 +166,21 @@ class ContextBudgetTests(unittest.TestCase):
         from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
         self.assertEqual(FCC_DEFAULT_OUTPUT_TOKENS, ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS)
 
+    def test_preview_preserves_openrouter_structured_reasoning_for_budgeting(self):
+        from fcc_vision_server import preview_fcc_request
+        payload = request()
+        payload["messages"] += [
+            {"role": "assistant", "content": [
+                {"type": "thinking", "thinking": "retained reasoning", "signature": "opaque-signature"},
+                {"type": "text", "text": "previous answer"}]},
+            {"role": "user", "content": "continue"},
+        ]
+        projected = preview_fcc_request(payload)
+        assistant = next(row for row in projected["messages"] if row["role"] == "assistant")
+        self.assertEqual(assistant["reasoning_details"], [{
+            "type": "reasoning.text", "text": "retained reasoning", "signature": "opaque-signature"}])
+        self.assertEqual(projected["max_tokens"], payload["max_tokens"])
+
 
 if __name__ == "__main__":
     unittest.main()

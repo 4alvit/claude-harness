@@ -19,7 +19,7 @@ else:
 
 POLICY_VERSION = 1
 ESTIMATOR = "utf8_bytes_plus_image_reserve_v1"
-# FCC 5.15.2 build_base_request_body uses this for omitted, null or zero max_tokens.
+# Reviewed FCC 6.16.0 uses this for omitted, null or zero max_tokens.
 FCC_DEFAULT_OUTPUT_TOKENS = 81920
 MAX_IMAGE_BYTES = 16 * 1024 * 1024
 MAX_IMAGE_PIXELS = 16 * 1024 * 1024

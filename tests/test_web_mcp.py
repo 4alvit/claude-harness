@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -97,14 +98,44 @@ class WebTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             directory = Path(name)
             for filename in web.SOURCE_HASHES:
+                (directory / filename).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(web.source_directory() / filename, directory / filename)
-            with (directory / "egress.py").open("a") as stream:
+            with (directory / "runtime/web_tools/egress.py").open("a") as stream:
                 stream.write("\n# simulated upstream change\n")
             self.assertFalse(web.compatibility_check(directory)["compatible"])
             with patch.object(web, "source_directory", return_value=directory), patch.object(web, "_DEPENDENCIES", None):
                 with self.assertRaises(web.WebError) as error:
                     web.dependencies()
                 self.assertEqual(error.exception.code, "INCOMPATIBLE_SOURCE")
+
+    def test_imported_web_policy_types_are_checked_before_helper_execution(self):
+        with tempfile.TemporaryDirectory() as name:
+            directory = Path(name)
+            for filename in web.SOURCE_HASHES:
+                (directory / filename).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(web.source_directory() / filename, directory / filename)
+            with (directory / "application/web_tools/ports.py").open("a") as stream:
+                stream.write("\n# simulated policy-type drift\n")
+            with patch.object(web, "source_directory", return_value=directory), patch.object(web, "_DEPENDENCIES", None):
+                with self.assertRaises(web.WebError) as error:
+                    web.dependencies()
+                self.assertEqual(error.exception.code, "INCOMPATIBLE_SOURCE")
+
+    def test_helper_loading_does_not_initialize_application_services(self):
+        script = (
+            "import importlib.util,json,sys; "
+            "spec=importlib.util.spec_from_file_location('checked_web',sys.argv[1]); "
+            "module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module); "
+            "module.dependencies(); print(json.dumps(sorted(name for name in sys.modules if name.startswith('free_claude_code.'))))"
+        )
+        result = subprocess.run([sys.executable, "-c", script, str(ROOT / "web/web_mcp.py")], capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        loaded = json.loads(result.stdout)
+        self.assertIn("free_claude_code.application.web_tools.ports", loaded)
+        self.assertIn("free_claude_code.core.web_tools", loaded)
+        for name in loaded:
+            self.assertFalse(name.startswith(("free_claude_code.api", "free_claude_code.config", "free_claude_code.runtime.bootstrap")), name)
+            self.assertNotIn("service", name)
 
     def test_arguments_and_url_credentials_are_rejected_before_network(self):
         invalid_urls = ["file:///tmp/a", "http://localhost/", "http://a.local/", "http://127.0.0.1/", "http://[::1]/", "http://224.0.0.1/", "https://user:password@example.com/", "https://user@example.com/", "https://example.com\\@localhost/", "https://example.com:99999/", "https://example.com/\nheader"]

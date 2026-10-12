@@ -6,6 +6,24 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — FCC 6.16.0 compatibility
+
+- Pin FCC to reviewed commit `4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b`
+  with a verified archive checksum and Python 3.14.7. Document the archive's
+  required build-version metadata and use the same installation in CI.
+- Adapt the new CLI runner while preserving exact tool selection, isolated
+  environment, read-only credentials and process/lease ownership through exec.
+- Use native tool-result image conversion and retain only the assistant
+  placeholder correction. Guard all four reviewed conversion modules and
+  include structured OpenRouter reasoning in request-budget projection.
+- Restrict the dedicated proxy to inference and token counting, with local
+  health checks. Do not initialize FCC's interactive configuration migrations,
+  shared databases, messaging, browser code sessions or catalog publication.
+- Update the reviewed web-helper boundary and document installation,
+  troubleshooting, independent validation and safe rollback in the
+  [upgrade guide](docs/FCC_UPGRADE_2026_10.md). Existing installations require
+  an explicit environment update and coherent parent-client reconnection.
+
 ## Unreleased — host-authored evidence task contracts
 
 - Add opt-in `--evidence-contract` for automated runs and `evidence_contract`

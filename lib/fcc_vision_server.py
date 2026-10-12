@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import sys
 import time
+from contextlib import asynccontextmanager
 
 from fcc_vision import compatibility, install
 from context_budget import ContextBudgetError, admit_request
@@ -34,6 +35,7 @@ def harness_settings(settings, model=FREE_MODEL):
         "telegram_bot_token": None,
         "discord_bot_token": None,
         "voice_note_enabled": False,
+        "enable_web_server_tools": False,
         "log_level": "WARNING",
         "log_raw_api_payloads": False,
         "log_raw_sse_events": False,
@@ -91,6 +93,7 @@ def preview_fcc_request(payload):
         return build_openai_chat_request_body(
             MessagesRequest.model_validate(payload), reasoning=ReasoningPolicy.provider_default(),
             policy=_PROFILE.request_policy, postprocessors=_PROFILE.request_postprocessors,
+            structured_reasoning_details=_PROFILE.structured_reasoning_details,
         )
     except Exception:
         raise ContextBudgetError("Cannot project the complete request through the reviewed FCC converter; inspect compatibility and request structure") from None
@@ -115,14 +118,17 @@ class ModelRoutingMiddleware:
         self.health_path = health_path
 
     async def __call__(self, scope, receive, send):
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
         path = scope.get("path", "")
-        if scope.get("method") != "POST":
+        if path == "/health" and scope.get("method") in {"GET", "HEAD", "OPTIONS"}:
             await self.app(scope, receive, send)
             return
-        if path not in {"/v1/messages", "/v1/messages/count_tokens"}:
+        if scope.get("method") != "POST" or path not in {"/v1/messages", "/v1/messages/count_tokens"}:
             await send_error(send, 403, "Only the harness Anthropic messages endpoints are enabled")
             return
         headers = scope.get("headers", [])
@@ -222,6 +228,49 @@ class ModelRoutingMiddleware:
                 print("harness: routing completion evidence could not be persisted; no request replayed", file=sys.stderr)
 
 
+def build_inference_app(settings, *, log_file=None):
+    """Own only provider requests, never FCC's shared interactive application.
+
+    The upstream HTTP factory retains authentication, request cancellation,
+    streaming and error translation. Its admin, messaging and code capabilities
+    are deliberately absent and their routes removed. In particular this never
+    constructs ApplicationRuntime, ManagedConfigStore or SQLiteDatabase.
+    """
+    from free_claude_code.api.app import create_app
+    from free_claude_code.api.ports import ApiServices
+    from free_claude_code.api.routes import router as inference_routes
+    from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
+
+    if log_file is not None:
+        from free_claude_code.config.logging_config import configure_logging
+        configure_logging(log_file, level=settings.log_level, verbose_third_party=False)
+
+    manager = ProviderRuntimeManager(settings)
+    app = create_app(ApiServices(requests=manager, admin=None, tasks=None, web_tools=None))
+    allowed = {"/health", "/v1/messages", "/v1/messages/count_tokens"}
+    # FastAPI may defer included routers, so filter the upstream endpoint
+    # router itself rather than assuming the assembled app has flat routes.
+    app.router.routes[:] = [route for route in inference_routes.routes if route.path in allowed]
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        try:
+            yield
+        finally:
+            try:
+                await manager.close()
+            finally:
+                if log_file is not None:
+                    # Uvicorn re-raises SIGTERM after lifespan ends. Drain and
+                    # release our queued sink before that bypasses Python exit.
+                    from loguru import logger
+                    await logger.complete()
+                    logger.remove()
+
+    app.router.lifespan_context = lifespan
+    return app
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["check", "run"])
@@ -238,8 +287,7 @@ def main():
     from free_claude_code.config.env_files import dotenv_values_from_file
     from free_claude_code.config.paths import managed_env_path
     from free_claude_code.config.loader import compose_settings_snapshot
-    from free_claude_code.runtime import bootstrap
-    from free_claude_code.runtime.codex_catalog import CodexModelCatalogPublisher
+    from importlib.metadata import version
     import uvicorn
 
     task_root = Path(__file__).resolve().parents[1]
@@ -251,17 +299,16 @@ def main():
     managed = managed_env_path()
     values = dotenv_values_from_file(managed) if managed.is_file() else {}
     settings = harness_settings(compose_settings_snapshot(values, env).settings)
-    # Do not duplicate an existing FCC bot or overwrite its Codex model catalog.
-    bootstrap.CodexModelCatalogPublisher = lambda: CodexModelCatalogPublisher(task_logs / "models.json")
-    app = ModelRoutingMiddleware(bootstrap.build_asgi_app(settings))
+    app = ModelRoutingMiddleware(build_inference_app(settings, log_file=task_logs / "server.log"))
+    fcc_version = version("free-claude-code")
 
     async def wrapped(scope, receive, send):
         path = scope.get("path", "")
-        if scope["type"] == "http" and (path == "/_harness/status" or path.startswith("/admin")):
-            is_status = path == "/_harness/status"
-            response = {"harness": "victron-claude", "vision_adapter": True, "assistant_placeholder_adapter": True, "context_admission_policy": 1, "context_estimator": "utf8_bytes_plus_image_reserve_v1", "default_model": None, "model_routing_protocol": ROUTING_PROTOCOL, "routing_headers": [MODEL_HEADER, RUN_HEADER], "configured_fallbacks": [], "port": args.port, "pid": os.getpid(), "control_nonce": os.environ.get("HARNESS_PROXY_NONCE")} if is_status else {"error": "Admin is disabled on the isolated harness proxy; use the existing FCC service."}
+        if scope["type"] == "http" and path == "/_harness/status" and scope.get("method") == "GET":
+            response = {"harness": "victron-claude", "vision_adapter": True, "native_tool_images": True, "runtime_scope": "inference_only", "assistant_placeholder_adapter": True, "context_admission_policy": 1, "context_estimator": "utf8_bytes_plus_image_reserve_v1", "default_model": None, "model_routing_protocol": ROUTING_PROTOCOL, "routing_headers": [MODEL_HEADER, RUN_HEADER], "configured_fallbacks": [], "port": args.port, "pid": os.getpid(), "control_nonce": os.environ.get("HARNESS_PROXY_NONCE")}
+            response.update(fcc_version=fcc_version, reviewed_fcc_revision=report["reviewed_fcc_revision"])
             body = json.dumps(response).encode()
-            await send({"type": "http.response.start", "status": 200 if is_status else 403, "headers": [(b"content-type", b"application/json")]})
+            await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json")]})
             await send({"type": "http.response.body", "body": body})
             return
         await app(scope, receive, send)

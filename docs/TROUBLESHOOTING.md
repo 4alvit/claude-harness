@@ -16,6 +16,20 @@ and [coordinator setup](COORDINATOR.md#install-for-a-coordinator). The
 execution contract, see [maintenance](MAINTENANCE.md),
 [result semantics](RESULTS.md) and [known capability gaps](CONTROL_GAPS.md).
 
+## FCC 6.16.0 upgrade errors
+
+The [upgrade guide](FCC_UPGRADE_2026_10.md) covers the exact Python/runtime pin,
+archive build metadata, compatibility checks and all-parent reconnection.
+An `INCOMPATIBLE_SOURCE` response, converter fingerprint mismatch or missing
+`free_claude_code.harnesses` import normally means the source and selected
+`FCC_PYTHON` belong to different reviewed generations. Keep the fingerprint
+check intact and select the environment built for this checkout. Updating a
+Python package does not replace code already loaded in an MCP parent or proxy.
+
+The isolated proxy intentionally rejects interactive FCC routes, `/v1/models`
+and WebSockets. Use the normal FCC service for interactive administration;
+worker model selection is explicit and does not need gateway discovery.
+
 ## Start with the layer that failed
 
 There are separate boundaries: the parent CLI loads the coordinator, the

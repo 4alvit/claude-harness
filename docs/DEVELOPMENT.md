@@ -97,7 +97,7 @@ admission changes, test both initial and continued requests and the actual FCC
 projection; byte heuristics must never be described as exact token counts.
 
 The current [CI workflow](../.github/workflows/tests.yml) runs on PRs, pushes to
-`main` and manual dispatch. It uses Ubuntu, Python 3.14, Node 24, pinned Actions
+`main` and manual dispatch. It uses Ubuntu, Python 3.14.7, Node 24, pinned Actions
 commits, Poppler/DejaVu and the pinned requirements. Its fixture job has a
 25-minute limit, including pinned headless Chromium and LibreOffice fixture installation. It does not install the proprietary Claude CLI, run macOS GUI
 tasks or validate provider/account readiness. Documentation-only PR updates

@@ -1,5 +1,64 @@
 # Validation on this Mac
 
+## 2026-10-12 — FCC 6.16.0 upgrade
+
+The isolated upgrade uses upstream tag `v6.16.0`, exact revision
+`4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b`, and Python 3.14.7. All 408 installed
+FCC Python files matched the verified source archive, with no missing, extra or
+changed files. The existing global FCC 5.15.2 / Python 3.14.0 environment was
+preserved. Source, installed dependencies, running proxy and parent connections
+remain separate upgrade boundaries; see the [upgrade guide](FCC_UPGRADE_2026_10.md).
+
+Focused offline checks passed: 14 launcher tests, 22 native conversion/SSE
+identity tests, 16 web-helper tests, 34 routing/context/process-lifetime tests,
+five real inference-runtime tests and 14 installed-Claude 2.1.267 catalog tests.
+The inference tests use a synthetic loopback OpenRouter endpoint with the real
+upstream HTTP client, authentication, conversion, token counting and streaming.
+They cover tool-result images, exact routing, the 81,920 default output reserve,
+an interrupted response, no replay, released request leases and closed clients.
+They do not contact a public model.
+
+Those tests caught the new FastAPI lazy-router representation; selecting the
+actual upstream endpoint router fixed startup. A separate real subprocess
+check found queued Loguru semaphores surviving SIGTERM. Explicitly draining and
+removing the owned log sink during lifespan shutdown fixed it. The new process
+regression passes with empty warning output and unchanged synthetic owner
+configuration; removing only that cleanup in a private copy reproduces the
+failure. Startup exposes only the documented messages/count, health and owner
+status endpoints and does not initialize shared FCC databases or interactive
+services.
+
+Two bounded live checks used the isolated candidate proxy on port 18083:
+
+- `north`, run `20261012T212641Z-e8d3dc9a`, completed the prepared
+  `workspace-code-readback-v3` task. The independent host verifier accepted all
+  34 checks: the generated Python program correctly aggregated 19 randomized
+  records into four groups; input remained unchanged; only the allowed script
+  and output were created; the exact task sequence was Read, Write, Bash, Read.
+  There were two reporting calls, including one validation correction without
+  repeating task actions. This is acceptance of this bounded fixture, not a
+  general claim that model self-reports are trustworthy.
+- `omni`, probe `probe-e0505e2e27e3e0f6`, passed a two-request tool roundtrip:
+  the final answer preserved a random nonce and correctly identified a random
+  solid-color PNG supplied inside the tool result. `qwen` was absent from the
+  fresh catalog and was rejected before inference; Omni was explicitly selected
+  for a separate probe. No paid fallback or automatic model substitution was
+  enabled. The actual upstream endpoint/model identity remains unverified.
+
+The initial broad local run was superseded after the shutdown correction
+changed a source file while tests were running. Full-suite acceptance must use the subsequent frozen source
+run, not those interrupted results. CI and final local-suite status are recorded
+with the PR checks. Optional runtime skips are not passes.
+
+Private evidence is under `../../output/fcc-upgrade-20261012/`, including
+`environment-audit.json`, focused test logs, `full-suite.log`,
+`review-proxy-lifecycle.json`, `proxy-process-regression.log`,
+`live-workspace-verification.json` and `live-image-omni-probe.json`. None of these
+local files is distributed by a clone. The upgrade does not change worker
+instructions, tool schemas or JavaScript assets; it adds no initial worker
+context. Existing parent MCP sessions and the Workbench service were not
+silently switched to the candidate checkout.
+
 ## 2026-10-11 — pinned evidence task requirements
 
 This follow-up starts from merged PR #15 (`8c622e1`) in a separate development
