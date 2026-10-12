@@ -99,11 +99,16 @@ def _lease(path):
 
 
 def _lease_held(path):
-    lease = _lease(path)
-    if lease is None:
-        return True
-    lease.close()
-    return False
+    # Occupancy readers must not mistake one another for live owners. Actual
+    # worker/runner leases remain exclusive, so a shared probe still detects
+    # them without claiming exclusive ownership itself.
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "a+") as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
 
 
 @lru_cache(maxsize=1)

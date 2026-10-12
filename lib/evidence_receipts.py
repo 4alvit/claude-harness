@@ -418,7 +418,10 @@ def verify_evidence_report(artifact_dir, claims, *, contract=None):
         verified = _verify_claims(states, claims)
         result = {**_inspection(states), "claims": verified, "claims_verified": True}
         if contract is not None:
-            import evidence_task_contracts
+            if __package__:
+                from . import evidence_task_contracts
+            else:
+                import evidence_task_contracts
             result["task_verification"] = evidence_task_contracts.evaluate(states, verified, contract)
         return _bounded_export(result)
     except EvidenceVerificationError:
