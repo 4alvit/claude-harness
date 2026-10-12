@@ -45,10 +45,21 @@ Two bounded live checks used the isolated candidate proxy on port 18083:
   for a separate probe. No paid fallback or automatic model substitution was
   enabled. The actual upstream endpoint/model identity remains unverified.
 
-The initial broad local run was superseded after the shutdown correction
-changed a source file while tests were running. Full-suite acceptance must use the subsequent frozen source
-run, not those interrupted results. CI and final local-suite status are recorded
-with the PR checks. Optional runtime skips are not passes.
+The frozen full local suite ran 1,040 tests in 390.599 seconds: 1,036 passed,
+four were skipped, and none failed. Skips were three optional LibreOffice
+fixtures and one optional Serena language-server fixture. The new proxy-process
+regression was added after that run's discovery and passed separately. A
+pre-existing SQLite connection leak in a Workbench test was also fixed; all 23
+terminal/WebSocket tests passed with ResourceWarning enabled and no unclosed
+database warning. These overlapping reruns are not additional unique tests.
+The earlier broad run was superseded when a source correction landed during
+execution; its interrupted results do not count as acceptance. CI status belongs
+to the exact PR head, and optional runtime skips are not passes.
+
+A fresh stdio MCP connection in a separate evaluation pool exposed all five
+parent tools and reported matching loaded/source hashes, compatible pool policy
+and mutation permission at source revision `6d1fd16`. It then closed cleanly.
+That probe did not replace any existing shared-pool parent connection.
 
 Private evidence is under `../../output/fcc-upgrade-20261012/`, including
 `environment-audit.json`, focused test logs, `full-suite.log`,
