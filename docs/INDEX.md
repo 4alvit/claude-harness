@@ -7,6 +7,9 @@ remain the worker's default guidance.
 
 ## Install, operate and publish
 
+- [FCC 6.16.0 upgrade](FCC_UPGRADE_2026_10.md): exact dependency pin, isolated
+  inference runtime, native images, launcher compatibility and migration checks.
+
 - [Evidence report verification](examples/evidence-verification/README.md):
   install the complete change, run bounded test prompts, and distinguish
   checked source facts from unverified model conclusions.

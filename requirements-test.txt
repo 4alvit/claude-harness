@@ -1,5 +1,7 @@
-# FCC 5.15.2: this commit matches all 277 installed Python source files reviewed.
-free-claude-code @ https://github.com/Alishahryar1/free-claude-code/archive/af59bc08b1f9265cee941aaa703fe6280aa69274.zip#sha256=70bd355c7b0d4b142d2675968b5105c553f417b8b216db6a2e3577188c264c18
+# FCC 6.16.0 (AGPL-3.0-only), exact Python 3.14.7; reviewed upstream tag/commit.
+# GitHub archives omit VCS version metadata: install with build-only
+# SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0 (see docs/INSTALLATION.md).
+free-claude-code @ https://github.com/Alishahryar1/free-claude-code/archive/4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b.zip#sha256=f9dc2095e57afe1e05f07c5b4868e442d4625c091e4db6c32798ffcf1c56f5ef
 python-docx==1.2.0
 python-pptx==1.0.2
 openpyxl==3.1.5

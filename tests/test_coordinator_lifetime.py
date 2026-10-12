@@ -64,10 +64,10 @@ class CoordinatorLifetimeTests(unittest.TestCase):
             "import sys", "from types import SimpleNamespace",
             "sys.path.insert(0, " + repr(str(self.root / "lib")) + ")",
             "import fcc_harness_client as client",
-            "from free_claude_code.cli.launchers import claude",
+            "from free_claude_code.cli.launchers import runner",
             "client.read_settings=lambda: SimpleNamespace(host='127.0.0.1',port=18082,proxy_auth_token='inert-fixture')",
-            "claude.preflight_proxy=lambda root: None",
-            "claude.resolve_client_binary=lambda **kwargs: " + repr(str(self.cli)),
+            "runner.preflight_proxy=lambda root: None",
+            "runner.resolve_client_binary=lambda **kwargs: " + repr(str(self.cli)),
             "raise SystemExit(client.main())", ""]))
         launcher.chmod(0o700)
         wrapper = self.root / "runner-wrapper.py"

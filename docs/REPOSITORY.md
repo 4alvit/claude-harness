@@ -55,16 +55,19 @@ For the existing reviewed installation:
 bash scripts/test.sh -v
 ```
 
-Set `FCC_PYTHON` to another existing FCC interpreter if required. The reviewed
-FCC 5.15.2 requires Python 3.14 or newer. `requirements-test.txt` pins its upstream
-commit, whose 277 Python files match the reviewed installation; converter and
-launcher fingerprint checks remain active. It also pins the six artifact test
-libraries. Transitive dependencies are resolved by pip, so this is not a complete
-environment lock. Install test requirements only in an isolated environment:
+Set `FCC_PYTHON` to the reviewed FCC interpreter. FCC 6.16.0 requires Python
+exactly 3.14.7. `requirements-test.txt` pins its upstream commit and archive
+SHA-256; converter fingerprints and launcher contract checks remain active. The build-only
+version assignment supplies metadata absent from GitHub archives, without
+relaxing source verification. The requirements also pin the artifact test
+libraries. Transitive dependencies are resolved during installation, so this is
+not a complete environment lock. Install only in an isolated environment:
 
 ```bash
-python3.14 -m venv .venv
-.venv/bin/python -m pip install -r requirements-test.txt
+uv python install 3.14.7
+uv venv --python 3.14.7 .venv
+SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0 \
+  uv pip install --python .venv/bin/python -r requirements-test.txt
 FCC_PYTHON="$PWD/.venv/bin/python" \
   HARNESS_ARTIFACT_PYTHON="$PWD/.venv/bin/python" bash scripts/test.sh -v
 ```

@@ -17,9 +17,13 @@ import threading
 import types
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit, urlunsplit
 
+# FCC 4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b moved these helpers into
+# runtime and extracted their neutral result/policy types. Check both layers.
 SOURCE_HASHES = {
-    "egress.py": "c0db6b16fd2709114f5c18d5e08a0ef5e137c7ccfff01205caaf16bb8ee81d65",
-    "parsers.py": "9adad1114b0436a89afd65983a2b41c0171cc24ea87547c174f06821e180a8b2",
+    "runtime/web_tools/egress.py": "ed4125a729cdcac1bdcef849d6d0cab9708ff8b0c555ec41c28877400ea50df3",
+    "runtime/web_tools/parsers.py": "c6c1ff8a87b4dab18316d6998851980b16875df2c958b26c40831baacac947b0",
+    "application/web_tools/ports.py": "c87110c7f347a684bea3e9c14119cf95d0a5e6c3671e8b4f074f679255022e16",
+    "core/web_tools.py": "fc2a036472e2603b05fff302df1f20224cc203cd03816d2d63051992eb44f455",
 }
 MAX_BODY_BYTES = 2 * 1024 * 1024
 MAX_FETCH_CHARS = 24000
@@ -61,7 +65,7 @@ def source_directory():
     spec = importlib.util.find_spec("free_claude_code")
     if spec is None or spec.origin is None:
         raise WebError("RUNTIME_MISSING", "FCC Python runtime is unavailable; use the web/web-mcp launcher.")
-    return Path(spec.origin).parent / "api" / "web_tools"
+    return Path(spec.origin).parent
 
 
 def compatibility_check(directory=None):
@@ -86,19 +90,23 @@ def dependencies():
     if _DEPENDENCIES is not None:
         return _DEPENDENCIES
     directory = source_directory()
-    loaded = {}
+    checked = {}
     for filename, expected in SOURCE_HASHES.items():
         path = directory / filename
         source = path.read_bytes()
         if hashlib.sha256(source).hexdigest() != expected:
             raise WebError("INCOMPATIBLE_SOURCE", "FCC web helper source changed. Run web/web-mcp check; review compatibility before use.")
+        checked[filename] = source
+    loaded = {}
+    for filename in ("runtime/web_tools/egress.py", "runtime/web_tools/parsers.py"):
+        path = directory / filename
         name = "_claude_harness_web_" + path.stem
         module = types.ModuleType(name)
         module.__file__ = str(path)
         sys.modules[name] = module
-        # Execute the exact bytes that passed the check, without importing FCC's
-        # API package initializer, saved settings, authentication or services.
-        exec(compile(source, str(path), "exec"), module.__dict__)
+        # Execute the checked helper bytes. Their reviewed imports load only
+        # neutral result/policy types, not saved settings or application services.
+        exec(compile(checked[filename], str(path), "exec"), module.__dict__)
         loaded[path.stem] = module
     import aiohttp
     loaded["aiohttp"] = aiohttp
