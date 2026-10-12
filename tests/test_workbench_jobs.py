@@ -488,7 +488,7 @@ class WorkbenchJobsTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(argv[-1].endswith('--model=paid'))
 
     async def test_active_jobs_are_not_hidden_by_completed_history(self):
-        self.manager._jobs = {str(i): {'id': str(i), 'created_at': i, 'status': 'completed', 'stdout': 'private'} for i in range(150)}
+        self.manager._jobs = {str(i): {'id': str(i), 'created_at': i, 'status': 'accepted', 'stdout': 'private'} for i in range(150)}
         self.manager._jobs['old'] = {'id': 'old', 'created_at': -1, 'status': 'uncertain', 'stdout': 'private'}
         items = self.manager.summaries()
         self.assertEqual(len(items), 101)
