@@ -146,6 +146,142 @@ Do not change source files beneath live shared-pool servers. Keep unused clients
 disabled until they can reconnect to the same reviewed installation. There is no
 zero-downtime upgrade or automatic conversion of old pool provenance.
 
+### Replace an existing managed uv tool at the same path
+
+Use this procedure when production uses `uv tool install` and other launchers or
+services already reference that tool's absolute `bin/python` path. It describes
+a maintenance operation; it does not report that an installation has completed.
+The target remains FCC **6.16.0**, reviewed commit
+`4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b` and the archive digest above, with
+**exactly Python 3.14.7**.
+
+First complete steps 1–3 above. Stop every client sharing the pool and every
+process using the tool environment, including Workbench and any general FCC
+server. Disable the service's automatic restart during maintenance: for example,
+a launchd service with `KeepAlive` must be unloaded with its normal service
+lifecycle, not merely killed. Record which services were running so that the
+upgrade does not start a previously unused service. Retain uncertain jobs and
+their evidence; do not replay them to test the replacement.
+
+Make a coherent, private backup outside the tool directory before reinstalling:
+the entire old tool environment including `uv-receipt.toml`, the owned executable
+links and their targets, the old Python interpreter identity, FCC configuration
+and private state, and the harness source/worktree and pool state described in
+the [backup procedure](INSTALLATION.md#backups-relocation-and-rollback). Preserve
+permissions and symlinks; a supported filesystem clone can avoid duplicating
+large logs. Keep the old base Python installed. **Copy** the existing tool
+environment into the backup; leave the original in place for uv to recognize its
+receipt and owned entrypoints during replacement.
+
+Record `uv tool dir`, `uv tool dir --bin`, the configured `FCC_PYTHON` and the
+pool's exact `runner_command`. These are distinct identities: a pool runner can
+use a separate stable Python path while workers use the FCC environment. Keep
+the production checkout, tool prefix and recorded runner command unchanged.
+Do not change `UV_TOOL_DIR`, rewrite pool rows or substitute a candidate checkout
+path to make a mismatch disappear.
+
+The following are **operator-supplied absolute path placeholders**. Use the clean
+reviewed checkout, an independently validated candidate environment, an existing
+private backup directory, and the verified Python 3.14.7 executable. The candidate
+must have passed the compatibility checks and required tests before it becomes
+the source of dependency constraints.
+
+```bash
+FCC_TOOL_PREFIX=/absolute/uv-tool-directory/free-claude-code
+FCC_REVIEWED_ROOT=/absolute/reviewed-production-checkout
+FCC_CANDIDATE_PYTHON=/absolute/validated-candidate/.venv/bin/python
+FCC_EXACT_PYTHON=/absolute/python-3.14.7/bin/python3.14
+FCC_BACKUP_ROOT=/absolute/private/completed-maintenance-backup
+test "$FCC_TOOL_PREFIX" = "$(uv tool dir)/free-claude-code"
+test -f "$FCC_TOOL_PREFIX/uv-receipt.toml"
+test -d "$FCC_BACKUP_ROOT"
+"$FCC_EXACT_PYTHON" -c 'import sys; assert sys.version_info[:3] == (3, 14, 7)'
+```
+
+Generate constraints from installed candidate metadata, not from a fresh
+unconstrained resolution. Exclude FCC itself because its requirement must retain
+the reviewed source URL and SHA-256. The exclusive file creation below prevents
+silently overwriting a previous maintenance record.
+
+```bash
+umask 077
+"$FCC_CANDIDATE_PYTHON" - "$FCC_BACKUP_ROOT/tested-dependencies.txt" <<'PY'
+import importlib.metadata as metadata
+import re
+import sys
+
+assert sys.version_info[:3] == (3, 14, 7)
+assert metadata.version("free-claude-code") == "6.16.0"
+assert metadata.version("tokenizers") == "0.22.2"
+constraints = {}
+for distribution in metadata.distributions():
+    name = re.sub(r"[-_.]+", "-", distribution.metadata["Name"]).lower()
+    if name != "free-claude-code":
+        constraints[name] = distribution.version
+with open(sys.argv[1], "x", encoding="utf-8") as output:
+    for name, version in sorted(constraints.items()):
+        output.write(f"{name}=={version}\n")
+print(f"Recorded {len(constraints)} tested dependency versions")
+PY
+```
+
+Compare the candidate's package inventory with the old tool before proceeding.
+[requirements-test.txt](../requirements-test.txt) includes the artifact libraries
+and `tokenizers==0.22.2` needed by this harness. Constraints limit versions but do
+not install otherwise unrequested packages. If the operator added other packages,
+declare them in an additional private requirements file, validate that same
+combination in the candidate, and add another `--with-requirements` argument to
+the command below. Preserve that file with the maintenance records.
+
+Check that existing FCC executables in `uv tool dir --bin` are owned by this
+tool's receipt and point into its prefix. The reviewed release also provides
+`_fcc-update-check`, `fcc-doctor`, `fcc-update` and `fcc-update.cmd`; inspect those
+names for conflicts first. Resolve ownership conflicts explicitly; do not add
+`--force` to overwrite another tool. Do not run the updater commands as part of
+this pinned installation.
+
+With clients and services still stopped, reinstall the managed tool:
+
+```bash
+SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0 \
+  uv tool install --reinstall \
+    --python "$FCC_EXACT_PYTHON" \
+    --with-requirements "$FCC_REVIEWED_ROOT/requirements-test.txt" \
+    --constraints "$FCC_BACKUP_ROOT/tested-dependencies.txt" \
+    'free-claude-code @ https://github.com/Alishahryar1/free-claude-code/archive/4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b.zip#sha256=f9dc2095e57afe1e05f07c5b4868e442d4625c091e4db6c32798ffcf1c56f5ef'
+```
+
+Check each command's result before continuing. Do not use `uv tool upgrade`
+against an old receipt that references floating upstream `main`, install into
+the old Python 3.14.0 environment while bypassing `Requires-Python`, or copy the
+candidate virtual environment into production. Virtual environment launchers
+contain absolute paths; uv must build the replacement at the original prefix.
+
+Before restarting, verify the installed Python/FCC identities and source
+fingerprints, compare all installed dependency versions with the validated
+candidate, and inspect the new receipt for the pinned source. Check every
+previously owned entrypoint and each new entrypoint against the unchanged tool
+prefix. uv may normalize the URL hash out of its receipt and `direct_url.json`;
+retain the original hash-pinned install record or requirements file and independently
+verify installed source. The receipt alone is not proof of the archive digest.
+Then follow steps 5–6 above, including profile regeneration, the actual
+service startup configuration and runtime checks from every reconnected parent.
+Compatibility checks alone do not establish live acceptance. Do not start the
+general FCC application merely to probe the harness: its configuration migration
+and database lifecycle are separate from the inference-only adapter.
+
+For rollback, stop new work and drain/disconnect all clients and services again.
+Keep any new evidence and move the failed replacement aside for diagnosis.
+Restore the complete old tool environment, including its receipt, to the **same
+original absolute prefix**, together with the matching old harness source and
+owned executable links. Remove a newly introduced link only after confirming it
+was created by this maintenance operation and still targets this tool. Do not
+execute the backup environment directly from its backup path. Restore the old
+service configuration and regenerate profiles without changing pool identity;
+then repeat compatibility and reconnection checks. Retain private FCC state and
+job history for inspection: restoring code does not undo actions or safely
+reverse a state migration performed by a separately launched FCC application.
+
 ## Troubleshooting and rollback
 
 - **Python requirement rejected:** Python 3.14.0 or a newer 3.14 patch is not the

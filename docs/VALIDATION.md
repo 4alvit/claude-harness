@@ -1,12 +1,56 @@
 # Validation on this Mac
 
-## 2026-10-12 — FCC 6.16.0 upgrade
+## 2026-10-12 — integrated upgrade and managed-tool rollout
+
+The integration tree `e33f013` merges the reviewed FCC upgrade `e420dae` with
+the Workbench attention changes merged as `332dc9f`. The conflicts were confined
+to documentation; both validation histories and changelog sections are retained.
+UI dependency installation, TypeScript checking, the production build and all
+nine Chromium browser tests passed. These are fixture checks, not live-provider
+or deployed-application acceptance.
+
+The first combined suite ran 1,056 tests in 337.058 seconds and was **not
+accepted**: two subcases of the nonregular-instruction-file regression exceeded
+their unchanged five-second subprocess deadline. Both affected `desktop.md`
+(FIFO and directory); the corresponding `CLAUDE.md` cases passed. Four optional
+checks were skipped. The initial isolated reproduction passed all four cases,
+but an early repeated run reproduced five timeouts among 20 source checks.
+A later diagnostic run passed 80 of 80 unchanged source checks in 7.422 seconds,
+with a maximum child duration of 0.137 seconds. It retained an external sampler
+for delayed children, but none exceeded one second, so no stuck stack was
+captured. The root cause remains unproven; no code fix is claimed and no timeout
+or safety assertion was relaxed. A complete frozen-source rerun and exact-head
+CI are still required before merge. The original failure log and diagnostics
+are retained, and the final rerun and CI outcomes belong to the PR's verification
+record rather than being inferred from the earlier green branch.
+
+During the maintenance window, the managed global FCC tool was replaced at its
+existing absolute prefix with FCC 6.16.0 and Python 3.14.7. Independent comparisons
+matched all 122 installed dependency versions and all 483 installed FCC package
+files against the validated candidate and reviewed archive. The coherent old-tool
+backup passed checks of seven SQLite databases and 6,468 files across 92 RECORD
+inventories. The pool identity, policy and configuration were preserved. Sixteen
+old parent MCP processes were stopped before replacement; services and those
+connections remain stopped at publication of this entry. Updating the production
+source, service startup and reconnection acceptance are separate pending rollout
+steps, not established by the package checks.
+
+The [managed-tool procedure](FCC_UPGRADE_2026_10.md) records same-prefix
+replacement and rollback. uv 0.12.7 retained the exact commit URL but normalized
+the URL hash out of its receipt and `direct_url.json`; those metadata files alone
+do not prove the archive digest. The original hash-pinned installation record
+and independent installed-source comparison are retained as separate evidence.
+Private combined-run logs and browser evidence are under
+`../../output/fcc-rollout-20261012/` and are not included in repository clones.
+
+## 2026-10-12 — FCC 6.16.0 isolated validation before rollout
 
 The isolated upgrade uses upstream tag `v6.16.0`, exact revision
 `4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b`, and Python 3.14.7. All 408 installed
 FCC Python files matched the verified source archive, with no missing, extra or
-changed files. The existing global FCC 5.15.2 / Python 3.14.0 environment was
-preserved. Source, installed dependencies, running proxy and parent connections
+changed files. At this isolated-validation stage, the existing global FCC 5.15.2 /
+Python 3.14.0 environment was preserved; the later managed-tool rollout is recorded
+above. Source, installed dependencies, running proxy and parent connections
 remain separate upgrade boundaries; see the [upgrade guide](FCC_UPGRADE_2026_10.md).
 
 Focused offline checks passed: 14 launcher tests, 22 native conversion/SSE
