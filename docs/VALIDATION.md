@@ -58,13 +58,30 @@ reloaded; accessibility state and a screenshot showed a connected host with
 rendered Attention and history. These observations establish service and UI
 readiness, not a live worker task's acceptance.
 
-At service startup, all 62 coordinator rows, 11 Workbench job rows and two plan
+At service startup, all 62 coordinator job rows, 11 Workbench job rows and two plan
 rows matched the pre-upgrade records. Private FCC settings and Workbench
 configuration were unchanged. Four historical Workbench jobs already had a
 provider-policy mismatch before the upgrade; their original records were
 preserved without replay or incidental repair. Reconnecting the parent MCP
 entry and independently accepting a task from that actual session remain
 pending; the old connections were not silently reused.
+
+A separate production direct-runner smoke at source `515d1c9`, run
+`20261012T223709Z-1c8531fc`, completed in 22.208 seconds and passed 19 functional
+host checks. Independent verification recomputed three rows and their sum of
+108, replayed the complete-read receipt and the exact physical-line citation,
+and confirmed unchanged input and workdir contents. Index, read and search each
+ran once. However, the strict task's **exactly-one-report and
+no-validation-errors criteria failed**: the first report supplied an object as
+its summary and was rejected with `INVALID_REPORT` and `recorded: false`. A
+second report corrected the summary serialization without replaying task tools.
+This is a functional smoke with a report repair, not clean one-shot acceptance.
+All six completed inference requests returned HTTP 200 with the explicit
+`open_router/cohere/north-mini-code:free` route through the production proxy on
+port 18082; actual upstream model/provider identity remains unverified. No
+coordinator submission or parent-MCP acceptance was performed by this direct
+run. Its retained checks are `production-direct-verification.json` and
+`production-direct-routing.json` in the private evidence directory below.
 
 The [managed-tool procedure](FCC_UPGRADE_2026_10.md) records same-prefix
 replacement and rollback. uv 0.12.7 retained the exact commit URL but normalized
