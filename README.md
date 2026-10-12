@@ -120,10 +120,12 @@ See [client reconnection](docs/INSTALLATION.md#reconnect-the-parent-mcp-client).
 
 `setup` installs the tested Peekaboo 4.5.0 locally in `.vendor`, verifies the
 archive SHA-256, and generates MCP configurations with absolute paths.
-Requirements: Apple Silicon macOS, Python 3.14+ for FCC, and an installed `fcc-claude` with
-working FCC credentials and Claude Code. This Mac uses Claude 2.1.267 and
-FCC 5.15.2. Homebrew Peekaboo 4.6.0 crashes here because of an incompatible
-Swift runtime; keep the tested local version until a replacement is validated.
+Requirements: Apple Silicon macOS, Python exactly 3.14.7 for the pinned FCC
+6.16.0, and working FCC credentials plus Claude Code. The reviewed Claude
+version is 2.1.267. Use the [FCC upgrade guide](docs/FCC_UPGRADE_2026_10.md)
+before changing an existing installation; a source update does not replace live
+MCP or proxy processes. Homebrew Peekaboo 4.6.0 crashes here because of an
+incompatible Swift runtime; keep the tested local version until a replacement is validated.
 
 `proxy start` runs a separate service at `127.0.0.1:18082`. Existing FCC sessions
 on port 8082 remain separate. `bin/proxy status` checks the service;

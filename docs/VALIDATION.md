@@ -1,5 +1,119 @@
 # Validation on this Mac
 
+## 2026-10-12 — integrated upgrade and managed-tool rollout
+
+The integration tree `e33f013` merges the reviewed FCC upgrade `e420dae` with
+the Workbench attention changes merged as `332dc9f`. The conflicts were confined
+to documentation; both validation histories and changelog sections are retained.
+UI dependency installation, TypeScript checking, the production build and all
+nine Chromium browser tests passed. These are fixture checks, not live-provider
+or deployed-application acceptance.
+
+The first combined suite ran 1,056 tests in 337.058 seconds and was **not
+accepted**: two subcases of the nonregular-instruction-file regression exceeded
+their unchanged five-second subprocess deadline. Both affected `desktop.md`
+(FIFO and directory); the corresponding `CLAUDE.md` cases passed. Four optional
+checks were skipped. The initial isolated reproduction passed all four cases,
+but an early repeated run reproduced five timeouts among 20 source checks.
+A later diagnostic run passed 80 of 80 unchanged source checks in 7.422 seconds,
+with a maximum child duration of 0.137 seconds. It retained an external sampler
+for delayed children, but none exceeded one second, so no stuck stack was
+captured. The root cause remains unproven; no code fix is claimed and no timeout
+or safety assertion was relaxed. A complete frozen-source rerun and exact-head
+CI are still required before merge. The original failure log and diagnostics
+are retained, and the final rerun and CI outcomes belong to the PR's verification
+record rather than being inferred from the earlier green branch.
+
+During the maintenance window, the managed global FCC tool was replaced at its
+existing absolute prefix with FCC 6.16.0 and Python 3.14.7. Independent comparisons
+matched all 122 installed dependency versions and all 483 installed FCC package
+files against the validated candidate and reviewed archive. The coherent old-tool
+backup passed checks of seven SQLite databases and 6,468 files across 92 RECORD
+inventories. The pool identity, policy and configuration were preserved. Sixteen
+old parent MCP processes were stopped before replacement; services and those
+connections remain stopped at publication of this entry. Updating the production
+source, service startup and reconnection acceptance are separate pending rollout
+steps, not established by the package checks.
+
+The [managed-tool procedure](FCC_UPGRADE_2026_10.md) records same-prefix
+replacement and rollback. uv 0.12.7 retained the exact commit URL but normalized
+the URL hash out of its receipt and `direct_url.json`; those metadata files alone
+do not prove the archive digest. The original hash-pinned installation record
+and independent installed-source comparison are retained as separate evidence.
+Private combined-run logs and browser evidence are under
+`../../output/fcc-rollout-20261012/` and are not included in repository clones.
+
+## 2026-10-12 — FCC 6.16.0 isolated validation before rollout
+
+The isolated upgrade uses upstream tag `v6.16.0`, exact revision
+`4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b`, and Python 3.14.7. All 408 installed
+FCC Python files matched the verified source archive, with no missing, extra or
+changed files. At this isolated-validation stage, the existing global FCC 5.15.2 /
+Python 3.14.0 environment was preserved; the later managed-tool rollout is recorded
+above. Source, installed dependencies, running proxy and parent connections
+remain separate upgrade boundaries; see the [upgrade guide](FCC_UPGRADE_2026_10.md).
+
+Focused offline checks passed: 14 launcher tests, 22 native conversion/SSE
+identity tests, 16 web-helper tests, 34 routing/context/process-lifetime tests,
+five real inference-runtime tests and 14 installed-Claude 2.1.267 catalog tests.
+The inference tests use a synthetic loopback OpenRouter endpoint with the real
+upstream HTTP client, authentication, conversion, token counting and streaming.
+They cover tool-result images, exact routing, the 81,920 default output reserve,
+an interrupted response, no replay, released request leases and closed clients.
+They do not contact a public model.
+
+Those tests caught the new FastAPI lazy-router representation; selecting the
+actual upstream endpoint router fixed startup. A separate real subprocess
+check found queued Loguru semaphores surviving SIGTERM. Explicitly draining and
+removing the owned log sink during lifespan shutdown fixed it. The new process
+regression passes with empty warning output and unchanged synthetic owner
+configuration; removing only that cleanup in a private copy reproduces the
+failure. Startup exposes only the documented messages/count, health and owner
+status endpoints and does not initialize shared FCC databases or interactive
+services.
+
+Two bounded live checks used the isolated candidate proxy on port 18083:
+
+- `north`, run `20261012T212641Z-e8d3dc9a`, completed the prepared
+  `workspace-code-readback-v3` task. The independent host verifier accepted all
+  34 checks: the generated Python program correctly aggregated 19 randomized
+  records into four groups; input remained unchanged; only the allowed script
+  and output were created; the exact task sequence was Read, Write, Bash, Read.
+  There were two reporting calls, including one validation correction without
+  repeating task actions. This is acceptance of this bounded fixture, not a
+  general claim that model self-reports are trustworthy.
+- `omni`, probe `probe-e0505e2e27e3e0f6`, passed a two-request tool roundtrip:
+  the final answer preserved a random nonce and correctly identified a random
+  solid-color PNG supplied inside the tool result. `qwen` was absent from the
+  fresh catalog and was rejected before inference; Omni was explicitly selected
+  for a separate probe. No paid fallback or automatic model substitution was
+  enabled. The actual upstream endpoint/model identity remains unverified.
+
+The frozen full local suite ran 1,040 tests in 390.599 seconds: 1,036 passed,
+four were skipped, and none failed. Skips were three optional LibreOffice
+fixtures and one optional Serena language-server fixture. The new proxy-process
+regression was added after that run's discovery and passed separately. A
+pre-existing SQLite connection leak in a Workbench test was also fixed; all 23
+terminal/WebSocket tests passed with ResourceWarning enabled and no unclosed
+database warning. These overlapping reruns are not additional unique tests.
+The earlier broad run was superseded when a source correction landed during
+execution; its interrupted results do not count as acceptance. CI status belongs
+to the exact PR head, and optional runtime skips are not passes.
+
+A fresh stdio MCP connection in a separate evaluation pool exposed all five
+parent tools and reported matching loaded/source hashes, compatible pool policy
+and mutation permission at source revision `6d1fd16`. It then closed cleanly.
+That probe did not replace any existing shared-pool parent connection.
+
+Private evidence is under `../../output/fcc-upgrade-20261012/`, including
+`environment-audit.json`, focused test logs, `full-suite.log`,
+`review-proxy-lifecycle.json`, `proxy-process-regression.log`,
+`live-workspace-verification.json` and `live-image-omni-probe.json`. None of these
+local files is distributed by a clone. The upgrade does not change worker
+instructions, tool schemas or JavaScript assets; it adds no initial worker
+context. Existing parent MCP sessions and the Workbench service were not
+silently switched to the candidate checkout.
+
 ## 2026-10-12 — failure review, shutdown durability and upstream compatibility
 
 This follow-up starts from PR #17 commit `48defc5`. Independent agents reviewed

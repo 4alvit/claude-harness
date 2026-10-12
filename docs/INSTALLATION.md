@@ -18,10 +18,12 @@ Linux CI runs synthetic fixtures; it does not establish Linux desktop support.
 The coordinator uses POSIX process/file-lock behavior and is not a supported
 Windows service or remote, multi-host scheduler.
 
-The reviewed components are Claude Code **2.1.267**, FCC **5.15.2**, and Peekaboo
-**4.5.0**. FCC requires **Python 3.14 or newer**; use 3.14 for the reviewed
-environment. Git and an authorized SSH identity are needed to clone this private
-repository. Node.js is needed for browser fixtures (CI uses Node 24). Chrome,
+The reviewed components are Claude Code **2.1.267**, FCC **6.16.0**, and Peekaboo
+**4.5.0**. This FCC revision requires **Python exactly 3.14.7**, not any 3.14
+release. The [FCC upgrade guide](FCC_UPGRADE_2026_10.md) describes the pinned
+source, adapter changes, installation boundary and rollback. Git and an
+authorized SSH identity are needed to clone this private repository. Node.js is
+needed for browser fixtures (CI uses Node 24). Chrome,
 macOS screen/accessibility permissions, office libraries and service credentials
 are capability-specific requirements described below.
 
@@ -81,23 +83,35 @@ for the verified revision and limits of that deployment.
 
 ## 2. Provision Python, FCC and Claude Code
 
-If the reviewed FCC installation already exists, reuse its interpreter:
+If an installation already has the exact reviewed FCC source and Python 3.14.7,
+reuse its interpreter. The old FCC 5.15.2 environment is not compatible with the
+updated adapters; create a separate environment rather than modifying it in place.
+This path is an example of an existing installation, not a version guarantee:
 
 ```bash
 export FCC_PYTHON="$HOME/.local/share/uv/tools/free-claude-code/bin/python"
 "$FCC_PYTHON" --version
 ```
 
-For a fresh, isolated environment, first provision Python 3.14 through your
-normal package manager, then run this **alternative** recipe from the checkout:
+For a fresh, isolated environment with `uv` installed, run this **alternative**
+recipe from the checkout. Use an unused `.venv` path; do not replace the Python
+environment of live workers:
 
 ```bash
-python3.14 -m venv .venv
-.venv/bin/python -m pip install -r requirements-test.txt
+uv python install 3.14.7
+uv venv --python 3.14.7 .venv
+SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0 \
+  uv pip install --python .venv/bin/python -r requirements-test.txt
 export FCC_PYTHON="$PWD/.venv/bin/python"
 export HARNESS_ARTIFACT_PYTHON="$FCC_PYTHON"
 export PATH="$PWD/.venv/bin:$HOME/.local/bin:/opt/homebrew/bin:$PATH"
 ```
+
+The build-only `SETUPTOOLS_SCM_PRETEND_VERSION` value supplies the version
+metadata absent from GitHub source archives. It does not bypass the archive
+SHA-256 or runtime source checks. Do not export it globally. A standard venv
+created with Python 3.14.7 can use the same temporary assignment before
+`.venv/bin/python -m pip install -r requirements-test.txt` instead.
 
 This installs the pinned FCC package and artifact libraries; it does not create
 accounts, install Claude Code or grant macOS permissions. `FCC_PYTHON` selects
@@ -124,7 +138,7 @@ local FCC adapter; the parent's account is not copied into workers.
 Configure OpenRouter access in FCC's own trusted local configuration workflow.
 For a new pip environment, `.venv/bin/fcc-server` starts FCC's normal server and
 Admin UI; reuse the existing FCC application if one is already running. Follow
-the reviewed upstream [provider setup](https://github.com/Alishahryar1/free-claude-code/blob/af59bc08b1f9265cee941aaa703fe6280aa69274/README.md#choose-a-provider):
+the reviewed upstream [provider setup](https://github.com/Alishahryar1/free-claude-code/blob/4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b/README.md#choose-a-provider):
 configure `OPENROUTER_API_KEY`. On a **new** FCC installation, also select an
 eligible reviewed OpenRouter model (for example,
 `open_router/cohere/north-mini-code:free`) before Validate/Apply; the fresh FCC
@@ -135,8 +149,12 @@ The harness reads existing settings without migrating
 them; keep this file private. Parent-client login is a separate configuration.
 
 The harness proxy binds to **18082**, independently of the normal FCC service
-on **8082**. Its Admin endpoints are disabled. Its per-run reviewed route and
-empty fallback list override saved general-purpose FCC routing for harness
+on **8082**. It constructs only the inference runtime; it does not start FCC
+Code, an Admin UI, messaging services or the shared FCC database. It exposes
+`GET /_harness/status` for ownership diagnostics, `/health` (GET/HEAD/OPTIONS),
+and POST `/v1/messages` and `/v1/messages/count_tokens`. The adapter reads
+existing managed settings without migrating or writing them. Its per-run reviewed
+route and empty fallback list override saved general-purpose FCC routing for harness
 requests only. Do not change a shared FCC service to troubleshoot one worker.
 
 ### Optional offline model tokenizers
@@ -520,7 +538,10 @@ upgrade moved from the merged coordinator feature branch to `main` this way.
 
 ### Step 4: prepare dependencies and restart services
 
-Review changed requirements. Preserve the coordinator's interpreter identity.
+Review changed requirements. FCC 6.16.0 requires a separate Python 3.14.7
+environment and the build-only version metadata shown in Step 2 above. Read the
+[FCC upgrade guide](FCC_UPGRADE_2026_10.md) before switching from FCC 5.15.2.
+Preserve the coordinator's interpreter identity.
 Install only the intended optional tokenizer backend/assets using the
 [tokenizer setup](#optional-offline-model-tokenizers), if desired. Reusing an
 already configured FCC installation does not require replacing its package,

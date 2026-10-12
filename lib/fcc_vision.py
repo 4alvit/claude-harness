@@ -1,83 +1,48 @@
-"""Process-local FCC adapter for images and invisible assistant placeholders.
+"""Reviewed FCC conversion with process-local assistant placeholder repair.
 
-No package files are changed. The upstream converter remains responsible for
-ordering complete tool rounds and its synthetic assistant boundary.
+Native FCC handles tool-result images, reasoning ownership and complete tool
+rounds. No package files are changed or image content transformed a second time.
 """
 from __future__ import annotations
 
 from copy import deepcopy
+from functools import wraps
 import hashlib
+from importlib import import_module
 from pathlib import Path
 
-EXPECTED_CONVERSION_SHA256 = "44d2b4131ba4f4d1067dbd74949c2d73ff7cb9263579a2bdbe78949b34488d34"
+REVIEWED_FCC_REVISION = "4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b"
+EXPECTED_CONVERSION_SHA256 = "2359440773063f55bb2e935a132e7645e8cc82c4e26d52418a7290bac9e4236d"
+# Native image handling now lives outside conversion.py. Guard its reviewed
+# implementation too, rather than accepting a mixed or partially upgraded copy.
+EXPECTED_SOURCE_SHA256 = {
+    "free_claude_code.core.anthropic.conversion": EXPECTED_CONVERSION_SHA256,
+    "free_claude_code.core.openai_chat": "8ade5bca06dcb6e924ba659b430eb2c80d031b509ab46cec078624d634cb677f",
+    "free_claude_code.core.anthropic.tool_results": "67a5b3e0edee73490b5a3ed0d777f54b34667822f0ff5874de071df812a7005f",
+    "free_claude_code.core.anthropic.image_sources": "6694eb2e9f164870a9411412cd8702646a4c8ef03dc58e5cb9c2f608fc7c9696",
+}
 ASSISTANT_PLACEHOLDER = "[No visible assistant text.]"
 
 
 def compatibility() -> dict:
-    from free_claude_code.core.anthropic import conversion
-    path = Path(conversion.__file__).resolve()
-    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    sources = {}
+    for name, expected in EXPECTED_SOURCE_SHA256.items():
+        path = Path(import_module(name).__file__).resolve()
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        sources[name] = {
+            "source": str(path), "actual_sha256": actual,
+            "expected_sha256": expected, "compatible": actual == expected,
+        }
+    conversion = sources["free_claude_code.core.anthropic.conversion"]
     return {
-        "compatible": actual == EXPECTED_CONVERSION_SHA256,
-        "source": str(path),
-        "actual_sha256": actual,
-        "expected_sha256": EXPECTED_CONVERSION_SHA256,
+        **conversion,
+        "compatible": all(source["compatible"] for source in sources.values()),
+        "reviewed_fcc_revision": REVIEWED_FCC_REVISION,
+        "sources": sources,
         "installed_files_modified": False,
+        "native_tool_images": True,
         "assistant_placeholder_adapter": True,
     }
-
-
-def hoist_tool_images(messages):
-    """Move nested tool images into model-visible user content, without aliasing.
-
-    Tool text keeps a caption at each image position; image blocks are appended
-    to that user message in encounter order. FCC's history ledger ensures all
-    pending tool results precede these images, including parallel tool calls.
-    """
-    from free_claude_code.core.anthropic.content import get_block_attr, get_block_type
-    from free_claude_code.core.anthropic.conversion import _openai_user_image_part
-
-    output = []
-    for message in messages:
-        if message.role != "user" or not isinstance(message.content, list):
-            output.append(message)
-            continue
-        image_blocks = []
-        replacement = []
-        for block in message.content:
-            content = get_block_attr(block, "content")
-            if get_block_type(block) != "tool_result" or not isinstance(content, list):
-                replacement.append(block)
-                continue
-            kept = []
-            image_number = 0
-            for part in content:
-                if get_block_type(part) != "image":
-                    kept.append(deepcopy(part))
-                    continue
-                # Reuse upstream validation; do not turn malformed images into text.
-                _openai_user_image_part(part)
-                image_number += 1
-                tool_id = get_block_attr(block, "tool_use_id", "unknown")
-                caption = f"[Image {image_number} from tool result {tool_id}; image content follows the completed tool round.]"
-                kept.append({"type": "text", "text": caption})
-                image_blocks.extend([{"type": "text", "text": caption}, deepcopy(part)])
-            if not image_number:
-                replacement.append(block)
-                continue
-            rewritten = deepcopy(block)
-            if isinstance(rewritten, dict):
-                rewritten["content"] = kept
-            else:
-                rewritten.content = kept
-            replacement.append(rewritten)
-        if image_blocks:
-            rewritten_message = deepcopy(message)
-            rewritten_message.content = [*replacement, *image_blocks]
-            output.append(rewritten_message)
-        else:
-            output.append(message)
-    return output
 
 
 def normalize_assistant_placeholders(messages):
@@ -107,14 +72,15 @@ def install():
     from free_claude_code.core.anthropic import conversion
     report = compatibility()
     if not report["compatible"]:
-        raise RuntimeError("FCC converter changed; refusing unreviewed vision overlay. Run fcc-vision-server check.")
+        raise RuntimeError("FCC conversion sources changed; refusing unreviewed adapter. Run bin/fcc-vision-server check.")
     converter = conversion.AnthropicToOpenAIConverter
     if getattr(converter, "_victron_vision_adapter", False):
         return report
     original = converter.convert_messages
 
+    @wraps(original)
     def convert_messages(messages, **kwargs):
-        return normalize_assistant_placeholders(original(hoist_tool_images(messages), **kwargs))
+        return normalize_assistant_placeholders(original(messages, **kwargs))
 
     converter.convert_messages = staticmethod(convert_messages)
     converter._victron_vision_adapter = True

@@ -17,6 +17,12 @@ corroborate the implementation and measurements, correct the review's initial
 interpretation errors, and separate static validation from proposed task-quality
 evaluation.
 
+The [October 12 FCC 6.16.0 upgrade](FCC_UPGRADE_2026_10.md) preserves these
+admission limits. FCC now transports nested tool-result images natively; the
+harness retains only neutral text repair for empty assistant boundaries. The
+preview uses the same OpenRouter structured-reasoning flag as the provider.
+These are host-side changes and add no instructions or tools to worker context.
+
 ## Applied complete-request admission (October 5, 2026)
 
 `lib/context_budget.py` and the isolated proxy now enforce a budget before **every**
@@ -36,7 +42,7 @@ They describe advertisements, not an independently identified runtime endpoint.
 The gate measures the **whole Claude request**, including system text, tools,
 task/skills, message history, retained results, reasoning fields and other JSON
 fields. For inference it also runs the installed FCC OpenRouter conversion
-locally without provider IO: the existing fingerprint-checked screenshot overlay,
+locally without provider IO: the fingerprint-checked native image conversion,
 synthetic assistant boundaries, tool-name encoding and structured reasoning
 replay are included. Admission uses the larger estimate of the incoming and
 converted bodies. Saved per-provider reasoning settings and the upstream chat
@@ -56,7 +62,7 @@ Policy version 1 deliberately favors spare capacity:
   animated PNG/WebP fail with actionable guidance; dimensions over 16 megapixels
   or a 16,384-pixel edge are rejected. No remote image is fetched or decompressed.
 - Requested output is reserved unchanged and checked against the advertised
-  completion maximum. Installed FCC 5.15.2 turns absent/null/zero `max_tokens`
+  completion maximum. Reviewed FCC 6.16.0 turns absent/null/zero `max_tokens`
   into **81,920**, so those cases reserve 81,920 rather than zero. The tested
   Claude CLI normally sends 32,000. Token-count-only requests reserve zero output
   and use incoming-body estimation; their answer is not promoted to a verified
