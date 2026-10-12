@@ -1,6 +1,9 @@
 # Verified design and limitations
 
-Checked on 2026-10-01. Local system: macOS 26.7 (25G229).
+Device observations below were checked on 2026-10-01 on macOS 26.7 (25G229).
+FCC conversion and public-web compatibility were revised on 2026-10-12 for the
+reviewed FCC 6.16.0 source. These source checks do not establish that an existing
+proxy or parent MCP process has been upgraded; see [INSTALLATION.md](INSTALLATION.md).
 
 ## Recommended architecture
 
@@ -38,13 +41,15 @@ The [permissions guide](https://peekaboo.sh/permissions.html) requires Screen Re
 
 `permissions grant` describes the actions a person must take. A successful CLI launch does not prove that TCC permissions or physical authentication are complete: capture the actual target window and test input. Do not try to fix this by editing TCC.db or disabling macOS protection.
 
-## FCC image defect and local fix
+## FCC native image transport and the remaining local adapter
 
-Inspection of the installed FCC 5.15.2 confirmed that `serialize_tool_result_content()` serializes nested MCP `image` blocks into a JSON string. OpenRouter receives base64 as ordinary text, with no actual `image_url` parts. This both removes the model's visual input and increases context usage. The converter already supports images in top-level `user` messages.
+**Historical defect:** FCC 5.15.2 serialized nested MCP image blocks into tool-result JSON text. The old harness hoisted images into user content to prevent loss of visual input and unnecessary base64 text in the context.
 
-`bin/fcc-vision-server` fixes the defect **only inside its own Python process**. The adapter moves images from tool results into a subsequent multimodal user message, retains text and labels associating them with tool IDs, and preserves the order of the complete tool round. The standard FCC ledger inserts its expected assistant boundary before the new user message. Parallel tool results finish before the images are sent. The installed package, existing FCC service, and other Claude sessions remain unchanged.
+The reviewed FCC 6.16.0 revision, [`4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b`](https://github.com/Alishahryar1/free-claude-code/tree/4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b), handles this natively. Its converter emits a short marker as the tool result and a labeled multimodal user message containing the original text and actual `image_url` parts. All parallel tool results complete first; tool results and relocated images follow **tool-call order**, even when results arrive in reverse order. Image labels retain the associated tool-call ID. Adjacent user content is combined without dropping images. The old `hoist_tool_images` workaround has therefore been removed rather than applied twice.
 
-The original `conversion.py` is pinned by SHA-256; after an FCC update, startup refuses to apply an unverified compatibility patch. This is an intentional version check, not a requirement to reinstall FCC. Recheck conversion after an update; if upstream has fixed the defect, remove the adapter after a successful test.
+`bin/fcc-vision-server` retains one **process-local** repair: whitespace-only assistant messages without tool calls become `[No visible assistant text.]` for endpoints that reject invisible assistant content. This includes reasoning-only rows and synthetic tool-turn boundaries. Reasoning fields, tool IDs, metadata, row order and the synthetic boundary type remain intact. The target converter itself associates thinking blocks with the original tool-call row, including thinking found after a tool-use block; ordinary later text remains after the tool results.
+
+[`lib/fcc_vision.py`](../lib/fcc_vision.py) checks SHA-256 fingerprints for the converter and its native `core/openai_chat.py`, `core/anthropic/tool_results.py` and `core/anthropic/image_sources.py` helpers. Source drift fails before installing the adapter, including when a wrapper was already installed in that interpreter. Checks leave installed packages unchanged. An upstream revision change requires review and regression tests, not simply accepting a new hash. Strict base64 validation is now upstream behavior: malformed data, mismatched data-URL media types and unsupported image formats fail conversion. Harness context admission separately enforces body, decoded-image and dimension limits and refuses remote images with unknown dimensions.
 
 ```bash
 ~/victron/claude-harness/bin/proxy check
@@ -56,7 +61,7 @@ The original `conversion.py` is pinned by SHA-256; after an FCC update, startup 
 
 `start` launches only a separate local process on port 18082, without launchd or autologin. Repeated starts are idempotent; a file lock protects concurrent starts. `stop` compares the HTTP response's random nonce, PID, process start time, and exact process command with the private state file. It stops nothing if they do not match. It uses SIGTERM without automatic SIGKILL. If the process is alive but HTTP does not respond, the controller refuses to guess whether it owns that process. `fcc-vision-server run --port 18082` remains available for manual foreground debugging; `proxy` does not automatically take ownership of a process started this way.
 
-The service listens only on `127.0.0.1`, reads existing FCC credentials without copying them, blocks its own `/admin`, and writes a separate log without raw API payloads. Telegram, Discord, and voice are disabled in its copy of the settings, and its model catalog is local, so the existing FCC service does not acquire a second bot instance. `/_harness/status` confirms that the adapter is active. Stopping this process completely removes the fix; no installed files need restoration. The runner must set `HOST=127.0.0.1 PORT=18082`: `fcc-claude` rebuilds `ANTHROPIC_BASE_URL` itself, so overriding that variable alone is insufficient.
+The service listens only on `127.0.0.1` and reads existing FCC credentials without copying or migrating them. Its current composition owns only provider requests. It does not construct FCC's shared application runtime, managed configuration store, SQLite database, messaging bots or model-catalog publisher. Only health and the validated Anthropic messages/count-tokens routes remain; other HTTP routes and WebSockets are denied. Private logging omits raw API payloads. `/_harness/status` reports native image support and `runtime_scope: inference_only`. Stopping this process removes the local placeholder adapter; no installed files need restoration. The runner passes the configured proxy host and port through its reviewed launcher, preserving the validated per-run routing headers.
 
 The original implementation pinned all aliases to `openrouter/free`. On
 2026-10-02 this was replaced with per-run named model selection. The runner
@@ -69,7 +74,15 @@ installed FCC file is edited. See [MODELS.md](MODELS.md) for the current contrac
 metadata freshness, health records, and provenance limits. Restart only the
 isolated proxy after an implementation change, with no active workers.
 
-Offline regression tests cover actual image URLs, parallel tool calls, multiple images, text results, input immutability, Pydantic, invalid images, incomplete tool rounds, and refusal when the source code fingerprint differs. They do not prove that the selected remote model correctly understands a real screen; that requires a separate vision smoke test.
+Offline regressions exercise native image URLs, reverse-arrival parallel results, multiple image rounds, unchanged inputs, Pydantic models, invalid base64, incomplete tool rounds and source drift. Actual FCC SSE assembler fixtures also check that reused provider indexes do not mix parallel arguments, IDs reused from earlier calls receive distinct public IDs, and ambiguous fragments fail before changing another call. These fixtures do not establish that a remote model interprets a real screen correctly; that still requires a separate vision smoke test.
+
+## Public-web helper compatibility
+
+The `research` profile retains exactly `web_fetch` and `web_search`; upgrading FCC does not grant access to browser cookies, authenticated accounts, private networks or server-executed web tools.
+
+FCC 6.16.0 moved its reusable egress and HTML parsing helpers from `api/web_tools` to `runtime/web_tools`. [`web/web_mcp.py`](../web/web_mcp.py) checks the two helpers and their extracted `application/web_tools/ports.py` and `core/web_tools.py` types before loading them. It executes the checked helper bytes without constructing FCC's API, configuration services or application runtime. A fresh-process test verifies that these services are not imported; both direct-helper drift and dependent policy-type drift are rejected.
+
+The egress algorithm and `HTMLTextParser` behavior are unchanged in this reviewed revision. The harness still adds its own stricter public-address checks, DNS pinning, manual redirect validation, empty cookie jar, ignored environment proxies, total timeout, 2 MiB response limit and bounded extracted text. Its bounded DuckDuckGo result parser remains local; the upstream parser's switch to result dataclasses does not alter the published tool response. `web/web-mcp check` reports the four source fingerprints without making network requests. These compatibility tests use synthetic responses and do not claim current availability of DuckDuckGo or any public site.
 
 ## Optional Free Models Router
 

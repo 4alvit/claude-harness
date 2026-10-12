@@ -1,6 +1,7 @@
 """Terminal registry tests and optional, isolated local tmux integration."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -197,7 +198,7 @@ class TerminalManagerTests(unittest.TestCase):
         self.fake.create_error = True
         with self.assertRaises(TerminalError):
             self.manager.create("project")
-        with sqlite3.connect(self.manager._db_path) as db:
+        with closing(sqlite3.connect(self.manager._db_path)) as db, db:
             pending_id = db.execute("SELECT id FROM sessions").fetchone()[0]
         self.fake.sessions[self.manager._name(pending_id)] = True
         self.assertEqual(self.new_manager().list()[0]["state"], "running")

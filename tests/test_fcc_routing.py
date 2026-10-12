@@ -52,6 +52,7 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.saved.model_dump(), before)
         self.assertIsNot(isolated, self.saved)
         self.assertIsNone(isolated.model_fallbacks)
+        self.assertFalse(isolated.enable_web_server_tools)
         for field in ["model", "model_fable", "model_opus", "model_sonnet", "model_haiku"]:
             self.assertEqual(getattr(isolated, field), FREE_MODEL)
 
@@ -114,6 +115,25 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
             rows = await self.request(headers=headers)
             self.assertEqual(rows[0]["status"], 400)
         self.assertEqual((await self.request(path="/v1/responses"))[0]["status"], 403)
+        self.assertEqual(self.seen, [])
+
+    async def test_interactive_routes_and_websockets_never_reach_upstream(self):
+        middleware = ModelRoutingMiddleware(self.app)
+        async def receive():
+            self.fail("Blocked endpoint must not consume a request body")
+        for method in ("GET", "HEAD", "OPTIONS", "PUT", "DELETE"):
+            for path in ("/", "/admin", "/code", "/v1/models", "/openapi.json", "/v1/messages"):
+                with self.subTest(method=method, path=path):
+                    responses = []
+                    async def send(message):
+                        responses.append(message)
+                    await middleware({"type": "http", "method": method, "path": path}, receive, send)
+                    self.assertEqual(responses[0]["status"], 403)
+        responses = []
+        async def send(message):
+            responses.append(message)
+        await middleware({"type": "websocket", "path": "/code/ws"}, receive, send)
+        self.assertEqual(responses, [{"type": "websocket.close", "code": 1008}])
         self.assertEqual(self.seen, [])
 
     async def test_incompatible_image_extra_body_and_paid_server_tool_block(self):

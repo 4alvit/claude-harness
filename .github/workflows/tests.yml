@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
-          python-version: '3.14'
+          python-version: '3.14.7'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
@@ -31,7 +31,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends poppler-utils fonts-dejavu-core tmux libreoffice-writer libreoffice-calc libreoffice-impress
-          python -m pip install -r requirements-test.txt
+          SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0 python -m pip install -r requirements-test.txt
       - name: Install the pinned headless fixture runtime
         working-directory: headless
         run: |
