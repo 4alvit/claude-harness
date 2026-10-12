@@ -62,9 +62,8 @@ At service startup, all 62 coordinator job rows, 11 Workbench job rows and two p
 rows matched the pre-upgrade records. Private FCC settings and Workbench
 configuration were unchanged. Four historical Workbench jobs already had a
 provider-policy mismatch before the upgrade; their original records were
-preserved without replay or incidental repair. Reconnecting the parent MCP
-entry and independently accepting a task from that actual session remain
-pending; the old connections were not silently reused.
+preserved without replay or incidental repair. The old parent connections were
+not silently reused; the subsequent actual-session check is recorded below.
 
 A separate production direct-runner smoke at source `515d1c9`, run
 `20261012T223709Z-1c8531fc`, completed in 22.208 seconds and passed 19 functional
@@ -82,6 +81,30 @@ port 18082; actual upstream model/provider identity remains unverified. No
 coordinator submission or parent-MCP acceptance was performed by this direct
 run. Its retained checks are `production-direct-verification.json` and
 `production-direct-routing.json` in the private evidence directory below.
+
+The actual parent chat subsequently reconnected to production MCP instance
+`e180f79269954c79bafe2afb7f19f868` at source `515d1c9`. Its runtime check reported
+matching loaded/current source hashes, compatible pool policy and mutation
+permission. From that same session, job
+`job-640c86ab90054b68bc7a67ff1733c52a`, run
+`20261012T225048Z-b881cff1`, completed with exit code zero. The prepared host
+verifier passed **all 25 checks** for the synthetic CSV read, integer sum and
+receipt-backed citation: three rows, sum 108, the expected batch, and the exact
+third physical line at byte range `[37, 59)`, including its terminating newline.
+Index, read, search and report were each called exactly once, with no reported
+tool errors; the input remained unchanged. Unlike the earlier direct smoke,
+this run needed no report repair.
+
+The tool's automatic acceptance flags correctly remained false. This is
+independent host acceptance of one bounded synthetic fixture, not general
+autonomous acceptance or verification of the upstream model/provider identity.
+The verifier did not mutate state or publish acceptance memory. A subsequent
+history comparison confirmed that all original 62 coordinator job rows were
+unchanged and only this new job was added, for 63 total; all 11 Workbench job
+rows and both plan rows remained unchanged. The raw MCP result, independent
+checks and history comparison are retained as `production-mcp-result.json`,
+`acceptance-verification.json` and `history-after-live-mcp.json` in the private
+evidence directory below.
 
 The [managed-tool procedure](FCC_UPGRADE_2026_10.md) records same-prefix
 replacement and rollback. uv 0.12.7 retained the exact commit URL but normalized
