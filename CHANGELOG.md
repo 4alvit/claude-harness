@@ -19,6 +19,16 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 - Document scope, lifecycle semantics, installation, troubleshooting and
   independent verification in [Workbench attention](docs/WORKBENCH_ATTENTION.md).
   No provider, model context, hook or frontend dependency is added.
+- Let owners acknowledge failed/timed-out jobs with a durable inspection note,
+  removing repeated Attention requests without changing failure or acceptance.
+  Keep the first note on retries, and drain pending mutation writes before
+  releasing the service owner lease during shutdown.
+- Record the 12 October upstream review, including concrete latest-FCC
+  incompatibilities and bounded evaluation plans. This documentation does not
+  change the installed FCC pin or import another tool catalog.
+- Fix coordinator lease probes so simultaneous readers do not mistake each
+  other for a live executor. Real owner leases remain exclusive, and browser
+  continuation still permits only one successor.
 
 ## Unreleased — host-authored evidence task contracts
 

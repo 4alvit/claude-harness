@@ -38,10 +38,13 @@ export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, 
     $('job-cancel').hidden = !runningJobStates.has(status); $('job-cancel').disabled = session.action || ['cancelling', 'canceling'].includes(status);
     $('job-accept').hidden = !completeJobStates.has(status); $('job-accept').disabled = session.action;
     $('job-resolve').hidden = status !== 'uncertain'; $('job-resolve').disabled = session.action;
+    $('job-acknowledge').hidden = !['failed', 'timed_out'].includes(status) || Boolean(job.attention_acknowledged_at || job.resolved_at || job.error_code === 'operator_resolved');
+    $('job-acknowledge').disabled = session.action;
     const truncated = job.output_truncated || job.truncated || job.stdout_truncated || job.stderr_truncated;
     const seconds = Number(job.timeout_seconds) || 600, limit = seconds % 60 === 0 ? `${seconds / 60} minute` : `${seconds} second`;
     const note = status === 'accepted' ? 'You marked this result as reviewed and accepted.' : completeJobStates.has(status) ? 'The process completed. Review the task, evidence and output before accepting the result.' : runningJobStates.has(status) ? `This job has a ${limit} limit. You can close this view while it runs.` : 'Review the output and any error before starting another job.';
-    $('job-detail-note').textContent = `${note}${truncated ? ' Output is truncated to the host’s display limit.' : ''}`;
+    const reviewed = job.attention_acknowledged_at ? ` Failure review recorded: ${job.attention_note || ''}` : '';
+    $('job-detail-note').textContent = `${note}${reviewed}${truncated ? ' Output is truncated to the host’s display limit.' : ''}`;
     formError('job-detail-error', ['failed', 'error', 'timed_out', 'timeout', 'uncertain'].includes(status) ? (job.error || job.reason) : '');
   }
   async function refresh() {
@@ -143,28 +146,39 @@ export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, 
     const value = session;
     if (!alive(value) || value.action) return;
     value.action = true; formError('job-detail-error', '');
-    for (const name of ['cancel', 'accept', 'resolve']) $(`job-${name}`).disabled = true;
+    const inspection = ['resolve', 'acknowledge'].includes(action);
+    for (const name of ['cancel', 'accept', 'resolve', 'acknowledge']) $(`job-${name}`).disabled = true;
     try {
       await api(`${endpoint(value)}/${action}`, { method: 'POST', body });
       if (!alive(value)) return;
-      if (action === 'resolve') $('resolve-dialog').close();
+      if (inspection) $('resolve-dialog').close();
       value.action = false; await refresh(); await refreshState();
-      if (alive(value)) toast(action === 'accept' ? 'Result marked as reviewed and accepted.' : action === 'resolve' ? 'Inspection recorded. The workspace queue is released.' : 'Cancellation requested.');
-    } catch (error) { if (alive(value)) formError(action === 'resolve' ? 'resolve-form-error' : 'job-detail-error', error); }
+      if (alive(value)) toast(action === 'accept' ? 'Result marked as reviewed and accepted.' : action === 'acknowledge' ? 'Failure review recorded. Original outcome retained.' : action === 'resolve' ? 'Inspection recorded. The workspace queue is released.' : 'Cancellation requested.');
+    } catch (error) { if (alive(value)) formError(inspection ? 'resolve-form-error' : 'job-detail-error', error); }
     finally {
       value.action = false;
-      if (alive(value)) for (const name of ['cancel', 'accept', 'resolve']) $(`job-${name}`).disabled = false;
+      if (alive(value)) for (const name of ['cancel', 'accept', 'resolve', 'acknowledge']) $(`job-${name}`).disabled = false;
     }
   }
   $('job-output-copy').addEventListener('click', () => copyText($('job-detail-output').textContent, 'Job output copied.'));
   for (const action of ['cancel', 'accept']) $(`job-${action}`).addEventListener('click', () => act(action));
-  $('job-resolve').addEventListener('click', () => { $('resolve-note').value = ''; formError('resolve-form-error', ''); $('resolve-dialog').showModal(); });
+  for (const action of ['resolve', 'acknowledge']) $(`job-${action}`).addEventListener('click', () => {
+    if (!alive(session) || session.action) return;
+    session.inspection = action;
+    const acknowledge = action === 'acknowledge';
+    $('resolve-eyebrow').textContent = acknowledge ? 'FAILED EXECUTION' : 'UNCERTAIN EXECUTION';
+    $('resolve-title').textContent = acknowledge ? 'Record your failure review' : 'Record your inspection';
+    $('resolve-description').textContent = acknowledge ? 'Record what you checked. This removes the job from Attention while retaining its failed or timed-out status, output and error. It does not accept or retry the job.' : 'First inspect the host for any active process and workspace changes. Record what you verified. This releases blocked jobs in this workspace; it does not rerun or accept this job.';
+    $('resolve-submit').textContent = acknowledge ? 'Record failure review' : 'Record and release queue';
+    $('resolve-note').value = ''; formError('resolve-form-error', ''); $('resolve-dialog').showModal();
+  });
   $('resolve-form').addEventListener('submit', async (event) => {
     event.preventDefault(); const submit = $('resolve-form').querySelector('[type=submit]');
     if (submit.disabled) return;
     const note = $('resolve-note').value.trim();
     if (note.length < 10) { formError('resolve-form-error', 'Record at least 10 characters describing your inspection.'); return; }
-    submit.disabled = true; try { await act('resolve', { note }); } finally { submit.disabled = false; }
+    if (!alive(session) || !['resolve', 'acknowledge'].includes(session.inspection)) return;
+    submit.disabled = true; try { await act(session.inspection, { note }); } finally { submit.disabled = false; }
   });
   dialog.addEventListener('close', clear);
   return { open, close, refresh };

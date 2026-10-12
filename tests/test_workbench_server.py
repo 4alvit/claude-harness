@@ -133,6 +133,31 @@ class WorkbenchHTTPTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post("/api/terminals", json={"project_id": "../../tmp", "command_id": "shell"}, headers={"X-CSRF-Token": state["csrf_token"]})
         self.assertEqual(response.status, 400)
 
+    async def test_failure_acknowledgement_requires_owner_csrf_and_records_inspection(self):
+        path = "/api/jobs/j1/acknowledge"
+        note = "Inspected the failure output and workspace effects."
+        acknowledge = AsyncMock(return_value={"id": "j1", "status": "failed", "stdout": "original error",
+            "stderr": "", "reason": "Original failure", "independently_accepted": False,
+            "attention_acknowledged_at": 123, "attention_note": note})
+        self.owner.jobs.acknowledge = acknowledge
+        self.assertEqual((await self.client.post(path, json={"note": note})).status, 401)
+        state = await self.login()
+        self.assertEqual((await self.client.post(path, json={"note": note})).status, 403)
+        acknowledge.assert_not_awaited()
+        headers = {"X-CSRF-Token": state["csrf_token"]}
+        response = await self.client.post(path, json={"note": note}, headers=headers)
+        self.assertEqual(response.status, 200)
+        value = await response.json()
+        self.assertEqual(value["status"], "failed")
+        self.assertEqual(value["output"], "original error")
+        self.assertEqual(value["attention_note"], note)
+        self.assertFalse(value["independently_accepted"])
+        acknowledge.assert_awaited_once_with("j1", note)
+        acknowledge.side_effect = ValueError("Only failed or timed-out jobs can be acknowledged")
+        response = await self.client.post(path, json={"note": note}, headers=headers)
+        self.assertEqual(response.status, 400)
+        self.assertIn("Only failed", (await response.json())["error"])
+
     async def test_remembered_login_survives_restart_and_logout_revokes_on_disk(self):
         state = await self.login()
         from workbench.auth import OwnerAuth

@@ -452,6 +452,10 @@ on failed or uncertain work; they do not automatically retry or replan it.
   only after inspecting the prior attempt's effects.
 - A duplicate submission with the same idempotency key returns the original job;
   a changed request using that key is rejected.
+- After inspecting a failed or timed-out job, use **Review failure** and record
+  an inspection note to remove it from Attention. The original outcome and
+  evidence remain in history; this does not accept the result, retry it, resolve
+  uncertainty or dismiss its blocked parent plan. See [attention and activity](WORKBENCH_ATTENTION.md).
 - Provider configuration is fingerprinted at submission. A queued job cannot
   silently run with a changed model, command or environment after a restart.
 - If the service dies during execution, the old job becomes `uncertain` and

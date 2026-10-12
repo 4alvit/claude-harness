@@ -568,6 +568,10 @@ class Workbench:
         data = await object_body(request)
         return web.json_response(job_view(await self.jobs.resolve(request.match_info["id"], data.get("note")), True))
 
+    async def acknowledge_job(self, request):
+        data = await object_body(request)
+        return web.json_response(job_view(await self.jobs.acknowledge(request.match_info["id"], data.get("note")), True))
+
     async def asset(self, request):
         name = request.match_info.get("name", "index.html")
         directory = ROOT / "workbench" / "ui" / "dist"
@@ -633,6 +637,7 @@ class Workbench:
             web.get("/api/jobs/{id}/result", self.get_result),
             web.get("/api/jobs/{id}/artifacts/{artifact_id}", self.get_artifact),
             web.post("/api/jobs/{id}/accept", self.accept_job), web.post("/api/jobs/{id}/resolve", self.resolve_job),
+            web.post("/api/jobs/{id}/acknowledge", self.acknowledge_job),
             web.get("/api/plans", self.list_plans), web.post("/api/plans", self.create_plan),
             web.get("/api/plans/{id}", self.get_plan), web.post("/api/plans/{id}/run", self.run_plan),
             web.post("/api/plans/{id}/cancel", self.cancel_plan), web.post("/api/plans/{id}/accept", self.accept_plan),

@@ -158,7 +158,7 @@ def classify_output(stdout: str, stderr: str, exit_code: int) -> tuple[str, str 
 class JobManager:
     """One event-loop owner per state directory; use start/stop for its lifetime.
 
-    start, stop, submit and cancel are async. list, get, accept and
+    start, stop, submit, cancel, resolve and acknowledge are async. list, get, accept and
     provider_states are synchronous and return detached JSON-compatible values.
     Calls must originate on the owner's event loop. ``projects`` is retained by
     reference so newly created server-owned worktrees can be registered.
@@ -292,9 +292,14 @@ class JobManager:
         for event in self._cancel_events.values():
             event.set()
         await asyncio.gather(*tasks, return_exceptions=True)
-        self._lease.close()
-        self._lease = None
-        self._started = False
+        # Accepted HTTP mutations can still be awaiting their disk writes.
+        # Keep ownership until those transactions have settled, so a replacement
+        # owner cannot load an earlier state and overwrite a committed record.
+        async with self._mutex:
+            if self._lease is not None:
+                self._lease.close()
+            self._lease = None
+            self._started = False
 
     def _require_started(self):
         if not self._started or self._closing:
@@ -364,7 +369,8 @@ class JobManager:
         active = [row for row in ordered if row["status"] in {"queued", "running", "uncertain"}]
         attention = [row for row in ordered
                      if row["status"] in {"completed", "failed", "timed_out"}
-                     and row.get("resolved_at") is None and row.get("error_code") != "operator_resolved"]
+                     and row.get("resolved_at") is None and row.get("error_code") != "operator_resolved"
+                     and row.get("attention_acknowledged_at") is None]
         retained = {row["id"] for row in active + attention}
         history = [row for row in ordered if row["id"] not in retained][:100]
         now = time.time()
@@ -471,6 +477,22 @@ class JobManager:
             await self._persist(row)
         self._wake.set()
         return self.get(job_id)
+
+    async def acknowledge(self, job_id, note):
+        """Record inspection of a failed result without changing its outcome."""
+        self._require_started()
+        if not isinstance(note, str) or not 10 <= len(note.strip()) <= 2000:
+            raise ValueError("Record a 10..2000 character inspection note")
+        async with self._mutex:
+            self._require_started()
+            row = self._copy_job(job_id)
+            if row["status"] not in {"failed", "timed_out"}:
+                raise ValueError("Only failed or timed-out jobs can be acknowledged")
+            # A retried request must not overwrite the first inspection record.
+            if row.get("attention_acknowledged_at") is None:
+                row.update(attention_acknowledged_at=time.time(), attention_note=note.strip())
+                await self._persist(row)
+            return self._snapshot(row)
 
     def accept(self, job_id):
         """Record the authenticated host's explicit acceptance, never a worker claim."""

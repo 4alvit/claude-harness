@@ -23,6 +23,20 @@ produce duplicate review requests. Failed or uncertain child jobs still need
 inspection. An operator-resolved failure is retained in job history but no longer
 asks for the same inspection in Attention.
 
+For an ordinary failed or timed-out job, open its details, inspect the output and
+workspace effects, then choose **Review failure**. Record a 10–2,000 character
+inspection note and choose **Record failure review**. This removes the item from
+Attention while preserving its original failure, error, output and acceptance
+status. Merely opening the job never acknowledges it. A blocked parent plan
+remains visible until its own lifecycle is handled; reviewing a child failure
+does not resolve the plan.
+
+Failure review is distinct from **Record inspection** on an uncertain job. The
+latter attests to inspection of ambiguous effects and releases that workspace's
+queue. Failure acknowledgment cannot clear uncertainty, release a queue, retry
+execution or turn a failed result into an accepted one. The recorded note remains
+visible in job details after a browser or service restart.
+
 This view covers jobs and plans owned by this Workbench instance. It does not
 automatically discover jobs in another Workbench instance, the separate MCP
 coordinator pool, or arbitrary interactive Claude/Codex/OpenCode/agy terminals.
@@ -73,6 +87,19 @@ uncertain and unresolved actionable jobs remain visible even after one hundred
 newer historical jobs. Other history is limited to one hundred summaries; the
 existing five-hundred-job store bound remains in force.
 
+The owner-only `POST /api/jobs/{id}/acknowledge` endpoint takes
+`{"note": "Inspected the retained output and workspace effects."}` and requires
+the existing authenticated session and CSRF token. It accepts only `failed` or
+`timed_out` jobs. It persists `attention_acknowledged_at` and `attention_note`
+without replacing lifecycle fields; a duplicate request retains the first note
+and timestamp. Acknowledged failures use the ordinary hundred-entry history
+window. They are not deleted from the store. No mutation is added to the read-only
+operation registry or the parent MCP tool catalog.
+
+Shutdown waits for an accepted mutation's database write before releasing the
+instance owner lease. This prevents a replacement service from opening the
+database before a failure review commits and then overwriting the first note.
+
 The frontend derives attention from host lifecycle state and plan membership,
 using plain DOM elements and the existing polling cycle. It retains keyboard
 focus across refreshes, uses inert text for titles/reasons, and loads report and
@@ -103,6 +130,10 @@ configuration. A pushed or merged PR does not upgrade a running service.
   Retrying or changing providers is not an automatic response.
 - **A completed job still needs review:** expected. Check its report, evidence
   and actual effects before choosing Accept.
+- **An inspected error stays in Attention:** opening details only reads the
+  job. Use **Review failure** and submit the inspection note. If the remaining
+  item is a blocked plan, inspect the plan separately. Uncertain jobs require
+  their separate effect-resolution action.
 - **The host disconnects:** the visible snapshot may be stale. Reconnect before
   concluding that work has stopped; browser disconnection does not establish
   process termination.
@@ -113,3 +144,11 @@ Run `npm run test:browser` after building the UI and the focused observation/job
 tests before the required repository suite. See [Development](DEVELOPMENT.md)
 for signed commits, pushing a feature branch, CI verification and deployment
 boundaries. Measured test and bundle results belong in [Validation](VALIDATION.md).
+
+For a manual check, use a disposable fixture instance, not an unrelated production
+failure. Open a failed job and verify that viewing it causes no state change.
+Record an inspection note, reload and confirm it is absent from Attention while
+its original failure and note remain in details. An uncertain job must offer
+its separate inspection action, and a completed job must still require explicit
+acceptance. Restart the fixture service and repeat the readback. The automated
+browser fixture covers this sequence without making provider requests.

@@ -274,6 +274,12 @@ rejection from a crash after task execution may have started. The
 describes the evidence and limitations; absence of a lease is not proof that
 every arbitrary descendant or external effect has disappeared.
 
+Read-only occupancy probes use shared nonblocking locks, while actual worker,
+runner and controller ownership remains exclusive. Concurrent inspections can
+therefore coexist without falsely reporting one another as live execution.
+This does not permit two owners or two browser successors: exclusive leases
+and the transactional browser-lineage claim still enforce those boundaries.
+
 An uncertain job retains its capacity reservation. After inspecting the actual
 target and ensuring the old runner has stopped, a trusted host operator can run
 `bin/coordinator-admin resolve JOB_ID --reason 'Observed outcome and recovery decision' --evidence /absolute/job/inspection.json`.

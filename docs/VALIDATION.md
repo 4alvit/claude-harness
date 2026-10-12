@@ -1,5 +1,75 @@
 # Validation on this Mac
 
+## 2026-10-12 — failure review, shutdown durability and upstream compatibility
+
+This follow-up starts from PR #17 commit `48defc5`. Independent agents reviewed
+the Workbench implementation, installed runtime and current upstream sources.
+The review found that ordinary failures could not leave Attention after being
+inspected. A separate owner acknowledgment now records the first inspection
+note without changing failure, error, output or acceptance. A deterministic
+blocked-write regression also exposed early owner-lease release during shutdown;
+shutdown now drains accepted mutation writes before another owner can open the
+store.
+
+The initial required-suite run exposed a separate coordinator contention bug:
+concurrent exclusive occupancy probes could report each other as live execution.
+The coordinator now uses shared read probes while real ownership remains
+exclusive. The new overlap regression fails deterministically with the original
+probe. Twenty continuation tests passed after this fix, including the existing
+single-successor race test and checks that real exclusive owners and symlink
+rejection are preserved. The runner's separate status probe was not changed.
+
+The final required suite ran on frozen source: **1,033 tests in 339.196
+seconds, with 1,002 passed and 31 optional checks skipped**. The skipped checks
+are not live-provider acceptance. The initial run contained the reproduced
+contention failure and 63 source-identity rejections after the fix changed code
+already loaded by that process; that run is not counted as a passing baseline.
+The clean final run had no failures or errors. A separate agent reviewed the
+final code without finding a blocking regression.
+
+Focused checks passed: eleven observation/durability tests, twenty-six existing
+Workbench job tests, twenty-three HTTP tests and nine Chromium UI tests. The
+HTTP check requires owner authentication and CSRF for acknowledgment. The UI
+fixture covers explicit notes, inert hostile text, reload persistence, original
+failure status, separate uncertainty handling and unchanged acceptance. Desktop
+and 390-pixel mobile screenshots were inspected. These are controlled fixtures,
+not live provider acceptance.
+
+The initial `app.js` is 337,452 bytes (86,921 with gzip level 6), compared with
+332,895 (85,436 compressed) at the PR #16 base: +4,557 raw and +1,485 compressed
+bytes. All JavaScript files in the current served asset manifest total 348,619
+raw / 91,517 compressed bytes: +5,978 / +1,937, about 1.74% raw. Stale hashed
+chunks from earlier local builds are excluded because the server does not serve
+them. No dependency, parent MCP tool or worker startup instruction was added.
+
+A deliberately narrow live FCC document extraction used the existing installed
+`66d2396` coordinator/runner, explicit `nemotron`, native `Read`, eight turns and
+a 180-second limit. The first attempt failed before worker launch with `URLError`
+while the dedicated proxy was stopped. The existing reviewed proxy was started;
+its initial readiness wait expired, then its identity-bound status became
+healthy without a duplicate process. A second read-only attempt completed in
+48.285 seconds with three turns and calls to `Read` and `report_result`.
+
+Independent inspection of the retained Read response found all three semantic
+conclusions correct and the narrow-audit disclosure accurate. However, none of
+the three reported quotations preserved exact source bytes: one used literal
+backslash-n text, and two joined physical lines while citing incomplete ranges.
+The latter require lines 40–42 and 16–18, not 42 and 16–17. The successful
+self-report was **not independently accepted**. A second agent reproduced this
+assessment from retained evidence. This native-Read probe is not acceptance of
+receipt-based evidence contracts; it illustrates why exact citation work should
+use [the evidence verification workflow](examples/evidence-verification/README.md).
+No task effects or old evidence were replayed or rewritten.
+
+The [12 October upstream review](UPSTREAM_REVIEW_2026_10_12.md) captures nine
+actual Trending entries, fixed revisions, licenses and concrete latest-FCC
+compatibility gaps. A second reviewer checked all 106 retained source hashes.
+Latest FCC and context-mode were not installed. Private run logs, screenshots,
+bundle measurements and the independent FCC assessment are retained under
+`output/workbench-attention-20261012`; source evidence is under
+`output/github-trending-20261012`. Publishing, CI and the running service remain
+separate verification steps.
+
 ## 2026-10-11 — Workbench attention and host observations
 
 This change starts from merged PR #16 (`092e35f`) in an isolated worktree.

@@ -87,7 +87,7 @@ function attentionItems() {
   }
   for (const [kind, rows] of [['job', state.jobs], ['plan', state.plans]]) for (const item of rows) {
     const status = jobStatus(item);
-    if (kind === 'job' && (item.resolved_at || item.error_code === 'operator_resolved')) continue;
+    if (kind === 'job' && (item.resolved_at || item.error_code === 'operator_resolved' || item.attention_acknowledged_at)) continue;
     if (kind === 'job' && completeJobStates.has(status) && managedJobs.has(item.id)) continue;
     const priority = ['uncertain', 'blocked'].includes(status) ? 0 : ['failed', 'error', 'timed_out', 'timeout'].includes(status) ? 1 : completeJobStates.has(status) || status === 'needs_review' ? 2 : kind === 'plan' && status === 'ready' ? 3 : -1;
     if (priority >= 0) items.push({ kind, item, status, priority, key: `${kind}:${item.id || item.plan_id}` });

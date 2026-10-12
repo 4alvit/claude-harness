@@ -48,7 +48,7 @@ async function fixture(t, setup = {}) {
       return send(response, plan || { error: 'Missing plan' }, plan ? 200 : 404);
     }
     if (url.pathname === '/api/access') return send(response, { sessions: [] });
-    const match = url.pathname.match(/^\/api\/jobs\/([^/]+)(?:\/(result|cancel|accept|resolve|artifacts)(?:\/([^/]+))?)?$/);
+    const match = url.pathname.match(/^\/api\/jobs\/([^/]+)(?:\/(result|cancel|accept|resolve|acknowledge|artifacts)(?:\/([^/]+))?)?$/);
     if (match) {
       const job = [...jobs, ...(setup.detailJobs || [])].find((item) => item.id === match[1]); if (!job) return send(response, { error: 'Missing job' }, 404);
       const key = `${match[2] || 'detail'}:${match[1]}${match[3] ? ':' + match[3] : ''}`;
@@ -65,7 +65,10 @@ async function fixture(t, setup = {}) {
       if (held.has(key)) { held.set(key, complete); return; }
       if (request.method === 'POST') {
         assert.equal(request.headers['x-csrf-token'], 'fixture-csrf');
-        job.status = match[2] === 'accept' ? 'accepted' : match[2] === 'cancel' ? 'cancelled' : 'resolved_uncertain';
+        if (match[2] === 'acknowledge') {
+          let body = ''; for await (const chunk of request) body += chunk;
+          job.attention_note = JSON.parse(body).note; job.attention_acknowledged_at = Date.now() / 1000;
+        } else job.status = match[2] === 'accept' ? 'accepted' : match[2] === 'cancel' ? 'cancelled' : 'resolved_uncertain';
       }
       return complete();
     }
@@ -253,4 +256,48 @@ test('an older plan job gets observations from detail even when absent from summ
   assert.match(await page.locator('#job-detail-observation').textContent(), /1m elapsed/);
   assert.equal(await page.locator('#job-accept').isVisible(), false);
   assert.deepEqual(f.mutations, []);
+});
+
+test('failure review clears attention only after an explicit note and retains the original outcome', async (t) => {
+  const jobs = [observedJob('failed', 'failed', 'workspace', { reason: 'Original failure', exit_code: 2 }),
+    observedJob('timeout', 'timed_out'), observedJob('uncertain', 'uncertain'), observedJob('review', 'completed')];
+  const f = await fixture(t, { jobs }), { page } = f;
+  assert.equal(await page.locator('#attention-count').textContent(), '4');
+  await page.locator('[data-attention-key="job:failed"]').click();
+  await page.locator('#job-acknowledge').waitFor();
+  assert.equal(await page.locator('#job-accept').isVisible(), false);
+  assert.equal(await page.locator('#job-resolve').isVisible(), false);
+  assert.deepEqual(f.mutations, []);
+  await page.locator('#job-acknowledge').click();
+  assert.match(await page.locator('#resolve-description').textContent(), /does not accept or retry/);
+  await page.locator('#resolve-note').fill('short');
+  await page.locator('#resolve-submit').click();
+  assert.deepEqual(f.mutations, []);
+  const note = 'Inspected error and workspace. <img src=x onerror="window.unsafe=true">';
+  await page.locator('#resolve-note').fill(note); await page.locator('#resolve-submit').click();
+  await page.waitForSelector('#resolve-dialog[open]', { state: 'detached' });
+  await page.waitForFunction(() => document.querySelector('#attention-count').textContent === '3');
+  await page.locator('#job-detail-note').getByText('Failure review recorded:', { exact: false }).waitFor();
+  assert.equal(jobs[0].status, 'failed'); assert.equal(jobs[0].exit_code, 2);
+  assert.equal(jobs[0].reason, 'Original failure'); assert.equal(jobs[0].attention_note, note);
+  assert.equal(await page.locator('#job-acknowledge').isVisible(), false);
+  assert.equal(await page.locator('#job-detail-note img').count(), 0);
+  assert.deepEqual(f.mutations, ['/api/jobs/failed/acknowledge']);
+  assert.equal(await page.evaluate(() => window.unsafe), undefined);
+  await f.screenshot('failure-review-desktop.png');
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.locator('#job-detail-dialog').evaluate((node) => node.scrollWidth <= node.clientWidth + 1), true);
+  await f.screenshot('failure-review-mobile.png');
+  await f.close(); await page.reload(); await page.waitForSelector('#app:not([hidden])');
+  assert.equal(await page.locator('#attention-count').textContent(), '3');
+  assert.equal(await page.locator('[data-attention-key="job:failed"]').count(), 0);
+  await page.locator('[data-attention-key="job:timeout"]').click(); await page.locator('#job-acknowledge').waitFor();
+  await f.close(); await page.locator('[data-attention-key="job:uncertain"]').click();
+  assert.equal(await page.locator('#job-acknowledge').isVisible(), false);
+  await page.locator('#job-resolve').click(); assert.match(await page.locator('#resolve-description').textContent(), /releases blocked jobs/);
+  assert.equal(await page.locator('#resolve-submit').textContent(), 'Record and release queue');
+  await page.keyboard.press('Escape'); await f.close();
+  await page.locator('[data-attention-key="job:review"]').click();
+  assert.equal(await page.locator('#job-acknowledge').isVisible(), false);
+  assert.equal(await page.locator('#job-accept').isVisible(), true);
 });

@@ -18,7 +18,11 @@ remain the worker's default guidance.
   inspect and revoke browser sessions, remember access across restarts, and
   configure, diagnose and renew optional LAN HTTPS without replacing its CA.
 - [Workbench attention](WORKBENCH_ATTENTION.md): cross-project review queue,
-  observed wait reasons and output timing, scope, upgrades and troubleshooting.
+  observed wait reasons and output timing, durable failure-review notes, scope,
+  upgrades and troubleshooting.
+- [Upstream review, 12 October 2026](UPSTREAM_REVIEW_2026_10_12.md): today's
+  source snapshot, FCC compatibility gaps, context-mode overlap and bounded
+  follow-up experiments; separates proposals from installed capabilities.
 - [Workbench plans](WORKBENCH_PLANS.md): generated task graphs, explicit Run and
   acceptance, fresh contexts, bounded handoffs, budgets and recovery examples.
 - [Workbench virtual environments](WORKBENCH_VM.md): optional Lima VZ setup,

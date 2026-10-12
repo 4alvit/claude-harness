@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -235,6 +236,108 @@ class WorkbenchObservationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(claim['independently_accepted'])
         self.assertIsNone(claim['accepted_at'])
 
+    async def test_acknowledgement_preserves_failure_and_first_inspection_after_restart(self):
+        failures = [await self.finished(await self.submit(mode='failure')),
+                    await self.finished(await self.submit(
+                        mode='silent', release=str(self.root / 'never'), timeout=1))]
+        note = 'Inspected the retained output and workspace effects.'
+        for failure in failures:
+            with self.subTest(status=failure['status']):
+                before = self.stored(failure['id'])
+                acknowledged, repeated = await asyncio.gather(
+                    self.manager.acknowledge(failure['id'], '  ' + note + '  '),
+                    self.manager.acknowledge(failure['id'], 'A later request must not replace the first inspection.'))
+                self.assertEqual(acknowledged, repeated)
+                self.assertEqual(acknowledged['attention_note'], note)
+                self.assertGreaterEqual(acknowledged['attention_acknowledged_at'], failure['finished_at'])
+                after = self.stored(failure['id'])
+                for key in ('attention_note', 'attention_acknowledged_at'):
+                    after.pop(key)
+                # Status, error, output, timestamps, acceptance and every other
+                # original field remain evidence of the unsuccessful run.
+                self.assertEqual(after, before)
+                self.assertEqual(acknowledged['observation'], failure['observation'])
+                self.assertFalse(acknowledged['independently_accepted'])
+                with self.assertRaises(ValueError):
+                    self.manager.accept(failure['id'])
+        await self.restart()
+        self.assertEqual(len(self.manager.list()), 2)
+        for failure in failures:
+            restored = self.manager.get(failure['id'])
+            self.assertEqual(restored['attention_note'], note)
+            repeated = await self.manager.acknowledge(failure['id'], 'Another inspected request after restart.')
+            self.assertEqual(repeated, restored)
+            self.assertNotIn('observation', self.stored(failure['id']))
+
+    async def test_acknowledgement_rejects_other_states_and_invalid_notes(self):
+        failure = await self.finished(await self.submit(mode='failure'))
+        for note in (None, '', '  too short  ', 'x' * 2001):
+            with self.subTest(note=note):
+                with self.assertRaises(ValueError):
+                    await self.manager.acknowledge(failure['id'], note)
+        self.assertNotIn('attention_acknowledged_at', self.stored(failure['id']))
+        running = await self.submit(release=str(self.root / 'never'))
+        await self.until(running, lambda row: row['status'] == 'running')
+        queued = await self.submit(project='two')
+        note = 'Inspected the retained output and workspace effects.'
+        for row in (running, queued):
+            with self.assertRaises(ValueError):
+                await self.manager.acknowledge(row['id'], note)
+        cancelled = await self.manager.cancel(running['id'])
+        completed = await self.finished(queued)
+        for row in (cancelled, completed):
+            with self.assertRaises(ValueError):
+                await self.manager.acknowledge(row['id'], note)
+        self.manager.accept(completed['id'])
+        with self.assertRaises(ValueError):
+            await self.manager.acknowledge(completed['id'], note)
+        # A lost owner must still require the separate uncertainty-resolution
+        # action; acknowledging a visible error cannot release this workspace.
+        await self.manager.stop()
+        lost = self.stored(running['id'])
+        lost.update(status='running', finished_at=None)
+        self.manager._write(lost)
+        self.manager = self.make_manager()
+        await self.manager.start()
+        blocked = await self.submit()
+        with self.assertRaises(ValueError):
+            await self.manager.acknowledge(running['id'], note)
+        self.assertEqual(self.manager.get(running['id'])['status'], 'uncertain')
+        self.assertEqual(self.manager.get(blocked['id'])['observation']['reason_code'], 'workspace_uncertain')
+
+    async def test_shutdown_retains_ownership_until_acknowledgement_commits(self):
+        failure = await self.finished(await self.submit(mode='failure'))
+        entered, release = threading.Event(), threading.Event()
+        write = self.manager._write
+
+        def held_write(row, cooldown=None):
+            entered.set()
+            if not release.wait(5):
+                raise RuntimeError('Fixture did not release the pending write')
+            write(row, cooldown)
+
+        with mock.patch.object(self.manager, '_write', side_effect=held_write):
+            acknowledgement = asyncio.create_task(self.manager.acknowledge(
+                failure['id'], 'First inspection must survive the ownership handoff.'))
+            stopping = None
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+                stopping = asyncio.create_task(self.manager.stop())
+                with self.assertRaises(asyncio.TimeoutError):
+                    await asyncio.wait_for(asyncio.shield(stopping), .05)
+                replacement = self.make_manager()
+                with self.assertRaises(BlockingIOError):
+                    await replacement.start()
+            finally:
+                release.set()
+                committed = await acknowledgement
+                if stopping is not None:
+                    await stopping
+        self.manager = self.make_manager()
+        await self.manager.start()
+        restored = await self.manager.acknowledge(failure['id'], 'Replacement owner inspected this job too.')
+        self.assertEqual(restored, committed)
+
     async def test_unresolved_attention_is_not_hidden_by_recent_history(self):
         # The durable store is bounded separately; its review backlog must not
         # disappear when the compact dashboard clips already handled history.
@@ -244,13 +347,19 @@ class WorkbenchObservationTests(unittest.IsolatedAsyncioTestCase):
                       for status in ('completed', 'failed', 'timed_out', 'uncertain')}
         resolved = {'id': 'resolved', 'created_at': -2, 'status': 'failed',
                     'resolved_at': 1, 'error_code': 'operator_resolved'}
-        self.manager._jobs = {**history, **unresolved, 'resolved': resolved}
+        acknowledged = {'id': 'acknowledged', 'created_at': -3, 'status': 'timed_out',
+                        'attention_acknowledged_at': 1, 'attention_note': 'Inspected the failure.'}
+        self.manager._jobs = {**history, **unresolved, 'resolved': resolved, 'acknowledged': acknowledged}
         try:
             summaries = self.manager.summaries()
             ids = {row['id'] for row in summaries}
             self.assertEqual(len(summaries), 104)
             self.assertTrue(set(unresolved).issubset(ids))
             self.assertNotIn('resolved', ids)
+            self.assertNotIn('acknowledged', ids)
+            self.assertEqual(self.manager.get('acknowledged')['status'], 'timed_out')
+            acknowledged['created_at'] = 200
+            self.assertIn('acknowledged', {row['id'] for row in self.manager.summaries()})
             self.assertTrue(all('stdout' not in row for row in summaries))
         finally:
             self.manager._jobs = {}

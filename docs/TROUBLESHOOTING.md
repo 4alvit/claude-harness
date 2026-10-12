@@ -738,6 +738,13 @@ until explicitly accepted, and unresolved jobs remain visible beyond the recent
 history window. An absent panel usually means the running service or its built
 UI still comes from an older checkout; follow the Workbench upgrade procedure.
 
+Viewing a failed or timed-out job does not acknowledge its failure. After checking
+the output and effects, choose **Review failure**, enter an inspection note and
+submit **Record failure review**. The item leaves Attention but retains its
+original status and evidence in history. A blocked parent plan remains a separate
+item. Do not use failure review to resolve an uncertain execution: inspect its
+effects and use its distinct **Record inspection** action.
+
 ## Workbench asks for an access token again
 
 Run `bin/workbench open` from the Workbench checkout to connect the host's browser
