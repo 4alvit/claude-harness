@@ -1,5 +1,47 @@
 # Validation on this Mac
 
+## 2026-10-11 — Workbench attention and host observations
+
+This change starts from merged PR #16 (`092e35f`) in an isolated worktree.
+Separate agents implemented the backend and UI, reviewed their integration and
+checked the provider claim supplied alongside the task. No alternative model or
+Habblaud plugin was installed. The installed checkout was not upgraded by these
+development checks.
+
+- The repository suite ran **1,026 tests: 995 passed and 31 skipped** in
+  251.242 seconds. The new isolated import regression was then run separately
+  and passed; the complete Workbench subset was rerun after the import repair.
+  Optional skips are not live integration acceptance.
+- All **214 Workbench fixture tests passed**, including eight new observation
+  tests. Real local subprocesses exercised byte receipt on both streams,
+  silence, cancellation, route cooldowns, workspace/slot blocking, restart,
+  legacy unknowns, explicit acceptance and preservation of old review items.
+- All **eight Chromium UI tests passed** against an isolated loopback fixture.
+  They exercised the existing lazy result/artifact panels and the new global
+  attention navigation, plan-child deduplication, pagination, inert hostile
+  titles, keyboard focus, quiet-time refresh and detail observations for an old
+  job absent from summaries. Desktop and 390-pixel mobile screenshots were
+  inspected. These are fixture checks, not live provider acceptance.
+- Standalone Workbench artifact tests exposed a pre-existing import failure
+  masked by test collection order. Package and CLI sibling imports now both
+  work. A fresh-process regression runs each layout with `-E -S`, publishes and
+  reads reports, checks pinned contracts and confirms missing evidence remains
+  rejected without modifying `sys.path`. The isolated import check and the
+  existing report/evidence suites passed separately.
+- `npm run check`, `npm run build`, changed-document links/fences and
+  `git diff --check` passed. No dependency or worker startup context changed.
+
+Measured with the same esbuild installation and gzip level 6, the initial
+`app.js` grew from 332,895 to 337,423 bytes (+4,528); compressed sizes were
+85,436 and 86,907 bytes (+1,471). All JavaScript assets combined grew from
+342,641 to 347,390 bytes (+4,749, approximately 1.39%), or from 89,580 to
+91,118 compressed bytes (+1,538). The result viewer remains a lazy chunk.
+
+Private logs, screenshots and build measurements are under the local
+`output/workbench-attention-20261011` evidence directory, outside the repository.
+Source publication, remote CI, merge and service deployment remain distinct
+events; a running Workbench must be upgraded using its service procedure.
+
 ## 2026-10-11 — pinned evidence task requirements
 
 This follow-up starts from merged PR #15 (`8c622e1`) in a separate development

@@ -11,6 +11,10 @@ evidence checks, preview bounds and troubleshooting.
 
 ## What works
 
+- A cross-project [Attention panel](WORKBENCH_ATTENTION.md) for outstanding
+  inspections, failures, result reviews and plan proposals, with host-observed
+  queue reasons and output timing. It does not infer model progress from silence.
+
 - Real xterm.js terminals connected through WebSockets to a private tmux server.
   Closing a browser or restarting the HTTP service detaches the client; it does
   not kill the shell. Terminal resize, clipboard actions and mobile layouts are
@@ -437,8 +441,9 @@ on failed or uncertain work; they do not automatically retry or replan it.
 - Output: at most 256 KiB each for stdout and stderr. A flood terminates the job;
   it is not silently accepted as a complete result.
 - Queue: at most 100 outstanding jobs and 500 retained records. The dashboard
-  shows all active/uncertain jobs and 100 recent finished jobs without fetching every transcript. Archive private
-  state and initialize a new instance when the history cap is reached.
+  shows all active/uncertain jobs, unresolved completed/failed/timed-out jobs,
+  and up to 100 other recent jobs without fetching every transcript. Archive
+  private state and initialize a new instance when the history cap is reached.
 - Known quota/rate errors produce `quota_exhausted` and a provider cooldown
   (900 seconds by default). Other providers can continue. This is a retry delay,
   not a verified upstream quota-reset time. Remaining tokens are unknown.

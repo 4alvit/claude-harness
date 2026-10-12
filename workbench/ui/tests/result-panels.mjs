@@ -17,12 +17,14 @@ let browser;
 before(async () => { browser = await chromium.launch({ headless: true }); });
 after(async () => { await browser?.close(); });
 
-async function fixture(t) {
-  const requests = [], errors = [], held = new Map();
-  const jobs = ['a', 'b', 'running', 'uncertain'].map((id) => ({ id: `job-${id}`, project_id: 'workspace', provider_id: 'fcc',
+async function fixture(t, setup = {}) {
+  const requests = [], errors = [], held = new Map(), mutations = [];
+  const jobs = setup.jobs || ['a', 'b', 'running', 'uncertain'].map((id) => ({ id: `job-${id}`, project_id: 'workspace', provider_id: 'fcc',
     task: `Task ${id.toUpperCase()}`, status: ['running', 'uncertain'].includes(id) ? id : 'completed',
     output: `RAW-${id.toUpperCase()}`, created_at: '2026-10-09T12:00:00Z', exit_code: 0 }));
-  const state = { authenticated: true, failResult: false, failArtifact: false, jobs, requests, held, errors };
+  const state = { authenticated: true, failResult: false, failArtifact: false, jobs, requests, held, errors, mutations,
+    projects: setup.projects || [{ id: 'workspace', name: 'Fixture workspace', path: '/fixture', isolation: 'host' }],
+    providers: setup.providers || [{ id: 'fcc', name: 'FCC', available: true, cost_class: 'fixture' }], plans: setup.plans || [] };
   const files = [
     { id: 'note', name: 'notes.txt', media_type: 'text/plain', preview_kind: 'text', body: 'TEXT-A <img src=x onerror="window.unsafe=true">' },
     { id: 'image', name: 'proof.png', media_type: 'image/png', preview_kind: 'image', body: png },
@@ -36,14 +38,19 @@ async function fixture(t) {
     artifacts: job.id === 'job-a' ? files.map(({ body, ...file }) => ({ ...file, bytes: Buffer.byteLength(body), sha256: 'a'.repeat(64) })) : [] });
   const respond = async (request, response) => {
     const url = new URL(request.url, 'http://fixture'); requests.push(url.pathname);
+    if (request.method === 'POST') mutations.push(url.pathname);
     if (url.pathname === '/api/login') { state.authenticated = true; return send(response, { ok: true }); }
     if (url.pathname.startsWith('/api/') && !state.authenticated) return send(response, { error: 'Session expired' }, 401);
-    if (url.pathname === '/api/state') return send(response, { csrf_token: 'fixture-csrf', projects: [{ id: 'workspace', name: 'Fixture workspace', path: '/fixture', isolation: 'host' }],
-      providers: [{ id: 'fcc', name: 'FCC', available: true, cost_class: 'fixture' }], jobs, terminals: [], commands: [], plans: [], environments: [], environment_capability: { available: false } });
+    if (url.pathname === '/api/state') return send(response, { csrf_token: 'fixture-csrf', projects: state.projects,
+      providers: state.providers, jobs, terminals: [], commands: [], plans: state.plans, environments: [], environment_capability: { available: false } });
+    if (url.pathname.startsWith('/api/plans/')) {
+      const plan = state.plans.find((item) => item.id === url.pathname.split('/')[3]);
+      return send(response, plan || { error: 'Missing plan' }, plan ? 200 : 404);
+    }
     if (url.pathname === '/api/access') return send(response, { sessions: [] });
     const match = url.pathname.match(/^\/api\/jobs\/([^/]+)(?:\/(result|cancel|accept|resolve|artifacts)(?:\/([^/]+))?)?$/);
     if (match) {
-      const job = jobs.find((item) => item.id === match[1]); if (!job) return send(response, { error: 'Missing job' }, 404);
+      const job = [...jobs, ...(setup.detailJobs || [])].find((item) => item.id === match[1]); if (!job) return send(response, { error: 'Missing job' }, 404);
       const key = `${match[2] || 'detail'}:${match[1]}${match[3] ? ':' + match[3] : ''}`;
       const complete = (status) => {
         if (status) return send(response, { error: 'Session expired' }, status);
@@ -73,6 +80,7 @@ async function fixture(t) {
   const origin = `http://127.0.0.1:${server.address().port}`, context = await browser.newContext({ viewport: { width: 1280, height: 950 } });
   await context.route('**/*', (route) => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
   const page = await context.newPage(); page.on('pageerror', (error) => errors.push(error.message));
+  page.setDefaultTimeout(10000);
   t.after(async () => { await context.close(); server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); assert.deepEqual(errors, []); });
   await page.goto(origin); await page.waitForSelector('#app:not([hidden])');
   const open = async (name) => { await page.getByRole('button', { name: `Needs review: Task ${name}`, exact: true }).click(); await page.waitForSelector('#job-detail-dialog[open]'); };
@@ -145,4 +153,104 @@ test('result and artifact failures preserve raw output and explicit acceptance/c
   await page.getByRole('button', { name: 'Needs inspection: Task UNCERTAIN', exact: true }).click(); await page.locator('#job-resolve').click();
   await page.locator('#resolve-note').fill('Verified fixture process and changes.'); await page.locator('#resolve-form [type=submit]').click();
   await page.waitForSelector('#resolve-dialog[open]', { state: 'detached' }); assert.equal(f.jobs.find((job) => job.id === 'job-uncertain').status, 'resolved_uncertain');
+});
+
+const workspaces = [
+  { id: 'workspace', name: 'Harness', path: '/fixture/harness', isolation: 'host' },
+  { id: 'energy', name: 'Energy', path: '/fixture/energy', isolation: 'host' },
+];
+function observedJob(id, status, project_id = 'workspace', extra = {}) {
+  return { id, status, project_id, provider_id: 'fcc', task: `Task ${id}`, created_at: Date.now() / 1000,
+    output: 'Fixture process output', ...extra };
+}
+
+test('attention spans projects, preserves explicit acceptance and avoids duplicate plan reviews', async (t) => {
+  const jobs = [observedJob('review', 'completed'), observedJob('inspect', 'uncertain', 'energy'),
+    observedJob('accepted', 'accepted', 'energy', { independently_accepted: true }),
+    observedJob('resolved', 'failed', 'energy', { error_code: 'operator_resolved', resolved_at: 123 }),
+    observedJob('child', 'completed', 'energy'), observedJob('planner', 'completed', 'energy')];
+  const plans = [{ id: 'accepted-plan', title: 'Reviewed plan', project_id: 'energy', provider_id: 'fcc', status: 'accepted',
+    steps: [{ id: 'step', title: 'Reviewed step', status: 'completed', job_id: 'child' }] },
+  { id: 'proposal', title: 'Review energy proposal', objective: 'Review energy proposal', project_id: 'energy', provider_id: 'fcc', status: 'ready',
+    planner_job_id: 'planner', steps: [], budgets: {} }];
+  const f = await fixture(t, { projects: workspaces, jobs, plans }), { page } = f;
+  assert.equal(await page.locator('#attention-count').textContent(), '3');
+  assert.equal(await page.locator('.attention-item').count(), 3);
+  assert.equal(await page.locator('.attention-item').first().getAttribute('data-attention-key'), 'job:inspect');
+  assert.deepEqual(await page.locator('.project-attention-count').allTextContents(), ['1', '2']);
+  await page.locator('[data-attention-key="job:inspect"]').click();
+  await page.waitForSelector('#job-detail-dialog[open]');
+  assert.equal(await page.locator('#project-name').textContent(), 'Energy');
+  assert.equal(await page.locator('#job-accept').isVisible(), false);
+  await f.close();
+  await page.locator('#attention-project-filter').selectOption('current');
+  assert.equal(await page.locator('.attention-item').count(), 2);
+  await page.locator('[data-attention-key="plan:proposal"]').click();
+  await page.waitForSelector('#plan-detail-dialog[open]');
+  await page.locator('#plan-detail-dialog').getByText('Review energy proposal', { exact: true }).waitFor();
+  assert.equal((await page.locator('#plan-detail-dialog').textContent()).includes('Review energy proposal'), true);
+  assert.deepEqual(f.mutations, []);
+});
+
+test('attention pagination keeps long untrusted titles inert and fits mobile', async (t) => {
+  const jobs = Array.from({ length: 15 }, (_, index) => observedJob(`failure-${index}`, 'failed', 'energy', {
+    task: `Failure ${index} <img src=x onerror="window.unsafe=true"> ${'x'.repeat(350)}`,
+    reason: 'Inspect the failed provider result.',
+  }));
+  const f = await fixture(t, { projects: workspaces, jobs }), { page } = f;
+  assert.equal(await page.locator('.attention-item').count(), 12);
+  assert.equal(await page.locator('#attention-range').textContent(), '1–12 of 15');
+  await page.locator('#attention-next').click();
+  assert.equal(await page.locator('.attention-item').count(), 3);
+  assert.equal(await page.locator('#attention-range').textContent(), '13–15 of 15');
+  await page.locator('#attention-project-filter').selectOption('current');
+  assert.equal(await page.locator('.attention-item').count(), 0);
+  await page.locator('#attention-project-filter').selectOption('all');
+  assert.equal(await page.locator('.attention-item').count(), 12);
+  assert.equal(await page.locator('#attention-list img').count(), 0);
+  assert.equal(await page.evaluate(() => window.unsafe), undefined);
+  if (process.env.WORKBENCH_UI_TEST_ARTIFACTS) await page.screenshot({ path: path.join(process.env.WORKBENCH_UI_TEST_ARTIFACTS, 'attention-desktop.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.locator('#attention-center').evaluate((node) => node.scrollWidth <= node.clientWidth + 1), true);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+  if (process.env.WORKBENCH_UI_TEST_ARTIFACTS) await page.screenshot({ path: path.join(process.env.WORKBENCH_UI_TEST_ARTIFACTS, 'attention-mobile.png') });
+  assert.deepEqual(f.mutations, []);
+});
+
+test('observed quiet time updates without inventing progress or losing keyboard focus', async (t) => {
+  const job = observedJob('quiet', 'running', 'workspace', { observation: {
+    reason_code: 'running_quiet', reason: 'No recent provider output; the process may still be working.',
+    elapsed_seconds: 31, quiet_seconds: 31, output_bytes: 0, last_output_at: null,
+  } });
+  const f = await fixture(t, { jobs: [job] }), { page } = f;
+  const card = page.locator('#job-list .job-card');
+  assert.match(await card.textContent(), /No output observed/);
+  assert.equal(await page.locator('#attention-count').textContent(), '0');
+  await card.focus();
+  job.observation.elapsed_seconds = 95; job.observation.quiet_seconds = 95;
+  await page.waitForFunction(() => document.querySelector('#job-list').textContent.includes('1m elapsed'));
+  assert.equal(await card.evaluate((node) => node === document.activeElement), true);
+  await card.press('Enter'); await page.waitForSelector('#job-detail-dialog[open]');
+  assert.match(await page.locator('#job-detail-observation').textContent(), /No output observed for 1m/);
+  job.observation = { reason_code: 'running', reason: 'Provider process is running.', elapsed_seconds: 97,
+    quiet_seconds: 0, output_bytes: 24, last_output_at: Date.now() / 1000 };
+  await page.waitForFunction(() => document.querySelector('#job-detail-observation').textContent.includes('Provider process is running.'));
+  await f.close(); await page.waitForFunction(() => document.querySelector('#job-detail-observation').textContent === '');
+  assert.deepEqual(f.mutations, []);
+});
+
+test('an older plan job gets observations from detail even when absent from summaries', async (t) => {
+  const job = observedJob('older', 'accepted', 'workspace', { observation: {
+    reason_code: 'accepted', reason: 'Explicitly accepted after inspection.', elapsed_seconds: 75,
+    quiet_seconds: null, output_bytes: 24, last_output_at: Date.now() / 1000,
+  } });
+  const plan = { id: 'history', title: 'Historical plan', objective: 'Historical plan', project_id: 'workspace', provider_id: 'fcc',
+    status: 'accepted', steps: [{ id: 'one', title: 'Older step', status: 'completed', job_id: 'older' }], budgets: {} };
+  const f = await fixture(t, { jobs: [], detailJobs: [job], plans: [plan] }), { page } = f;
+  await page.getByRole('button', { name: 'Accepted: Historical plan', exact: true }).click();
+  await page.getByRole('button', { name: 'Inspect step job', exact: true }).click();
+  await page.locator('#job-detail-observation').getByText('Explicitly accepted after inspection.', { exact: false }).waitFor();
+  assert.match(await page.locator('#job-detail-observation').textContent(), /1m elapsed/);
+  assert.equal(await page.locator('#job-accept').isVisible(), false);
+  assert.deepEqual(f.mutations, []);
 });

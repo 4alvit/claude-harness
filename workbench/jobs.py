@@ -28,6 +28,8 @@ MAX_TASK_BYTES = 12_000
 MAX_OUTPUT_BYTES = 256 * 1024
 MAX_OUTSTANDING = 100
 MAX_HISTORY = 500
+# This is a display threshold, not a timeout or evidence that a job is stuck.
+QUIET_OUTPUT_SECONDS = 30
 # Cleanup may outlast the execution budget while a native macOS exit callback
 # arrives. This grace only confirms termination after signals were attempted;
 # it never grants the provider additional execution time or proves an exit.
@@ -48,6 +50,21 @@ _FAILED_STATES = frozenset({"failed", "error", "blocked", "partial", "needs_inpu
 def _text(data: bytes | bytearray) -> str:
     # Invalid UTF-8 must not expand a bounded byte stream into unbounded output.
     return data.decode("utf-8", "replace").encode("utf-8")[:MAX_OUTPUT_BYTES].decode("utf-8", "ignore")
+
+
+def _timestamp(value):
+    """Keep observations finite even for incomplete or old durable rows."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        return float(value) if math.isfinite(value) and value >= 0 else None
+    except OverflowError:
+        return None
+
+
+def _elapsed(start, end):
+    start, end = _timestamp(start), _timestamp(end)
+    return None if start is None or end is None else round(max(0, end - start), 3)
 
 
 def policy_hash(config):
@@ -215,6 +232,7 @@ class JobManager:
                 for row in rows.values():
                     if row["status"] == "running":
                         row.update(status="uncertain", finished_at=time.time(),
+                                   last_output_at=None, output_bytes=None,
                                    error_code="interrupted", reason="Previous owner stopped during execution; inspect effects before submitting again.")
                         db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(row), row["id"]))
                     elif row["status"] == "completed":
@@ -283,20 +301,84 @@ class JobManager:
             raise RuntimeError("Job manager is not running")
 
     def list(self):
-        return copy.deepcopy(sorted(self._jobs.values(), key=lambda row: row["created_at"], reverse=True))
+        now = time.time()
+        return [self._snapshot(row, now=now) for row in
+                sorted(self._jobs.values(), key=lambda row: row["created_at"], reverse=True)]
+
+    def _observation(self, row, now):
+        """Describe host-visible state without interpreting the worker's claims."""
+        status = row["status"]
+        last_output = _timestamp(row.get("last_output_at"))
+        output_bytes = row.get("output_bytes")
+        if type(output_bytes) is not int or not 0 <= output_bytes <= 2**53 - 1:
+            output_bytes = None
+        origin = row.get("started_at")
+        if status == "queued" or (status == "cancelled" and origin is None):
+            origin = row.get("created_at")
+        end = now if status in {"queued", "running"} else row.get("finished_at")
+        quiet = (_elapsed(last_output if last_output is not None else row.get("started_at"), now)
+                 if status == "running" and output_bytes is not None else None)
+        code, reason = status, row.get("reason", "Job state has no recorded explanation.")
+        blocking = None
+        if status == "queued":
+            same_project = [other for other in self._jobs.values()
+                            if other.get("project_id") == row.get("project_id")]
+            uncertain = next((other for other in same_project if other["status"] == "uncertain"), None)
+            running = next((other for other in same_project if other["status"] == "running"), None)
+            cooldown = _timestamp(self._cooldowns.get(row.get("provider_id")))
+            if uncertain is not None:
+                code, reason, blocking = "workspace_uncertain", "A previous workspace job requires inspection before another job can start.", uncertain["id"]
+            elif cooldown is not None and now < cooldown:
+                code, reason = "provider_cooldown", "The selected provider is in cooldown; this queued job has not started."
+            elif running is not None:
+                code, reason, blocking = "workspace_busy", "Another job is running in this workspace.", running["id"]
+            elif len(self._tasks) >= self.max_running:
+                code, reason = "capacity", "All configured worker slots are occupied."
+            else:
+                code, reason = "queued", "Waiting for the scheduler to dispatch this job."
+        elif status == "running":
+            cancel = self._cancel_events.get(row["id"])
+            if cancel is not None and cancel.is_set():
+                code, reason = "cancellation_pending", "Cancellation requested; provider termination has not yet been confirmed."
+            elif quiet is not None and quiet >= QUIET_OUTPUT_SECONDS:
+                code, reason = "running_quiet", "No recent stdout or stderr received; this does not establish that the provider is stuck."
+            else:
+                code, reason = "running", "Provider execution is in progress; output receipt does not establish task progress."
+        elif status == "completed":
+            code, reason = "needs_review", "Process completed; independent inspection and explicit acceptance are still required."
+        result = {"reason_code": code, "reason": reason, "elapsed_seconds": _elapsed(origin, end),
+                  "quiet_seconds": quiet, "last_output_at": last_output, "output_bytes": output_bytes}
+        if blocking is not None:
+            result["blocking_job_id"] = blocking
+        return result
+
+    def _snapshot(self, row, *, now=None, include_output=True):
+        result = {key: copy.deepcopy(value) for key, value in row.items()
+                  if key != "observation" and (include_output or key not in {"stdout", "stderr"})}
+        result["observation"] = self._observation(row, time.time() if now is None else now)
+        return result
 
     def summaries(self):
-        """Do not copy transcript buffers on each dashboard refresh."""
+        """Retain every unresolved job without copying transcript buffers."""
         ordered = sorted(self._jobs.values(), key=lambda row: row["created_at"], reverse=True)
         active = [row for row in ordered if row["status"] in {"queued", "running", "uncertain"}]
-        history = [row for row in ordered if row["status"] not in {"queued", "running", "uncertain"}][:100]
-        return [{k: copy.deepcopy(v) for k, v in row.items() if k not in {"stdout", "stderr"}}
-                for row in active + history]
+        attention = [row for row in ordered
+                     if row["status"] in {"completed", "failed", "timed_out"}
+                     and row.get("resolved_at") is None and row.get("error_code") != "operator_resolved"]
+        retained = {row["id"] for row in active + attention}
+        history = [row for row in ordered if row["id"] not in retained][:100]
+        now = time.time()
+        return [self._snapshot(row, now=now, include_output=False) for row in active + attention + history]
+
+    def _copy_job(self, job_id):
+        if job_id not in self._jobs:
+            raise KeyError("Unknown job")
+        return copy.deepcopy(self._jobs[job_id])
 
     def get(self, job_id):
         if job_id not in self._jobs:
             raise KeyError("Unknown job")
-        return copy.deepcopy(self._jobs[job_id])
+        return self._snapshot(self._jobs[job_id])
 
     def provider_states(self):
         now = time.time()
@@ -337,7 +419,7 @@ class JobManager:
                         if (existing["project_id"], existing["provider_id"], existing["task"], existing["timeout_seconds"]) != (
                                 project_id, provider_id, task, timeout_seconds):
                             raise ValueError("idempotency_key already identifies a different request")
-                        return copy.deepcopy(existing)
+                        return self._snapshot(existing)
             workdir = Path(self.projects[project_id]).resolve(strict=True)
             if not workdir.is_dir():
                 raise ValueError("Project must be an existing directory")
@@ -351,18 +433,19 @@ class JobManager:
                    "task": task, "workdir": str(workdir), "timeout_seconds": timeout_seconds,
                    "status": "queued", "created_at": time.time(), "started_at": None, "finished_at": None,
                    "stdout": "", "stderr": "", "exit_code": None, "error_code": None,
+                   "last_output_at": None, "output_bytes": 0,
                    "reason": "Waiting for a worker and the selected provider.", "accepted_at": None,
                    "independently_accepted": False, "idempotency_key": idempotency_key}
             row["provider_policy_sha256"] = policy_hash(self.providers[provider_id])
             row["environment_id"] = environment_id
             await self._persist(row)
             self._wake.set()
-            return copy.deepcopy(row)
+            return self._snapshot(row)
 
     async def cancel(self, job_id):
         self._require_started()
         async with self._mutex:
-            row = self.get(job_id)
+            row = self._copy_job(job_id)
             if row["status"] == "queued":
                 row.update(status="cancelled", finished_at=time.time(), reason="Cancelled before launch.")
                 await self._persist(row)
@@ -380,7 +463,7 @@ class JobManager:
         if not isinstance(note, str) or not 10 <= len(note.strip()) <= 2000:
             raise ValueError("Record a 10..2000 character inspection note")
         async with self._mutex:
-            row = self.get(job_id)
+            row = self._copy_job(job_id)
             if row["status"] != "uncertain":
                 raise ValueError("Only an uncertain job can be resolved")
             row.update(status="failed", error_code="operator_resolved", resolved_at=time.time(),
@@ -392,14 +475,14 @@ class JobManager:
     def accept(self, job_id):
         """Record the authenticated host's explicit acceptance, never a worker claim."""
         self._require_started()
-        row = self.get(job_id)
+        row = self._copy_job(job_id)
         if row["status"] != "completed":
             raise ValueError("Only completed jobs can be accepted")
         row.update(status="accepted", accepted_at=time.time(), independently_accepted=True,
                    reason="Explicitly accepted by the host after independent inspection.")
         self._write(row)
         self._jobs[job_id] = row
-        return copy.deepcopy(row)
+        return self._snapshot(row)
 
     async def _schedule(self):
         while not self._closing:
@@ -413,7 +496,8 @@ class JobManager:
                     if any(other["project_id"] == row["project_id"] and other["status"] in {"running", "uncertain"}
                            for other in self._jobs.values()):
                         continue
-                    running = dict(row, status="running", started_at=time.time(), reason="Provider process is running.")
+                    running = dict(row, status="running", started_at=time.time(), last_output_at=None,
+                                   output_bytes=0, reason="Provider process is running.")
                     # Persist launch intent before any process can be created.
                     await self._persist(running)
                     self._cancel_events[row["id"]] = asyncio.Event()
@@ -512,6 +596,10 @@ class JobManager:
                 chunk = await reader.read(8192)
                 if not chunk:
                     return
+                # These counters describe pipe receipt, not semantic progress.
+                # They remain in memory until the existing final-state write.
+                row["last_output_at"] = time.time()
+                row["output_bytes"] += len(chunk)
                 available = MAX_OUTPUT_BYTES - len(buffers[name])
                 buffers[name].extend(chunk[:available])
                 row[name] = _text(buffers[name])

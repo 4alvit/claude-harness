@@ -17,6 +17,8 @@ remain the worker's default guidance.
 - [Workbench access](WORKBENCH_ACCESS.md): open without copying a token,
   inspect and revoke browser sessions, remember access across restarts, and
   configure, diagnose and renew optional LAN HTTPS without replacing its CA.
+- [Workbench attention](WORKBENCH_ATTENTION.md): cross-project review queue,
+  observed wait reasons and output timing, scope, upgrades and troubleshooting.
 - [Workbench plans](WORKBENCH_PLANS.md): generated task graphs, explicit Run and
   acceptance, fresh contexts, bounded handoffs, budgets and recovery examples.
 - [Workbench virtual environments](WORKBENCH_VM.md): optional Lima VZ setup,

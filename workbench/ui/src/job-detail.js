@@ -1,5 +1,5 @@
 // Loaded only when the owner opens a job. Never interpret report or artifact text as HTML.
-export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, providerName, timestamp,
+export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, jobObservation, providerName, timestamp,
   runningJobStates, completeJobStates, copyText, toast, refreshState, getAuthGeneration }) {
   const stylesheet = el('link'); stylesheet.rel = 'stylesheet';
   stylesheet.href = new URL('./job-detail.css', import.meta.url).href; document.head.append(stylesheet);
@@ -13,7 +13,7 @@ export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, 
   function clear() {
     if (session) for (const url of session.urls) URL.revokeObjectURL(url);
     session = null; panel.replaceChildren();
-    for (const id of ['job-detail-output', 'job-detail-task', 'job-detail-meta', 'job-detail-note']) $(id).replaceChildren();
+    for (const id of ['job-detail-output', 'job-detail-task', 'job-detail-meta', 'job-detail-note', 'job-detail-observation']) $(id).replaceChildren();
     $('job-output-copy').disabled = true; formError('job-detail-error', '');
   }
   function close() { clear(); dialog.close(); $('resolve-dialog').close(); }
@@ -29,6 +29,7 @@ export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, 
     const status = jobStatus(job), meta = [statusBadge(status), el('span', '', providerName(job.provider_id)), el('span', '', timestamp(job.created_at)?.toLocaleString() || '')];
     if (job.exit_code !== undefined && job.exit_code !== null) meta.push(el('span', '', `Exit code ${job.exit_code}`));
     $('job-detail-meta').replaceChildren(...meta); $('job-detail-task').textContent = job.task || '';
+    $('job-detail-observation').textContent = Object.values(jobObservation(job)).join(' · ');
     let output = job.output;
     if (output === undefined && (job.stdout !== undefined || job.stderr !== undefined)) output = [job.stdout, job.stderr].filter(Boolean).join('\n');
     if (output === undefined && job.result !== undefined) output = job.result;
@@ -50,7 +51,7 @@ export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, 
     try {
       await Promise.all([
         api(endpoint(value)).then((payload) => { if (alive(value)) renderJob(payload.job || payload); })
-          .catch((error) => { if (alive(value)) formError('job-detail-error', error); }),
+          .catch((error) => { if (alive(value)) { $('job-detail-observation').textContent = 'Current observation unavailable. Refresh to check this job.'; formError('job-detail-error', error); } }),
         api(`${endpoint(value)}/result`).then((payload) => {
           if (!alive(value)) return;
           if (String(payload.job_id) !== String(value.id)) throw new Error('The host returned a result for another job. Refresh before reviewing.');

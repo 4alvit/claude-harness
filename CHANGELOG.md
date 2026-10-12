@@ -6,6 +6,20 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — Workbench attention and observed activity
+
+- Add a bounded cross-project Attention panel, workspace attention counts and
+  direct navigation to existing job/plan inspection. Keep acceptance explicit
+  and avoid duplicate completion alerts for jobs represented by plans.
+- Show host-observed queue blockers, elapsed time and stdout/stderr receipt
+  timing without inferring a hung process or trusting model progress claims.
+  Retain older unresolved work in summaries and preserve historical unknowns.
+- Fix package-mode report/evidence imports used by Workbench result readers;
+  test them independently from CLI imports and test collection order.
+- Document scope, lifecycle semantics, installation, troubleshooting and
+  independent verification in [Workbench attention](docs/WORKBENCH_ATTENTION.md).
+  No provider, model context, hook or frontend dependency is added.
+
 ## Unreleased — host-authored evidence task contracts
 
 - Add opt-in `--evidence-contract` for automated runs and `evidence_contract`

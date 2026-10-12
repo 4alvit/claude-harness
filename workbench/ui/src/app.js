@@ -11,6 +11,7 @@ let reconnectTimer = null, retryCount = 0, terminalGeneration = 0;
 let jobPanel = null, jobPanelLoad = null, jobOpenGeneration = 0, closeTerminalId = null, jobAttempt = null, signatures = {};
 let selectedPlan = null, planDetailBusy = false, planActionBusy = false, planAttempt = null, planFormProject = null, environmentFormProject = null, environmentAttempt = null;
 let fileEnvironmentId = null;
+let attentionPage = 0, attentionProject = null;
 let authGeneration = 0, accessGeneration = 0, accessData = null, accessLoading = false, accessActionBusy = false, accessConfirmation = null;
 const environmentActions = new Set();
 const selectedTerminals = new Map();
@@ -61,6 +62,76 @@ function age(value) {
   const time = timestamp(value); if (!time) return '';
   const minutes = Math.max(0, Math.floor((Date.now() - time.getTime()) / 60000));
   return minutes < 1 ? 'just now' : minutes < 60 ? `${minutes}m ago` : minutes < 1440 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 1440)}d ago`;
+}
+function duration(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '';
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 1 ? '<1m' : minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+function jobObservation(job) {
+  const observation = job.observation || {}, status = jobStatus(job), active = runningJobStates.has(status);
+  const start = timestamp(job.started_at || (['queued', 'pending'].includes(status) ? job.created_at : null));
+  const end = timestamp(job.finished_at), elapsed = duration(observation.elapsed_seconds ?? (start && (end || active) ? ((end?.getTime() || Date.now()) - start.getTime()) / 1000 : null));
+  const parts = elapsed ? [`${elapsed} ${['queued', 'pending'].includes(status) ? 'waiting' : 'elapsed'}`] : [];
+  if (active && Number.isFinite(observation.quiet_seconds)) parts.push(`No output observed for ${duration(observation.quiet_seconds)}`);
+  else if (observation.last_output_at) parts.push(`Last output ${age(observation.last_output_at)}`);
+  else parts.push(observation.output_bytes === 0 ? 'No output observed' : 'Output timing unavailable');
+  const fallback = completeJobStates.has(status) ? 'Process completed. Result awaits acceptance.' : status === 'uncertain' ? 'Execution needs inspection.' : status === 'accepted' ? 'Result explicitly accepted.' : statusLabels[status] || status;
+  return { reason: observation.reason || job.reason || fallback, timing: parts.join(' · ') };
+}
+function attentionItems() {
+  const items = [], managedJobs = new Set();
+  for (const plan of state.plans) if (['planning', 'ready', 'running', 'needs_review', 'accepted'].includes(plan.status)) {
+    if (plan.planner_job_id) managedJobs.add(plan.planner_job_id);
+    for (const step of planSteps(plan)) if (step.job_id) managedJobs.add(step.job_id);
+  }
+  for (const [kind, rows] of [['job', state.jobs], ['plan', state.plans]]) for (const item of rows) {
+    const status = jobStatus(item);
+    if (kind === 'job' && (item.resolved_at || item.error_code === 'operator_resolved')) continue;
+    if (kind === 'job' && completeJobStates.has(status) && managedJobs.has(item.id)) continue;
+    const priority = ['uncertain', 'blocked'].includes(status) ? 0 : ['failed', 'error', 'timed_out', 'timeout'].includes(status) ? 1 : completeJobStates.has(status) || status === 'needs_review' ? 2 : kind === 'plan' && status === 'ready' ? 3 : -1;
+    if (priority >= 0) items.push({ kind, item, status, priority, key: `${kind}:${item.id || item.plan_id}` });
+  }
+  return items.sort((a, b) => a.priority - b.priority || (timestamp(b.item.created_at)?.getTime() || 0) - (timestamp(a.item.created_at)?.getTime() || 0) || a.key.localeCompare(b.key));
+}
+function replaceCards(container, elements) {
+  const key = container.contains(document.activeElement) ? document.activeElement.dataset.cardKey : null;
+  container.replaceChildren(...elements);
+  if (key) elements.find((item) => item.dataset.cardKey === key)?.focus({ preventScroll: true });
+}
+function renderAttention(items) {
+  $('attention-count').textContent = items.length;
+  const active = state.jobs.filter((job) => runningJobStates.has(jobStatus(job))).length;
+  $('attention-overview').textContent = `All workspaces · ${active} active job${active === 1 ? '' : 's'} · ${state.projects.length} workspace${state.projects.length === 1 ? '' : 's'}`;
+  const currentOnly = $('attention-project-filter').value === 'current';
+  if (currentOnly && attentionProject !== projectId) attentionPage = 0;
+  attentionProject = projectId;
+  const filtered = currentOnly ? items.filter(({ item }) => String(item.project_id) === String(projectId)) : items;
+  attentionPage = Math.min(attentionPage, Math.max(0, Math.ceil(filtered.length / 12) - 1));
+  const offset = attentionPage * 12, visible = filtered.slice(offset, offset + 12);
+  $('attention-range').textContent = filtered.length ? `${offset + 1}–${Math.min(offset + 12, filtered.length)} of ${filtered.length}` : 'No items need attention';
+  $('attention-prev').disabled = attentionPage === 0;
+  $('attention-next').disabled = offset + 12 >= filtered.length;
+  const rows = visible.map((entry) => {
+    const { kind, item } = entry, observation = kind === 'job' ? jobObservation(item) : {
+      reason: item.reason || ({ ready: 'Review the proposed steps before starting.', needs_review: 'Completed steps await your review and acceptance.', blocked: 'Inspect the blocked plan and its jobs.' })[entry.status] || 'Inspect the plan details.', timing: age(item.created_at)
+    };
+    return { ...entry, ...observation, title: kind === 'job' ? jobCardTitle(item) : item.title || item.objective || 'Plan', project: projectById(item.project_id)?.name || 'Unavailable workspace', provider: providerName(item.provider_id || item.planner_provider_id) };
+  });
+  if (!changed('attention', [currentOnly, attentionPage, rows.map(({ item, ...display }) => display)])) return;
+  const cards = rows.map((row) => {
+    const button = el('button', 'attention-item'), heading = el('span', 'attention-item-heading');
+    button.type = 'button'; button.dataset.attentionKey = row.key; button.dataset.cardKey = row.key;
+    heading.append(statusBadge(row.status), el('span', 'attention-item-project', `${row.project} · ${row.provider}`));
+    button.append(heading, el('span', 'attention-item-title', `${row.kind === 'job' ? 'Job' : 'Plan'}: ${row.title}`), el('span', 'attention-item-reason', row.reason), el('span', 'attention-item-timing', row.timing));
+    button.addEventListener('click', () => {
+      const target = projectById(row.item.project_id);
+      if (target) { projectId = target.id; setSidebar(false); if (row.kind === 'job') setMobileView('jobs'); render(); }
+      if (row.kind === 'job') openJob(row.item); else openPlan(row.item);
+    }); return button;
+  });
+  if (!cards.length) cards.push(el('p', 'attention-empty', currentOnly ? 'This workspace has no jobs or plans awaiting action.' : 'No jobs or plans awaiting action across your workspaces.'));
+  replaceCards($('attention-list'), cards);
 }
 function providerName(id) { return state.providers.find((item) => String(item.id) === String(id))?.name || String(id || 'Provider'); }
 function commandName(id) { return state.commands.find((item) => String(item.id) === String(id))?.name || String(id || 'Terminal'); }
@@ -154,21 +225,24 @@ function render() {
   const activeJobs = jobs.filter((item) => runningJobStates.has(jobStatus(item))).length;
   $('workspace-totals').textContent = `${terminals.length} terminal${terminals.length === 1 ? '' : 's'} · ${activeJobs} active job${activeJobs === 1 ? '' : 's'}`;
   document.title = current ? `${name} · Harness Workbench` : 'Harness Workbench';
-  renderProjects(); renderProviders(); renderTerminals(); renderJobs(); renderPlans(); renderEnvironments();
+  const attention = attentionItems();
+  renderProjects(attention); renderAttention(attention); renderProviders(); renderTerminals(); renderJobs(); renderPlans(); renderEnvironments();
 }
-function renderProjects() {
-  if (!changed('projects', [projectId, state.projects, state.terminals.map((item) => item.project_id)])) return;
+function renderProjects(attention) {
+  if (!changed('projects', [projectId, state.projects, state.terminals.map((item) => item.project_id), attention.map(({ key, item }) => [key, item.project_id])])) return;
   const elements = state.projects.map((item) => {
     const button = el('button', `project-item${String(item.id) === String(projectId) ? ' selected' : ''}`);
-    button.type = 'button'; button.title = item.path || item.name;
+    button.type = 'button'; button.dataset.cardKey = String(item.id); button.title = item.path || item.name;
     button.setAttribute('aria-current', String(item.id) === String(projectId) ? 'page' : 'false');
     button.append(icon(projectType(item) === 'vm' ? 'shield' : String(item.isolation).includes('worktree') ? 'branch' : 'folder'), el('span', 'project-item-name', item.name));
     const count = state.terminals.filter((session) => String(session.project_id) === String(item.id)).length;
-    if (count) button.append(el('span', 'session-number', count));
+    if (count) { const sessions = el('span', 'session-number', count); sessions.title = `${count} terminal sessions`; button.append(sessions); }
+    const needsAttention = attention.filter(({ item: entry }) => String(entry.project_id) === String(item.id)).length;
+    if (needsAttention) { const badge = el('span', 'project-attention-count', needsAttention); badge.title = `${needsAttention} items need attention`; badge.setAttribute('aria-label', badge.title); button.append(badge); }
     button.addEventListener('click', () => { projectId = item.id; setSidebar(false); render(); }); return button;
   });
   if (!elements.length) elements.push(el('p', 'provider-note', 'No workspaces configured. Add one on the host.'));
-  $('project-list').replaceChildren(...elements);
+  replaceCards($('project-list'), elements);
 }
 function renderProviders() {
   const providers = projectProviders();
@@ -217,19 +291,19 @@ function jobCardTitle(job) {
 }
 function renderJobs() {
   const jobs = projectJobs().slice().sort((a, b) => (timestamp(b.created_at)?.getTime() || 0) - (timestamp(a.created_at)?.getTime() || 0));
-  if (!changed('jobs', [projectId, projectReady(), jobs, state.plans, Math.floor(Date.now() / 60000), state.providers.map((item) => [item.id, item.name])])) return;
+  if (!changed('jobs', [projectId, projectReady(), jobs.map((job) => [job.id, jobStatus(job), jobCardTitle(job), age(job.created_at), jobObservation(job), providerName(job.provider_id)])])) return;
   const elements = jobs.map((job) => {
     const status = jobStatus(job), card = el('button', 'job-card'), head = el('div', 'job-card-head'), footer = el('div', 'job-card-foot');
-    card.type = 'button'; head.append(statusBadge(status), el('span', 'job-age', age(job.created_at))); footer.append(el('span', '', providerName(job.provider_id)), icon('arrow'));
-    const title = jobCardTitle(job);
-    card.append(head, el('p', 'job-task', title), footer); card.setAttribute('aria-label', `${statusLabels[status] || status}: ${title}`);
+    card.type = 'button'; card.dataset.cardKey = job.id; head.append(statusBadge(status), el('span', 'job-age', age(job.created_at))); footer.append(el('span', '', providerName(job.provider_id)), icon('arrow'));
+    const title = jobCardTitle(job), observation = jobObservation(job);
+    card.append(head, el('p', 'job-task', title), el('p', 'job-observation-reason', observation.reason), el('p', 'job-observation-timing', observation.timing), footer); card.setAttribute('aria-label', `${statusLabels[status] || status}: ${title}`);
     card.addEventListener('click', () => openJob(job)); return card;
   });
   if (!elements.length) {
     const empty = el('div', 'jobs-empty'), button = el('button', 'text-button', 'Start your first job'); button.append(icon('arrow')); button.disabled = !projectReady(); button.addEventListener('click', openJobForm);
     empty.append(icon('bolt'), el('h3', '', 'A little help goes a long way.'), el('p', '', 'Hand off a focused task to an available provider. Review the output here.'), button); elements.push(empty);
   }
-  $('job-list').replaceChildren(...elements);
+  replaceCards($('job-list'), elements);
 }
 function planSteps(plan) { return Array.isArray(plan.steps) ? plan.steps : []; }
 function planProgress(plan) {
@@ -453,7 +527,7 @@ async function openJob(job) {
     jobPanelLoad ||= import('./job-detail.js').catch((error) => { jobPanelLoad = null; throw error; });
     const module = await jobPanelLoad;
     if (!authenticated || generation !== authGeneration || request !== jobOpenGeneration) return;
-    jobPanel ||= module.createJobPanel({ $, el, api, formError, statusBadge, jobStatus, providerName, timestamp,
+    jobPanel ||= module.createJobPanel({ $, el, api, formError, statusBadge, jobStatus, jobObservation, providerName, timestamp,
       runningJobStates, completeJobStates, copyText, toast, refreshState, getAuthGeneration: () => authGeneration });
     jobPanel.open(job);
   } catch (error) { if (generation === authGeneration && request === jobOpenGeneration) toast('Could not load the result view. Refresh the page and try again.', true); }
@@ -643,6 +717,8 @@ $('access-confirm-dialog').addEventListener('cancel', (event) => { if (accessAct
 $('access-confirm-dialog').addEventListener('close', () => { accessConfirmation = null; });
 $('access-dialog').addEventListener('close', () => { accessGeneration++; accessLoading = false; accessData = null; $('access-sessions').replaceChildren(); });
 $('new-plan').addEventListener('click', openPlanForm);
+$('attention-project-filter').addEventListener('change', () => { attentionPage = 0; renderAttention(attentionItems()); });
+for (const [id, step] of [['attention-prev', -1], ['attention-next', 1]]) $(id).addEventListener('click', () => { attentionPage += step; renderAttention(attentionItems()); });
 $('new-environment').addEventListener('click', openEnvironmentForm);
 for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', () => $(button.dataset.close).close());
 $('terminal-environment').addEventListener('change', updateTerminalTarget);
