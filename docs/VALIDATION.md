@@ -2,12 +2,14 @@
 
 ## 2026-10-12 — integrated upgrade and managed-tool rollout
 
-The integration tree `e33f013` merges the reviewed FCC upgrade `e420dae` with
+The integration tree `e33f013` combines the reviewed FCC upgrade `e420dae` with
 the Workbench attention changes merged as `332dc9f`. The conflicts were confined
 to documentation; both validation histories and changelog sections are retained.
-UI dependency installation, TypeScript checking, the production build and all
-nine Chromium browser tests passed. These are fixture checks, not live-provider
-or deployed-application acceptance.
+[PR #18](https://github.com/4alvit/claude-harness/pull/18) merged as
+`515d1c9b04cc60658fb75f58646a1d352aded2c8`. UI dependency installation, JavaScript
+syntax checking (`node --check`), the production build and all nine Chromium
+browser tests passed locally and in CI. These are fixture checks, not
+live-provider or deployed-application acceptance.
 
 The first combined suite ran 1,056 tests in 337.058 seconds and was **not
 accepted**: two subcases of the nonregular-instruction-file regression exceeded
@@ -19,10 +21,20 @@ A later diagnostic run passed 80 of 80 unchanged source checks in 7.422 seconds,
 with a maximum child duration of 0.137 seconds. It retained an external sampler
 for delayed children, but none exceeded one second, so no stuck stack was
 captured. The root cause remains unproven; no code fix is claimed and no timeout
-or safety assertion was relaxed. A complete frozen-source rerun and exact-head
-CI are still required before merge. The original failure log and diagnostics
-are retained, and the final rerun and CI outcomes belong to the PR's verification
-record rather than being inferred from the earlier green branch.
+or safety assertion was relaxed. The original failure log and diagnostics are
+retained.
+
+The final frozen-source local rerun completed **1,056 tests in 252.945 seconds:
+1,052 passed, four skipped, and none failed**. The skips were three optional
+LibreOffice fixtures and one optional Serena language-server fixture. The
+[final PR-head CI run](https://github.com/4alvit/claude-harness/actions/runs/38316813290)
+completed at `d7b748b908c0bfac1a57d5dd9c3c196bb2508132`: **1,056 tests in
+249.160 seconds, with 1,041 passed, 15 skipped, and none failed**. Its skips were
+14 installed-Claude catalog checks and one optional Serena fixture. The final
+head differs from the tested integration tree only in documentation. Both
+environments also passed all nine Chromium browser tests. These reruns validate
+the final source; they do not explain the earlier intermittent deadline failures
+or establish acceptance for skipped integrations.
 
 During the maintenance window, the managed global FCC tool was replaced at its
 existing absolute prefix with FCC 6.16.0 and Python 3.14.7. Independent comparisons
@@ -30,10 +42,69 @@ matched all 122 installed dependency versions and all 483 installed FCC package
 files against the validated candidate and reviewed archive. The coherent old-tool
 backup passed checks of seven SQLite databases and 6,468 files across 92 RECORD
 inventories. The pool identity, policy and configuration were preserved. Sixteen
-old parent MCP processes were stopped before replacement; services and those
-connections remain stopped at publication of this entry. Updating the production
-source, service startup and reconnection acceptance are separate pending rollout
-steps, not established by the package checks.
+old parent MCP processes were stopped before replacement. The stable production
+checkout was then fast-forwarded to merged revision `515d1c9`; its source tree
+matches the verified PR head. Profile setup, both installed adapter checks, UI
+dependency installation, JavaScript syntax checks and the production build
+passed from that checkout.
+
+The dedicated proxy on port 18082 restarted under the new global environment.
+Workbench was relocated from its separate attention worktree to the stable
+production checkout, and its managed macOS app was updated. The service retained
+its exact PATH, absolute Python prefix, state directory and provider
+configuration. Workspace and narrow-evidence North profile diagnostics reported
+ready, and Workbench diagnostics reported healthy. The existing browser tab was
+reloaded; accessibility state and a screenshot showed a connected host with
+rendered Attention and history. These observations establish service and UI
+readiness, not a live worker task's acceptance.
+
+At service startup, all 62 coordinator job rows, 11 Workbench job rows and two plan
+rows matched the pre-upgrade records. Private FCC settings and Workbench
+configuration were unchanged. Four historical Workbench jobs already had a
+provider-policy mismatch before the upgrade; their original records were
+preserved without replay or incidental repair. The old parent connections were
+not silently reused; the subsequent actual-session check is recorded below.
+
+A separate production direct-runner smoke at source `515d1c9`, run
+`20261012T223709Z-1c8531fc`, completed in 22.208 seconds and passed 19 functional
+host checks. Independent verification recomputed three rows and their sum of
+108, replayed the complete-read receipt and the exact physical-line citation,
+and confirmed unchanged input and workdir contents. Index, read and search each
+ran once. However, the strict task's **exactly-one-report and
+no-validation-errors criteria failed**: the first report supplied an object as
+its summary and was rejected with `INVALID_REPORT` and `recorded: false`. A
+second report corrected the summary serialization without replaying task tools.
+This is a functional smoke with a report repair, not clean one-shot acceptance.
+All six completed inference requests returned HTTP 200 with the explicit
+`open_router/cohere/north-mini-code:free` route through the production proxy on
+port 18082; actual upstream model/provider identity remains unverified. No
+coordinator submission or parent-MCP acceptance was performed by this direct
+run. Its retained checks are `production-direct-verification.json` and
+`production-direct-routing.json` in the private evidence directory below.
+
+The actual parent chat subsequently reconnected to production MCP instance
+`e180f79269954c79bafe2afb7f19f868` at source `515d1c9`. Its runtime check reported
+matching loaded/current source hashes, compatible pool policy and mutation
+permission. From that same session, job
+`job-640c86ab90054b68bc7a67ff1733c52a`, run
+`20261012T225048Z-b881cff1`, completed with exit code zero. The prepared host
+verifier passed **all 25 checks** for the synthetic CSV read, integer sum and
+receipt-backed citation: three rows, sum 108, the expected batch, and the exact
+third physical line at byte range `[37, 59)`, including its terminating newline.
+Index, read, search and report were each called exactly once, with no reported
+tool errors; the input remained unchanged. Unlike the earlier direct smoke,
+this run needed no report repair.
+
+The tool's automatic acceptance flags correctly remained false. This is
+independent host acceptance of one bounded synthetic fixture, not general
+autonomous acceptance or verification of the upstream model/provider identity.
+The verifier did not mutate state or publish acceptance memory. A subsequent
+history comparison confirmed that all original 62 coordinator job rows were
+unchanged and only this new job was added, for 63 total; all 11 Workbench job
+rows and both plan rows remained unchanged. The raw MCP result, independent
+checks and history comparison are retained as `production-mcp-result.json`,
+`acceptance-verification.json` and `history-after-live-mcp.json` in the private
+evidence directory below.
 
 The [managed-tool procedure](FCC_UPGRADE_2026_10.md) records same-prefix
 replacement and rollback. uv 0.12.7 retained the exact commit URL but normalized
