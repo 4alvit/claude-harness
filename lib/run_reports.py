@@ -16,6 +16,12 @@ import re
 import secrets
 import stat
 
+if __package__:
+    from . import evidence_receipts, evidence_task_contracts as contracts
+else:
+    import evidence_receipts
+    import evidence_task_contracts as contracts
+
 TOOL_NAME = "mcp__reporting__report_result"
 CONTEXT_FILE = "report-context.json"
 REPORT_FILE = "worker-report.json"
@@ -318,7 +324,6 @@ def prepare_run(directory: Path, run_id: str, *, evidence_required: bool = False
         if evidence_required:
             context["evidence_required"] = True
         if evidence_contract is not None:
-            import evidence_task_contracts as contracts
             if not evidence_required:
                 raise ReportError("INVALID_CONTRACT", "An evidence contract requires selected evidence tools.")
             try:
@@ -342,7 +347,6 @@ def evidence_required(directory: Path) -> bool:
 
 def validate_evidence_contract(contract: dict, workdir: Path, tools) -> dict:
     """Validate static scope/capabilities without reading or changing source files."""
-    import evidence_task_contracts as contracts
     contracts.validate_contract(contract)
     root = Path(workdir)
     selected = set(tools)
@@ -364,7 +368,6 @@ def validate_evidence_contract(contract: dict, workdir: Path, tools) -> dict:
 
 def read_evidence_contract(path: Path) -> dict:
     """Load bounded host input once; the run stores a private immutable copy."""
-    import evidence_task_contracts as contracts
     try:
         child = os.open(Path(path).expanduser(), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(child, "rb") as stream:
@@ -392,7 +395,6 @@ def read_evidence_contract(path: Path) -> dict:
 
 def load_evidence_contract(directory: Path) -> dict | None:
     """Require the pinned context and verify its private contract copy."""
-    import evidence_task_contracts as contracts
     path, fd = _open_directory(directory)
     try:
         context = _context(fd, path)
@@ -429,13 +431,11 @@ def verify_evidence_report(directory: Path, report: dict | None, *, required=Fal
         contract = None
     if not required and contract is None and (report is None or "evidence_claims" not in report):
         return None
-    import evidence_receipts
     artifacts = Path(directory) / "artifacts"
     def inspect_without_claims():
         try:
             result = evidence_receipts.inspect_evidence(artifacts)
             if contract is not None:
-                import evidence_task_contracts as contracts
                 result["task_verification"] = contracts.evaluate([], [], contract)
                 result = evidence_receipts._bounded_export(result)
             return result

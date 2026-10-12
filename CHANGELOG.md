@@ -24,6 +24,30 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   [upgrade guide](docs/FCC_UPGRADE_2026_10.md). Existing installations require
   an explicit environment update and coherent parent-client reconnection.
 
+## Unreleased — Workbench attention and observed activity
+
+- Add a bounded cross-project Attention panel, workspace attention counts and
+  direct navigation to existing job/plan inspection. Keep acceptance explicit
+  and avoid duplicate completion alerts for jobs represented by plans.
+- Show host-observed queue blockers, elapsed time and stdout/stderr receipt
+  timing without inferring a hung process or trusting model progress claims.
+  Retain older unresolved work in summaries and preserve historical unknowns.
+- Fix package-mode report/evidence imports used by Workbench result readers;
+  test them independently from CLI imports and test collection order.
+- Document scope, lifecycle semantics, installation, troubleshooting and
+  independent verification in [Workbench attention](docs/WORKBENCH_ATTENTION.md).
+  No provider, model context, hook or frontend dependency is added.
+- Let owners acknowledge failed/timed-out jobs with a durable inspection note,
+  removing repeated Attention requests without changing failure or acceptance.
+  Keep the first note on retries, and drain pending mutation writes before
+  releasing the service owner lease during shutdown.
+- Record the 12 October upstream review, including concrete latest-FCC
+  incompatibilities and bounded evaluation plans. This documentation does not
+  change the installed FCC pin or import another tool catalog.
+- Fix coordinator lease probes so simultaneous readers do not mistake each
+  other for a live executor. Real owner leases remain exclusive, and browser
+  continuation still permits only one successor.
+
 ## Unreleased — host-authored evidence task contracts
 
 - Add opt-in `--evidence-contract` for automated runs and `evidence_contract`

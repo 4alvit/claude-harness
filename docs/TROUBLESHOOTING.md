@@ -742,6 +742,23 @@ prove guest code stopped: the original job remains uncertain until termination
 can be confirmed. An ordinary stopped VM retains its disk but loses live shell
 and job processes. Guest files are not automatically copied to the host.
 
+## Workbench reports no recent output or old work needing attention
+
+The [Attention panel](WORKBENCH_ATTENTION.md) reports host observations. A quiet
+provider may buffer its output; silence does not establish a hung process or a
+failed task. Inspect the queue reason, raw output and retained run evidence.
+Older records may lack receipt timing. Completed work remains pending review
+until explicitly accepted, and unresolved jobs remain visible beyond the recent
+history window. An absent panel usually means the running service or its built
+UI still comes from an older checkout; follow the Workbench upgrade procedure.
+
+Viewing a failed or timed-out job does not acknowledge its failure. After checking
+the output and effects, choose **Review failure**, enter an inspection note and
+submit **Record failure review**. The item leaves Attention but retains its
+original status and evidence in history. A blocked parent plan remains a separate
+item. Do not use failure review to resolve an uncertain execution: inspect its
+effects and use its distinct **Record inspection** action.
+
 ## Workbench asks for an access token again
 
 Run `bin/workbench open` from the Workbench checkout to connect the host's browser
