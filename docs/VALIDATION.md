@@ -11,10 +11,17 @@ explicit file reads, no ambient instruction canaries, hooks or unrelated MCP
 servers, and an actual fixture file write. These checks make no public model
 requests. Runner help and MCP catalog checks also executed with `python3 -S`.
 
-The first full frozen-source regression run executed **1,130 tests in 343.744
-seconds: 1,126 passed, four skipped** before the final platform-readiness guards were
-added. The added guards then passed the 52-test native lane above and targeted
-Workbench checks; the complete suite is also exercised by the PR workflow.
+The final full frozen-source regression run at `669b081` executed **1,141 tests
+in 281.435 seconds: 1,137 passed, four skipped**. The skips were three optional
+LibreOffice fixtures and one optional Serena language-server fixture. Installed
+Claude catalog checks, the headless browser and pinned REA fixtures were enabled.
+The complete suite is also exercised by the PR workflow.
+
+A separate installed-CLI loopback probe preserved `CLAUDECODE=1`, as inherited
+from a parent Claude session. The bounded native `--print` worker completed with
+the exact `Read` tool catalog and three synthetic provider exchanges, without
+starting hooks or unrelated MCP servers. This checks the delegated worker path,
+not interactive nested sessions or live subscription access.
 
 Testing an actual macOS Python 3.11.16 environment exposed six runner failures:
 that Python build has no `os.waitid`. This was an unsupported-runtime finding,
