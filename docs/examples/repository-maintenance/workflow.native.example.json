@@ -1,0 +1,31 @@
+{
+  "task": "REPLACE_WITH_ONE_APPROVED_CHANGE, exact allowed files, provider constraints and acceptance evidence. Update affected English documentation and meaningful tests. Do not change the coverage policy, CI gates, Git history or remote state. Do not launch further agents, install providers or deploy. Report observed results and unresolved blockers.",
+  "workdir": "/ABSOLUTE/TARGET",
+  "acceptance_criteria": "REPLACE_WITH_CONCRETE_BEHAVIORAL_CRITERIA. Required host checks pass for the candidate; no unresolved review findings; component line and branch coverage each strictly >80% with the trusted source/exclusion policy. Parent independently verifies acceptance and publishing.",
+  "review_contract_version": 2,
+  "implement_model": "sonnet",
+  "review_model": "sonnet",
+  "implement_tools": ["Read", "Glob", "Grep", "Edit", "Write", "Bash"],
+  "review_tools": ["Read", "Glob", "Grep"],
+  "max_rounds": 3,
+  "max_jobs": 6,
+  "max_turns": 20,
+  "per_job_timeout": 600,
+  "total_timeout": 3600,
+  "checks": [{
+    "id": "python-tests-and-coverage",
+    "kind": "coverage",
+    "mode": "execute",
+    "required": true,
+    "argv": [
+      "bash", "-euc",
+      "report_dir=\"$(mktemp -d \"$4/report.XXXXXXXX\")\"; printf 'Coverage evidence: %s\\n' \"$report_dir\"; export COVERAGE_FILE=\"$report_dir/.coverage\"; \"$1\" -m coverage run --rcfile=\"$3\" -m unittest discover -s tests; \"$1\" -m coverage json --rcfile=\"$3\" -o \"$report_dir/coverage.json\"; \"$1\" \"$2\" \"$report_dir/coverage.json\"",
+      "maintenance-coverage",
+      "/ABSOLUTE/PROJECT_PYTHON",
+      "/ABSOLUTE/HARNESS/docs/examples/repository-maintenance/check_coverage.py",
+      "/ABSOLUTE/PRIVATE/CAMPAIGN/trusted.coveragerc",
+      "/ABSOLUTE/PRIVATE/CAMPAIGN/reports"
+    ],
+    "timeout_seconds": 300
+  }]
+}
