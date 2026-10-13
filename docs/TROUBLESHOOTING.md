@@ -1,5 +1,9 @@
 # Troubleshooting and recovery
 
+For optional Ollama inference, use [local-model troubleshooting](LOCAL_MODELS.md#stop-restart-and-troubleshoot).
+`--model local` needs its own verified model server and `bin/proxy start --local-only`;
+restarting the cloud proxy cannot repair missing local weights or a changed digest.
+
 For new review/scheduling features, see [campaign recovery](CAMPAIGNS.md#pause-resume-cancel-and-failure-recovery),
 [comparison troubleshooting](WORKBENCH_COMPARISONS.md#installation-and-troubleshooting)
 and [background-result troubleshooting](WORKBENCH_DELIVERIES.md#installation-and-troubleshooting).

@@ -17,6 +17,11 @@ upgrade to compatibility fencing. No PhreshOS dependency is installed.
 
 ## Choose the execution backend
 
+For optional offline text/tool inference on an Apple Silicon Mac, follow
+[Local models](LOCAL_MODELS.md). It adds an explicitly downloaded, pinned
+Ollama runtime and model plus a separate local-only FCC proxy. It does not
+change the installation backend or replace the normal cloud model.
+
 For a machine with only Claude Code, use [native Claude installation](NATIVE_CLAUDE.md):
 `python3 bin/setup --backend claude-native --auth subscription`, followed by
 `python3 bin/doctor --profile workspace`. The core requires Python 3.13+ on macOS or 3.11+ on Linux, Git

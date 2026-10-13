@@ -1,5 +1,41 @@
 # Validation on this Mac
 
+## 2026-10-13 — optional local FCC model installation
+
+The [local-model integration](LOCAL_MODELS.md) was developed from `cfacc409`
+with separate implementation and review agents. The target Mac has an Apple
+M5 Pro, 48 GiB unified memory and macOS 26.7.1. The official pinned Ollama
+0.40.3 archive installed successfully. Both executables contain native arm64
+slices; a macOS `sample` of the running Ollama process reports `Code Type: ARM64`.
+The server discovered the Apple M5 Pro through Metal and reports its cloud
+feature disabled by environment. Discovery is not evidence of model inference.
+
+The installed Claude 2.1.267 was also exercised against a synthetic provider,
+using the real runner's generated instructions, Read/Write and reporting tools.
+Its initial request measured 15,176 UTF-8 JSON bytes, with a 14,812-byte FCC
+Ollama projection, within the 32,768-unit initial allowance. All three requests
+in that fixture passed admission and a real temporary file was written.
+These measurements are not exact model token counts or model-quality scores.
+
+A full local fixture run passed 1,278 of 1,282 tests, with four explicit optional
+skips, in 318.903 seconds. Installed-Claude, headless Chromium and installed REA
+fixtures were enabled. The native-only lane passed 143 tests without FCC.
+The full run preceded the final ownership-record write-failure cleanup; that
+change has its own focused regression and is checked again on the published
+revision. The first development run was invalidated by source changes during
+execution; only the later frozen-source run is counted here.
+
+Actual model downloading uses direct transport. A controlled downloader-only
+termination and retry retained 1,056,096,448 bytes of partial data with the
+Ollama server left running. A macOS sandbox probe allowed the local version
+endpoint and denied a non-loopback connection with `EPERM`. That probe did not
+run a model. Model generation, full GPU placement, throughput and offline task
+acceptance remain pending until the pinned weights finish downloading.
+
+Private logs and fixtures are in `output/local-live/`, `output/local-*.log` and
+`.runs/` in the development installation. They are not committed. No production
+MCP parent or existing cloud proxy was replaced by these checks.
+
 ## 2026-10-13 — finite campaigns and Workbench result review
 
 The [selected Odysseus patterns](ODYSSEUS_ADOPTION.md) were implemented

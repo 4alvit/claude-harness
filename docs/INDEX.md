@@ -7,6 +7,10 @@ remain the worker's default guidance.
 
 ## Install, operate and publish
 
+- [Optional local FCC model](LOCAL_MODELS.md): pinned Apple Silicon Ollama,
+  Qwen3-Coder installation, Metal verification, offline routing, context limits,
+  model selection and troubleshooting.
+
 - [Native Claude only](NATIVE_CLAUDE.md): standalone installation and operator
   guide without FCC/OpenCode/agy; first smoke, Claude-to-Claude MCP delegation,
   research/learning prompts, optional Workbench, troubleshooting and upgrades.

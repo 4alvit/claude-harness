@@ -36,10 +36,16 @@ def endpoint(port):
     if not isinstance(port, int) or not 1024 <= port <= 65535:
         return None
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/_harness/status", timeout=1) as response:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        with opener.open(f"http://127.0.0.1:{port}/_harness/status", timeout=1) as response:
             return json.load(response)
     except (OSError, ValueError, urllib.error.URLError):
         return None
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise OSError("Proxy health redirects are not allowed")
 
 
 def read_state():
@@ -71,10 +77,10 @@ def write_state(state):
     temporary.replace(STATE)
 
 
-def start(port):
+def start(port, *, local_only=False):
     existing = read_state()
     if running(existing):
-        if existing["port"] != port:
+        if existing["port"] != port or bool(existing.get("local_only")) != local_only:
             raise RuntimeError(f"Proxy already runs on port {existing['port']}; stop it before changing ports.")
         print(f"running pid={existing['pid']} http://127.0.0.1:{port} (vision adapter enabled)")
         return 0
@@ -90,7 +96,8 @@ def start(port):
     env = dict(os.environ, HARNESS_PROXY_NONCE=nonce)
     with CONSOLE.open("ab") as log:
         CONSOLE.chmod(0o600)
-        child = subprocess.Popen([str(ROOT / "bin" / "fcc-vision-server"), "run", "--port", str(port)], stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True, close_fds=True)
+        child = subprocess.Popen([str(ROOT / "bin" / "fcc-vision-server"), "run", "--port", str(port)]
+            + (["--local-only"] if local_only else []), stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True, close_fds=True)
     identity = None
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and child.poll() is None:
@@ -100,7 +107,7 @@ def start(port):
         time.sleep(0.05)
     if not identity or SERVER_SCRIPT not in identity["command"]:
         raise RuntimeError(f"Proxy failed before its identity was established; inspect {CONSOLE}.")
-    state = {"pid": child.pid, "port": port, "nonce": nonce, "identity": identity}
+    state = {"pid": child.pid, "port": port, "nonce": nonce, "identity": identity, "local_only": local_only}
     write_state(state)
     while time.monotonic() < deadline and child.poll() is None:
         if running(state):
@@ -140,10 +147,16 @@ def stop():
 
 
 def main():
+    global RUNTIME, STATE, CONSOLE
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["start", "stop", "status", "check"])
-    parser.add_argument("--port", type=int, default=18082)
+    parser.add_argument("--port", type=int, default=None)
+    parser.add_argument("--local-only", action="store_true", help="manage the separate offline-only FCC proxy (default port 18083)")
     args = parser.parse_args()
+    args.port = args.port if args.port is not None else 18083 if args.local_only else 18082
+    if args.local_only:
+        RUNTIME = ROOT / "runs" / "local-vision-server"
+        STATE, CONSOLE = RUNTIME / "proxy.json", RUNTIME / "console.log"
     if not 1024 <= args.port <= 65535:
         parser.error("port must be in 1024..65535")
     os.umask(0o077)
@@ -156,7 +169,7 @@ def main():
         except BlockingIOError:
             raise RuntimeError("Another proxy lifecycle operation is in progress; retry after it finishes.")
         if args.action == "start":
-            return start(args.port)
+            return start(args.port, local_only=args.local_only)
         if args.action == "stop":
             return stop()
         state = read_state()

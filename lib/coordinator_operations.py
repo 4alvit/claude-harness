@@ -157,8 +157,9 @@ def _capabilities(store, **arguments):
                     "default_policy": "sonnet; explicit Claude alias or claude-* ID; configured " + store.execution["auth"] + " authentication",
                     "availability": "Claude CLI/account determines availability. No FCC, OpenRouter catalog, or cross-backend fallback."}
         import model_policy
-        return {"models": model_policy.REGISTRY, "default_policy": "exact-tool modality and profile default; explicit route; no paid fallback",
-                "availability": "Registry only. Submission/runner checks a fresh public catalog before inference."}
+        local = model_policy.resolve_alias("local")[1]
+        return {"models": {**model_policy.REGISTRY, "local": local}, "default_policy": "exact-tool modality and profile default; explicit route; no paid fallback",
+                "availability": "Registry only. Cloud routes require a fresh public catalog. The explicit local route requires the optional managed Ollama installation and offline-only FCC proxy; no automatic cross-route fallback."}
     if topic == "profile":
         import runpy
         import tool_capabilities

@@ -6,6 +6,20 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — optional Apple Silicon local inference
+
+- Add explicit, checksum-pinned Ollama installation and Qwen3-Coder 30B model
+  download helpers, isolated process ownership and native arm64 checks for both
+  the CLI and inference runner. No downloads occur during normal setup or import.
+- Add the FCC `local` route with a fixed 64K context, 4K output limit, one
+  concurrent generation, Flash Attention and Q8 KV cache. A separate proxy
+  validates model digests and permits provider connections only to its managed
+  loopback Ollama endpoint; cloud fallback and image inputs are rejected.
+- Preserve conservative request admission, exact tools and independent
+  acceptance. Local health and model self-reports are not task acceptance.
+- Document installation, model selection, native/Metal verification, offline
+  boundaries and troubleshooting in [Local models](docs/LOCAL_MODELS.md).
+
 ## Unreleased — reviewed campaigns and Workbench evidence
 
 - Add a native-compatible finite campaign CLI over existing code workflows,
