@@ -1,9 +1,15 @@
 # Model selection and routing evidence
 
-The harness chooses a reviewed, fixed OpenRouter model for each run. The model
+The normal FCC cloud route chooses a reviewed, fixed OpenRouter model for each run. The model
 must exist in a recent public catalog, advertise the required capabilities, and
 have exactly zero for **every** advertised price. No configured FCC fallback is
 retained. A failure never causes the harness to switch models or replay the task.
+
+An explicit `--backend fcc --model local` instead uses the optional pinned
+Qwen3-Coder model through a separate Ollama-backed proxy on port 18083.
+It validates local model metadata without fetching the OpenRouter catalog.
+See [local installation, selection and limits](LOCAL_MODELS.md). Native Claude
+uses its [own authentication and models](NATIVE_CLAUDE.md#authentication-and-model-selection).
 
 ## Choosing a model
 
