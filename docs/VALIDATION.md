@@ -1,5 +1,35 @@
 # Validation on this Mac
 
+## 2026-10-13 — repository maintenance prompt and coverage example
+
+The [maintenance pack](examples/repository-maintenance/README.md) was checked
+against the current workflow parser, native model/tool catalog and documented
+candidate/acceptance behavior. Separate agents reviewed the campaign protocol,
+forge operations and coverage gate. Review corrections added explicit resource
+reservation and remaining-time limits, resumable epoch accounting, and precise
+language about structural review declarations.
+
+All nine focused coverage-gate tests pass, including strict 80% boundaries,
+weighted counts, unmeasured branches, inconsistent/malformed input, bounded file
+reading and actual CLI exit/output behavior. A separate real coverage.py 7.16.2
+exercise executed the workflow template's exact check command with private
+fixture paths. The fully covered fixture passed with 12/12 lines and 10/10
+branches. Its negative control passed its unit tests and had 10/12 lines, but
+8/10 branches, so the gate correctly returned 1. The combined displayed
+coverage was 82%; it was not mistaken for passing separate line/branch gates.
+
+The native manifest validates against the actual workflow schema; its shell
+check syntax, JSON templates, Markdown links/anchors and published CLI examples
+were checked without executing their install, login or publishing instructions.
+The parent prompt is loaded only on request; no shared worker instructions,
+default context, runtime routes or JavaScript sources change.
+
+This validates the documentation and example check, not an autonomous campaign
+on a real target repository. No two-, five-, 300-attempt or indefinite campaign
+benchmark, arbitrary target coverage result, native model authentication or
+production installation upgrade is claimed. Private validation artifacts are
+under `output/maintenance-validation/` in the development checkout.
+
 ## 2026-10-13 — selective ECC workflows and strict worker configuration
 
 The candidate based on `90d014d` adopts selected methods from ECC v2.2.3,

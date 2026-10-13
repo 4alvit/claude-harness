@@ -1,0 +1,29 @@
+{
+  "template_kind": "operator_checkpoint_not_harness_configuration",
+  "campaign_id": "REPLACE_CAMPAIGN_ID",
+  "charter_version": 1,
+  "charter_sha256": "REPLACE_TRUSTED_CHARTER_HASH",
+  "updated_at_utc": "REPLACE_TIME",
+  "phase": "not_started",
+  "counters": {"attempts_started": 0, "accepted_candidates": 0, "merged_changes": 0, "agent_sessions": 0, "inner_repairs": 0, "ci_repairs": 0, "consecutive_no_progress": 0},
+  "resources": {"active_seconds": 0, "provider_tokens": null, "provider_cost": null},
+  "epoch": {
+    "id": 1,
+    "deadline_utc": "REPLACE_EXPLICIT_EPOCH_DEADLINE",
+    "starting_totals": {"attempts_started": 0, "agent_sessions": 0, "active_seconds": 0}
+  },
+  "last_goal_audit_attempt": 0,
+  "base_sha": null,
+  "workflow_id": null,
+  "active_job_ids": [],
+  "candidate_id": null,
+  "delivery_sha": null,
+  "pr_or_mr_url": null,
+  "pipeline_evidence": [],
+  "merged_commit": null,
+  "open_findings": [],
+  "coverage_evidence": [],
+  "evidence_refs": [],
+  "uncertain_operations": [],
+  "next_action": "Fill and validate the charter, baseline and authority before starting"
+}

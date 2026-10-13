@@ -5,6 +5,11 @@ Code CLI**. Follow the core setup below before considering any optional tools.
 Commands and examples are maintained in English and describe the native backend
 as of 13 October 2026. Existing installations on other machines are unaffected.
 
+For ongoing GitHub/GitLab maintenance, use the separate
+[campaign guide and prompt pack](REPOSITORY_MAINTENANCE.md): agents, independent
+review, strict coverage gates, CI repair, verified merge and 2/5/300/continuous
+operator variants, with explicit limits on what a prompt can automate.
+
 - [Requirements and architecture](#requirements-and-architecture)
 - [Fresh installation](#fresh-installation)
 - [Authentication and models](#authentication-and-model-selection)

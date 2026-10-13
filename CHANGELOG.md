@@ -6,6 +6,19 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — repository maintenance examples
+
+- Add a native-only parent prompt and English operator guide for GitHub/GitLab
+  investigation, implementation, independent review, CI repair and verified merge.
+- Provide 2/5/300-attempt and supervised continuous protocols, charter/checkpoint
+  templates, recovery instructions, goal-drift controls and process evaluation.
+  These examples do not install a campaign engine or scheduler.
+- Add a dependency-free example coverage.py JSON gate with regression tests:
+  line and branch ratios must each exceed 80% using consistent raw counts.
+  Source completeness, freshness and independent acceptance remain host duties.
+- Keep runtime defaults, worker context, frontend output and installed services
+  unchanged; the new material is loaded explicitly when needed.
+
 ## Unreleased — selective ECC workflow adoption
 
 - Add optional `repository-research` and `learning-review` skills and read-only
