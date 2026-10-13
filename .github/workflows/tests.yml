@@ -37,6 +37,9 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npx --no-install playwright install --with-deps chromium --only-shell
+      - name: Install pinned static REA runtime
+        working-directory: reverse
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Build workbench terminal UI
         working-directory: workbench/ui
         run: |
@@ -51,4 +54,5 @@ jobs:
           export HARNESS_ARTIFACT_PYTHON="$FCC_PYTHON"
           export HARNESS_TEST_SOFFICE="$(command -v soffice)"
           export HARNESS_TEST_HEADLESS=1
+          export HARNESS_TEST_REA=1
           bash scripts/test.sh -v

@@ -1,5 +1,63 @@
 # Validation on this Mac
 
+## 2026-10-12 — optional static REA integration
+
+The candidate based on `21512a2` adds a separate `reverse` profile with pinned
+`rea-agents@6.4.0`. On macOS, Node 26.8.2 and the installed FCC 6.16.0 / Python
+3.14.7 environment, the complete frozen-runtime suite ran **1,071 tests in
+287.586 seconds: 1,067 passed, four skipped, none failed**. The skips were three
+optional LibreOffice fixtures and one optional Serena language-server fixture.
+Installed-Claude catalog checks and the real REA fixture were enabled. The
+Python fixture socket guard was enabled; it is not an OS-wide network sandbox.
+
+The 14 REA tests cover input capture and hashes, traversal/symlink/special-file
+rejection, size limits, structural pagination, retained-result drift, argument
+validation, output-directory overlap, child environment, timeout and normal-exit
+process-group cleanup, file output limits, opt-in discovery, and actual pinned
+analysis/IPC tracing/version comparison. One additional runner regression checks
+that a narrow REA selection includes only its backend and reporting tools.
+The fixture application deliberately throws if executed. These fixtures do not
+make model calls. The public setup helper also completed
+`bin/setup-rea --direct` successfully with locked npm dependencies and the
+compatibility check; global npm and system proxy settings were not changed.
+
+Two separately retained live direct-runner checks used the explicit
+`open_router/cohere/north-mini-code:free` route through the installed proxy on
+18082. Actual upstream model/provider identity remains unverified. Each fixture
+had a fresh random IPC channel, a pre-dispatch source hash and a prescribed
+one-analysis, one-trace, one-read, one-report sequence. Host checks recomputed
+result hashes and graph sizes from the saved JSON instead of trusting the report.
+
+- `20261013T023552Z-aa131a3c` returned correct counts (one seed, seven nodes,
+  six edges), hashes and a static-evidence limitation, with no tool errors or
+  report repair. However, it analyzed `.` instead of the requested `app`
+  subdirectory. It passed 21 of 22 host checks and **failed strict scope
+  acceptance**. The parent directory contained only the fixture application;
+  this does not make the path substitution acceptable.
+- `20261013T023639Z-159fbb02` used a new fixture and an explicit literal
+  `{"path":"app"}` instruction. It passed all 22 host checks, including exact
+  target, call counts, trace/read arguments, unchanged input, result hashes,
+  graph counts and static-only disclosure. No task-tool retry or report repair
+  occurred. This is acceptance of one synthetic static investigation, not
+  general reverse-engineering, reconstruction or deployed-parent acceptance.
+
+The selected capability instructions add 1,543 UTF-8 bytes; the shared plus
+REA instruction text is 4,564 bytes before the dynamic runner contract. The
+optional skill adds 1,048 bytes. These are byte measurements, not token counts.
+The four-tool catalog is below 5,000 bytes. Existing `full` instructions and
+the Workbench JavaScript bundle are unchanged.
+
+A separate real-package ASAR smoke packed the checked-in fixture and confirmed
+the exact IPC seed with 12 traced nodes and 13 edges. Fresh isolated coordinator
+MCP discovery returned all four profile tools and the recipe. Neither check
+used the already-running production parent or changed its shared pool.
+
+Private logs, pre-dispatch oracles and independent checks are retained under
+`output/rea-validation/` in the integration checkout; original worker artifacts
+remain in its `.runs/`. The main installation and existing parent processes were
+not changed for these checks. Installation, reconnection and actual parent-MCP
+validation remain separate deployment steps.
+
 ## 2026-10-12 — integrated upgrade and managed-tool rollout
 
 The integration tree `e33f013` combines the reviewed FCC upgrade `e420dae` with

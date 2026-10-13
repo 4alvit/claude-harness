@@ -1,5 +1,10 @@
 # Troubleshooting and recovery
 
+For optional static application analysis, see the [REA installation and
+troubleshooting guide](REVERSE_ENGINEERING.md#troubleshooting-and-verification),
+including direct npm installation, Node requirements, capture limits, result
+handles and retained diagnostics.
+
 Use this guide from the harness repository root. Commands with `JOB_ID`,
 `RUN_ID`, `PATH` or a sample absolute path require the real value from the
 current job. The examples describe operator actions; they are not instructions

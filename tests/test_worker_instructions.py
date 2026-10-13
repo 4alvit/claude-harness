@@ -30,7 +30,7 @@ class WorkerInstructionTests(unittest.TestCase):
                     "research": ["research"], "artifacts": ["artifacts"],
                     "services": ["services"], "services-write": ["services"],
                     "semantic": ["semantic"], "headless": ["headless"], "evidence": ["evidence"],
-                    "full": list(instructions.SECTION_ORDER)}
+                    "reverse": ["reverse"], "full": list(instructions.SECTION_ORDER)}
         for profile, sections in expected.items():
             with self.subTest(profile=profile):
                 text, metadata = instructions.load(self.root, profile, runner["permitted_tools"](profile))

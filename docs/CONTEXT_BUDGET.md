@@ -184,6 +184,10 @@ ownership rules. **`full` with Bash retains every section**, including when all
 task MCP tools are omitted, because shell access can cross capability boundaries.
 Workspace Bash retains its existing prohibition on desktop/browser UI control.
 
+The later optional `reverse` profile is separate from this measured `full`
+catalog. REA instructions and tools load only when selected; see its
+[context controls and examples](REVERSE_ENGINEERING.md#example-calls-and-context-control).
+
 Default assembled static-contract sizes, before dynamic instructions and CLI
 framing, are: workspace **3,722 bytes**, research **3,352**, browser **4,240**,
 desktop/observe **4,877**, artifacts **3,329**, services/services-write **3,332**,

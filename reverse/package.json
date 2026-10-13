@@ -1,0 +1,9 @@
+{
+  "name": "harness-rea-runtime",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Optional pinned REA runtime; no global agent registration.",
+  "dependencies": {
+    "rea-agents": "6.4.0"
+  }
+}

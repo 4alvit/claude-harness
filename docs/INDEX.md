@@ -7,6 +7,8 @@ remain the worker's default guidance.
 
 ## Install, operate and publish
 
+- [Static REA investigation](REVERSE_ENGINEERING.md): optional JavaScript/Electron analysis, bounded evidence, direct npm installation, task prompts and troubleshooting.
+
 - [FCC 6.16.0 upgrade](FCC_UPGRADE_2026_10.md): exact dependency pin, isolated
   inference runtime, native images, launcher compatibility and migration checks.
 

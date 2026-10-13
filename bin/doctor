@@ -60,6 +60,7 @@ def profile_readiness(checks):
         'services-write_ready': services and bool(valid.get('services-write')),
         'semantic_ready': semantic and bool(valid.get('semantic')),
         'evidence_ready': evidence and bool(valid.get('evidence')),
+        'reverse_ready': base and bool(checks.get('rea_available')) and bool(valid.get('reverse')),
         'headless_ready': headless and bool(valid.get('headless')),
         'full_ready': desktop and browser and research and artifacts and services and semantic and headless and evidence and bool(valid.get('full')),
     }
@@ -114,7 +115,7 @@ def selected_readiness(checks, profile, selected):
                  'chrome': checks.get('chrome_connected') and checks.get('chrome_runtime', {}).get('compatible'),
                  'web': checks.get('web_available'), 'artifacts': checks.get('artifacts_available'),
                  'services': checks.get('services_available'), 'semantic': checks.get('semantic_available'),
-                 'evidence': checks.get('evidence_available'),
+                 'evidence': checks.get('evidence_available'), 'rea': checks.get('rea_available'),
                  'headless': checks.get('headless_available') and checks.get('headless_scope_valid')}
     ready = ready and all(available.get(server, False) for server in required['mcp_servers'])
     if 'peekaboo' in required['mcp_servers']:
@@ -269,6 +270,7 @@ def main():
     for name, command in {
         'semantic': [os.environ.get('FCC_PYTHON', sys.executable), str(ROOT / 'semantic/semantic_mcp.py'), 'check'],
         'evidence': [os.environ.get('FCC_PYTHON', sys.executable), str(ROOT / 'evidence/evidence_mcp.py'), 'check'],
+        'rea': [os.environ.get('FCC_PYTHON', sys.executable), str(ROOT / 'reverse/reverse_mcp.py'), 'check'],
         'headless': [shutil.which('node') or 'node', str(ROOT / 'headless/headless-mcp.mjs'), '--check'],
     }.items():
         # Optional backends are never launched by diagnostics for another subset.
