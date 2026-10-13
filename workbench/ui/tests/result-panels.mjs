@@ -301,3 +301,15 @@ test('failure review clears attention only after an explicit note and retains th
   assert.equal(await page.locator('#job-acknowledge').isVisible(), false);
   assert.equal(await page.locator('#job-accept').isVisible(), true);
 });
+
+test('native plan defaults use provider roles without an FCC route', async (t) => {
+  const { page } = await fixture(t, { jobs: [], providers: [
+    { id: 'native-worker', name: 'Claude worker', role: 'worker', available: true, cost_class: 'subscription' },
+    { id: 'native-planner', name: 'Claude planner', role: 'planner', available: true, cost_class: 'subscription' },
+  ] });
+  await page.locator('#new-plan').click();
+  assert.equal(await page.locator('#plan-worker').inputValue(), 'native-worker');
+  assert.equal(await page.locator('#plan-planner').inputValue(), 'native-planner');
+  assert.equal(await page.locator('#plan-planner option').count(), 2);
+  assert.equal(await page.locator('#plan-planner option[value="fcc-planner"]').count(), 0);
+});

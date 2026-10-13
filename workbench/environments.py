@@ -165,6 +165,16 @@ def _snapshot(source, commit, target, env):
         process.stdout.close()
 
 
+class DisabledEnvironments:
+    """A native-only installation has no VM provider or provisioning route."""
+
+    def list(self):
+        return []
+
+    def capability(self):
+        return {"available": False, "reason": "Virtual environments are disabled in a Claude-native installation"}
+
+
 class EnvironmentManager:
     def __init__(self, state_dir: Path):
         self.root = private_dir(Path(state_dir))

@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / 'lib'))
 from bridge import CATALOG as CHROME_CATALOG
 import model_policy
 import service_profiles
+import execution_backend
 import tool_capabilities
 
 
@@ -39,6 +40,11 @@ def profile_readiness(checks):
                 and checks.get('vision_adapter', {}).get('compatible')
                 and checks.get('proxy_running') and checks.get('free_model_routing') and checks.get('context_admission')
                 and checks.get('reporting_available'))
+    if checks.get('backend') == 'claude-native':
+        base = bool(checks.get('native_runtime', {}).get('compatible')
+                    and checks.get('claude_cli', {}).get('compatible')
+                    and checks.get('native_auth', {}).get('ready')
+                    and checks.get('reporting_available'))
     native = base and 'mcp' in checks
     valid = {name: item.get('valid', False) for name, item in checks.get('profile_configs', {}).items()}
     desktop = bool(native and permissions.get('required_permissions_granted') and permissions.get('event_synthesizing'))
@@ -66,7 +72,8 @@ def profile_readiness(checks):
     }
     for key in ready:
         profile = 'observe' if key == 'screen_only_ready' else key.removesuffix('_ready')
-        ready[key] = bool(ready[key] and checks.get('model_profiles', {}).get(profile, {}).get('verified'))
+        if checks.get('backend') != 'claude-native':
+            ready[key] = bool(ready[key] and checks.get('model_profiles', {}).get(profile, {}).get('verified'))
     return ready
 
 
@@ -127,10 +134,151 @@ def selected_readiness(checks, profile, selected):
     return bool(ready)
 
 
+
+def native_cli_checks(auth):
+    """Inspect installed CLI and local login status without serializing credentials."""
+    executable = shutil.which('claude')
+    cli = {'available': executable is not None, 'compatible': False, 'executable': executable}
+    authentication = {'mode': auth, 'ready': False, 'account_access_verified': False,
+                      'network_used': False}
+    if not executable:
+        return cli, authentication
+    environment = execution_backend.native_environment(os.environ, auth, require_credentials=False)
+    try:
+        version = subprocess.run([executable, '--version'], capture_output=True, text=True, timeout=15, env=environment)
+        help_result = subprocess.run([executable, '--help'], capture_output=True, text=True, timeout=15, env=environment)
+        required = ('--print', '--output-format', '--tools', '--allowedTools', '--strict-mcp-config',
+                    '--setting-sources', '--settings', '--disable-slash-commands', '--permission-mode',
+                    '--no-session-persistence', '--max-turns', '--append-system-prompt', '--no-chrome',
+                    '--disallowedTools', '--permission-prompts')
+        cli['missing_flags'] = [flag for flag in required if flag not in help_result.stdout]
+        if '--max-turns' in cli['missing_flags'] and version.returncode == 0 and help_result.returncode == 0:
+            # Claude 2.1.267 supports this bounded-run option but hides it from
+            # --help. --version exits before rejecting unknown flags, so a
+            # successful positive probe alone proves nothing. The paired
+            # invalid numeric argument must reach the option's parser and fail.
+            valid_turns = subprocess.run([executable, '--max-turns', '1', '--version'],
+                                        capture_output=True, text=True, timeout=15, env=environment)
+            invalid_turns = subprocess.run([executable, '--max-turns', 'harness-invalid-turns', '--version'],
+                                          capture_output=True, text=True, timeout=15, env=environment)
+            if valid_turns.returncode == 0 and invalid_turns.returncode == 1:
+                cli['missing_flags'].remove('--max-turns')
+                cli['hidden_flags_verified'] = ['--max-turns']
+        cli['compatible'] = version.returncode == 0 and help_result.returncode == 0 and not cli['missing_flags']
+        # Version output is deliberately not copied: wrappers may print account data.
+        if auth == 'api':
+            authentication['credential_present'] = bool(environment.get('ANTHROPIC_API_KEY', '').strip())
+            authentication['ready'] = authentication['credential_present']
+        else:
+            status = execution_backend.native_auth_status(executable, environment)
+            authentication['status'] = status
+            authentication['ready'] = status['authenticated']
+            authentication['local_login_detected'] = authentication['ready']
+    except Exception as error:
+        # Neither arbitrary subprocess output nor exception messages may leak auth data.
+        cli['check_error'] = type(error).__name__
+    authentication['next_step'] = ('Run a bounded task to verify account/model access.' if authentication['ready'] else
+                                   'Set ANTHROPIC_API_KEY for API mode.' if auth == 'api' else
+                                   'Run claude auth login, then rerun doctor.')
+    return cli, authentication
+
+
+def native_doctor(args, settings, parser):
+    """Check only the chosen native tool set; never contact FCC or its catalog."""
+    if args.catalog_file is not None or args.refresh_models:
+        parser.error('--catalog-file and --refresh-models are FCC-only options')
+    runner = runpy.run_path(str(ROOT / 'bin/harness'))
+    try:
+        selected = runner['selected_tools'](args.profile, args.only_tools)
+        execution_backend.validate_native_profile(args.profile)
+        model = execution_backend.native_model(args.model)
+    except ValueError as error:
+        parser.error(str(error))
+    requirements = tool_capabilities.requirements(args.profile, selected)
+    requirements['native_cli_mode'] = 'standard'
+    report = {'backend': 'claude-native', 'auth': settings['auth'], 'model': model,
+              'profile': args.profile, 'selected_tools': selected, 'selected_requirements': requirements,
+              'live_model_test': 'Not performed; local readiness does not verify account access, quotas or model availability.',
+              'checks': {'backend': 'claude-native', 'profile_configs': {}}}
+    checks = report['checks']
+    checks['native_runtime'] = execution_backend.native_runtime_check()
+    checks['python_supported'] = checks['native_runtime']['python_supported']
+    if not checks['native_runtime']['compatible']:
+        report.update(profile_readiness(checks))
+        report['profile_ready'] = False
+        print(json.dumps(report, indent=2))
+        return 2
+    checks['claude_cli'], checks['native_auth'] = native_cli_checks(settings['auth'])
+    checks['git_available'] = shutil.which('git') is not None
+    config = None
+    try:
+        config = validate_profile_config(runner, args.profile, selected)
+        checks['profile_configs'][args.profile] = {'valid': True}
+    except Exception as error:
+        checks['profile_configs'][args.profile] = {'valid': False, 'error': str(error)}
+    try:
+        with MCPClient([sys.executable, str(ROOT / 'reporting/reporting_mcp.py')], timeout=15) as client:
+            client.initialize()
+            checks['reporting_available'] = [tool['name'] for tool in client.request('tools/list')['tools']] == ['report_result']
+    except Exception as error:
+        checks['reporting_available'] = False
+        checks['reporting_error'] = type(error).__name__
+    if config is not None:
+        for name in requirements['mcp_servers']:
+            if name == 'web':
+                checks['web_available'] = False
+                checks['web_error'] = 'The research adapter requires FCC; choose a standalone native profile.'
+                continue
+            server = config['mcpServers'][name]
+            try:
+                if name in ('semantic', 'evidence', 'rea', 'headless', 'artifacts'):
+                    proc = probe_optional_backend(['--check' if name == 'headless' else 'check'], config, name)
+                    details = json.loads(proc.stdout)
+                    checks[name + '_adapter'] = details
+                    checks[name + '_available'] = proc.returncode == 0 and details.get('compatible') is True
+                elif name == 'services':
+                    checks['services'] = service_profiles.readiness(args.profile if args.profile == 'services-write' else 'services')
+                    checks['services_available'] = checks['services'].get('compatible') is True
+                elif name == 'chrome':
+                    proc = subprocess.run([sys.executable, str(ROOT / 'browser/chrome-bridge'), 'status'],
+                                          capture_output=True, text=True, timeout=35)
+                    details = json.loads(proc.stdout).get('result', {})
+                    version = json.loads((ROOT / 'browser/extension/manifest.json').read_text())['version']
+                    checks['chrome_connected'] = proc.returncode == 0 and details.get('connected') is True
+                    checks['chrome_runtime'] = browser_runtime_check(details, version, CHROME_CATALOG)
+                elif name == 'peekaboo':
+                    with MCPClient([server['command'], *server.get('args', [])], timeout=25) as client:
+                        checks['mcp'] = client.initialize()['serverInfo']
+                        checks['permissions'] = client.request('tools/call', {'name': 'permissions', 'arguments': {}}).get('_meta', {})
+            except Exception as error:
+                checks[name + '_available'] = False
+                checks[name + '_error'] = type(error).__name__
+        artifact_env = config['mcpServers'].get('artifacts', {}).get('env', {})
+        converter = artifact_env.get('HARNESS_SOFFICE', os.environ.get('HARNESS_SOFFICE', ''))
+        checks['office_converter_available'] = bool(converter and Path(converter).is_absolute()
+                                                    and Path(converter).is_file() and os.access(converter, os.X_OK))
+        if 'headless' in requirements['mcp_servers']:
+            try:
+                environment = config['mcpServers']['headless'].get('env', {})
+                origins = tool_capabilities.headless_origins(environment.get('CLAUDE_HARNESS_HEADLESS_ORIGINS', os.environ.get('CLAUDE_HARNESS_HEADLESS_ORIGINS')))
+                checks['headless_scope_valid'] = origins is not None
+            except ValueError:
+                checks['headless_scope_valid'] = False
+    report.update(profile_readiness(checks))
+    report['profile_ready'] = bool(checks['git_available'] and checks['python_supported']
+                                   and selected_readiness(checks, args.profile, selected))
+    (ROOT / '.state').mkdir(mode=0o700, exist_ok=True)
+    (ROOT / '.state/doctor.json').write_text(json.dumps(report, indent=2) + '\n')
+    print(json.dumps(report, indent=2))
+    return 0 if report['profile_ready'] else 2
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--backend', choices=execution_backend.BACKENDS, help='default: saved installation, otherwise fcc')
+    parser.add_argument('--auth', choices=execution_backend.AUTH_MODES, help='native authentication mode')
     parser.add_argument('--proxy-port', type=int, default=18082)
-    parser.add_argument('--profile', choices=sorted(model_policy.PROFILES), default='desktop',
+    parser.add_argument('--profile', choices=sorted(model_policy.PROFILES), default=None,
                         help='profile whose readiness determines the exit code')
     parser.add_argument('--model', help='reviewed route to validate for the selected profile')
     parser.add_argument('--only-tools', help='comma-separated exact tools; evaluate readiness for this subset')
@@ -138,6 +286,13 @@ def main():
     parser.add_argument('--refresh-models', action='store_true', help='refresh public catalog metadata; performs no inference')
     args = parser.parse_args()
     os.umask(0o077)
+    try:
+        settings = execution_backend.resolve_settings(ROOT, backend=args.backend, auth=args.auth)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    args.profile = args.profile or ('workspace' if settings['backend'] == 'claude-native' else 'desktop')
+    if settings['backend'] == 'claude-native':
+        return native_doctor(args, settings, parser)
     report = {'model': None, 'model_passed_explicitly': True,
               'profile': args.profile, 'fcc_claude': str(ROOT / 'bin/fcc-harness-client'), 'checks': {}}
     checks = report['checks']

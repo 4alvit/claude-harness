@@ -6,7 +6,7 @@ import re
 import stat
 
 from .access import server_health
-from .config import read_config
+from .config import read_config, validate_installation
 from .network import lan_status
 from .runtime import owner_info
 
@@ -55,10 +55,11 @@ def diagnose(state, port=18787, *, root=None, config=None):
         config_path = Path(config) if config else state / "config.json"
         if not stat.S_ISREG(config_path.lstat().st_mode):
             raise ValueError("Configuration must be a regular file")
-        read_config(config_path)
+        value = read_config(config_path)
+        validate_installation(value, root)
         report["config_valid"] = True
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        report["errors"].append("Configuration is missing or invalid. Inspect config.json or run bin/workbench init for a new installation.")
+        report["errors"].append("Configuration is missing, invalid, or incompatible with the installed backend. Inspect config.json or initialize a separate --state-dir with bin/workbench init.")
     report["ui_built"] = _ui_assets_ready(root / "workbench/ui/dist")
     if not report["ui_built"]:
         report["errors"].append("UI assets or the build manifest are missing, invalid or incomplete. Run npm ci and npm run build in workbench/ui.")

@@ -13,6 +13,16 @@ upgrades and backups; [troubleshooting](TROUBLESHOOTING.md) covers failure
 recovery; [development and publishing](DEVELOPMENT.md) covers checks, signed
 commits and push. Record operational changes in the [changelog](../CHANGELOG.md).
 
+## Backend-specific operation
+
+The [native Claude backend](NATIVE_CLAUDE.md) needs no FCC/OpenCode/agy service.
+Use `python3 bin/doctor --profile workspace`; never start `bin/proxy` to repair
+native authentication. Existing FCC recipes below still need their dedicated
+proxy and reviewed model registry. Every backend preserves exact tools, run
+artifacts and independent acceptance. Changing source still requires draining
+and reconnecting parent MCP processes; changing backend/auth requires a separate
+coordinator pool. Run operator commands from the actual installation directory.
+
 ## How to operate this project
 
 Run commands from `~/victron/claude-harness`, or use absolute paths.

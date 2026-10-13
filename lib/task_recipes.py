@@ -75,9 +75,10 @@ def get(name: str) -> dict:
     return recipe
 
 
-def discover(*, query: str = "", limit: int = 10, offset: int = 0) -> dict:
+def discover(*, query: str = "", limit: int = 10, offset: int = 0, profiles=None) -> dict:
     matches = [get(name) for name in sorted(RECIPES)
-               if query.casefold() in (name + " " + RECIPES[name]["description"]).casefold()]
+               if (profiles is None or RECIPES[name]["profile"] in profiles)
+               and query.casefold() in (name + " " + RECIPES[name]["description"]).casefold()]
     page = matches[offset:offset + limit]
     return {"recipes": page, "next_offset": offset + len(page) if offset + len(page) < len(matches) else None,
             "automatically_injected": False}

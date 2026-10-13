@@ -1,11 +1,13 @@
 # Documentation index
 
 All maintained project documentation is in English. Start with the page for
-your task; these manuals are not injected into every FCC worker. The compact
+your task; these manuals are not injected into every worker. The compact
 [worker contract](../CLAUDE.md) and selected [capability instructions](../instructions/)
 remain the worker's default guidance.
 
 ## Install, operate and publish
+
+- [Native Claude only](NATIVE_CLAUDE.md): install without FCC/OpenCode/agy; authentication, native models, MCP delegation, optional tools, context bounds and recovery.
 
 - [Static REA investigation](REVERSE_ENGINEERING.md): optional JavaScript/Electron analysis, bounded evidence, direct npm installation, task prompts and troubleshooting.
 

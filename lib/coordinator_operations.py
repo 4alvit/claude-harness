@@ -100,7 +100,7 @@ OPERATIONS = (
         "topic": string(enum=["summary", "profile", "models", "jobs", "memory", "skills", "recipes", "operations", "runtime"]),
         "profile": string(40), "repo": string(4096), "query": string(256), "name": string(120),
         "limit": integer(1, 10), "offset": integer(0, 10000)}), CAPABILITIES_OUTPUT, None, read_only=True),
-    Operation("coordinator.submit", "Queue a bounded FCC worker. Reuse the same idempotency key for retries. Read workspace tasks cannot edit; edit tasks use a clean Git worktree. Results need independent acceptance.", schema({
+    Operation("coordinator.submit", "Queue a bounded worker using the configured execution backend. Reuse the same idempotency key for retries. Read workspace tasks cannot edit; edit tasks use a clean Git worktree. Results need independent acceptance.", schema({
         "idempotency_key": string(128), "task": string(32768), "workdir": string(4096),
         "profile": string(40), "mode": string(enum=["read", "edit", "act"]),
         "only_tools": {**array(string(120), 32, 1), "uniqueItems": True},
@@ -145,10 +145,17 @@ def _capabilities(store, **arguments):
         import skills
         import task_recipes
         page = {"query": arguments.get("query", ""), "limit": arguments.get("limit", 10), "offset": arguments.get("offset", 0)}
-        return skills.discover(store.harness_root / "skills", **page) if topic == "skills" else task_recipes.discover(**page)
+        return skills.discover(store.harness_root / "skills", **page) if topic == "skills" else task_recipes.discover(
+            **page, profiles=store.capabilities()["profiles"])
     if topic == "jobs":
         return {"jobs": store.list(limit=arguments.get("limit", 10))}
     if topic == "models":
+        if store.execution["backend"] == "claude-native":
+            import execution_backend
+            return {"models": {name: {"id": name, "backend": "claude-native"}
+                               for name in execution_backend.NATIVE_MODELS},
+                    "default_policy": "sonnet; explicit Claude alias or claude-* ID; configured " + store.execution["auth"] + " authentication",
+                    "availability": "Claude CLI/account determines availability. No FCC, OpenRouter catalog, or cross-backend fallback."}
         import model_policy
         return {"models": model_policy.REGISTRY, "default_policy": "exact-tool modality and profile default; explicit route; no paid fallback",
                 "availability": "Registry only. Submission/runner checks a fresh public catalog before inference."}
@@ -157,12 +164,15 @@ def _capabilities(store, **arguments):
         import tool_capabilities
         runner = runpy.run_path(str(ROOT / "bin/harness"), run_name="coordinator_catalog")
         profile = arguments.get("profile", "workspace")
-        if profile not in runner["PROFILES"]:
-            raise ValueError("Unknown profile")
+        if profile not in store.capabilities()["profiles"]:
+            raise ValueError("Profile is unavailable for the configured execution backend")
         names = runner["permitted_tools"](profile)
+        requirements = tool_capabilities.requirements(profile, names)
+        if store.execution["backend"] == "claude-native":
+            requirements = {**requirements, "native_cli_mode": "standard"}
         return {"profile": profile, "tools": names,
                 "tool_capabilities": [tool_capabilities.describe(name, profile) for name in names],
-                "exact_tool_requirements": tool_capabilities.requirements(profile, names),
+                "exact_tool_requirements": requirements,
                 "desktop_lock": runner["uses_desktop_lock"](profile), "filesystem_not_sandbox": True}
     if topic == "memory":
         import verified_memory
