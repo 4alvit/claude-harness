@@ -5,6 +5,7 @@ import path from 'node:path';
 await mkdir(new URL('./dist', import.meta.url), { recursive: true });
 const result = await build({
   entryPoints: { app: new URL('./src/app.js', import.meta.url).pathname,
+    comparisons: new URL('./src/comparisons.css', import.meta.url).pathname,
     'job-detail': new URL('./src/job-detail.css', import.meta.url).pathname },
   outdir: new URL('./dist', import.meta.url).pathname,
   bundle: true,

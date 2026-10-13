@@ -8,4 +8,4 @@ cd "$task_root"
 exec "$task_python" -m unittest "$@" \
   test_native_install test_native_runner test_native_coordinator test_native_coordinator_runtime \
   test_native_catalog test_native_recovery test_worker_config \
-  test_repository_research test_learning_review test_skills
+  test_repository_research test_learning_review test_skills test_coordinator_campaigns

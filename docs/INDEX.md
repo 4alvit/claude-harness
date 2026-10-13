@@ -52,6 +52,15 @@ remain the worker's default guidance.
 
 ## Coordinate and verify workers
 
+- [Selected Odysseus ideas](ODYSSEUS_ADOPTION.md): independent implementation,
+  architecture, context cost and installation boundaries.
+- [Finite campaign scheduler](CAMPAIGNS.md): native host CLI, persisted limits,
+  interval scheduling, explicit review and uncertain-execution recovery.
+- [Workbench result comparison](WORKBENCH_COMPARISONS.md): frozen A/B results,
+  criterion-based votes and delayed identity reveal.
+- [Background result return](WORKBENCH_DELIVERIES.md): origin-bound results,
+  transactional notifications and separate seen/acceptance states.
+
 - [Repository maintenance campaigns](REPOSITORY_MAINTENANCE.md): native-only
   parent prompts, cross-agent review, strict >80% coverage, GitHub/GitLab CI and
   merge, bounded iteration, durable goal/checkpoint records and process evaluation.

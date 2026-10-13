@@ -25,6 +25,11 @@ automatic schema enforcement, counters, locking, scheduling or acceptance
 behavior. Their `REPLACE_...` and `/ABSOLUTE/...` values are deliberately
 unusable placeholders. Review every field before starting.
 
+For enforced finite scheduling, use the separate
+[campaign CLI schema](../../CAMPAIGNS.md) around a resolved workflow manifest.
+The example contract/checkpoint here still describe the broader parent policy;
+do not pass them as campaign CLI configuration.
+
 ## Prepare a native parent
 
 Complete native setup/login and the small smoke test in the native guide first.

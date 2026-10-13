@@ -3,6 +3,9 @@
 For repeated repository-wide maintenance around these bounded workflows, see
 the [campaign guide and examples](REPOSITORY_MAINTENANCE.md). Outer iteration,
 publishing, independent acceptance and supervision remain parent responsibilities.
+The optional [finite campaign CLI](CAMPAIGNS.md) enforces bounded attempt/job
+reservations and interval scheduling while leaving each next-attempt decision
+to the parent.
 
 Code workflows compose the existing coordinator's isolated workers into
 implementation, verification, review and repair stages. Each stage starts with
