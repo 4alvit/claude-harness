@@ -15,6 +15,12 @@ commits and push. Record operational changes in the [changelog](../CHANGELOG.md)
 
 ## Backend-specific operation
 
+The optional FCC [local model](LOCAL_MODELS.md) uses `--model local` and a
+separate `bin/proxy start --local-only` controller. Keep its runtime/model
+installation explicit; ordinary setup and native operation must never pull
+weights. Native arm64 file checks, live Metal placement and independently
+accepted task results are separate checks.
+
 The [native Claude backend](NATIVE_CLAUDE.md) needs no FCC/OpenCode/agy service.
 Use `python3 bin/doctor --profile workspace`; never start `bin/proxy` to repair
 native authentication. Existing FCC recipes below still need their dedicated

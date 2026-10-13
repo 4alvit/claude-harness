@@ -32,6 +32,11 @@ iteration and performs authorized publication; no extra AI client is required.
 
 ## Requirements and architecture
 
+The optional [local model installation](LOCAL_MODELS.md) is a separate **FCC**
+route. This native backend continues to run authenticated Claude models and
+does not silently fall back to Ollama when internet access fails. Do not install
+FCC or Ollama merely to run the native examples below.
+
 `claude-native` runs the installed `claude` executable directly. It does not
 install, import or contact Free Claude Code (FCC), OpenRouter, OpenCode or agy.
 Claude can both coordinate tasks through the existing harness MCP server and

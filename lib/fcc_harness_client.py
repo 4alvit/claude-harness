@@ -14,7 +14,7 @@ from free_claude_code.harnesses.claude import build_claude_proxy_env as fcc_buil
 from free_claude_code.config.env_files import dotenv_values_from_file
 from free_claude_code.config.paths import managed_env_path
 from free_claude_code.config.loader import compose_settings_snapshot
-from model_policy import ModelPolicyError, custom_headers, known_model_ref
+from model_policy import ModelPolicyError, custom_headers, known_model_ref, is_local_model
 import launch_lifetime
 
 PROVIDER_SELECTOR_VARIABLES = (
@@ -73,6 +73,16 @@ def build_harness_env(*, proxy_root_url, auth_token, base_env):
     for variable in INHERITED_CUSTOMIZATION_VARIABLES:
         environment.pop(variable, None)
     environment.update(ISOLATION_ENVIRONMENT)
+    if is_local_model(model):
+        from local_model_runtime import CONTEXT_LENGTH, MAX_COMPLETION_TOKENS
+        # Local inference has a smaller, explicitly provisioned context window.
+        # Never inherit proxy routing or an output/thinking budget from a cloud run.
+        for variable in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+            environment.pop(variable, None)
+        environment.update(CLAUDE_CODE_MAX_OUTPUT_TOKENS=str(MAX_COMPLETION_TOKENS), MAX_THINKING_TOKENS="0",
+                           CLAUDE_CODE_DISABLE_THINKING="1", CLAUDE_CODE_MAX_CONTEXT_TOKENS=str(CONTEXT_LENGTH),
+                           CLAUDE_CODE_AUTO_COMPACT_WINDOW=str(CONTEXT_LENGTH),
+                           NO_PROXY="127.0.0.1,localhost,::1", no_proxy="127.0.0.1,localhost,::1")
     environment["CLAUDE_HARNESS_CLI_MODE"] = mode
     environment["ANTHROPIC_CUSTOM_HEADERS"] = headers
     return environment
@@ -80,6 +90,11 @@ def build_harness_env(*, proxy_root_url, auth_token, base_env):
 
 def read_settings():
     """Resolve existing credentials read-only; do not migrate managed FCC config."""
+    if is_local_model(os.environ.get("CLAUDE_HARNESS_MODEL")):
+        # Match the isolated local proxy's default authentication. Saved cloud
+        # credentials and global fallback settings must not enter this launcher.
+        return compose_settings_snapshot({}, {"HOST": "127.0.0.1",
+            "PORT": os.environ.get("PORT", "18083")}).settings
     managed = managed_env_path()
     values = dotenv_values_from_file(managed) if managed.is_file() else {}
     return compose_settings_snapshot(values, dict(os.environ)).settings

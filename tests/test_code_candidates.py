@@ -349,9 +349,10 @@ class DeadlineRunnerTests(unittest.TestCase):
 
     def test_preflight_consumes_deadline_and_expired_worker_never_starts(self):
         # Delay actual proxy preflight in the copied runner; no live provider.
-        source = self.fixture.runner.read_text().replace(
-            'def proxy_preflight(port: int) -> dict:',
-            'def proxy_preflight(port: int) -> dict:\n    time.sleep(.6)')
+        source = self.fixture.runner.read_text()
+        signature = 'def proxy_preflight(port: int, selection=None) -> dict:'
+        self.assertIn(signature, source, 'The fixture must delay the actual preflight')
+        source = source.replace(signature, signature + '\n    time.sleep(.6)', 1)
         self.fixture.runner.write_text(source)
         process, result = self.fixture.run_task('timeout', '--deadline', str(time.time() + .5))
         self.assertEqual(process.returncode, 2)
