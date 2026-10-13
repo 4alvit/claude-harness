@@ -184,13 +184,28 @@ class SelectedReadinessTests(unittest.TestCase):
         self.assertFalse(DOCTOR['profile_readiness'](self.checks)['headless_ready'])
 
     def test_only_selected_server_executables_gate_subset_config(self):
+        config = {'mcpServers': {'semantic': {'command': '/missing/semantic'},
+                                 'headless': {'command': '/missing/node'}}}
+        runner = {'validate_config': mock.Mock(return_value=config)}
+        with mock.patch.object(DOCTOR['shutil'], 'which', return_value=None) as lookup:
+            self.assertEqual(DOCTOR['validate_profile_config'](runner, 'full', ['Read']), {'mcpServers': {}})
+            lookup.assert_not_called()
+            with self.assertRaisesRegex(ValueError, 'missing'):
+                DOCTOR['validate_profile_config'](runner, 'full', ['mcp__semantic__semantic_outline'])
+
+    def test_doctor_uses_validated_snapshot_after_source_changes(self):
+        import worker_config
         with tempfile.TemporaryDirectory() as directory:
-            config = Path(directory) / 'mcp.full.json'
-            config.write_text(json.dumps({'mcpServers': {'semantic': {'command': '/missing/semantic'},
-                                                         'headless': {'command': '/missing/node'}}}))
-            runner = {'validate_config': mock.Mock(), 'config_path': lambda profile: config}
-            with mock.patch.object(DOCTOR['shutil'], 'which', return_value=None) as lookup:
-                self.assertEqual(DOCTOR['validate_profile_config'](runner, 'full', ['Read']), {'mcpServers': {}})
-                lookup.assert_not_called()
-                with self.assertRaisesRegex(ValueError, 'missing'):
-                    DOCTOR['validate_profile_config'](runner, 'full', ['mcp__semantic__semantic_outline'])
+            path = Path(directory) / 'mcp.evidence.json'
+            config = {'mcpServers': {'evidence': {'command': sys.executable}}}
+            path.write_text(json.dumps(config))
+
+            def validate(profile):
+                snapshot = worker_config.load(path, {'evidence'})
+                path.write_text('unvalidated replacement')
+                return snapshot
+
+            runner = {'validate_config': validate, 'config_path': lambda profile: path}
+            actual = DOCTOR['validate_profile_config'](runner, 'evidence')
+            self.assertEqual(actual, config)
+            self.assertEqual(path.read_text(), 'unvalidated replacement')

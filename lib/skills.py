@@ -129,7 +129,9 @@ def list_available(root: Path) -> list[dict]:
             os.close(fd)
     except OSError as error:
         raise ValueError("skills directory must be a real directory, not a symlink") from error
-    return [{"name": item["name"], "description": item["description"]}
+    return [{"name": item["name"], "description": item["description"],
+             "bytes": item["bytes"], "sha256": item["sha256"],
+             "standalone_context_utf8_bytes": len(context([item]).encode("utf-8"))}
             for name in names if NAME.fullmatch(name) and (root / name).is_dir()
             for item in [load_one(root, name)]]
 

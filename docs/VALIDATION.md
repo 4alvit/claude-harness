@@ -1,5 +1,75 @@
 # Validation on this Mac
 
+## 2026-10-13 — selective ECC workflows and strict worker configuration
+
+The candidate based on `90d014d` adopts selected methods from ECC v2.2.3,
+commit `c05b2d6614f62f6db0047669aa4eefb223d478f9`. The review inspected upstream
+source without running its installers, hooks or observers. The maintained
+implementation adds two opt-in read-only workflows, measured skill discovery
+and a bounded, strict local-stdio worker configuration loader. No ECC runtime,
+new dependency or automatic memory promotion is installed.
+
+The final full regression suite ran **1,159 tests in 278.922 seconds: 1,155
+passed, four skipped, none failed**. The skipped tests were three optional
+LibreOffice fixtures and one optional Serena fixture. Installed Claude Code
+2.1.267 loopback catalog checks, the headless browser and pinned REA fixtures
+were enabled. The Python fixture socket guard was active; this is not an
+OS-wide network sandbox. Runtime sources were unchanged during this run.
+
+The native-only lane ran **77 tests in 16.244 seconds, all passing**, in a
+clean Python 3.14.7 virtual environment without the FCC package. This includes
+the installed Claude CLI loopback checks, recipe ceilings and frozen skill
+sources, configuration rejection and Unicode context measurements. These
+checks make no public model calls and do not prove native subscription access.
+
+The shared `CLAUDE.md` is unchanged. Selecting no skill adds zero skill-context
+bytes; the new research and learning packs add **1,918** and **2,201 UTF-8
+bytes**, respectively, when selected alone. The existing `repository-work`
+source grew by 320 bytes. These are byte counts, not token or full-request
+estimates. The parent MCP catalog remains five tools and 5,753 serialized bytes
+under the same measurement. Workbench syntax/build checks passed; all seven
+built files match the preceding native candidate byte for byte, including
+348,612 bytes of JavaScript. There is no frontend bundle growth.
+
+A separate review agent read the original synthetic task and four supplied
+inputs, selected `absorb-existing`, preserved the initial-BOM boundary, rejected
+a generalized retry interval and kept the reported checker output distinct
+from freshly executed checks. This is one agent-assisted behavioral exercise,
+not a Claude CLI/backend benchmark or general autonomous acceptance.
+
+Three actual FCC trials used the explicit
+`open_router/cohere/north-mini-code:free` route through the existing proxy, with
+only `Read`, the selected `learning-review` skill and the normal reporting
+control tool. Actual upstream model/provider identity remains unverified.
+The original task, inputs and worker evidence were retained for each attempt:
+
+- `20261013T124600Z-2e85c6f5` looked for comparison guidance in incorrect parent
+  paths and exhausted its turn budget. It returned no report and remained
+  `unverified`.
+- `20261013T124715Z-40a21823` used the clarified exact paths and read all four
+  intended inputs. It returned prose without the required report, understated
+  evidence limitations and proposed an inadequately scoped simplification.
+  It remained `unverified` and failed behavioral acceptance.
+- `20261013T124756Z-f5fb8f3a` received explicit reporting and evidence criteria.
+  It identified the useful whole-input BOM rule but needed one repair after an
+  unsupported report outcome. Its eventual `succeeded` self-report omitted the
+  explicit review verdict, provenance and applicability qualifications. Its
+  `changes` array also described a proposal, not an actual edit. The host did
+  **not** accept it as a complete autonomous review.
+
+All four fixture data files remained byte-identical to their original inputs.
+No acceptance receipt, persistent lesson or instruction change was created by
+these trials. The final task and a separate host checklist are published in the
+[repeatable exercise](examples/learning-review/README.md). The supplied parser
+and checker results are synthetic review inputs, not freshly executed proof.
+This fixture and prompting may help evaluation; the three trials do not show
+that prompting alone makes the workflow reliable.
+
+Private logs and measurements are under `output/ecc-research/` in the candidate
+checkout, with original worker artifacts in `.runs/`. The new configuration was
+generated only in that checkout. The production source, installed FCC package,
+proxy service and parent MCP registrations were not upgraded or restarted.
+
 ## 2026-10-13 — native Claude backend and installation portability
 
 The candidate based on `6c6e746` adds an opt-in `claude-native` backend. The

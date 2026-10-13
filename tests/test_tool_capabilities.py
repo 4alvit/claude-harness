@@ -167,7 +167,10 @@ class PinnedContextTests(unittest.TestCase):
         second = server.dispatch('harness_capabilities', {'topic': 'skills', 'limit': 2, 'offset': first['next_offset']})
         self.assertEqual(len(first['skills']), 2)
         self.assertFalse({entry['name'] for entry in first['skills']} & {entry['name'] for entry in second['skills']})
-        self.assertTrue(all(set(item) == {'name', 'description'} for item in first['skills']))
+        self.assertTrue(all(set(item) == {'name', 'description', 'bytes', 'sha256', 'standalone_context_utf8_bytes'}
+                            for item in first['skills']))
+        self.assertTrue(all(item['bytes'] > 0 and item['standalone_context_utf8_bytes'] > 0
+                            for item in first['skills']))
         self.assertFalse(first['automatically_injected'])
         recipes = server.dispatch('harness_capabilities', {'topic': 'recipes', 'query': 'diagnosis'})
         self.assertEqual([item['name'] for item in recipes['recipes']], ['evidence-diagnosis', 'repository-diagnosis'])
