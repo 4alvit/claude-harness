@@ -6,6 +6,12 @@ import hashlib
 import json
 
 RECIPES = {
+    "reverse-javascript": {
+        "description": "Investigate a captured JavaScript/Electron application with bounded REA evidence views.",
+        "profile": "reverse", "mode": "read",
+        "only_tools": ["mcp__rea__rea_analyze", "mcp__rea__rea_read_result", "mcp__rea__rea_trace", "mcp__rea__rea_compare"],
+        "skills": ["reverse-javascript"], "timeout": 480, "max_turns": 20,
+        "acceptance": "Identify retained result hashes and source locations; distinguish static observations, inferences, coverage limits and unknowns. No runtime or reconstruction acceptance without separate tests."},
     "evidence-diagnosis": {
         "description": "Find failures in a retained text snapshot without filling context with the entire log.",
         "profile": "evidence", "mode": "read",

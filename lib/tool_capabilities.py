@@ -15,12 +15,13 @@ READ_NAMES = {
     "artifacts": {"artifact_inspect", "artifact_sheet_read"},
     "web": {"web_fetch", "web_search"},
     "semantic": {"semantic_outline", "semantic_definition", "semantic_references"},
+    "rea": {"rea_analyze", "rea_read_result", "rea_trace", "rea_compare"},
     "evidence": {"evidence_index", "evidence_search", "evidence_read"},
     "headless": {"headless_snapshot"},
 }
 IMAGE_NAMES = {"peekaboo": {"see", "image"}, "artifacts": {"artifact_render_pdf"},
                "headless": {"headless_screenshot"}}
-SERVERS = frozenset({"peekaboo", "chrome", "artifacts", "web", "services", "semantic", "headless", "evidence", "reporting"})
+SERVERS = frozenset({"peekaboo", "chrome", "artifacts", "web", "services", "semantic", "headless", "evidence", "rea", "reporting"})
 
 
 def describe(name: str, profile: str) -> dict:

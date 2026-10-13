@@ -18,6 +18,8 @@ profile, limits, and run evidence are supplied together.
 
 ## Available packs
 
+- [reverse-javascript](../skills/reverse-javascript/SKILL.md): investigate a supplied JavaScript/Electron build with static REA evidence and explicit coverage limits. Use the optional `reverse` profile; see [setup and prompts](REVERSE_ENGINEERING.md).
+
 - [office-artifacts](../skills/office-artifacts/SKILL.md): read and create basic
   DOCX, PDF, XLSX, and PPTX artifacts with independent content readback and PDF
   rendering. Use `artifacts`, or `full` for a combined task. Ordinary reads do

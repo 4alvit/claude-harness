@@ -6,6 +6,18 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — optional static REA investigation
+
+- Add an opt-in `reverse` profile and `reverse-javascript` recipe with four
+  bounded tools for REA analysis, result inspection, feature traces and version
+  comparisons. Existing full-profile tools and initial context stay unchanged.
+- Pin REA 6.4.0 and its resolved npm dependency graph. Add `bin/setup-rea --direct`
+  for per-command direct npm access without changing global settings.
+- Retain captured inputs, hashes and complete results; reject unsafe or oversized
+  input and clean owned subprocesses. No target execution, automatic acceptance
+  or native/APK/firmware support is implied.
+- Document [installation, architecture, prompts, limits and troubleshooting](docs/REVERSE_ENGINEERING.md), with real static fixtures in CI.
+
 ## Unreleased — FCC 6.16.0 compatibility
 
 - Pin FCC to reviewed commit `4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b`

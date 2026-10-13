@@ -179,6 +179,7 @@ class RunnerTests(unittest.TestCase):
         (self.root / "mcp.browser.json").write_text(json.dumps({"mcpServers": {"chrome": {"command": "/fixture/chrome"}}}))
         (self.root / "mcp.research.json").write_text(json.dumps({"mcpServers": {"web": {"command": "/fixture/web"}}}))
         (self.root / "mcp.artifacts.json").write_text(json.dumps({"mcpServers": {"artifacts": {"command": "/fixture/artifacts"}}}))
+        (self.root / "mcp.reverse.json").write_text(json.dumps({"mcpServers": {"rea": {"command": "/fixture/rea"}}}))
         (self.root / "mcp.evidence.json").write_text(json.dumps({"mcpServers": {"evidence": {"command": "/fixture/evidence"}}}))
         (self.root / "mcp.full.json").write_text(json.dumps({"mcpServers": {
             "peekaboo": {"command": "/fixture/peekaboo"}, "chrome": {"command": "/fixture/chrome"},
@@ -247,6 +248,15 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result["model_selection"]["required_capabilities"], ["text", "tools"])
         config = json.loads((Path(result["artifacts"]) / "mcp.run.json").read_text())
         self.assertEqual(set(config["mcpServers"]), {"reporting"})
+
+    def test_reverse_subset_keeps_exact_tools_and_separate_instructions(self):
+        selected = "mcp__rea__rea_analyze,mcp__rea__rea_read_result"
+        process, result = self.run_task("structured_success", "--profile", "reverse", "--only-tools", selected)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(result["worker_instructions"]["sections"], ["reverse"])
+        self.assertFalse(result["capability_requirements"]["requires_image"])
+        config = json.loads((Path(result["artifacts"]) / "mcp.run.json").read_text())
+        self.assertEqual(set(config["mcpServers"]), {"rea", "reporting"})
 
     def test_evidence_subset_has_only_requested_tools_scoped_roots_and_text_context(self):
         workdir = self.root / "scoped evidence inputs"
