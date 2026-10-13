@@ -153,17 +153,23 @@ def _opener(*, local: bool = True):
     return urllib.request.build_opener(*handlers)
 
 
-def _api(path: str, payload: dict | None = None, *, timeout: float = 5) -> dict:
+def _api(path: str, payload: dict | None = None, *, timeout: float = 5,
+         method: str | None = None) -> dict:
     if not re.fullmatch(r"/api/[a-z]+", path):
         raise LocalModelError("Unsupported local API path")
+    if method is not None and (method != "DELETE" or path != "/api/delete"):
+        raise LocalModelError("Unsupported local API method")
     request = urllib.request.Request(BASE_URL + path,
         data=None if payload is None else json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"})
+        headers={"Content-Type": "application/json"}, method=method)
     try:
         with _opener().open(request, timeout=timeout) as response:
             body = response.read(MAX_JSON_BYTES + 1)
         if len(body) > MAX_JSON_BYTES:
             raise LocalModelError("Local model server response exceeds its size limit")
+        # Ollama's successful DELETE handler returns an empty HTTP 200 body.
+        if method == "DELETE" and not body:
+            return {}
         value = json.loads(body)
         if not isinstance(value, dict) or value.get("error"):
             raise LocalModelError("Local model server returned an error or invalid response")
@@ -404,20 +410,24 @@ def _port_available() -> bool:
             return False
 
 
-def serve(root: Path = ROOT) -> dict:
+def serve(root: Path = ROOT, *, preserve_cache: bool = False) -> dict:
     _require_native_host()
     _private_dirs(root)
     old = _read_json(state_dir(root) / "server.json", optional=True)
     if _same_process(old, root):
         _require_server(root)
-        return {"status": "running", "pid": old["pid"], "base_url": BASE_URL}
+        return {"status": "running", "pid": old["pid"], "base_url": BASE_URL, "started": False}
     if not _port_available():
         raise LocalModelError("Port 11435 is occupied; refusing to adopt or stop another server")
     _check_install(root)
+    environment = runtime_environment(root)
+    if preserve_cache:
+        # A temporary uninstall server must not prune unrelated partial data.
+        environment["OLLAMA_NOPRUNE"] = "1"
     with (state_dir(root) / "server.log").open("ab") as log:
         os.chmod(log.name, 0o600)
         child = subprocess.Popen([str(binary_path(root).resolve()), "serve"],
-            env=runtime_environment(root), cwd=state_dir(root), stdin=subprocess.DEVNULL,
+            env=environment, cwd=state_dir(root), stdin=subprocess.DEVNULL,
             stdout=log, stderr=log, start_new_session=True, close_fds=True)
     identity = None
     expected_command = f"{binary_path(root).resolve()} serve"
@@ -450,7 +460,7 @@ def serve(root: Path = ROOT) -> dict:
     while time.monotonic() < deadline and child.poll() is None:
         try:
             _require_server(root)
-            return {"status": "running", "pid": child.pid, "base_url": BASE_URL}
+            return {"status": "running", "pid": child.pid, "base_url": BASE_URL, "started": True}
         except LocalModelError:
             time.sleep(0.2)
     if child.poll() is not None:
@@ -459,9 +469,11 @@ def serve(root: Path = ROOT) -> dict:
     raise LocalModelError("Owned local server is still starting; inspect status before retrying (no duplicate started)")
 
 
-def stop(root: Path = ROOT) -> dict:
+def stop(root: Path = ROOT, *, expected_state: dict | None = None) -> dict:
     path = state_dir(root) / "server.json"
     state = _read_json(path, optional=True)
+    if expected_state is not None and state != expected_state:
+        raise LocalModelError("Server ownership changed before cleanup; no signal sent")
     if not _same_process(state, root):
         path.unlink(missing_ok=True)
         return {"status": "stopped", "signalled": False}
@@ -628,12 +640,21 @@ def _lock(root: Path):
         yield
 
 
-def main(*, setup: bool = False) -> int:
+def main(argv=None, *, setup: bool = False) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("install", "download") if setup else ("serve", "stop", "status", "check", "verify"))
-    args = parser.parse_args()
+    parser.add_argument("action", choices=("install", "download") if setup else
+        ("install", "uninstall", "start", "stop", "status", "serve", "check", "verify"))
+    args = parser.parse_args(argv)
     actions = {"install": install, "download": download_model, "serve": serve,
                "stop": stop, "status": status, "check": _check_install, "verify": verify_config}
+    if not setup:
+        if __package__:
+            from . import local_model_lifecycle
+        else:
+            import local_model_lifecycle
+        actions.update(install=local_model_lifecycle.install,
+                       start=local_model_lifecycle.start,
+                       uninstall=local_model_lifecycle.uninstall)
     try:
         os.umask(0o077)
         if args.action in {"status", "check", "verify"}:

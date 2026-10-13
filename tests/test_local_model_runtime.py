@@ -111,6 +111,27 @@ class LocalModelRuntimeTests(unittest.TestCase):
         # proxy handler should appear in the assembled opener.
         self.assertFalse(any(getattr(handler, "proxies", {}) for handler in opener.handlers))
 
+    def test_delete_accepts_empty_body_but_other_requests_require_json(self):
+        opener = FakeOpener(b"")
+        with patch.object(runtime, "_opener", return_value=opener):
+            self.assertEqual(runtime._api("/api/delete", {"model": runtime.MODEL}, method="DELETE"), {})
+            with self.assertRaises(runtime.LocalModelError):
+                runtime._api("/api/tags")
+        request = opener.requests[0][0]
+        self.assertEqual(request.get_method(), "DELETE")
+        self.assertEqual(json.loads(request.data), {"model": runtime.MODEL})
+
+    def test_delete_does_not_accept_invalid_response_or_unsupported_method(self):
+        for body in (b'{"error":"private response"}', b"not-json"):
+            with self.subTest(body=body), patch.object(runtime, "_opener", return_value=FakeOpener(body)):
+                with self.assertRaises(runtime.LocalModelError) as error:
+                    runtime._api("/api/delete", {"model": runtime.MODEL}, method="DELETE")
+                self.assertNotIn("private response", str(error.exception))
+        with patch.object(runtime, "_opener") as opener:
+            with self.assertRaises(runtime.LocalModelError):
+                runtime._api("/api/generate", method="DELETE")
+            opener.assert_not_called()
+
     def test_metadata_verification_uses_no_inference_or_pull(self):
         self.save_config()
         calls = []
@@ -245,6 +266,18 @@ class LocalModelRuntimeTests(unittest.TestCase):
         self.assertEqual(arguments.kwargs["env"]["OLLAMA_NO_CLOUD"], "1")
         child.terminate.assert_not_called()
 
+    def test_temporary_serve_disables_automatic_cache_pruning(self):
+        from unittest.mock import Mock
+        child = Mock(pid=12345)
+        child.poll.return_value = None
+        with patch.object(runtime, "_port_available", return_value=True), \
+                patch.object(runtime, "_check_install"), \
+                patch.object(runtime.subprocess, "Popen", return_value=child) as spawn, \
+                patch.object(runtime, "process_identity", return_value=self.state()["identity"]), \
+                patch.object(runtime, "_require_server"):
+            runtime.serve(self.root, preserve_cache=True)
+        self.assertEqual(spawn.call_args.kwargs["env"]["OLLAMA_NOPRUNE"], "1")
+
     def test_failed_identity_terminates_only_the_owned_child_handle(self):
         from unittest.mock import Mock
         child = Mock(pid=12345)
@@ -294,6 +327,16 @@ class LocalModelRuntimeTests(unittest.TestCase):
         with patch.object(runtime, "_same_process", side_effect=[True, True, False]), patch.object(runtime.os, "kill") as kill:
             self.assertEqual(runtime.stop(self.root), {"status": "stopped", "signalled": True})
         kill.assert_called_once_with(12345, signal.SIGTERM)
+
+    def test_expected_stop_refuses_replaced_ownership_without_mutation(self):
+        old = self.state()
+        replacement = {**old, "pid": 54321}
+        runtime._write_json(self.server_path, replacement)
+        with patch.object(runtime.os, "kill") as kill:
+            with self.assertRaisesRegex(runtime.LocalModelError, "ownership changed"):
+                runtime.stop(self.root, expected_state=old)
+        kill.assert_not_called()
+        self.assertEqual(json.loads(self.server_path.read_text()), replacement)
 
     def test_explicit_download_checks_digest_and_creates_bounded_alias(self):
         opener = FakeOpener(b'{"status":"pulling manifest"}\n{"status":"success"}\n')

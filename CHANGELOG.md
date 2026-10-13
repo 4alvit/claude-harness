@@ -8,6 +8,14 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 
 ## Unreleased — optional Apple Silicon local inference
 
+- Add `bin/local-model install` for pinned runtime setup, owned-server startup
+  and model download in one command, plus `start` for configured models without
+  downloads. Preserve the lower-level setup and `serve` commands.
+- Add explicit model `uninstall` through Ollama's local DELETE API after digest
+  checks. Preserve other models, the runtime, logs and FCC settings; clear the
+  saved model configuration only after both target entries are absent and any
+  temporary server has stopped. Missing configuration leaves untracked models
+  untouched; an initially running server remains running.
 - Add explicit, checksum-pinned Ollama installation and Qwen3-Coder 30B model
   download helpers, isolated process ownership and native arm64 checks for both
   the CLI and inference runner. No downloads occur during normal setup or import.
