@@ -19,6 +19,8 @@ and the native CLI on macOS or Linux; do not install FCC, OpenCode or agy for
 this mode. Optional Workbench initialization creates only Claude worker/planner
 routes. Native `research`/`full` profiles are unavailable because their current
 web adapter depends on FCC. Other optional profiles retain their own dependencies.
+The same standalone guide includes the complete
+[native update sequence](NATIVE_CLAUDE.md#update-or-move-a-native-installation).
 
 The remaining full installation recipe below describes **FCC mode**. In that
 mode the reviewed FCC/Python/Peekaboo requirements still apply. Native-only

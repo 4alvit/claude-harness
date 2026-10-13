@@ -22,6 +22,10 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 
 ## Unreleased — native Claude execution
 
+- Expand the separate native operator guide with a complete fresh-machine
+  walkthrough, Claude parent/worker lifecycle, research and learning examples,
+  optional direct-npm Workbench setup, diagnostics and coherent native upgrades.
+  This documentation update adds no runtime dependencies or default context.
 - Add `claude-native` as an opt-in installation and execution backend. Workspace
   tasks require Python 3.13+ on macOS or 3.11+ on Linux, Git and native Claude CLI, without FCC, OpenRouter,
   OpenCode or agy. Preserve the legacy FCC default.
