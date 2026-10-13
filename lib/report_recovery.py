@@ -14,6 +14,7 @@ import sys
 import uuid
 
 import delivery_acceptance as facts
+import execution_backend
 import run_reports
 
 MAX_FILE_BYTES = 32 * 1024 * 1024
@@ -227,7 +228,7 @@ def _dispatch(command, output, error, timeout):
                 process.wait()
 
 
-def run(root, recovery_id, model, *, timeout=120):
+def run(root, recovery_id, model, *, timeout=120, backend=None, auth=None):
     """At most one reporting-only dispatch. A restart may collect, never relaunch."""
     root = Path(root).resolve(strict=True)
     directory, snapshot = load(root, recovery_id)
@@ -239,23 +240,49 @@ def run(root, recovery_id, model, *, timeout=120):
     if intent_path.exists():
         intent = facts.parse_json(_read(intent_path, 8192))
     else:
-        from model_policy import resolve_alias
-        resolve_alias(model)
+        policy = execution_backend.resolve_settings(root, backend=backend, auth=auth)
+        if policy["backend"] == "claude-native":
+            model = execution_backend.native_model(model)
+            # Refuse a known missing API credential before consuming the one-shot intent.
+            execution_backend.native_environment(os.environ, policy["auth"])
+        else:
+            from model_policy import resolve_alias
+            resolve_alias(model)
         run_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
         intent = {"run_id": run_id, "model": model, "timeout": timeout, "task_sha256": _hash(task.encode())}
+        # Missing policy fields retain their exact historical meaning: FCC.
+        # Native policy is frozen before dispatch, not re-read during collection.
+        if policy["backend"] == "claude-native":
+            intent.update(policy)
         _write(directory / "dispatch-task.md", task.encode())
         _write(intent_path, intent)
         workdir = directory / "workspace"
         workdir.mkdir(mode=0o700)
         command = [sys.executable, str(root / "bin" / "harness"), "run", "--report-only", "--profile", "workspace",
                    "--model", model, "--workdir", str(workdir), "--task-file", str(directory / "dispatch-task.md"),
-                   "--timeout", str(timeout), "--max-turns", "3", "--run-id", run_id]
+                   "--timeout", str(timeout), "--max-turns", "3", "--run-id", run_id,
+                   "--backend", policy["backend"]]
+        if policy["backend"] == "claude-native":
+            command += ["--auth", policy["auth"]]
         with open(directory / "dispatch.stdout", "xb") as output, open(directory / "dispatch.stderr", "xb") as error:
             _dispatch(command, output, error, timeout)
     if (not isinstance(intent, dict) or not isinstance(intent.get("run_id"), str)
             or not re.fullmatch(run_reports.RUN_ID_PATTERN, intent["run_id"])
             or intent.get("task_sha256") != _hash(task.encode())):
         raise ValueError("Recovery dispatch provenance changed")
+    pinned_backend = intent.get("backend", "fcc")
+    pinned_auth = intent.get("auth")
+    if (pinned_backend not in execution_backend.BACKENDS
+            or pinned_backend == "claude-native" and pinned_auth not in execution_backend.AUTH_MODES
+            or pinned_backend == "fcc" and pinned_auth is not None):
+        raise ValueError("Recovery dispatch execution policy is invalid")
+    if (backend is not None and backend != pinned_backend
+            or auth is not None and auth != pinned_auth):
+        raise ValueError("Recovery execution policy is already frozen; collect with its original policy")
+    if pinned_backend == "claude-native":
+        if not isinstance(intent.get("model"), str):
+            raise ValueError("Native recovery dispatch requires its pinned model")
+        execution_backend.native_model(intent["model"])
     result_path = root / ".runs" / intent["run_id"] / "result.json"
     if not result_path.exists():
         raise ValueError("Recovery was dispatched without a terminal result; inspect it, never repeat dispatch")
@@ -268,6 +295,9 @@ def run(root, recovery_id, model, *, timeout=120):
             or type(status.get("process_exit_code")) is not int
             or status.get("run_id") != intent["run_id"] or status.get("report_only") is not True
             or status.get("profile") != "workspace" or status.get("permitted_tools") != []
+            or status.get("backend", "fcc") != pinned_backend
+            or pinned_backend == "claude-native" and (
+                status.get("auth") != pinned_auth or status.get("model") != intent["model"])
             or status.get("workdir") != str(directory / "workspace")
             or _hash(_read(result_path.parent / "task.md", MAX_SNAPSHOT_BYTES)) != intent["task_sha256"]):
         raise ValueError("Recovery run is not the bound report-only stage")

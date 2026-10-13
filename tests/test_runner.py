@@ -147,7 +147,7 @@ class RunnerTests(unittest.TestCase):
         for module in ("skills.py", "model_policy.py", "context_budget.py", "run_reports.py", "service_profiles.py",
                        "worker_instructions.py", "launch_lifetime.py", "stage_handoff.py", "verified_memory.py",
                        "token_accounting.py", "tool_capabilities.py", "evidence_receipts.py",
-                       "evidence_task_contracts.py", "operation_contracts.py"):
+                       "evidence_task_contracts.py", "operation_contracts.py", "execution_backend.py"):
             shutil.copy2(SOURCE.parents[1] / "lib" / module, self.root / "lib" / module)
         shutil.copytree(SOURCE.parents[1] / "integrations", self.root / "integrations", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(SOURCE.parents[1] / "reporting", self.root / "reporting", ignore=shutil.ignore_patterns("__pycache__"))

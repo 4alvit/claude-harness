@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Core native fixtures: stdlib only, no FCC or other provider CLI required.
+set -euo pipefail
+task_root="$(cd "$(dirname "$0")/.." && pwd)"
+task_python="${HARNESS_PYTHON:-python3}"
+export PYTHONPATH="$task_root/tests/offline_network:$task_root/tests:$task_root/lib${PYTHONPATH:+:$PYTHONPATH}"
+cd "$task_root"
+exec "$task_python" -m unittest "$@" \
+  test_native_install test_native_runner test_native_coordinator test_native_coordinator_runtime \
+  test_native_catalog test_native_recovery

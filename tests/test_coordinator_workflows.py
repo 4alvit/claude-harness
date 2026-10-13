@@ -19,6 +19,7 @@ class FixtureStore:
         self.workspace = root / "workspace"
         self.workspace.mkdir()
         self.real = jobs.Store(root / "state", allowed_roots=[self.workspace])
+        self.execution = self.real.execution
         self.state_dir = self.real.state_dir
         self._db = self.real._db
         self._inside_roots = self.real._inside_roots

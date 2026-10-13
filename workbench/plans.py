@@ -430,8 +430,8 @@ class PlanManager:
 
     def _planner_prompt(self, row):
         maximum = min(row["budgets"]["max_steps"], row["budgets"]["max_jobs"] - 1)
-        is_fcc = self.jobs.providers[row["planner_provider_id"]].get("prompt_style") == "fcc"
-        if is_fcc:
+        uses_harness = self.jobs.providers[row["planner_provider_id"]].get("prompt_style") in {"fcc", "harness"}
+        if uses_harness:
             report_instruction = (
                 "Your assigned task is preparing and validating this plan only. Outcome succeeded means "
                 "the plan is prepared, not that the original objective has been implemented. "

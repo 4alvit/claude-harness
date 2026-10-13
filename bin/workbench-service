@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 workbench_root="$(cd "$(dirname "$0")/.." && pwd)"
-workbench_python="${FCC_PYTHON:-$HOME/.local/share/uv/tools/free-claude-code/bin/python}"
+source "$workbench_root/workbench/python-runtime.sh"
 cd "$workbench_root"
 exec "$workbench_python" -m workbench.service "$@"

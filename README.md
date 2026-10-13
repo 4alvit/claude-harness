@@ -1,5 +1,10 @@
 # claude-harness
 
+Install on a machine with **only native Claude Code** using the
+[claude-native guide](docs/NATIVE_CLAUDE.md). This opt-in backend needs no FCC,
+OpenCode or agy; it preserves bounded tasks, MCP coordination, evidence and
+optional tool profiles. Existing FCC installations keep their current default.
+
 Private source: [4alvit/claude-harness](https://github.com/4alvit/claude-harness).
 See [repository setup and testing](docs/REPOSITORY.md) for Terraform ownership,
 the directory migration, reproducible dependencies, and CI scope.
@@ -12,8 +17,9 @@ Start with [installation and upgrades](docs/INSTALLATION.md),
 and PR verification.
 
 [Harness Workbench](docs/WORKBENCH.md) adds a local browser interface with
-persistent tmux terminals, separate Git workspaces and bounded FCC/OpenCode/agy
-jobs. [Reviewed plans](docs/WORKBENCH_PLANS.md) automatically run small steps with
+persistent tmux terminals, separate Git workspaces and bounded jobs. Native
+installations use only Claude; FCC installations can also configure OpenCode/agy
+routes. [Reviewed plans](docs/WORKBENCH_PLANS.md) automatically run small steps with
 fresh contexts and compact handoffs. Optional [Lima VMs](docs/WORKBENCH_VM.md)
 provide separate Linux environments with an anonymous free OpenCode route.
 Ordinary host worktrees still share the host account. The guide covers local
@@ -36,7 +42,7 @@ does not update either a running proxy or an existing parent MCP connection;
 follow the [upgrade procedure](docs/INSTALLATION.md#upgrade-an-existing-installation).
 
 A local worker pool for Codex, OpenCode, agy and Claude CLI coordination,
-and direct use from iTerm2:
+and direct use from iTerm2. The existing FCC installation uses this route:
 `fcc-claude` → dedicated FCC proxy → OpenRouter. Peekaboo controls macOS and
 iPhone Mirroring, Chrome MCP controls tabs and pages, and Claude's built-in
 tools handle files and shell commands. A public web MCP provides search and
@@ -86,7 +92,7 @@ this check. See [validation evidence and limits](docs/VALIDATION.md) and
 
 ## Quick start
 
-These commands assume the reviewed dependencies and provider configuration are
+These FCC commands assume the reviewed dependencies and provider configuration are
 already installed. For a fresh Mac, follow [installation](docs/INSTALLATION.md)
 first; `setup` alone does not provision FCC or Claude Code.
 

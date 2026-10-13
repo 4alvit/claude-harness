@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run bounded, isolated fcc-claude desktop tasks and retain local evidence."""
+"""Run bounded FCC or native Claude tasks and retain local evidence."""
 
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ import service_profiles
 import worker_instructions
 import launch_lifetime
 import tool_capabilities
+import execution_backend
 
 MODEL = "open_router/openrouter/free"
 DEFAULT_EXECUTABLE = ROOT / "bin/fcc-harness-client"
@@ -182,8 +183,12 @@ def parser() -> argparse.ArgumentParser:
             source.add_argument("--stdin", action="store_true", help="read task text from stdin")
         else:
             run.set_defaults(stdin=False, prompt=None, task_file=None)
-        run.add_argument("--profile", choices=tuple(PROFILES), default="observe")
-        run.add_argument("--model", help="reviewed model alias or exact route; default chosen by capability profile")
+        run.add_argument("--backend", choices=execution_backend.BACKENDS,
+                         help="execution backend; defaults to the installation policy, or fcc for legacy installs")
+        run.add_argument("--auth", choices=execution_backend.AUTH_MODES,
+                         help="native Claude authentication; subscription by default, api explicitly uses ANTHROPIC_API_KEY")
+        run.add_argument("--profile", choices=tuple(PROFILES), default=None)
+        run.add_argument("--model", help="FCC reviewed route or native Claude alias/exact claude-* ID")
         run.add_argument("--catalog-file", type=Path, help="explicit local OpenRouter catalog cache (validated for freshness and zero pricing)")
         run.add_argument("--refresh-models", action="store_true", help="refresh the public model catalog before selecting the model")
         run.add_argument("--only-tools", metavar="EXACT_NAME,EXACT_NAME", help="narrow to exact tool names; omitted native tools are removed and omitted MCP tools explicitly denied")
@@ -198,7 +203,7 @@ def parser() -> argparse.ArgumentParser:
             run.set_defaults(context_from=None)
         run.add_argument("--continue-browser", metavar="RUN_ID", help="reuse a finished browser/full run's owned tabs; starts a fresh Claude session")
         run.add_argument("--dry-run", action="store_true", help="validate and save command without starting Claude")
-        run.add_argument("--executable", default=str(DEFAULT_EXECUTABLE), help="fcc-claude executable, or test fixture")
+        run.add_argument("--executable", help="worker executable; defaults to the FCC launcher or native claude on PATH")
         run.add_argument("--proxy-port", type=port_number, default=18082, help="isolated local FCC vision proxy port (default: 18082)")
         run.add_argument("--lock-file", type=Path, default=DEFAULT_LOCK, help="shared desktop lock; override only for independent/test desktops")
     status = commands.add_parser("status", help="read the latest or a specific run status")
@@ -208,7 +213,9 @@ def parser() -> argparse.ArgumentParser:
     stop = commands.add_parser("stop", help="ask an owned live runner to cancel; never signal a PID directly")
     stop.add_argument("run_id")
     stop.add_argument("--wait", type=stop_wait, default=10.0, help="seconds to wait for completion after requesting cancellation (0..30)")
-    commands.add_parser("profiles", help="print the exact permitted MCP tools")
+    profiles = commands.add_parser("profiles", help="print available profiles and exact permitted tools")
+    profiles.add_argument("--backend", choices=execution_backend.BACKENDS,
+                          help="override the installation backend for profile discovery")
     commands.add_parser("skills", help="list names and descriptions of local workflow instructions; does not load them into a model")
     return result
 
@@ -236,7 +243,7 @@ def build_command(args: argparse.Namespace, instructions: str) -> list[str]:
         "--model", getattr(args, "model_ref", MODEL),
         # This Claude release's bare mode excludes Write/Glob/Grep.
         # The launcher supplies explicit isolation guards for standard mode.
-        *([] if STANDARD_NATIVE_TOOLS.intersection(selected) else ["--bare"]),
+        *([] if getattr(args, "backend", "fcc") == "claude-native" or STANDARD_NATIVE_TOOLS.intersection(selected) else ["--bare"]),
         "--no-chrome", "--disable-slash-commands",
         "--setting-sources", "",
         "--settings", '{"disableAllHooks":true}',
@@ -323,7 +330,15 @@ def load_status(run_id: str) -> tuple[Path, dict]:
 
 def finished_run(run_id: str) -> tuple[Path, dict]:
     directory, status = load_status(run_id)
-    if (not model_policy.known_model_ref(status.get("model")) or status.get("mode") not in {"run", "interactive"}
+    historical_backend = status.get("backend", "fcc")
+    valid_model = historical_backend == "fcc" and model_policy.known_model_ref(status.get("model"))
+    if historical_backend == "claude-native":
+        try:
+            valid_model = (execution_backend.native_model(status.get("model")) == status.get("model")
+                           and status.get("auth") in execution_backend.AUTH_MODES)
+        except ValueError:
+            valid_model = False
+    if (not valid_model or status.get("mode") not in {"run", "interactive"}
             or status.get("status") not in FINISHED_STATUSES
             or not isinstance(status.get("pid"), int) or status["pid"] < 2
             or not isinstance(status.get("process_exit_code"), int)
@@ -560,7 +575,7 @@ def extract_result(path: Path) -> dict | None:
 
 def classify(returncode: int, event: dict | None) -> tuple[str, int, str]:
     if returncode != 0:
-        return "failed", 1, f"fcc-claude exited with code {returncode}"
+        return "failed", 1, f"Claude worker exited with code {returncode}"
     if event is None:
         return "invalid_output", 1, "Claude exited without a structured result event"
     if event.get("permission_denials"):
@@ -605,6 +620,17 @@ def proxy_preflight(port: int) -> dict:
 
 
 def run_task(args: argparse.Namespace) -> int:
+    policy = execution_backend.resolve_settings(ROOT, args.backend, args.auth)
+    args.backend, args.auth = policy["backend"], policy["auth"]
+    native = args.backend == "claude-native"
+    args.profile = args.profile or ("workspace" if native else "observe")
+    args.executable = args.executable or ("claude" if native else str(DEFAULT_EXECUTABLE))
+    if native:
+        execution_backend.validate_native_profile(args.profile)
+    if native and (args.refresh_models or args.catalog_file is not None):
+        raise ValueError("--catalog-file and --refresh-models apply only to the FCC backend")
+    native_env = execution_backend.native_environment(os.environ, args.auth,
+                    require_credentials=not args.dry_run) if native else None
     assigned_run_id = getattr(args, "run_id", None)
     dispatch_deadline = getattr(args, "deadline", None)
     if dispatch_deadline is not None and time.time() >= dispatch_deadline:
@@ -651,13 +677,25 @@ def run_task(args: argparse.Namespace) -> int:
     if interactive and not args.dry_run and (not sys.stdin.isatty() or not sys.stdout.isatty()):
         raise ValueError("interactive requires a terminal; run this command directly in iTerm2, or use 'run' for automation")
     requirements = tool_capabilities.requirements(args.profile, selected)
-    selection = model_policy.select_model(args.model, profile=args.profile,
-                                          require_image=requirements["requires_image"],
-                                          refresh=args.refresh_models, cache_path=args.catalog_file,
-                                          offline=args.dry_run)
-    args.model_ref = selection["fcc_model"]
-    cli_mode = 'standard' if STANDARD_NATIVE_TOOLS.intersection(selected) else 'bare'
-    proxy_state = proxy_preflight(args.proxy_port) if not args.dry_run else None
+    if native:
+        requirements["native_cli_mode"] = "standard"
+    if native:
+        selection = execution_backend.select_native_model(args.model, profile=args.profile, auth=args.auth,
+                            require_image=requirements["requires_image"], offline=args.dry_run)
+        args.model_ref = selection["model"]
+        if args.auth == "subscription" and not args.dry_run:
+            selection["authentication"] = execution_backend.native_auth_status(
+                resolve_executable(args.executable), native_env)
+            if not selection["authentication"]["authenticated"]:
+                raise ValueError("Native subscription mode requires Claude OAuth login (claude auth login) or CLAUDE_CODE_OAUTH_TOKEN; API authentication is not a subscription fallback")
+    else:
+        selection = model_policy.select_model(args.model, profile=args.profile,
+                                              require_image=requirements["requires_image"],
+                                              refresh=args.refresh_models, cache_path=args.catalog_file,
+                                              offline=args.dry_run)
+        args.model_ref = selection["fcc_model"]
+    cli_mode = 'standard' if native or STANDARD_NATIVE_TOOLS.intersection(selected) else 'bare'
+    proxy_state = proxy_preflight(args.proxy_port) if not native and not args.dry_run else None
     if dispatch_deadline is not None and time.time() >= dispatch_deadline:
         raise ValueError("absolute deadline expired during runner preflight; no worker was started")
     instructions += (
@@ -672,7 +710,8 @@ def run_task(args: argparse.Namespace) -> int:
     )
     instructions += f" This run is pinned to model {args.model_ref!r}. Do not change the model or launch another worker."
     if args.profile == "workspace":
-        instructions += " This workspace run does not hold the desktop lock. Do not control desktop applications or browser UI from Bash; request a full-profile run when that is needed."
+        needed_profile = "an appropriate desktop or browser profile" if native else "a full-profile run"
+        instructions += f" This workspace run does not hold the desktop lock. Do not control desktop applications or browser UI from Bash; request {needed_profile} when that is needed."
     if interactive:
         instructions += " This is an interactive session in the user's terminal. Wait for the user's tasks; do not start a task without one."
     if inherited_browser_session:
@@ -708,6 +747,8 @@ def run_task(args: argparse.Namespace) -> int:
                                                evidence_contract=evidence_contract)
         args.control_tools = (run_reports.TOOL_NAME,)
         configuration["mcpServers"]["reporting"] = run_reports.server_config(ROOT)
+        if native:
+            configuration["mcpServers"]["reporting"]["env"] = {"HARNESS_REPORTING_PYTHON": sys.executable}
         instructions += (
             " On completion publish exactly one report through mcp__reporting__report_result with outcome, summary, "
             "evidence, changes and blockers. This control tool records your self-report only and "
@@ -718,6 +759,7 @@ def run_task(args: argparse.Namespace) -> int:
             "actions to fix reporting. Omit optional next_action when there is no next action; "
             "do not send an empty string or null. After a successful report call, finish with a brief final response."
         )
+    native_input = execution_backend.validate_native_input(instructions, input_text) if native else None
     write_json(args.mcp_config_path, configuration)
     prompt_bytes = instructions.encode("utf-8")
     prompt_path = directory / "system-prompt.md"
@@ -735,17 +777,19 @@ def run_task(args: argparse.Namespace) -> int:
     if interactive and loaded_skills:
         command_record[-1] = "<initial USER workflow context retained in input.md>"
     browser_session = (inherited_browser_session or run_id) if args.profile in {"browser", "full"} else None
-    environment_overrides = {"HOST": "127.0.0.1", "PORT": str(args.proxy_port),
-                             "CLAUDE_HARNESS_RUN_ID": browser_session or run_id,
+    environment_overrides = {"CLAUDE_HARNESS_RUN_ID": browser_session or run_id,
                              "CLAUDE_HARNESS_CURRENT_RUN_ID": run_id,
                              "CLAUDE_HARNESS_MODEL": args.model_ref,
                              "CLAUDE_HARNESS_CLI_MODE": cli_mode,
                              "CLAUDE_HARNESS_WORKDIR": str(workdir),
-                             "CLAUDE_HARNESS_ARTIFACT_DIR": str(artifact_directory),
-                             "ANTHROPIC_CUSTOM_HEADERS": model_policy.custom_headers(selection, run_id)}
+                             "CLAUDE_HARNESS_ARTIFACT_DIR": str(artifact_directory)}
+    if not native:
+        environment_overrides.update(HOST="127.0.0.1", PORT=str(args.proxy_port),
+                                    ANTHROPIC_CUSTOM_HEADERS=model_policy.custom_headers(selection, run_id))
     if not interactive:
         environment_overrides["HARNESS_RUN_DIR"] = str(directory)
     write_json(directory / "command.json", {"argv": command_record, "cwd": str(workdir),
+                                             "backend": args.backend, "auth": args.auth if native else None,
                                              "stdin": "terminal" if interactive else "input.md" if args.context_from or loaded_skills else "task.md",
                                              "initial_user_prompt": "input.md" if interactive and loaded_skills else None,
                                              "loaded_skills": skill_metadata,
@@ -756,6 +800,8 @@ def run_task(args: argparse.Namespace) -> int:
                                              "environment_overrides": environment_overrides})
     metadata = {
         "schema_version": 4, "run_id": run_id, "model": args.model_ref, "mode": args.command,
+        "backend": args.backend, "auth": args.auth if native else None,
+        "native_input_budget": native_input,
         "model_selection": selection, "proxy_preflight": proxy_state,
         "cli_mode": cli_mode, "capability_requirements": requirements,
         "report_only": getattr(args, "report_only", False),
@@ -771,7 +817,7 @@ def run_task(args: argparse.Namespace) -> int:
         "omitted_tools": omitted, "disallowed_tools": denied,
         "timeout_seconds": args.timeout, "dispatch_deadline": dispatch_deadline,
         "worker_timeout_seconds": None, "started_at": now(), "status": "prepared",
-        "proxy_port": args.proxy_port,
+        "proxy_port": args.proxy_port if not native else None,
         "artifacts": str(directory), "uses_desktop_lock": uses_desktop_lock(args.profile, selected),
         "lock_file": str(args.lock_file.expanduser()) if uses_desktop_lock(args.profile, selected) else None,
         "transcript_captured": not interactive,
@@ -873,7 +919,7 @@ def run_task(args: argparse.Namespace) -> int:
         write_json(directory / "status.json", metadata)
         if control.cancelled():
             return finish("cancelled", 130, "cancellation requested before worker startup")
-        environment = os.environ.copy()
+        environment = native_env.copy() if native else os.environ.copy()
         environment.update(environment_overrides)
         lifetime_fds = tuple(sorted(set(inherited_fds + tuple(
             owned.fileno() for owned in (lock, browser_lock) if owned is not None))))
@@ -980,7 +1026,7 @@ def run_interactive(command, workdir, environment, directory, metadata, timeout,
         terminate_group(process)
         metadata["process_exit_code"] = process.returncode
         if process.returncode:
-            return finish("failed", 1, f"interactive fcc-claude exited with code {process.returncode}")
+            return finish("failed", 1, f"interactive Claude worker exited with code {process.returncode}")
         return finish("interactive_closed", 0, "interactive session ended; task outcomes and terminal transcript are not captured by the harness")
     finally:
         if process is not None and process.returncode is None:
@@ -1084,7 +1130,16 @@ def main() -> int:
         if args.command == "skills":
             emit({"skills": local_skills.list_available(ROOT / "skills")})
             return 0
-        emit({name: permitted_tools(name) for name in PROFILES})
+        policy = execution_backend.resolve_settings(ROOT, backend=args.backend)
+        available = {}
+        for name in PROFILES:
+            if policy["backend"] == "claude-native":
+                try:
+                    execution_backend.validate_native_profile(name)
+                except ValueError:
+                    continue
+            available[name] = permitted_tools(name)
+        emit(available)
         return 0
     except (OSError, ValueError) as error:
         if receipt is not None:

@@ -8,6 +8,9 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
+
+from lib.execution_backend import native_model, native_runtime_check, resolve_settings, validate_native_profile
 
 IDENTIFIER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\Z")
 
@@ -42,12 +45,109 @@ def write_private(path, data):
         temporary.unlink(missing_ok=True)
 
 
+def harness_script(config):
+    """Locate the fixed harness entry point, including a pinned Python prefix."""
+    argv = config["argv"]
+    executable = Path(argv[0])
+    if (len(argv) > 1 and executable.is_absolute()
+            and re.fullmatch(r"python(?:[0-9]+(?:\.[0-9]+)*)?", executable.name)):
+        executable = Path(argv[1])
+    if not executable.is_absolute() or executable.name != "harness" or executable.parent.name != "bin":
+        raise ValueError("Harness evidence requires the configured absolute bin/harness executable")
+    return executable
+
+
+def native_providers(harness_root):
+    """Bounded jobs and planning share the native harness execution boundary."""
+    argv = [sys.executable, str(Path(harness_root).resolve() / "bin/harness"), "run",
+            "--backend", "claude-native", "--auth", "subscription",
+            "--profile", "workspace", "--model", "sonnet"]
+    base = {"prompt_style": "harness", "cost_class": "subscription", "model": "sonnet",
+            "cooldown_seconds": 900, "required_executable": "claude"}
+    return {
+        "claude-native": {**base, "name": "Claude · existing subscription", "role": "worker",
+                          "argv": [*argv, "--max-turns", "12"]},
+        "claude-native-planner": {**base, "name": "Claude planner · read-only", "role": "planner",
+                                  "argv": [*argv, "--max-turns", "6", "--only-tools", "Read"]},
+    }
+
+
+def require_native_runtime():
+    runtime = native_runtime_check()
+    if not runtime["compatible"]:
+        missing = ", ".join(runtime["missing_process_controls"])
+        raise ValueError(runtime["requirement"] + ("; missing: " + missing if missing else ""))
+
+
+def validate_installation(config, harness_root):
+    """Never silently reuse FCC routes after a native-only installation."""
+    settings = resolve_settings(Path(harness_root))
+    if settings["backend"] != "claude-native":
+        return
+    require_native_runtime()
+    if settings["auth"] != "subscription":
+        raise ValueError("Native API authentication is supported by the CLI/MCP runner; "
+                         "Workbench currently requires a Claude subscription installation")
+    if config.get("backend") != "claude-native":
+        raise ValueError("This Workbench configuration belongs to another backend. "
+                         "Run bin/workbench init --state-dir /new/private/path for a native instance; "
+                         "the existing configuration is preserved")
+    for provider in config["providers"].values():
+        if provider.get("prompt_style") != "harness" or provider.get("cost_class") != "subscription":
+            raise ValueError("Native Workbench providers require explicit harness subscription routing")
+        validate_native_argv(provider["argv"], harness_root, "run")
+    for name, command in config["commands"].items():
+        if name == "shell":
+            argv = command["argv"]
+            if argv[0] not in {"/bin/bash", "/bin/zsh"} or any(arg not in {"-l", "-i", "-il", "-li"} for arg in argv[1:]):
+                raise ValueError("Native Workbench shell command must be a local interactive shell")
+        else:
+            validate_native_argv(command["argv"], harness_root, "interactive")
+
+
+def validate_native_argv(argv, harness_root, command):
+    """Reject backend relabeling and executable/flag overrides in native routes."""
+    expected = str(Path(harness_root).resolve() / "bin/harness")
+    if (len(argv) < 3 or not Path(argv[0]).is_absolute()
+            or not re.fullmatch(r"python(?:[0-9]+(?:\.[0-9]+)*)?", Path(argv[0]).name)
+            or argv[1:3] != [expected, command]):
+        raise ValueError("Native Workbench routes require explicit Python and this installation's bin/harness")
+    allowed = {"--backend", "--auth", "--profile", "--model", "--only-tools", "--skill"}
+    if command == "run":
+        allowed.add("--max-turns")
+    if len(argv[3:]) % 2:
+        raise ValueError("Native Workbench route flags must have explicit values")
+    flags = {}
+    for flag, value in zip(argv[3::2], argv[4::2]):
+        if flag not in allowed or (flag in flags and flag != "--skill"):
+            raise ValueError("Native Workbench routes cannot override executables or repeat flags")
+        flags[flag] = value
+    if flags.get("--backend") != "claude-native" or flags.get("--auth") != "subscription":
+        raise ValueError("Native Workbench routes require explicit --backend claude-native --auth subscription")
+    if argv[3::2].count("--skill") > 8:
+        raise ValueError("Native Workbench routes allow at most eight explicit skills")
+    turns = flags.get("--max-turns")
+    if turns is not None and (not re.fullmatch(r"[0-9]{1,3}", turns) or not 1 <= int(turns) <= 100):
+        raise ValueError("Native Workbench max-turns must be between 1 and 100")
+    native_model(flags.get("--model"))
+    validate_native_profile(flags.get("--profile", "workspace"))
+
+
+NATIVE_ENV_KEYS = ("CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
+                   "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy")
+
+
+def native_auth_environment(environment):
+    """Forward runtime credentials/transport transiently, never into config or jobs."""
+    return {key: environment[key] for key in NATIVE_ENV_KEYS if key in environment}
+
+
 def planner_provider(harness_root):
     """Explicit free planner route with no file-writing or shell tool catalog."""
     return {"name": "FCC planner · Nemotron free (read-only)",
             "argv": [str(Path(harness_root).resolve() / "bin/harness"), "run", "--profile", "workspace",
                      "--model", "nemotron", "--max-turns", "6", "--only-tools", "Read"],
-            "prompt_style": "fcc", "cost_class": "free",
+            "prompt_style": "fcc", "cost_class": "free", "role": "planner",
             "model": "nvidia/nemotron-3-super-120b-a12b:free", "cooldown_seconds": 900}
 
 
@@ -58,6 +158,8 @@ def read_config(path):
     value = json.loads(path.read_text())
     if not isinstance(value, dict) or value.get("version") != 1:
         raise ValueError("Expected workbench configuration version 1")
+    if value.get("backend", "fcc") not in {"fcc", "claude-native"}:
+        raise ValueError("Workbench backend must be fcc or claude-native")
     projects = value.get("projects")
     if not isinstance(projects, dict) or not 1 <= len(projects) <= 32:
         raise ValueError("Configure 1..32 projects")
@@ -84,10 +186,16 @@ def read_config(path):
 
 def initialize(state_dir, harness_root):
     """Create a safe demonstration project and editable owner configuration once."""
+    settings = resolve_settings(Path(harness_root))
+    if settings["backend"] == "claude-native":
+        require_native_runtime()
     state = private_dir(state_dir)
     config_path = state / "config.json"
     if config_path.exists():
         return config_path
+    if settings["backend"] == "claude-native" and settings["auth"] != "subscription":
+        raise ValueError("Native API authentication is supported by the CLI/MCP runner; "
+                         "Workbench currently requires a Claude subscription installation")
     demo = state / "demo"
     demo.mkdir(mode=0o700, exist_ok=False)
     (demo / "README.md").write_text("# Workbench sandbox project\n\nThis is a demonstration Git repository, not an OS sandbox.\n")
@@ -96,6 +204,18 @@ def initialize(state_dir, harness_root):
         subprocess.run(["git", "-C", str(demo), *args], check=True, capture_output=True, timeout=20)
     executable = lambda name: shutil.which(name) or name
     harness = str(Path(harness_root).expanduser().resolve() / "bin" / "harness")
+    if settings["backend"] == "claude-native":
+        value = {"version": 1, "backend": "claude-native", "max_running": 2,
+                 "projects": {"demo": {"name": "Welcome workspace", "path": str(demo)}},
+                 "providers": native_providers(harness_root),
+                 "commands": {
+                     "shell": {"name": "Shell", "argv": ["/bin/bash"]},
+                     "claude-native": {"name": "Claude · native harness", "argv": [sys.executable, harness, "interactive",
+                         "--backend", "claude-native", "--auth", "subscription", "--profile", "workspace",
+                         "--model", "sonnet"]},
+                 }}
+        write_private(config_path, json.dumps(value, indent=2) + "\n")
+        return config_path
     model = "opencode/mimo-v2.6-flash-free"
     opencode_policy = json.dumps({
         "share": "disabled", "model": model, "small_model": model,
@@ -121,7 +241,7 @@ def initialize(state_dir, harness_root):
         "OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_CONFIG_CONTENT": opencode_policy,
     })
     providers = {
-        "fcc": {"name": "Free Claude · North", "argv": [harness, "run", "--profile", "workspace", "--model", "north", "--max-turns", "12"], "prompt_style": "fcc", "cost_class": "free", "model": "cohere/north-mini-code:free", "cooldown_seconds": 900},
+        "fcc": {"role": "worker", "name": "Free Claude · North", "argv": [harness, "run", "--profile", "workspace", "--model", "north", "--max-turns", "12"], "prompt_style": "fcc", "cost_class": "free", "model": "cohere/north-mini-code:free", "cooldown_seconds": 900},
         "fcc-planner": planner_provider(harness_root),
         "opencode": {"name": "OpenCode · MiMo free", "argv": [executable("opencode"), "run", "--pure", "--format", "json", "--title", "Workbench task", "--model", "opencode/mimo-v2.6-flash-free"], "prompt_style": "opencode", "cost_class": "free", "model": "opencode/mimo-v2.6-flash-free", "cooldown_seconds": 900,
                      "env": opencode_env},

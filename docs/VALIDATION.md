@@ -1,5 +1,58 @@
 # Validation on this Mac
 
+## 2026-10-13 — native Claude backend and installation portability
+
+The candidate based on `6c6e746` adds an opt-in `claude-native` backend. The
+final native-only lane ran **52 tests in 14.999 seconds, all passing**, in a
+clean Python 3.14.7 virtual environment with no `free_claude_code` package.
+This included two tests against the installed **Claude Code 2.1.267** with a
+synthetic loopback provider: exact native tool selection, scoped reporting,
+explicit file reads, no ambient instruction canaries, hooks or unrelated MCP
+servers, and an actual fixture file write. These checks make no public model
+requests. Runner help and MCP catalog checks also executed with `python3 -S`.
+
+The final full frozen-source regression run at `669b081` executed **1,141 tests
+in 281.435 seconds: 1,137 passed, four skipped**. The skips were three optional
+LibreOffice fixtures and one optional Serena language-server fixture. Installed
+Claude catalog checks, the headless browser and pinned REA fixtures were enabled.
+The complete suite is also exercised by the PR workflow.
+
+A separate installed-CLI loopback probe preserved `CLAUDECODE=1`, as inherited
+from a parent Claude session. The bounded native `--print` worker completed with
+the exact `Read` tool catalog and three synthetic provider exchanges, without
+starting hooks or unrelated MCP servers. This checks the delegated worker path,
+not interactive nested sessions or live subscription access.
+
+Testing an actual macOS Python 3.11.16 environment exposed six runner failures:
+that Python build has no `os.waitid`. This was an unsupported-runtime finding,
+not a successful portability check. The implementation now requires Python
+3.13+ on macOS or 3.11+ on Linux, plus the actual `waitid`, `WNOWAIT`, `P_PID`,
+`WEXITED` and `WNOHANG` exports. Setup, doctor, coordinator configuration/pools,
+and native Workbench initialization reject incompatible runtimes before
+creating unusable state. Fixtures verify each missing primitive, unchanged
+existing state and preservation of the legacy FCC path. Linux Python 3.11 and
+3.14.7 are separate no-FCC CI lanes; a local Mac run is not a Linux acceptance.
+
+A separate source-only installation copy successfully ran native setup,
+reporting/evidence readiness probes and real stdio MCP initialization and
+capability discovery using the clean interpreter. It exposed five coordinator
+tools and the `sonnet`, `opus`, `haiku` aliases, with native backend/auth policy
+and no FCC-only profiles. The installed CLI passed compatibility, including a
+paired parser check for its hidden `--max-turns` option. Repeating setup with
+macOS Python 3.11 was correctly rejected.
+
+That environment reported no recognized native subscription login. No live
+Anthropic inference was attempted, no alternate API payment mode was used,
+and no live account/model or general task acceptance is claimed. The existing
+FCC installation, proxy and production parent registrations were not changed.
+
+Workbench UI checks, the production build and all **10 Chromium browser tests**
+passed, including planner/worker selection by native provider role. No frontend
+dependency was added; the changed application source is seven bytes smaller.
+Pinned REA installation used `bin/setup-rea --direct` without changing global
+npm/proxy settings. Private logs, clean-install probes and fixture evidence are
+under `output/native-validation/` in the development checkout.
+
 ## 2026-10-12 — optional static REA integration
 
 The candidate based on `21512a2` adds a separate `reverse` profile with pinned

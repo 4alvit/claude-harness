@@ -22,7 +22,8 @@ evidence checks, preview bounds and troubleshooting.
 - Owner-configured projects and new detached Git worktrees. Worktrees separate
   edits from their source checkout. They share the host account and Git object
   store; they are not containers or virtual machines.
-- Explicit FCC, OpenCode and agy routes, with durable job records, cancellation,
+- A Claude-only native installation, or explicit FCC, OpenCode and agy routes,
+  with durable job records, cancellation,
   bounded output, provider cooldowns and separate human acceptance.
 - [Bounded plans](WORKBENCH_PLANS.md): one planning call proposes a small task
   graph; after owner review, its steps run automatically with fresh contexts and
@@ -53,7 +54,100 @@ kernel, with networking still enabled. The existing
 [candidate review workflows](CODE_WORKFLOWS.md) remain available for immutable
 candidate transport, host checks, review and repair.
 
-## Install on macOS
+## Claude-only installation (macOS or Linux)
+
+If this machine has only an authenticated native Claude CLI, use the
+`claude-native` backend. FCC, its proxy, OpenRouter, OpenCode, agy and Lima are
+not required. Python 3.13+ on macOS or 3.11+ on Linux, Git, `aiohttp`, tmux (for persistent terminals), and
+Node/npm (to build the browser assets) are still ordinary runtime/build
+requirements; “Claude-only” refers to the model provider.
+
+From a fresh clone, create a Python environment and configure the backend:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r workbench/requirements.txt
+claude --version
+.venv/bin/python bin/setup --backend claude-native --auth subscription
+bin/workbench init --state-dir "$HOME/.local/state/harness-native"
+```
+
+Complete Claude's normal login before submitting work. The installation choice
+is saved in `.state/installation.json`; it contains no credentials. Workbench
+uses the owner's Claude subscription login and does not copy credentials to its
+configuration. The native API-key mode is available through the CLI/MCP runner,
+but Workbench currently admits only subscription and free routes. Initializing
+Workbench for `--auth api` therefore fails explicitly instead of describing API
+charges as subscription usage.
+
+Build the UI without an npm proxy, then start the private instance:
+
+```bash
+cd workbench/ui
+env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
+  -u http_proxy -u https_proxy -u all_proxy NO_PROXY='*' no_proxy='*' \
+  npm --noproxy='*' --registry=https://registry.npmjs.org ci --ignore-scripts
+npm run check
+npm run build
+cd ../..
+bin/workbench serve --state-dir "$HOME/.local/state/harness-native"
+```
+
+In a second terminal, run `bin/workbench open --state-dir
+"$HOME/.local/state/harness-native"`. Use this same state directory with `doctor`
+and the macOS `bin/workbench-service` helper. For Linux, adapt the user systemd
+unit below to this checkout's `.venv/bin/python` and native state directory. The
+`HARNESS_PYTHON` environment variable can explicitly select the interpreter;
+otherwise the wrappers prefer this checkout's `.venv`.
+
+The generated native configuration contains exactly two job providers:
+
+- **Claude · existing subscription** runs `bin/harness run --backend
+  claude-native --auth subscription --profile workspace --model sonnet
+  --max-turns 12`.
+- **Claude planner · read-only** uses the same runner, model and authentication,
+  with `--max-turns 6 --only-tools Read`. The planner must deliver a bounded
+  structured plan through the reporting tool; it cannot silently switch to a
+  free-model planning route.
+
+Both pin the Python interpreter used at initialization before `bin/harness`;
+service PATH changes cannot silently choose a different Python runtime. Both use
+the harness's bounded prompt/path/timeout handling, per-run evidence
+and verified structured-report reader. Completing a process is not independent
+acceptance. Native context management is handled by Claude CLI; it does not
+claim FCC proxy request interception. The UI selects planner/worker defaults by
+provider role, including when provider IDs change. Available terminals are the
+shell and Claude through `bin/harness interactive`. No other CLI is launched.
+Supervised native jobs transiently forward `CLAUDE_CODE_OAUTH_TOKEN`,
+`CLAUDE_CONFIG_DIR` and HTTP proxy variables from the Workbench process; these
+automatically forwarded values are not written into configuration or persisted
+job records. Owner-written provider `env` entries are stored verbatim in
+`config.json`, so keep credentials in the process environment or Claude login,
+not that mapping. The hardened
+runner removes incompatible API keys and provider routing overrides. Persistent
+tmux terminals use ordinary local Claude login in the default account location;
+token-only/custom-config authentication is supported for supervised jobs, not
+these terminals. The launchd helper stores only PATH, so shell-exported tokens
+are not automatically available to its service. Use ordinary local login for
+that service or explicitly provision its process environment separately.
+
+Native instances have no VM provider: VM controls report unavailable, and VM
+API requests are rejected before provisioning. No Lima/OpenCode directories,
+downloads or implicit fallback routes are created. The provider availability
+indicator checks for the native `claude` executable as well as the harness; it
+does not probe subscription limits or start a model call.
+
+`init` never overwrites an existing configuration. An old FCC Workbench
+configuration cannot be served by a native installation: use a new private
+`--state-dir` and then add the desired project paths to its `config.json`.
+Preserve the old instance for its jobs and evidence. Do not fix this by merely
+changing a backend label while retaining old provider commands. If a job fails
+because Claude is missing or unauthenticated, verify `claude --version` and the
+normal native login as the same OS user running the service. If the UI cannot
+start, verify `.venv/bin/python -c 'import aiohttp'`, rebuild assets, and run
+`bin/workbench doctor --state-dir "$HOME/.local/state/harness-native"`.
+
+## Install on macOS (FCC and additional providers)
 
 1. Install the harness using [Installation](INSTALLATION.md). Confirm `bin/proxy
    status`, `bin/doctor --profile workspace --model north`, `opencode --version`
@@ -488,8 +582,9 @@ python3 -m venv .venv
 FCC_PYTHON="$PWD/.venv/bin/python" bin/workbench init
 ```
 
-The full harness installer currently supports Apple Silicon macOS; do not run
-`bin/setup` on Linux expecting the desktop stack to work. For this Linux pilot,
+For a Claude-only Linux deployment, use the native installation above instead
+of installing the providers in this paragraph. The full FCC desktop stack
+remains specific to Apple Silicon macOS. For the older multi-provider Linux pilot,
 install OpenCode and agy from their official distributions, authenticate agy, then
 remove the `fcc` entries from both `providers` and `commands` in the generated
 Workbench configuration. A Linux FCC deployment requires a separately verified

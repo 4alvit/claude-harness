@@ -18,7 +18,7 @@ and [portable evaluation examples](examples/delivery-evaluation/README.md) for
 synthetic inputs and generated read/edit payloads. Direct-runner skill and
 continuation flags are intentionally distinguished from this API.
 
-These tools belong to a trusted parent client. Ordinary FCC workers receive
+These tools belong to a trusted parent client. Ordinary workers receive
 their selected task tools and reporting tool, not this coordinator catalog.
 They do not automatically receive this document, other clients' conversations,
 or verified-memory records.
@@ -36,6 +36,10 @@ or verified-memory records.
   symlink. Use local storage.
 - `--max-running N`: integer from 1 through 8, default 2. This counts reserved
   dispatching, running, cancelling and uncertain jobs, not just live processes.
+- `--backend fcc|claude-native`: trusted startup selection; defaults to the saved
+  installation, or legacy FCC when none exists.
+- `--auth subscription|api`: native-only authentication policy, defaulting to the
+  installation. API mode must be explicit; workers cannot change it.
 - `--check`: prints tool names, serialized catalog bytes, supported protocol
   versions, transport and worker-inheritance metadata, then exits. It does not
   open the store, validate its saved policy, resolve allowed roots, start workers,
@@ -43,6 +47,9 @@ or verified-memory records.
 
 The persisted startup identity contains a configuration version, the absolute
 harness root, resolved allowed roots, concurrency limit and exact runner command.
+Native pools additionally persist backend/auth; legacy pools without those
+fields remain FCC. Reopening a pool preserves its original execution choice,
+even if the checkout installation default later changes.
 The runner command includes `sys.executable`, the Python interpreter executing
 the MCP server. Clients sharing a pool must therefore resolve the same interpreter
 as well as the same checkout and options. Different client `PATH` environments
@@ -97,13 +104,16 @@ All arguments are optional:
 - `name`: at most 120 characters; with topic `operations`, describe that exact
   operation's input/output schemas instead of listing metadata.
 
-`summary` returns pool policy, supported profiles/modes, current limits and
+`summary` returns pool policy (including `execution.backend` and `execution.auth`), supported profiles/modes, current limits and
 acceptance boundaries. `profile` returns the exact profile tool catalog and
 its per-tool modes, read-only/image requirements and server mapping. The
 profile-wide desktop lock describes the full catalog; actual runs derive it
 from their selected subset. Submission mode can narrow that catalog further. `models` returns the reviewed registry, not live availability
 or provider health. The runner and proxy validate fresh model metadata before
-inference. `jobs` returns recent job summaries; it is not a complete paginated
+inference for FCC mode. Native `models` returns Claude aliases; its default is
+`sonnet`, and account/model availability is not inferred from a catalog. Native
+profile discovery omits the FCC-specific `research`/`full` profiles and reports
+standard CLI mode. `jobs` returns recent job summaries; it is not a complete paginated
 history API. `memory` performs the bounded, hash-validated search described below.
 `skills` returns names, descriptions and path/hash/size metadata without skill
 bodies; `recipes` returns bounded task
@@ -145,7 +155,9 @@ Optional arguments:
 
 - `profile`: default `workspace`, at most 40 characters. Supported profiles are
   `observe`, `desktop`, `workspace`, `browser`, `research`, `artifacts`, `services`,
-  `services-write`, `semantic`, `headless`, `evidence` and `full`.
+  `services-write`, `semantic`, `headless`, `evidence`, `reverse` and `full`.
+  Native Claude excludes `research` and `full`; discover the current pool's
+  supported list with `harness_capabilities`.
 - `mode`: default `read`; alternatives are `edit` and `act`, with the restrictions
   below.
 - `only_tools`: 1–32 unique exact tool names from the selected profile, each at
@@ -153,10 +165,13 @@ Optional arguments:
   workspace edit defaults to the workspace catalog. Every non-workspace profile
   requires an explicit list unless supplied by the selected recipe. Automated runs additionally retain the mandatory
   reporting tool; excluding it from this list does not disable reporting.
-- `model`: reviewed alias, exact catalog ID or supported FCC route, at most 160
-  characters. Omission selects the exact-tool modality/profile default. Submission resolves a reviewed
-  route without claiming present availability; the runner checks the live catalog.
-  There is no silent replacement or paid fallback. See [MODELS.md](MODELS.md).
+- `model`: for FCC, a reviewed alias, exact catalog ID or supported FCC route,
+  at most 160 characters. Omission selects the exact-tool modality/profile
+  default; the runner checks the live catalog. For native Claude, use `sonnet`
+  (default), `opus`, `haiku` or an exact `claude-*` ID, at most 128 characters.
+  Native availability is determined by the installed CLI and account, without
+  an FCC catalog check. There is no silent provider or payment-mode fallback.
+  See [MODELS.md](MODELS.md) and [native models](NATIVE_CLAUDE.md#authentication-and-model-selection).
 - `timeout`: execution timeout in seconds, from 1 through 7,200, default 600.
   Fractional values are allowed within this range. This is not a queue expiry.
 - `max_turns`: integer from 1 through 100, default 20.
@@ -589,5 +604,14 @@ see [CONTEXT_BUDGET.md](CONTEXT_BUDGET.md).
 
 There is no automatic browser ownership transfer, full-session resume, provider
 fallback, nested coordinator, remote worker transport, worktree merge, acceptance
-or receipt creation in these five tools. Those boundaries keep the initial FCC
+or receipt creation in these five tools. Those boundaries keep the initial worker
 input compact and keep execution, observation and independent acceptance explicit.
+
+## Native execution provenance
+
+Native requests record `backend: "claude-native"`, `auth`, and the selected
+Claude model. Results expose them in `provenance`. The reconciler rejects a
+runner status with a different backend/auth/model. Legacy requests with no
+backend are interpreted as FCC, never the checkout's mutable default.
+See [native installation and examples](NATIVE_CLAUDE.md); the five MCP tool names
+and input contracts are unchanged, so all existing clients remain compatible.
