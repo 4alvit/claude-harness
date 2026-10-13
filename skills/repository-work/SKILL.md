@@ -16,6 +16,11 @@ requested before/after behavior and the permitted paths. Do not treat sample
 configuration, a stale README, or an installed app as proof of the current source
 or runtime state.
 
+Before adding a helper, abstraction or dependency, check whether the repository
+already supplies it. Reuse or extend a suitable component; explain the missing
+behavior when new code is needed. Refine searches around concrete gaps instead
+of reading the whole repository. Unavailable external research remains explicit.
+
 For a Git repository, inspect `git status --short` and the relevant diff before
 changing files. Preserve unrelated and uncommitted work. If a merge conflict or
 overlapping user change prevents a reliable edit, report that concrete conflict;

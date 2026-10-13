@@ -37,10 +37,16 @@ model execution and host acceptance are separate steps.
 - **`bin/harness interactive`:** a person works in a terminal with selected
   tools/skills. It has different reporting semantics from automated runs.
 
-Use `bin/harness` for these recipes. A plain `fcc-claude` command does not receive
-the same proxy, explicit route, scoped MCP configuration, instructions or evidence.
-The chosen FCC route is a reviewed OpenRouter model, not a claim that it is an
-Anthropic Claude model. Route eligibility is checked again before real inference.
+Use `bin/harness` for these recipes so the selected backend, exact tools,
+instructions and evidence are supplied together. FCC mode uses a reviewed
+OpenRouter route and checks eligibility again before real inference. Native
+mode uses the installed Claude CLI and its explicit native model selection;
+see [native setup and limits](NATIVE_CLAUDE.md).
+
+The optional [repository-research](RESEARCH_WORKFLOWS.md) and
+[learning-review](LEARNING_REVIEW.md) recipes use only workspace reads. They
+work on a Claude-only machine and add no background hooks, web search or extra
+provider. [ECC adoption](ECC_ADOPTION.md) records their source ideas and limits.
 
 ## Build a short task contract
 

@@ -31,6 +31,9 @@ token, remembering browsers across restarts and optional HTTPS access on a LAN.
 and MCP calls with exact tool subsets and optional skills. The
 [portable evaluation examples](docs/examples/delivery-evaluation/README.md)
 publish the synthetic test prompts, input fixtures and independent code checks.
+The optional [research and learning workflows](docs/ECC_ADOPTION.md) help inspect
+existing solutions and review reusable lessons. Skill discovery reports exact
+source/context bytes without loading the skill body into a model.
 For complete step-by-step runs, use [post-upgrade MCP acceptance](docs/examples/post-upgrade/README.md)
 or [implementation, host checks and review](docs/examples/code-workflow/README.md).
 Each guide explains what starts a model, what success looks like and how to

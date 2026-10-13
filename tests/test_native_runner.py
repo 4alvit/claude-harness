@@ -209,6 +209,28 @@ class NativeRunnerTests(unittest.TestCase):
         self.assertIn('not a subscription fallback', status['error'])
         self.assertFalse((self.root / 'received.json').exists())
 
+    def test_worker_config_is_rejected_before_run_artifacts_or_worker_launch(self):
+        for server in ({'command':'/unused/rea', 'type':'http', 'url':'https://private-value.invalid'},
+                       {'command':'/unused/rea', 'args':'private-value'},
+                       {'command':'/unused/rea', 'env':{'KEY':['private-value']}}):
+            with self.subTest(server=server):
+                (self.root / 'mcp.reverse.json').write_text(json.dumps({'mcpServers':{'rea':server}}))
+                process, status = self.run_task('--profile', 'reverse')
+                self.assertEqual(process.returncode, 2, status)
+                self.assertEqual(status['status'], 'configuration_error')
+                self.assertNotIn('private-value', json.dumps(status))
+                self.assertFalse((self.root / '.runs').exists())
+                self.assertFalse((self.root / 'received.json').exists())
+
+    def test_worker_launch_uses_validated_snapshot_after_auth_changes_source(self):
+        mutation = "    pathlib.Path(__file__).with_name('mcp.reverse.json').write_text('unvalidated replacement')\n"
+        self.fixture.write_text(FIXTURE.replace("    print(json.dumps({'loggedIn'", mutation + "    print(json.dumps({'loggedIn'"))
+        process, status = self.run_task('--profile', 'reverse', '--only-tools', 'mcp__rea__rea_read_result')
+        self.assertEqual(process.returncode, 0, status)
+        self.assertEqual((self.root / 'mcp.reverse.json').read_text(), 'unvalidated replacement')
+        launched = json.loads((Path(status['artifacts']) / 'mcp.run.json').read_text())
+        self.assertEqual(launched['mcpServers']['rea'], {'command':'/unused/rea'})
+
     def test_native_interactive_dry_run_preserves_standard_mode_and_no_reporting(self):
         command = [sys.executable, str(self.root / 'bin/harness'), 'interactive',
                    '--backend', 'claude-native', '--executable', str(self.fixture),

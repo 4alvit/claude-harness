@@ -32,6 +32,7 @@ import worker_instructions
 import launch_lifetime
 import tool_capabilities
 import execution_backend
+import worker_config
 
 MODEL = "open_router/openrouter/free"
 DEFAULT_EXECUTABLE = ROOT / "bin/fcc-harness-client"
@@ -277,24 +278,16 @@ def load_task(args: argparse.Namespace) -> str:
     return text
 
 
-def validate_config(profile: str) -> None:
-    config = json.loads(config_path(profile).read_text(encoding="utf-8"))
-    if not isinstance(config, dict):
-        raise ValueError(f"{config_path(profile).name} must be a JSON object")
-    servers = config.get("mcpServers", {})
-    if not isinstance(servers, dict):
-        raise ValueError(f"{config_path(profile).name} mcpServers must be an object")
-    expected = set(PROFILES[profile]["mcp"])
-    if set(servers) != expected:
-        raise ValueError(f"{config_path(profile).name} must contain exactly the reviewed servers: {sorted(expected)}")
-    for name, server in servers.items():
-        if not isinstance(server, dict) or not isinstance(server.get("command"), str) or not server["command"].strip():
-            raise ValueError(f"{config_path(profile).name} {name} server must specify a local command")
+def validate_config(profile: str) -> dict:
+    """Load one validated snapshot for this operation's filtering and launch."""
+    config = worker_config.load(config_path(profile), PROFILES[profile]["mcp"])
+    servers = config["mcpServers"]
     if 'services' in servers:
         service_profile = 'services-write' if profile == 'services-write' else 'services'
         expected_service = service_profiles.mcp_config(ROOT, service_profile)['mcpServers']['services']
         if servers['services'] != expected_service:
             raise ValueError(f"{config_path(profile).name} must use the reviewed services command and {service_profile} mode; regenerate with bin/setup")
+    return config
 
 
 def resolve_workdir(value: Path) -> Path:
@@ -657,7 +650,7 @@ def run_task(args: argparse.Namespace) -> int:
         loaded_skills = local_skills.load_selected(ROOT / "skills", args.skill)
     skill_metadata = local_skills.metadata(loaded_skills)
     skill_context = local_skills.context(loaded_skills)
-    validate_config(args.profile)
+    profile_configuration = validate_config(args.profile)
     workdir = resolve_workdir(args.workdir)
     evidence_contract = None
     contract_sha256 = None
@@ -730,7 +723,7 @@ def run_task(args: argparse.Namespace) -> int:
     report_nonce = None
     args.control_tools = ()
     configuration = tool_capabilities.filter_config(
-        json.loads(config_path(args.profile).read_text(encoding="utf-8")), args.profile, selected)
+        profile_configuration, args.profile, selected)
     if "headless" in configuration["mcpServers"]:
         headless = configuration["mcpServers"]["headless"]
         scoped_env = headless.get("env", {})
