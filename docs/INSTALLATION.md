@@ -6,6 +6,11 @@ operation see [maintenance](MAINTENANCE.md); for failures see
 Replace sample paths with real absolute paths. Never put account keys in task
 files, prompts, screenshots, versioned configuration or published diagnostics.
 
+For the optional campaign CLI and Workbench comparison/background-result features,
+see [selected Odysseus ideas](ODYSSEUS_ADOPTION.md#install-upgrade-and-publish).
+They add no package dependency; use the same coordinated source upgrade below
+and rebuild Workbench assets when that optional UI is installed.
+
 The [runtime/operations guide](OPERATIONS_AND_RUNTIME.md) covers the bundled
 host CLIs, result-panel build, per-client runtime verification and the first
 upgrade to compatibility fencing. No PhreshOS dependency is installed.

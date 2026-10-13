@@ -1,5 +1,63 @@
 # Validation on this Mac
 
+## 2026-10-13 — finite campaigns and Workbench result review
+
+The [selected Odysseus patterns](ODYSSEUS_ADOPTION.md) were implemented
+independently on the PR #24 source baseline (`f6cb83f`). Three agents implemented
+or reviewed the campaign engine, frozen comparisons, and background deliveries;
+independent cross-review found and fixed lost-ack workflow identity, cancellation
+while a driver holds its lease, and comparison retry identity after closing its
+panel. Uncertain execution remains inspectable and is not replayed.
+
+The native lane passed **95 tests** in a plain Python 3.14.7 environment without
+FCC. A separate real CLI smoke used that interpreter and a private Git fixture
+to run pool initialization and campaign create/status/pause/resume/cancel; no
+worker was dispatched. The 18 campaign tests exercise real SQLite/Git state,
+concurrent drivers, native request construction, restart, budget reservations,
+deadlines and cancellation. Model dispatch is suppressed in those fixtures.
+
+The full local regression run executed **1,213 tests in 287.715 seconds: 1,209
+passed, four skipped, none failed**. The skips were three optional LibreOffice
+fixtures and one optional Serena fixture. Installed-Claude loopback, headless
+Chromium and REA checks were enabled. Two additional comparison regressions
+passed in the focused coverage run below. The final startup-order correction
+and its new regression passed a subsequent **45-test** HTTP/server/native run:
+invalid comparison state is rejected before the job scheduler starts. That
+correction was also independently reviewed. CI checks the final published tree;
+the earlier full local run does not include these three added test cases.
+
+Focused execution of campaign, comparison, delivery, existing job and HTTP tests
+passed **73 tests** under coverage.py 7.16.2 with branch measurement. The measured
+files are the campaign engine (221/240 lines, 76/90 branches), comparison service
+(241/265 lines, 90/110 branches), and job manager including deliveries (574/646
+lines, 223/266 branches). Each exceeds 80% on both measures. Aggregate counts are
+1,036/1,151 lines and 389/466 branches; the published strict coverage checker
+accepts the report. This is focused coverage of these three modules, not a claim
+of whole-repository coverage or exhaustive fault detection.
+
+Real headless Chromium against an isolated loopback fixture passed **13 browser
+tests**: existing results/artifacts, attention, native plan defaults, A/B hiding
+and reveal, untrusted text, blank initial vote, mobile layout, UTF-8 limits,
+create retry after a lost response, follow-up origin navigation and separate
+seen/accepted states. Desktop and mobile screenshots were visually inspected.
+HTTP tests separately use actual JobManager persistence/local echo processes
+to verify the new routes, CSRF/session checks and absence of implicit acceptance.
+
+The production UI build changed JavaScript from 348,612 to **357,240 bytes**
+(+8,628; 2.47%). Its initial `app.js` grew by **744 bytes**; the new comparison
+chunk is 5,987 bytes and the existing lazy job-detail chunk is 12,520 bytes.
+Only manifest-listed outputs are counted, excluding stale ignored build files.
+No npm/Python dependency or default worker instruction/catalog was added.
+Documentation links, fenced examples, workflow schema, shell syntax and native
+CLI arguments were checked. The standalone campaign guide includes a parent
+prompt without adding it to ordinary worker context.
+
+Private evidence is under `output/odysseus-adoption/` in the development checkout:
+fixture logs, coverage JSON, CLI smoke record, UI manifest measurements and
+screenshots. No live Anthropic authentication/model request, production upgrade,
+external notification or unattended infinite maintenance run was exercised.
+
+
 ## 2026-10-13 — repository maintenance prompt and coverage example
 
 The [maintenance pack](examples/repository-maintenance/README.md) was checked

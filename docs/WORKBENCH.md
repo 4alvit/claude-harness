@@ -11,6 +11,11 @@ evidence checks, preview bounds and troubleshooting.
 
 ## What works
 
+- [Compare results](WORKBENCH_COMPARISONS.md) from matching completed tasks as
+  A/B, with source reveal after an explicit vote, and
+  [background follow-ups](WORKBENCH_DELIVERIES.md) that return retained evidence
+  to their original task without duplicate notifications.
+
 - A cross-project [Attention panel](WORKBENCH_ATTENTION.md) for outstanding
   inspections, failures, result reviews and plan proposals, with host-observed
   queue reasons and output timing. It does not infer model progress from silence.
