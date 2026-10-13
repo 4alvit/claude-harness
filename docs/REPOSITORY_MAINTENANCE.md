@@ -13,12 +13,13 @@ harness MCP coordinator. The parent and workers use one installed CLI with
 separate contexts; this example does not require Codex or a remote agent fleet.
 See the native guide's [Linux boundary](NATIVE_CLAUDE.md#the-same-setup-on-linux).
 
-The outer campaign described here is **an operator protocol, not an installed
-campaign engine**. The harness implements bounded code workflows and durable
-worker evidence. It does not automatically enforce the campaign JSON, count
-outer iterations, schedule future sessions, push, merge or grant acceptance.
-The parent coordinator performs those steps. A prompt cannot replace missing
-tools, authentication, forge permissions, a running host or an external scheduler.
+The outer campaign described here is **an operator protocol**. Its charter and
+checkpoint JSON are not runtime configuration. The optional
+[finite campaign engine](CAMPAIGNS.md) has a separate enforced schema for
+bounded workflow attempts, job reservations, an absolute deadline and interval
+scheduling. It does not enforce this charter, integrate candidates, push, merge
+or grant acceptance. The parent coordinator performs those steps. A prompt
+cannot replace missing tools, authentication, forge permissions or a running host.
 
 ## Define success before delegating
 
@@ -201,8 +202,9 @@ extra reviewers and CI repairs, not only workflow jobs.
   example, at most five attempts and eight hours each) when new failures,
   issues, dependency changes or review evidence justify work. Between epochs,
   become idle. A supervisor must enforce one owner, durable counters, pause/
-  cancellation, wakeup policy and resource limits. This repository does not
-  install that supervisor; a prompt alone cannot run while its host is stopped.
+  cancellation, wakeup policy and resource limits. The [finite engine](CAMPAIGNS.md)
+  can drive each explicitly created epoch; it does not install a perpetual
+  supervisor or renew budgets. A prompt alone cannot run while its host is stopped.
 
 See the [launch variants](examples/repository-maintenance/README.md#launch-variants).
 The sample aggregate job limit counts every dispatched agent session; the

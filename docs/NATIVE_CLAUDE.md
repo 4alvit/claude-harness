@@ -12,6 +12,11 @@ For ongoing GitHub/GitLab maintenance, use the separate
 review, strict coverage gates, CI repair, verified merge and 2/5/300/continuous
 operator variants, with explicit limits on what a prompt can automate.
 
+The optional [finite campaign CLI](CAMPAIGNS.md) now persists attempt/job
+limits and interval scheduling around those bounded workflows. It uses the
+same native pool and standard-library Python. The parent still reviews each
+iteration and performs authorized publication; no extra AI client is required.
+
 - [Requirements and architecture](#requirements-and-architecture)
 - [The same setup on Linux](#the-same-setup-on-linux)
 - [Fresh installation](#fresh-installation)

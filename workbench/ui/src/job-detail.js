@@ -1,6 +1,6 @@
 // Loaded only when the owner opens a job. Never interpret report or artifact text as HTML.
 export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, jobObservation, providerName, timestamp,
-  runningJobStates, completeJobStates, copyText, toast, refreshState, getAuthGeneration }) {
+  runningJobStates, completeJobStates, copyText, toast, refreshState, getAuthGeneration, openRelated, openJob }) {
   const stylesheet = el('link'); stylesheet.rel = 'stylesheet';
   stylesheet.href = new URL('./job-detail.css', import.meta.url).href; document.head.append(stylesheet);
   const dialog = $('job-detail-dialog'), panel = $('job-result-panel');
@@ -15,6 +15,7 @@ export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, 
     session = null; panel.replaceChildren();
     for (const id of ['job-detail-output', 'job-detail-task', 'job-detail-meta', 'job-detail-note', 'job-detail-observation']) $(id).replaceChildren();
     $('job-output-copy').disabled = true; formError('job-detail-error', '');
+    $('job-deliveries').replaceChildren(); $('job-related').disabled = true;
   }
   function close() { clear(); dialog.close(); $('resolve-dialog').close(); }
   function open(job) {
@@ -26,6 +27,9 @@ export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, 
     refresh();
   }
   function renderJob(job) {
+    session.job = job;
+    $('job-related').disabled = !job.project_id;
+    renderOrigin(session);
     const status = jobStatus(job), meta = [statusBadge(status), el('span', '', providerName(job.provider_id)), el('span', '', timestamp(job.created_at)?.toLocaleString() || '')];
     if (job.exit_code !== undefined && job.exit_code !== null) meta.push(el('span', '', `Exit code ${job.exit_code}`));
     $('job-detail-meta').replaceChildren(...meta); $('job-detail-task').textContent = job.task || '';
@@ -68,8 +72,50 @@ export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, 
           const notice = el('p', 'result-error form-error', `Report and artifacts unavailable. ${error.message} Raw output remains below.`);
           notice.setAttribute('role', 'status'); panel.prepend(notice);
         }),
+        api(`${endpoint(value)}/deliveries`).then((rows) => {
+          if (!alive(value)) return;
+          const signature = JSON.stringify([rows, value.job?.origin_job_id]);
+          if (value.deliveries !== signature) { value.deliveries = signature; renderDeliveries(value, rows); }
+          $('job-deliveries').querySelector('.delivery-error')?.remove();
+        }).catch((error) => {
+          if (!alive(value)) return;
+          $('job-deliveries').querySelector('.delivery-error')?.remove();
+          $('job-deliveries').append(el('p', 'delivery-error form-error', `Background results unavailable. ${error.message}`));
+        }),
       ]);
     } finally { value.busy = false; }
+  }
+  function renderOrigin(value) {
+    const container = $('job-deliveries'), previous = container.querySelector('[data-origin]');
+    if (previous && previous.dataset.origin === value.job?.origin_job_id) return;
+    previous?.remove();
+    if (value.job?.origin_job_id) {
+      const link = button('Return to original task', () => openJob({ id: value.job.origin_job_id, task: 'Loading original task…' }), 'text-button');
+      link.dataset.origin = value.job.origin_job_id; container.prepend(link);
+    }
+  }
+  function renderDeliveries(value, rows) {
+    const container = $('job-deliveries'); container.replaceChildren();
+    renderOrigin(value);
+    if (!rows.length) return;
+    container.append(el('h3', '', `Background results (${rows.filter((row) => !row.acknowledged_at).length} unread)`),
+      el('p', 'field-help', 'Open the evidence before accepting a result. Marking it read only clears this notification.'));
+    for (const row of rows) {
+      const card = el('section', 'result-report'), actions = el('div', 'result-artifact-actions');
+      card.append(el('p', '', row.summary), el('p', 'field-help', `Current status: ${row.current_status}`));
+      actions.append(button('Open evidence', () => openJob({ id: row.child_job_id, task: 'Loading background task…' }), 'text-button'));
+      if (!row.acknowledged_at) {
+        const seen = button('Mark read', async () => {
+          seen.disabled = true;
+          try {
+            await api(`/api/deliveries/${encodeURIComponent(row.id)}/acknowledge`, { method: 'POST', body: {} });
+            if (alive(value)) { value.deliveries = null; await refresh(); }
+          } catch (error) { if (alive(value)) formError('job-detail-error', error); }
+          finally { if (seen.isConnected) seen.disabled = false; }
+        }, 'text-button'); actions.append(seen);
+      } else actions.append(el('span', 'field-help', 'Read'));
+      card.append(actions); container.append(card);
+    }
   }
   function renderResult(value, result) {
     value.preview++;
@@ -161,6 +207,7 @@ export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, 
     }
   }
   $('job-output-copy').addEventListener('click', () => copyText($('job-detail-output').textContent, 'Job output copied.'));
+  $('job-related').addEventListener('click', () => { if (alive(session) && session.job?.project_id) openRelated(session.job); });
   for (const action of ['cancel', 'accept']) $(`job-${action}`).addEventListener('click', () => act(action));
   for (const action of ['resolve', 'acknowledge']) $(`job-${action}`).addEventListener('click', () => {
     if (!alive(session) || session.action) return;

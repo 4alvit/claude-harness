@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "check": "node --check src/app.js && node --check src/job-detail.js && node --check build.mjs",
+    "check": "node --check src/app.js && node --check src/job-detail.js && node --check src/comparisons.js && node --check build.mjs",
     "test:browser": "node --test tests/result-panels.mjs"
   },
   "dependencies": {

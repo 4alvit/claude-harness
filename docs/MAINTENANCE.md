@@ -163,6 +163,12 @@ the same retained job; do not replay it. See
   uncertain dispatch, shared desktop ownership and independently checked result
   semantics. Verified memory is an explicit host attestation/retrieval API in
   `lib/verified_memory.py`; never turn worker reports into accepted receipts.
+  Finite outer schedules belong in `lib/coordinator_campaigns.py` and
+  `bin/coordinator-campaign`; preserve reservations, fixed deadlines, explicit
+  review and cancellation propagation without replaying uncertain workflows.
+  Workbench comparisons belong in `workbench/comparisons.py`; origin deliveries
+  belong in the jobs transaction. Votes and seen records must remain separate
+  from acceptance, and optional panels must not enlarge every worker's context.
 - Public web tools belong in `web/`. Preserve public-address checks, DNS pinning,
   redirect validation, bounded responses, source fingerprints, and explicit
   provider failure reporting. Do not add saved cookies, credentials, or paid

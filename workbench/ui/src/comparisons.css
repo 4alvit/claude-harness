@@ -1,0 +1,10 @@
+.comparison-dialog { width: min(1080px, calc(100vw - 32px)); }
+.comparison-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 20px 0; }
+.comparison-candidate, .comparison-reveal { border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; background: var(--terminal); }
+.comparison-text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.6; max-height: 55vh; overflow-y: auto; }
+.comparison-reveal { margin: 12px 0; display: grid; gap: 12px; }
+.comparison-hash { overflow-wrap: anywhere; font: 12px monospace; }
+.comparison-history { margin-top: 24px; }
+.comparison-saved { display: block; margin: 12px 0; text-align: left; overflow-wrap: anywhere; }
+.comparison-dialog form > .button { margin-top: 16px; }
+@media (max-width: 700px) { .comparison-grid { grid-template-columns: 1fr; } }

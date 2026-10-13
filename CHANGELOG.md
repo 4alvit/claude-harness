@@ -6,6 +6,19 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — reviewed campaigns and Workbench evidence
+
+- Add a native-compatible finite campaign CLI over existing code workflows,
+  with immutable policy, durable reservations/deadline, intervals, pause/cancel,
+  explicit host review and no replay of uncertain work.
+- Add lazy Workbench A/B comparison of matching existing task results, frozen
+  evidence hashes and immutable votes with identity reveal after voting.
+- Add origin-bound background jobs and transactional result notifications.
+  Reading a delivery or voting does not accept a result or trigger a model.
+- Document installation, APIs, limitations and the independently implemented
+  [Odysseus-inspired patterns](docs/ODYSSEUS_ADOPTION.md). No new runtime
+  dependencies or default worker instructions are added.
+
 ## Unreleased — repository maintenance examples
 
 - Add a native-only parent prompt and English operator guide for GitHub/GitLab

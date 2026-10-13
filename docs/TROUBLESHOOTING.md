@@ -1,5 +1,9 @@
 # Troubleshooting and recovery
 
+For new review/scheduling features, see [campaign recovery](CAMPAIGNS.md#pause-resume-cancel-and-failure-recovery),
+[comparison troubleshooting](WORKBENCH_COMPARISONS.md#installation-and-troubleshooting)
+and [background-result troubleshooting](WORKBENCH_DELIVERIES.md#installation-and-troubleshooting).
+
 For `claude-native` installations, start with [native troubleshooting](NATIVE_CLAUDE.md#troubleshooting-and-upgrades).
 No FCC proxy, OpenCode or agy is required. Check native CLI compatibility and
 local authentication with `python3 bin/doctor --profile workspace`; use

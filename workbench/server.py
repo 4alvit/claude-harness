@@ -27,6 +27,7 @@ from .jobs import JobManager
 from .environments import DisabledEnvironments, EnvironmentManager, guest_provider
 from .execution import ExecutionRouter
 from .plans import PlanManager
+from .comparisons import ComparisonManager
 from .results import read_result
 from .operations import build_registry, job_view
 from lib.operation_contracts import parse_json
@@ -59,7 +60,7 @@ async def dispose_attachment(fd, process):
 
 
 class Workbench:
-    def __init__(self, state_dir, config, port, *, terminals=None, jobs=None, environments=None, plans=None):
+    def __init__(self, state_dir, config, port, *, terminals=None, jobs=None, environments=None, plans=None, comparisons=None):
         self.state = private_dir(state_dir)
         self.config = copy.deepcopy(config)
         self.native_only = self.config.get("backend") == "claude-native"
@@ -105,6 +106,8 @@ class Workbench:
         self.jobs = jobs or JobManager(self.state / "jobs", self.projects, self.config["providers"],
             max_running=config.get("max_running", 2), executor=self.executor)
         self.plans = plans or PlanManager(self.state / "plans", self.jobs,
+            result_reader=lambda job: read_result(job, self.config["providers"]))
+        self.comparisons = comparisons or ComparisonManager(self.state / "comparisons", self.jobs,
             result_reader=lambda job: read_result(job, self.config["providers"]))
         self.operations = build_registry(self.jobs, self.config["providers"])
 
@@ -278,7 +281,8 @@ class Workbench:
             "providers": providers, "commands": [{"id": key, "name": item.get("name", key),
                 "project_types": ["host", "vm"] if key == "shell" else ["host"]} for key, item in self.config["commands"].items()],
             "terminals": await asyncio.to_thread(self.terminals.list), "jobs": [job_view(job) for job in self.jobs.summaries()],
-            "plans": self.plans.summaries(), "environments": await asyncio.to_thread(self.environments.list),
+            "plans": self.plans.summaries(),
+            "environments": await asyncio.to_thread(self.environments.list),
             "environment_capability": capability})
 
     async def create_project(self, request):
@@ -436,10 +440,39 @@ class Workbench:
 
     async def submit_job(self, request):
         data = await object_body(request)
+        if set(data) - {"project_id", "provider_id", "task", "timeout_seconds", "idempotency_key", "origin_job_id"}:
+            raise ValueError("Unknown job fields")
         async with self.project_lock:
             value = await self.jobs.submit(data["project_id"], data["provider_id"], data["task"],
-                timeout_seconds=data.get("timeout_seconds", 600), idempotency_key=data.get("idempotency_key"))
+                timeout_seconds=data.get("timeout_seconds", 600), idempotency_key=data.get("idempotency_key"),
+                origin_job_id=data.get("origin_job_id"))
         return web.json_response(job_view(value, True), status=201)
+
+    async def list_deliveries(self, request):
+        return web.json_response(self.jobs.deliveries(request.match_info["id"]))
+
+    async def acknowledge_delivery(self, request):
+        if await object_body(request):
+            raise ValueError("Delivery acknowledgement takes no fields")
+        return web.json_response(await self.jobs.acknowledge_delivery(request.match_info["id"]))
+
+    async def list_comparisons(self, request):
+        return web.json_response(self.comparisons.summaries())
+
+    async def create_comparison(self, request):
+        data = await object_body(request)
+        if set(data) - {"job_ids", "criterion", "idempotency_key"}:
+            raise ValueError("Unknown comparison fields")
+        return web.json_response(await self.comparisons.create(**data), status=201)
+
+    async def get_comparison(self, request):
+        return web.json_response(self.comparisons.get(request.match_info["id"]))
+
+    async def vote_comparison(self, request):
+        data = await object_body(request)
+        if set(data) - {"choice", "note"}:
+            raise ValueError("Unknown vote fields")
+        return web.json_response(await self.comparisons.vote(request.match_info["id"], **data))
 
     async def list_plans(self, request):
         return web.json_response(self.plans.summaries())
@@ -616,6 +649,16 @@ class Workbench:
         return web.FileResponse(path)
 
     async def lifecycle(self, app):
+        # Validate saved review state before a job scheduler can dispatch work.
+        await self.comparisons.start()
+        try:
+            async with self.execution_lifecycle():
+                yield
+        finally:
+            await self.comparisons.stop()
+
+    @contextlib.asynccontextmanager
+    async def execution_lifecycle(self):
         await self.jobs.start()
         try:
             if hasattr(self.environments, "recover_interrupted"):
@@ -658,6 +701,11 @@ class Workbench:
             web.get("/api/jobs/{id}/artifacts/{artifact_id}", self.get_artifact),
             web.post("/api/jobs/{id}/accept", self.accept_job), web.post("/api/jobs/{id}/resolve", self.resolve_job),
             web.post("/api/jobs/{id}/acknowledge", self.acknowledge_job),
+            web.get("/api/jobs/{id}/deliveries", self.list_deliveries),
+            web.post("/api/deliveries/{id}/acknowledge", self.acknowledge_delivery),
+            web.get("/api/comparisons", self.list_comparisons), web.post("/api/comparisons", self.create_comparison),
+            web.get("/api/comparisons/{id}", self.get_comparison),
+            web.post("/api/comparisons/{id}/vote", self.vote_comparison),
             web.get("/api/plans", self.list_plans), web.post("/api/plans", self.create_plan),
             web.get("/api/plans/{id}", self.get_plan), web.post("/api/plans/{id}/run", self.run_plan),
             web.post("/api/plans/{id}/cancel", self.cancel_plan), web.post("/api/plans/{id}/accept", self.accept_plan),
