@@ -29,6 +29,26 @@ def _existing_store():
     return ManagedConfigStore()
 
 
+def _configuration_read_error(store) -> str:
+    """Explain unsupported schemas without leaking parser errors or values."""
+    generic = "Cannot read an existing valid FCC configuration; initialize or repair FCC first"
+    try:
+        from free_claude_code.config.env_files import FCC_CONFIG_SCHEMA_ENV, dotenv_values_from_file
+        from free_claude_code.config.env_migrations import CONFIG_SCHEMA_VERSION
+        managed = dotenv_values_from_file(store.path)
+    except (ImportError, AttributeError, OSError, TypeError, ValueError):
+        return generic
+    schema = managed.get(FCC_CONFIG_SCHEMA_ENV)
+    if schema == "1" and CONFIG_SCHEMA_VERSION == "2":
+        return ("FCC configuration uses schema 1; installed FCC requires schema 2. "
+                "Back up the configuration and run FCC's explicit configuration migration "
+                "before registering; no configuration was changed")
+    if schema and schema != CONFIG_SCHEMA_VERSION:
+        return ("FCC configuration uses an unsupported schema; use a compatible FCC "
+                "version or its explicit migration before registering; no configuration was changed")
+    return generic
+
+
 def register(*, root: Path = ROOT, check: bool = False) -> dict:
     """Change only OLLAMA_BASE_URL using FCC's optimistic configuration lock."""
     try:
@@ -39,7 +59,7 @@ def register(*, root: Path = ROOT, check: bool = False) -> dict:
     try:
         snapshot = store.read()
     except (OSError, ValueError, TimeoutError):
-        raise RegistrationError("Cannot read an existing valid FCC configuration; initialize or repair FCC first") from None
+        raise RegistrationError(_configuration_read_error(store)) from None
     endpoint = config["base_url"]
     override = snapshot.process.get("OLLAMA_BASE_URL")
     if override is not None and override.strip() != endpoint:

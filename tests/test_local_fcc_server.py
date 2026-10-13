@@ -123,6 +123,29 @@ class LocalSettingsTests(unittest.TestCase):
             self.assertTrue(result["changed"])
             self.assertEqual(dotenv_values_from_file(path), {**values, "OLLAMA_BASE_URL": local_model_runtime.BASE_URL})
 
+    def test_registration_diagnoses_old_schema_without_migrating_or_exposing_values(self):
+        from free_claude_code.config import loader
+        import local_fcc_registration
+        import local_model_runtime
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "synthetic.env"
+            for schema, diagnostic in (("1", "schema 1; installed FCC requires schema 2"),
+                                       ("synthetic-secret-schema", "unsupported schema")):
+                original = (f"FCC_CONFIG_SCHEMA={schema}\nMODEL=open_router/openrouter/free\n"
+                            "OPENROUTER_API_KEY=synthetic-private-value\n")
+                path.write_text(original)
+                with patch.object(loader, "managed_env_path", return_value=path), \
+                        patch.object(loader, "config_lock_path", return_value=Path(directory) / "config.lock"), \
+                        patch.object(loader.ManagedConfigStore, "initialize", side_effect=AssertionError("No implicit migration")), \
+                        patch.object(loader.ManagedConfigStore, "commit", side_effect=AssertionError("No unsupported write")), \
+                        patch.object(local_model_runtime, "verify_config", return_value={"base_url": local_model_runtime.BASE_URL, "model": local_model_runtime.MODEL}):
+                    for check in (False, True):
+                        with self.assertRaises(local_fcc_registration.RegistrationError) as caught:
+                            local_fcc_registration.register(check=check)
+                        self.assertIn(diagnostic, str(caught.exception))
+                        self.assertNotIn("synthetic", str(caught.exception))
+                        self.assertEqual(path.read_text(), original)
+
     def test_cloud_environment_is_not_loaded_and_all_aliases_stay_local(self):
         selected = selection()
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": "synthetic-secret", "OLLAMA_BASE_URL": "https://example.invalid", "MODEL_FALLBACKS": "open_router/openrouter/free", "ANTHROPIC_AUTH_TOKEN": "synthetic-other"}):

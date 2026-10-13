@@ -6,6 +6,7 @@ changes a global setting, reads FCC credentials, or installs a login service.
 from __future__ import annotations
 
 import argparse
+import errno
 from contextlib import contextmanager
 import datetime as dt
 import fcntl
@@ -381,8 +382,22 @@ def _check_install(root: Path = ROOT) -> dict:
 
 
 def _port_available() -> bool:
+    # BSD permits a reusable loopback bind beside a wildcard listener. Only
+    # an actively refused connection establishes that no listener answered;
+    # timeouts and other errors are inconclusive and must fail closed.
+    with socket.socket() as connection:
+        connection.settimeout(0.25)
+        try:
+            if connection.connect_ex(("127.0.0.1", PORT)) != errno.ECONNREFUSED:
+                return False
+        except OSError:
+            return False
     with socket.socket() as probe:
         try:
+            # Match the server's address-reuse policy: closed connections in
+            # TIME_WAIT must not look like an active listener after shutdown.
+            # Do not use SO_REUSEPORT, which could share a live listener.
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind(("127.0.0.1", PORT))
             return True
         except OSError:
@@ -476,6 +491,8 @@ class _DownloadProgress:
         self.started = self.clock()
         self.last_print = self.started
         self.latest = None
+        self.digest = None
+        self.retry_pending = False
         self.stop_event = threading.Event()
         self.lock = threading.Lock()
         self.thread = None
@@ -496,9 +513,15 @@ class _DownloadProgress:
     def update(self, event):
         total, completed = event.get("total"), event.get("completed")
         if type(total) is int and type(completed) is int and total > 0 and 0 <= completed <= total:
+            digest = event.get("digest")
+            if not isinstance(digest, str) or not re.fullmatch(r"(?:sha256:)?[0-9a-f]{64}", digest):
+                digest = None
             with self.lock:
                 first = self.latest is None
+                if not first and digest is not None and digest == self.digest and completed < self.latest[0]:
+                    self.retry_pending = True
                 self.latest = (completed, total)
+                self.digest = digest
                 if first:
                     self._print(self.clock())
 
@@ -515,6 +538,10 @@ class _DownloadProgress:
         else:
             completed, total = self.latest
             progress = f"{completed / 1024**3:.2f} / {total / 1024**3:.2f} GiB ({completed * 100 / total:.1f}%)"
+        if self.retry_pending:
+            print("Ollama is retrying data: its reported completed-byte count decreased for the same layer. "
+                  "Final integrity verification is still pending.", file=self.stream, flush=True)
+            self.retry_pending = False
         print(f"Model download: {progress}; elapsed {elapsed // 60}m {elapsed % 60}s", file=self.stream, flush=True)
         self.last_print = now
 

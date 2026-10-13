@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -195,6 +196,32 @@ class LocalModelRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(runtime.LocalModelError, "not configured"):
                 runtime._check_install(self.root)
 
+    def test_port_probe_rejects_active_loopback_and_wildcard_listeners(self):
+        for address in ("127.0.0.1", "0.0.0.0"):
+            with self.subTest(address=address), socket.socket() as listener:
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                listener.bind((address, 0))
+                listener.listen()
+                with patch.object(runtime, "PORT", listener.getsockname()[1]):
+                    self.assertFalse(runtime._port_available())
+
+    def test_port_probe_allows_restart_with_closed_connection_in_time_wait(self):
+        with socket.socket() as listener, socket.socket() as client:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            address = listener.getsockname()
+            client.settimeout(2)
+            client.connect(address)
+            accepted, _ = listener.accept()
+            accepted.close()  # Server initiates close and retains TIME_WAIT.
+            self.assertEqual(client.recv(1), b"")
+        with socket.socket() as raw_probe:
+            with self.assertRaises(OSError):
+                raw_probe.bind(address)
+        with patch.object(runtime, "PORT", address[1]):
+            self.assertTrue(runtime._port_available())
+
     def test_alive_unready_child_does_not_spawn_duplicate(self):
         runtime._write_json(self.server_path, self.state())
         with patch.object(runtime, "_same_process", return_value=True), patch.object(runtime, "_require_server", side_effect=runtime.LocalModelError("not ready")), patch.object(runtime.subprocess, "Popen") as spawn:
@@ -353,6 +380,40 @@ class LocalModelRuntimeTests(unittest.TestCase):
         progress.heartbeat()
         self.assertIn("waiting for progress", output.getvalue())
         self.assertNotIn("SECRET", output.getvalue())
+
+    def test_same_layer_progress_rollback_is_reported_once_per_heartbeat(self):
+        clock = [0]
+        output = io.StringIO()
+        progress = runtime._DownloadProgress(clock=lambda: clock[0], stream=output)
+        event = {"digest": "sha256:" + "a" * 64, "total": 4 * 1024**3, "status": "SECRET"}
+        progress.update({**event, "completed": 3 * 1024**3})
+        clock[0] = 5
+        progress.update({**event, "completed": 5 * 1024**3 // 2})
+        progress.update({**event, "completed": 2 * 1024**3})
+        self.assertNotIn("retrying", output.getvalue())
+        clock[0] = 30
+        progress.heartbeat()
+        self.assertIn("reported completed-byte count decreased for the same layer", output.getvalue())
+        self.assertIn("Final integrity verification is still pending", output.getvalue())
+        self.assertIn("2.00 / 4.00 GiB (50.0%); elapsed 0m 30s", output.getvalue())
+        clock[0] = 60
+        progress.heartbeat()
+        self.assertEqual(output.getvalue().count("Ollama is retrying data"), 1)
+        self.assertNotIn("SECRET", output.getvalue())
+
+    def test_new_or_unidentified_layer_does_not_report_a_retry(self):
+        for first, second in (("a" * 64, "b" * 64), ("a" * 64, None),
+                              (None, None), ("SECRET", "SECRET")):
+            with self.subTest(first=first, second=second):
+                clock = [0]
+                output = io.StringIO()
+                progress = runtime._DownloadProgress(clock=lambda: clock[0], stream=output)
+                progress.update({"digest": first, "total": 100, "completed": 90})
+                progress.update({"digest": second, "total": 100, "completed": 10})
+                clock[0] = 30
+                progress.heartbeat()
+                self.assertNotIn("retrying", output.getvalue())
+                self.assertNotIn("SECRET", output.getvalue())
 
     def test_progress_thread_stops_on_context_exit(self):
         progress = runtime._DownloadProgress(stream=io.StringIO())

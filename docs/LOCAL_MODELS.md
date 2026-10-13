@@ -6,7 +6,8 @@ model instead of a cloud model. This is an explicit FCC route, selected with
 download model weights or start a model server.
 
 This guide describes the reviewed **Ollama 0.40.3** runtime and one pinned model.
-It does not promise that a local model matches Claude on arbitrary tasks.
+The local route remains **experimental**. It does not promise that a local
+model matches Claude on arbitrary tasks.
 Use bounded work, independent checks, and the existing reporting and acceptance
 contracts. A successful server health check is not a successful coding task.
 
@@ -119,7 +120,9 @@ download command again to let Ollama resume reusable partial data. The helper
 still requires the final pinned digest and metadata checks before accepting
 the configuration. A controlled interruption/resume check on October 13
 preserved **1,056,096,448 bytes** of partial data with the same server process;
-that observation does not establish a completed download or working inference.
+the resumed download later completed and passed the pin checks. Download
+completion and subsequent inference were checked separately; see
+[Validation](VALIDATION.md) for the measured results and failed attempts.
 
 `verify` checks the owned server, pinned version, installed model digests,
 declared tool capabilities and model context settings. It does not generate text
@@ -151,13 +154,29 @@ criteria. For example:
 bin/harness run --backend fcc --model local --profile workspace \
   --workdir /ABSOLUTE/PATH/TO/REPOSITORY \
   --task-file /ABSOLUTE/PATH/TO/task.md \
-  --only-tools Read,Write --timeout 600 --max-turns 8
+  --only-tools Read,Write --timeout 600 --max-turns 20
 ```
 
 Add `Bash`, `Edit`, or another exact tool name only when the task needs it and
 the selected profile exposes it. The reporting tool remains managed by the
-harness. Use `bin/harness profiles --backend fcc` to inspect profiles. An
-interactive local session uses the same route:
+harness. Use `bin/harness profiles --backend fcc` to inspect profiles.
+
+Make the final reporting step explicit in the task. The live model sometimes
+used incorrect argument keys or repeated an already recorded report. This
+short ending helped the fresh validation tasks:
+
+> Call report_result with exactly these keys: outcome, summary, evidence,
+> changes, blockers. Use real JSON arrays for evidence, changes and blockers,
+> not strings containing arrays. A validation error is not a recorded report;
+> correct its arguments before finishing. After a successful report response,
+> do not call more tools: finish with the plain text DONE. If the tool returns
+> REPORT_EXISTS, do not retry; finish with DONE.
+
+Keep timeout and turn caps finite. The successful code fixture used 20 turns
+and explicit report formatting; its earlier 12-turn attempt failed despite a
+correct patch. More turns alone do not establish reliability. Check the saved
+result independently and preserve failed attempts. An interactive local
+session uses the same route:
 
 ```bash
 bin/harness interactive --backend fcc --model local --profile workspace \
@@ -247,6 +266,17 @@ an M5-specific binary, special M5 optimization, a throughput target or a
 particular memory footprint. Keep measured values and their task/context
 conditions in [Validation](VALIDATION.md).
 
+The October 13 live check observed ARM64 `llama-server`, Metal placement of
+49/49 layers, `100% GPU`, a 65,536-token allocation, Flash Attention and a
+3,264 MiB Q8 KV cache. Ollama reported 22,040,029,428 bytes allocated on the
+GPU. A short warm sample generated 178 tokens at about 82.29 tokens/second;
+the host snapshot showed zero swap use and 22% free memory. These are measured
+conditions for that sample, not guaranteed memory headroom or coding-task
+throughput. The full validation record includes both passing and failing
+live tasks. The lifecycle check found and corrected a port-reuse issue after
+shutdown. Immediate restart, refusal while the model server was stopped,
+metadata verification and a fresh protocol/tool-roundtrip probe then passed.
+
 ## Repeatable checks
 
 The focused tests use synthetic local endpoints and temporary fixtures. Run
@@ -305,8 +335,8 @@ pathlib.Path(sys.argv[2]).write_text(json.dumps({"input_text": source,
 PY
 bin/harness run --backend fcc --model local --profile workspace \
   --workdir "$local_check_dir" --only-tools Read,Write \
-  --timeout 600 --max-turns 8 \
-  --prompt 'Read input.json. Write output.json with exactly two fields: nonce copied unchanged, and doubled containing each input value multiplied by two in the original order. Read output.json back and report the observed result. Leave input.json unchanged. Do not use any other task tools.'
+  --timeout 600 --max-turns 20 \
+  --prompt 'Read input.json. Write output.json with exactly two fields: nonce copied unchanged, and doubled containing each input value multiplied by two in the original order. Read output.json back and report the observed result. Leave input.json unchanged. Do not use any other task tools. Call report_result with exactly the keys outcome, summary, evidence, changes, blockers; use real JSON arrays for the last three. Correct any report validation error. After a successful report or REPORT_EXISTS, call no more tools and finish with the plain text DONE.'
 python3 - "$local_check_dir" "$local_check_expected" <<'PY'
 import json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
@@ -361,6 +391,20 @@ This is **local inference, not a whole-machine network sandbox**. In particular:
   Process identity and configuration checks prevent accidental cross-routing;
   they do not defend against another program with the same user's authority.
 
+A live file task passed with an additional macOS sandbox on the FCC launcher
+and its Claude/reporting children; a non-loopback connection returned `EPERM`.
+The parent harness remained outside that sandbox for process-ownership checks,
+and the Mac itself remained online. This was an explicit validation fixture,
+not a sandbox automatically installed by `--model local` or proof that all
+optional tools work offline. The first sandboxed attempt failed after repeated
+reports; a fresh task with the stop-after-report instruction completed. Details
+and run identifiers are in [Validation](VALIDATION.md).
+
+Claude CLI may display estimated USD costs even when it labels the model's
+cost basis unknown or provider first-party. These CLI estimates are not actual
+Ollama provider charges and do not establish cloud inference. Use route and
+runtime evidence to identify where generation occurred.
+
 ### Ordinary FCC model picker
 
 Registration in an existing ordinary FCC installation is a separate, optional
@@ -380,12 +424,22 @@ override or concurrent configuration change causes a failure instead of an
 overwrite. `FCC_PYTHON` can point to the interpreter of the existing FCC
 installation if it is not at the standard uv path.
 
+Registration neither creates a missing FCC configuration nor migrates an old
+schema. If it reports schema 1 while the installed FCC requires schema 2,
+follow the separate [FCC configuration migration guide](LOCAL_MODEL_FCC_MIGRATION.md)
+to back up and explicitly migrate first. On the reviewed installation, the
+migration preserved effective settings and credential semantics; the subsequent
+registration changed only the Ollama endpoint and a repeat made no changes.
+
 The command does not start, reload or restart ordinary FCC. Start or reload that
 application through its usual operator controls so it reads the new endpoint.
 In its Admin UI, use the **Ollama provider test** to discover the installed
 models: an unreferenced provider is not necessarily discovered automatically.
 Check the actual picker after discovery; registration alone does not prove a
-running UI has refreshed.
+running UI has refreshed. The live validation exercised FCC's actual
+`ProviderRuntimeManager.refresh_provider('ollama')` under a local network guard
+and discovered both installed models. It did not refresh or inspect an ordinary
+FCC UI.
 
 The exact full model reference can also be passed through the ordinary FCC
 launcher:
@@ -436,6 +490,12 @@ Ollama application or the ordinary cloud proxy. Stopping does not delete weights
   files and the owned server, then repeat the explicit `download` command to
   resume. A verified ready configuration skips the registry; ordinary task
   commands never repair a missing model by fetching weights.
+- **Download percentage moves backwards:** Ollama can subtract in-flight bytes
+  when retrying a stalled part. A lower completed-byte count for the same layer
+  produces a retry explanation at the next progress heartbeat. This is reported
+  transfer progress, not final integrity verification or evidence that files
+  were deleted. Keep partial files; their disk size is not a completion check.
+  The final pinned digest and model metadata checks still apply.
 - **Source/model digest mismatch:** the registry tag or managed model changed.
   Stop and review the pin or local modification. A new upstream release needs
   source review and repeatable validation before changing the accepted digest.

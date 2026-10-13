@@ -17,6 +17,14 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   loopback Ollama endpoint; cloud fallback and image inputs are rejected.
 - Preserve conservative request admission, exact tools and independent
   acceptance. Local health and model self-reports are not task acceptance.
+- Add explicit registration of the local endpoint in ordinary FCC, preserving
+  model choices and credentials. Diagnose legacy FCC configuration schemas
+  without silently migrating them; document a separate verified migration.
+- Explain download progress rollbacks during upstream retries. Record measured
+  Apple Silicon execution and successful bounded tasks alongside failed
+  reporting attempts, so installation readiness is distinct from model quality.
+- Allow immediate local-server restart after closed TCP connections while
+  rejecting active loopback or wildcard listeners before launch.
 - Document installation, model selection, native/Metal verification, offline
   boundaries and troubleshooting in [Local models](docs/LOCAL_MODELS.md).
 
