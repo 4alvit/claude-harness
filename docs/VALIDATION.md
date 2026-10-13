@@ -1,5 +1,120 @@
 # Validation on this Mac
 
+## 2026-10-13 — optional local FCC model installation
+
+The [local-model integration](LOCAL_MODELS.md) was developed from `cfacc409`
+with separate implementation and review agents. The target Mac has an Apple
+M5 Pro, 48 GiB unified memory and macOS 26.7.1. The official pinned Ollama
+0.40.3 archive and Qwen3-Coder 30B weights installed successfully. Local
+verification accepted source digest
+`06c1097efce0431c2045fe7b2e5108366e43bee1b4603a7aded8f21689e90bca`
+and managed 64K model digest
+`f3cbb8f20aa28cb2436416c62a1ff17865dbe170e457c1e5420c9c030d46f8e7`.
+
+Both executables contain native arm64 slices; macOS `sample` reports ARM64
+execution for the running Ollama server and its `llama-server` inference
+process. The runtime log identifies Apple M5 Pro Metal, 49/49 layers on the
+GPU, Flash Attention and a 3,264 MiB Q8 KV cache. After real generation,
+Ollama reported 65,536 context tokens and 22,040,029,428 bytes for both total
+model allocation and GPU allocation (`100% GPU`). This is observed native
+Apple Silicon/Metal execution, not evidence of an M5-specific binary.
+
+One warm, short prose-generation sample produced 178 tokens in 2.163093
+seconds of generation, approximately 82.29 tokens/second. Its prompt contained
+37 tokens; the full request took 2.312549 seconds. The host snapshot reported
+zero swap use and 22% free memory. These measurements describe that sample,
+not long-context throughput, end-to-end coding speed, a RAM guarantee or a
+comparison with cloud Claude.
+
+The installed Claude 2.1.267 was also exercised against a synthetic provider,
+using the real runner's generated instructions, Read/Write and reporting tools.
+Its initial request measured 15,176 UTF-8 JSON bytes, with a 14,812-byte FCC
+Ollama projection, within the 32,768-unit initial allowance. All three requests
+in that fixture passed admission and a real temporary file was written.
+These measurements are not exact model token counts or model-quality scores.
+
+The final full local fixture run executed **1,293 tests in 306.679 seconds:
+1,289 passed, four explicitly skipped, none failed**. Installed-Claude,
+headless Chromium and installed REA fixtures were enabled; the skips were
+three optional LibreOffice checks and one optional Serena check. The source
+was held fixed throughout this run, including the final port-reuse correction
+and FCC schema diagnostics. An earlier development run invalidated by source
+changes during execution is not counted as successful validation.
+
+The final native-only lane executed 153 tests in a plain Python environment
+without FCC: 151 passed and two installed-Claude catalog checks were skipped
+because their opt-in executable was not set. Those two checks then passed
+separately using the same plain interpreter and the installed Claude CLI.
+
+The native-host guard requires arm64 macOS for both installation and server
+launch, rejecting Rosetta before executing Ollama; read-only checks stay portable.
+After download-progress and FCC schema diagnostics were added, an independent
+focused run passed all 60 runtime, registration and local FCC server tests in
+7.982 seconds. The final port-reuse correction passed 62 focused tests in
+6.247 seconds, including real loopback/wildcard listener rejection and a
+closed-connection TIME_WAIT case. Live shutdown then caused local selection to
+fail without fallback; immediate restart, metadata verification and a fresh
+protocol/tool-roundtrip probe all passed. The bounded connect probe rejects
+active listeners before the reusable bind, avoiding macOS wildcard sharing.
+Repeated runtime installation and model provisioning returned `changed: false`.
+
+Actual model downloading uses direct transport. A controlled downloader-only
+termination and retry retained 1,056,096,448 bytes of partial data with the
+Ollama server left running. The resumed download subsequently completed and
+passed the pinned digest and model metadata checks.
+
+Live tasks used the real Claude CLI, local FCC proxy and installed model:
+
+- File task `20261013T170642Z-1c2b89dc` completed with a valid report. The
+  host independently checked the saved JSON's exact fields and values,
+  integer types, copied nonce and unchanged input.
+- First code task `20261013T170707Z-c6cc145f` correctly repaired an overnight
+  tariff-window defect and its five tests passed, but it used malformed report
+  arguments and reached the 12-turn limit. The harness correctly recorded the
+  run as failed/unverified; correct code alone did not turn it into a pass.
+- Fresh code task `20261013T170845Z-ef40208e` used a 20-turn cap and an explicit
+  reminder of the report's exact keys and JSON array types. It completed with a
+  valid report; an independent rerun passed all five unchanged tests. This
+  was a fresh attempt with different instructions, not a reclassification of
+  the first run.
+- First network-restricted file task `20261013T170923Z-9fb0ed99` wrote the
+  correct file and a valid report, then repeatedly attempted reporting until
+  its 16-turn cap. It correctly remained failed/unverified.
+- Fresh network-restricted task `20261013T171048Z-b75c3fd4` added an explicit
+  stop-after-report instruction. It completed with the observed sequence
+  Read, Write, Read, one report and a plain-text finish; independent file
+  checks passed.
+
+For those restricted tasks, a macOS sandbox denied a non-loopback connection
+with `EPERM` and was inherited by the FCC launcher, Claude CLI and reporting
+children. The parent harness performed process-ownership checks outside the
+sandbox because macOS denied `/bin/ps` inside it. The Mac itself remained
+online. Ollama separately had its cloud feature disabled, and the local proxy
+retained its loopback-only outbound guard. This verifies a bounded task with
+network-restricted task processes; it is not a whole-machine air-gap test or
+a claim that every optional tool works offline.
+
+Host result checks are separate evidence: these runs' stored
+`independently_accepted` flag remains false because no automatic acceptance
+record was written. The model remains experimental. The failed reporting
+attempts show why task-level checks, precise completion instructions and
+bounded retries are still necessary. Claude CLI cost estimates for this
+unknown local model are not actual Ollama provider charges.
+
+The existing FCC configuration required an explicit schema 1-to-2 migration.
+A private mode-0600 backup was made first; comparisons confirmed unchanged
+effective settings, model routes and credential semantics after migration.
+Registration then changed only `OLLAMA_BASE_URL` to `http://127.0.0.1:11435`,
+and repeating registration returned `already_registered` with `changed: false`.
+The actual FCC `ProviderRuntimeManager.refresh_provider('ollama')`, running
+under the local network guard, discovered both the source and managed models.
+No ordinary FCC UI was started, restarted or proven refreshed by this check.
+See the [FCC configuration migration guide](LOCAL_MODEL_FCC_MIGRATION.md).
+
+Private logs and fixtures are in `output/local-live/`, `output/local-*.log` and
+`.runs/` in the development installation. They are not committed. No production
+MCP parent or existing cloud proxy was replaced by these checks.
+
 ## 2026-10-13 — finite campaigns and Workbench result review
 
 The [selected Odysseus patterns](ODYSSEUS_ADOPTION.md) were implemented

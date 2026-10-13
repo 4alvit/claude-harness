@@ -167,7 +167,10 @@ Optional arguments:
   reporting tool; excluding it from this list does not disable reporting.
 - `model`: for FCC, a reviewed alias, exact catalog ID or supported FCC route,
   at most 160 characters. Omission selects the exact-tool modality/profile
-  default; the runner checks the live catalog. For native Claude, use `sonnet`
+  default; the runner checks the live catalog. The optional `local` route checks
+  the pinned local Ollama inventory instead and automatically uses the separate
+  local-only proxy on port 18083. See [local setup and limits](LOCAL_MODELS.md).
+  For native Claude, use `sonnet`
   (default), `opus`, `haiku` or an exact `claude-*` ID, at most 128 characters.
   Native availability is determined by the installed CLI and account, without
   an FCC catalog check. There is no silent provider or payment-mode fallback.

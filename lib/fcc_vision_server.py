@@ -9,11 +9,12 @@ from pathlib import Path
 import sys
 import time
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
 from fcc_vision import compatibility, install
 from context_budget import ContextBudgetError, admit_request
 from token_accounting import HEALTH_KEYS as TOKENIZER_HEALTH_KEYS
-from model_policy import MODEL_HEADER, RUN_HEADER, ROUTING_PROTOCOL, RUN_ID_RE, ModelPolicyError, record_health, select_model
+from model_policy import MODEL_HEADER, RUN_HEADER, ROUTING_PROTOCOL, RUN_ID_RE, ModelPolicyError, is_local_model, record_health, select_model
 
 FREE_MODEL = "open_router/openrouter/free"  # Legacy identity only; requests require an explicit route header.
 MAX_REQUEST_BYTES = 24 * 1024 * 1024
@@ -46,6 +47,49 @@ def harness_settings(settings, model=FREE_MODEL):
     })
 
 
+def local_harness_settings(selection, *, port=18083):
+    """Construct local-only FCC settings without reading any saved cloud keys."""
+    from free_claude_code.config.settings import Settings
+    settings = Settings.model_validate({
+        "MODEL": selection["fcc_model"],
+        "OLLAMA_BASE_URL": selection["local_runtime"]["base_url"],
+        "HOST": "127.0.0.1", "PORT": port, "FCC_OPEN_BROWSER": False,
+        "PROXY_AUTH_ENABLED": True, "ANTHROPIC_AUTH_TOKEN": "freecc",
+        "REASONING_POLICY": "off", "MESSAGING_PLATFORM": "none",
+        "VOICE_NOTE_ENABLED": False,
+    })
+    return harness_settings(settings, selection["fcc_model"])
+
+
+def install_local_network_guard(base_url):
+    """Constrain this standalone proxy's Python outbound sockets to Ollama.
+
+    This is deliberately process-wide and irreversible; never call it in the
+    shared coordinator. It is an inference-process guard, not a worker sandbox.
+    Numeric addressing also prevents DNS lookups before a connect is rejected.
+    """
+    parsed = urlsplit(base_url)
+    if parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment or parsed.port is None:
+        raise ModelPolicyError("Local inference requires a numeric loopback Ollama endpoint")
+    destination = ("127.0.0.1", parsed.port)
+
+    def guard(event, args):
+        if event == "socket.connect":
+            address = args[1]
+            if not isinstance(address, tuple) or address[:2] != destination:
+                raise OSError("Local-only inference denied a non-Ollama connection")
+        elif event == "socket.getaddrinfo":
+            if args[:2] != destination:
+                raise OSError("Local-only inference denied a DNS lookup")
+        elif event in {"socket.gethostbyname", "socket.gethostbyaddr", "socket.getnameinfo", "socket.sendto"}:
+            raise OSError("Local-only inference denied an unneeded network operation")
+
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        os.environ.pop(name, None)
+    os.environ.update(NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+    sys.addaudithook(guard)
+
+
 def request_needs_image(payload):
     """Inspect content types only; do not persist or log source content."""
     stack = [payload.get("messages", []), payload.get("system", [])]
@@ -76,8 +120,8 @@ async def send_error(send, status, message, *, details=None):
     await send({"type": "http.response.body", "body": body})
 
 
-def preview_fcc_request(payload):
-    """Use installed FCC's reviewed OpenRouter conversion without provider IO.
+def preview_fcc_request(payload, *, local=False):
+    """Use installed FCC's matching provider conversion without provider IO.
 
     The same vision overlay, tool-name encoding, tool/result ordering and opaque
     reasoning replay are applied. Saved per-provider reasoning settings and
@@ -87,13 +131,18 @@ def preview_fcc_request(payload):
     try:
         from free_claude_code.core.anthropic.models import MessagesRequest
         from free_claude_code.core.reasoning import ReasoningPolicy
-        from free_claude_code.providers.open_router.client import _PROFILE
         from free_claude_code.providers.openai_chat.request_policy import build_openai_chat_request_body
+        if local:
+            from free_claude_code.providers.openai_chat.profiles import OPENAI_CHAT_PROFILES
+            profile = OPENAI_CHAT_PROFILES["ollama"]
+        else:
+            from free_claude_code.providers.open_router.client import _PROFILE
+            profile = _PROFILE
         install()
         return build_openai_chat_request_body(
-            MessagesRequest.model_validate(payload), reasoning=ReasoningPolicy.provider_default(),
-            policy=_PROFILE.request_policy, postprocessors=_PROFILE.request_postprocessors,
-            structured_reasoning_details=_PROFILE.structured_reasoning_details,
+            MessagesRequest.model_validate(payload), reasoning=ReasoningPolicy.off() if local else ReasoningPolicy.provider_default(),
+            policy=profile.request_policy, postprocessors=profile.request_postprocessors,
+            structured_reasoning_details=profile.structured_reasoning_details,
         )
     except Exception:
         raise ContextBudgetError("Cannot project the complete request through the reviewed FCC converter; inspect compatibility and request structure") from None
@@ -112,10 +161,11 @@ def context_health(metrics):
 class ModelRoutingMiddleware:
     """Bind every Claude alias to one validated route without shared settings changes."""
 
-    def __init__(self, app, *, selector=select_model, health_path=None):
+    def __init__(self, app, *, selector=select_model, health_path=None, local_selection=None):
         self.app = app
         self.selector = selector
         self.health_path = health_path
+        self.local_selection = local_selection
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "websocket":
@@ -142,6 +192,11 @@ class ModelRoutingMiddleware:
             run_id = run_values[0].decode("ascii")
             if not RUN_ID_RE.fullmatch(run_id):
                 raise ModelPolicyError("Invalid run ID")
+            if self.local_selection is not None:
+                if model != self.local_selection["fcc_model"]:
+                    raise ModelPolicyError("This local-only proxy accepts only its configured Ollama model")
+            elif is_local_model(model):
+                raise ModelPolicyError("Local inference requires the separate local-only proxy")
             raw = bytearray()
             async with asyncio.timeout(30):
                 while True:
@@ -168,9 +223,15 @@ class ModelRoutingMiddleware:
             selection = await asyncio.to_thread(self.selector, model, "workspace", require_image=needs_image)
             if selection.get("inference_allowed") is not True:
                 raise ModelPolicyError("Unverified model selection cannot authorize inference")
+            local = self.local_selection is not None
+            if local and selection.get("local_config_sha256") != self.local_selection["local_config_sha256"]:
+                raise ModelPolicyError("Local model configuration changed; restart the local-only proxy")
             payload["model"] = selection["fcc_model"]
             is_count = path.endswith("/count_tokens")
-            projection = None if is_count else preview_fcc_request(payload)
+            requested_output = payload.get("max_tokens")
+            if local and not is_count and (requested_output is None or (type(requested_output) is int and requested_output == 0)):
+                payload["max_tokens"] = selection["context_limits"]["max_completion_tokens"]
+            projection = None if is_count else preview_fcc_request(payload, local=local)
             context = await asyncio.to_thread(admit_request, payload, selection, token_count=is_count, converted_payload=projection)
             body = json.dumps(payload, separators=(",", ":")).encode()
         except ContextBudgetError as error:
@@ -188,6 +249,9 @@ class ModelRoutingMiddleware:
             await send_error(send, 400, message)
             return
         event = {"kind": "proxy_request", "request_kind": "token_count" if path.endswith("/count_tokens") else "inference", "run_id": run_id, "alias": selection["alias"], "catalog_id": selection["catalog_id"], "fcc_model": selection["fcc_model"], "catalog_fetched_at": selection["catalog"]["fetched_at"], "status": "dispatching", "resolved_upstream_model": None, "resolved_upstream_provider": None, "resolution_provenance": "unknown; FCC model echo is not upstream evidence", "provider_dispatch_observed": None, **context_health(context)}
+        if self.local_selection is not None:
+            event.update(local_only=True, local_config_sha256=selection["local_config_sha256"],
+                         local_model_digest=selection["local_runtime"]["model_digest"])
         # An unwritable audit record fails before dispatch. Completion records
         # never trigger a retry, even if the downstream request already ran.
         try:
@@ -274,8 +338,11 @@ def build_inference_app(settings, *, log_file=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["check", "run"])
-    parser.add_argument("--port", type=int, default=18082)
+    parser.add_argument("--port", type=int, default=None)
+    parser.add_argument("--local-only", action="store_true", help="Use only the verified managed Ollama runtime; no cloud settings or fallback")
     args = parser.parse_args()
+    if args.port is None:
+        args.port = 18083 if args.local_only else 18082
     report = compatibility()
     if args.action == "check":
         print(json.dumps(report, indent=2))
@@ -283,23 +350,29 @@ def main():
     if not 1024 <= args.port <= 65535:
         parser.error("port must be in 1024..65535")
     install()
-    # Resolve existing credentials read-only, with no managed-config migration.
-    from free_claude_code.config.env_files import dotenv_values_from_file
-    from free_claude_code.config.paths import managed_env_path
-    from free_claude_code.config.loader import compose_settings_snapshot
     from importlib.metadata import version
     import uvicorn
 
     task_root = Path(__file__).resolve().parents[1]
-    task_logs = task_root / "runs" / "vision-server"
+    task_logs = task_root / "runs" / ("local-vision-server" if args.local_only else "vision-server")
     task_logs.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.environ["LOG_FILE"] = str(task_logs / "server.log")
-    env = dict(os.environ)
-    env.update(HOST="127.0.0.1", PORT=str(args.port), FCC_OPEN_BROWSER="false", LOG_RAW_API_PAYLOADS="false", LOG_RAW_SSE_EVENTS="false", LOG_RAW_MESSAGING_CONTENT="false", LOG_RAW_CLI_DIAGNOSTICS="false", VOICE_NOTE_ENABLED="false")
-    managed = managed_env_path()
-    values = dotenv_values_from_file(managed) if managed.is_file() else {}
-    settings = harness_settings(compose_settings_snapshot(values, env).settings)
-    app = ModelRoutingMiddleware(build_inference_app(settings, log_file=task_logs / "server.log"))
+    local_selection = None
+    if args.local_only:
+        local_selection = select_model("local", "workspace")
+        install_local_network_guard(local_selection["local_runtime"]["base_url"])
+        settings = local_harness_settings(local_selection, port=args.port)
+    else:
+        # Resolve existing credentials read-only, with no managed-config migration.
+        from free_claude_code.config.env_files import dotenv_values_from_file
+        from free_claude_code.config.paths import managed_env_path
+        from free_claude_code.config.loader import compose_settings_snapshot
+        env = dict(os.environ)
+        env.update(HOST="127.0.0.1", PORT=str(args.port), FCC_OPEN_BROWSER="false", LOG_RAW_API_PAYLOADS="false", LOG_RAW_SSE_EVENTS="false", LOG_RAW_MESSAGING_CONTENT="false", LOG_RAW_CLI_DIAGNOSTICS="false", VOICE_NOTE_ENABLED="false")
+        managed = managed_env_path()
+        values = dotenv_values_from_file(managed) if managed.is_file() else {}
+        settings = harness_settings(compose_settings_snapshot(values, env).settings)
+    app = ModelRoutingMiddleware(build_inference_app(settings, log_file=task_logs / "server.log"), local_selection=local_selection)
     fcc_version = version("free-claude-code")
 
     async def wrapped(scope, receive, send):
@@ -307,6 +380,10 @@ def main():
         if scope["type"] == "http" and path == "/_harness/status" and scope.get("method") == "GET":
             response = {"harness": "victron-claude", "vision_adapter": True, "native_tool_images": True, "runtime_scope": "inference_only", "assistant_placeholder_adapter": True, "context_admission_policy": 1, "context_estimator": "utf8_bytes_plus_image_reserve_v1", "default_model": None, "model_routing_protocol": ROUTING_PROTOCOL, "routing_headers": [MODEL_HEADER, RUN_HEADER], "configured_fallbacks": [], "port": args.port, "pid": os.getpid(), "control_nonce": os.environ.get("HARNESS_PROXY_NONCE")}
             response.update(fcc_version=fcc_version, reviewed_fcc_revision=report["reviewed_fcc_revision"])
+            response["local_only"] = args.local_only
+            if local_selection is not None:
+                response.update(local_model_protocol=1, local_config_sha256=local_selection["local_config_sha256"],
+                                local_model=local_selection["fcc_model"], local_context_length=local_selection["context_limits"]["context_length"])
             body = json.dumps(response).encode()
             await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json")]})
             await send({"type": "http.response.body", "body": body})

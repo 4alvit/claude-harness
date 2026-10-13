@@ -63,16 +63,74 @@ def utc_now() -> str:
 def resolve_alias(value: str) -> tuple[str, dict]:
     if not isinstance(value, str):
         raise ModelPolicyError("Model must be a reviewed alias or exact OpenRouter reference")
+    if is_local_model(value):
+        if __package__:
+            from .local_model_runtime import MODEL
+        else:
+            from local_model_runtime import MODEL
+        return "local", {"id": MODEL, "image": False, "role": "Explicit offline Ollama text and tool tasks"}
     catalog_id = value.removeprefix("open_router/")
     for alias, entry in REGISTRY.items():
         if value == alias or catalog_id == entry["id"]:
             return alias, entry
-    raise ModelPolicyError("Unknown model; choose a reviewed alias from: " + ", ".join(REGISTRY))
+    raise ModelPolicyError("Unknown model; choose a reviewed alias from: " + ", ".join([*REGISTRY, "local"]))
 
 
 def known_model_ref(value: str) -> bool:
     """Validate historical references without making a current availability claim."""
-    return isinstance(value, str) and any(value == "open_router/" + entry["id"] for entry in REGISTRY.values())
+    return isinstance(value, str) and (any(value == "open_router/" + entry["id"] for entry in REGISTRY.values())
+                                      or (value.startswith("ollama/") and is_local_model(value)))
+
+
+def is_local_model(value: str | None) -> bool:
+    """Recognize only the explicit local alias and our managed Ollama model."""
+    if value == "local":
+        return True
+    if not isinstance(value, str) or not value.startswith("ollama/"):
+        return False
+    if __package__:
+        from .local_model_runtime import MODEL
+    else:
+        from local_model_runtime import MODEL
+    return value == "ollama/" + MODEL
+
+
+def local_config_fingerprint(config: dict) -> str:
+    """Bind an inference process to one endpoint, weight digest, and capacity."""
+    bound = {key: config[key] for key in ("provider", "base_url", "model", "model_digest", "context_length", "max_completion_tokens")}
+    return hashlib.sha256(json.dumps(bound, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _select_local(model_name: str, profile: str, *, offline: bool, needs_image: bool) -> dict:
+    if needs_image:
+        raise ModelPolicyError("The local route supports text and tools only; select a text-only capability profile")
+    if __package__:
+        from . import local_model_runtime as runtime
+    else:
+        import local_model_runtime as runtime
+    try:
+        config = runtime.load_config(root=ROOT) if offline else runtime.verify_config(root=ROOT)
+    except runtime.LocalModelError as error:
+        raise ModelPolicyError(str(error)) from None
+    ref = "ollama/" + config["model"]
+    if model_name not in {"local", ref}:
+        raise ModelPolicyError("Requested local model does not match the managed installation")
+    fingerprint = local_config_fingerprint(config)
+    binding = {key: config[key] for key in ("base_url", "model", "model_digest", "context_length", "max_completion_tokens")}
+    return {
+        "alias": "local", "catalog_id": config["model"], "fcc_model": ref,
+        "requested_model": model_name, "profile": profile, "required_capabilities": ["text", "tools"],
+        "nondeterministic": False, "experimental": True, "runtime_scope": "local_only",
+        "resolved_upstream_model": None, "resolved_upstream_provider": None,
+        "resolution_provenance": "local installed model metadata; not proof of a completed inference",
+        "configured_fallbacks": [], "verified": not offline, "inference_allowed": not offline,
+        "input_modalities": ["text"], "supported_parameters": ["tools", "tool_choice"],
+        "local_config_sha256": fingerprint, "local_runtime": {**binding, "config_sha256": fingerprint},
+        "context_limits": {"context_length": config["context_length"], "max_completion_tokens": config["max_completion_tokens"],
+                           "capacity_provenance": "managed Ollama model num_ctx; checked against local metadata"},
+        "catalog": {"source": "local Ollama inventory", "fetched_at": None if offline else config["verified_at"],
+                    "age_seconds": None if offline else 0, "fresh": not offline, "sha256": config["model_digest"]},
+    }
 
 
 def default_model(profile: str) -> str:
@@ -156,10 +214,14 @@ def _zero_prices(pricing: object) -> None:
 def select_model(model_name: str | None = None, profile: str = "observe", *, refresh: bool = False, cache_path: Path | None = None, offline: bool = False, require_image: bool | None = None, snapshot: dict | None = None) -> dict:
     """Select one fixed route. Offline results are plans and cannot authorize inference."""
     default = default_model(profile)
+    needs_image = profile in IMAGE_PROFILES if require_image is None else require_image
+    if is_local_model(model_name):
+        if refresh or cache_path is not None or snapshot is not None:
+            raise ModelPolicyError("OpenRouter catalog options do not apply to the local route")
+        return _select_local(model_name, profile, offline=offline, needs_image=needs_image)
     if require_image is not None:
         default = "qwen" if require_image else "nemotron" if profile in {"research", "services", "services-write"} else "north"
     alias, entry = resolve_alias(model_name or default)
-    needs_image = profile in IMAGE_PROFILES if require_image is None else require_image
     selected = {"alias": alias, "catalog_id": entry["id"], "fcc_model": "open_router/" + entry["id"], "requested_model": model_name or default, "profile": profile, "required_capabilities": ["text", "tools"] + (["image"] if needs_image else []), "nondeterministic": alias == "free", "experimental": alias == "apodex", "resolved_upstream_model": None, "resolved_upstream_provider": None, "resolution_provenance": "unknown; requested route is not upstream evidence", "configured_fallbacks": []}
     if offline:
         if needs_image and not entry["image"]:
@@ -200,7 +262,7 @@ def record_health(event: dict, *, path: Path | None = None) -> None:
     allowed = {"run_id", "kind", "request_kind", "alias", "catalog_id", "fcc_model", "status", "http_status", "elapsed_seconds", "tool_roundtrip", "image_check", "resolved_upstream_model", "resolved_upstream_provider", "resolution_provenance", "error_type", "catalog_fetched_at", "rate_limit_origin", "provider_dispatch_observed", "context_policy_version", "context_estimator", "context_stage", "context_length", "input_token_estimate", "output_token_reserve", "uncertainty_token_reserve", "input_token_allowance", "estimated_remaining_tokens", "image_count", "image_token_reserve", "text_json_bytes", "converted_text_json_bytes"}
     allowed.update({"tokenizer_status", "tokenizer_method", "tokenizer_backend", "tokenizer_fingerprint",
                     "tokenizer_source", "tokenizer_exact_request", "tokenizer_anthropic_json_tokens",
-                    "tokenizer_converted_json_tokens"})
+                    "tokenizer_converted_json_tokens", "local_config_sha256", "local_model_digest", "local_only"})
     safe = {key: value for key, value in event.items() if key in allowed and (value is None or isinstance(value, (str, int, float, bool)))}
     safe = {key: value[:256] if isinstance(value, str) else value for key, value in safe.items()}
     safe["recorded_at"] = utc_now()
@@ -252,13 +314,16 @@ def _probe_content(envelope: object) -> list[dict]:
     return blocks
 
 
-def probe_model(model_name: str, *, port: int = 18082, image: bool = False, timeout: float = 60, cache_path: Path | None = None, health_path: Path | None = None) -> dict:
+def probe_model(model_name: str, *, port: int | None = None, image: bool = False, timeout: float = 60, cache_path: Path | None = None, health_path: Path | None = None) -> dict:
     """Send at most two synthetic requests; never execute a tool or replay an action."""
+    if port is None:
+        port = 18083 if is_local_model(model_name) else 18082
     if not 1024 <= port <= 65535 or not 1 <= timeout <= 120:
         raise ModelPolicyError("Probe requires port 1024..65535 and timeout 1..120 seconds")
     selection = select_model(model_name, "observe" if image else "workspace", cache_path=cache_path)
     run_id = "probe-" + secrets.token_hex(8)
-    headers = {"Content-Type": "application/json", "anthropic-version": "2023-06-01", MODEL_HEADER: selection["fcc_model"], RUN_HEADER: run_id, **proxy_auth_headers()}
+    auth = {"Authorization": "Bearer freecc"} if is_local_model(model_name) else proxy_auth_headers()
+    headers = {"Content-Type": "application/json", "anthropic-version": "2023-06-01", MODEL_HEADER: selection["fcc_model"], RUN_HEADER: run_id, **auth}
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     started = time.monotonic()
     result = {"kind": "protocol_probe", "request_kind": "inference", "run_id": run_id, "alias": selection["alias"], "catalog_id": selection["catalog_id"], "fcc_model": selection["fcc_model"], "status": "failed", "tool_roundtrip": False, "image_check": None, "resolved_upstream_model": None, "resolved_upstream_provider": None, "resolution_provenance": "FCC response model may echo request; upstream identity is unknown", "catalog_fetched_at": selection["catalog"]["fetched_at"], "provider_dispatch_observed": None}
@@ -276,6 +341,18 @@ def probe_model(model_name: str, *, port: int = 18082, image: bool = False, time
             return json.loads(raw)
 
     try:
+        if is_local_model(model_name):
+            request = urllib.request.Request(f"http://127.0.0.1:{port}/_harness/status")
+            with opener.open(request, timeout=timeout) as response:
+                raw_status = response.read(65537)
+            if len(raw_status) > 65536:
+                raise ModelPolicyError("Oversized local proxy status")
+            status = json.loads(raw_status)
+            if (not isinstance(status, dict) or status.get("local_only") is not True or status.get("local_model_protocol") != 1
+                    or status.get("local_config_sha256") != selection["local_config_sha256"]
+                    or status.get("local_model") != selection["fcc_model"]
+                    or status.get("configured_fallbacks") != []):
+                raise ModelPolicyError("Probe requires the matching local-only proxy")
         task = 'Call read_probe once, then return only JSON with exact key "nonce" containing the nonce received from its result.' + (' Add exact key "color" containing the dominant color of its image: red, green, or blue.' if image else "")
         messages = [{"role": "user", "content": task}]
         tools = [{"name": "read_probe", "description": "Read synthetic test evidence", "input_schema": {"type": "object", "properties": {}, "additionalProperties": False}}]
@@ -319,7 +396,7 @@ def main() -> int:
     parser.add_argument("--profile", choices=sorted(PROFILES), default="observe")
     parser.add_argument("--offline", action="store_true", help="Structural planning only; cannot prove availability or authorize inference")
     parser.add_argument("--image", action="store_true", help="Include an image inside the synthetic tool result")
-    parser.add_argument("--port", type=int, default=18082)
+    parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--timeout", type=float, default=60)
     args = parser.parse_args()
     if args.action == "probe":
@@ -337,6 +414,11 @@ def main() -> int:
                 rows.append({"alias": alias, "role": entry["role"], **selection})
             except ModelPolicyError as error:
                 rows.append({"alias": alias, "catalog_id": entry["id"], "available": False, "reason": str(error)})
+        try:
+            local = select_model("local", "workspace", offline=args.offline)
+            rows.append({"role": "Optional local Ollama text and tool tasks", **local})
+        except ModelPolicyError as error:
+            rows.append({"alias": "local", "available": False, "reason": str(error)})
         value = {"models": rows, "max_catalog_age_seconds": MAX_CATALOG_AGE}
     print(json.dumps(value, indent=2))
     return 0 if args.action != "probe" or value["status"] == "passed" else 2

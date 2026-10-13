@@ -276,7 +276,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--backend', choices=execution_backend.BACKENDS, help='default: saved installation, otherwise fcc')
     parser.add_argument('--auth', choices=execution_backend.AUTH_MODES, help='native authentication mode')
-    parser.add_argument('--proxy-port', type=int, default=18082)
+    parser.add_argument('--proxy-port', type=int, default=None)
     parser.add_argument('--profile', choices=sorted(model_policy.PROFILES), default=None,
                         help='profile whose readiness determines the exit code')
     parser.add_argument('--model', help='reviewed route to validate for the selected profile')
@@ -292,6 +292,10 @@ def main():
     args.profile = args.profile or ('workspace' if settings['backend'] == 'claude-native' else 'desktop')
     if settings['backend'] == 'claude-native':
         return native_doctor(args, settings, parser)
+    local = model_policy.is_local_model(args.model)
+    args.proxy_port = args.proxy_port if args.proxy_port is not None else 18083 if local else 18082
+    if local and (args.catalog_file is not None or args.refresh_models):
+        parser.error('Local inference does not use an OpenRouter catalog')
     report = {'model': None, 'model_passed_explicitly': True,
               'profile': args.profile, 'fcc_claude': str(ROOT / 'bin/fcc-harness-client'), 'checks': {}}
     checks = report['checks']
@@ -305,8 +309,11 @@ def main():
     report['selected_requirements'] = requirements
     checks['model_profiles'] = {}
     try:
-        snapshot = model_policy.load_catalog(refresh=args.refresh_models, cache_path=args.catalog_file)
+        snapshot = None if local else model_policy.load_catalog(refresh=args.refresh_models, cache_path=args.catalog_file)
         for profile in runner['PROFILES']:
+            if local and profile != args.profile:
+                checks['model_profiles'][profile] = {'verified': False, 'skipped': 'Only the selected local profile is checked'}
+                continue
             try:
                 checks['model_profiles'][profile] = model_policy.select_model(
                     args.model if profile == args.profile else None, profile=profile, snapshot=snapshot,
@@ -345,7 +352,8 @@ def main():
     except Exception as error:
         checks['vision_adapter'] = {'compatible': False, 'error': str(error)}
     try:
-        with urllib.request.urlopen(f'http://127.0.0.1:{args.proxy_port}/_harness/status', timeout=3) as response:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), model_policy._NoRedirect())
+        with opener.open(f'http://127.0.0.1:{args.proxy_port}/_harness/status', timeout=3) as response:
             status = json.load(response)
         checks['proxy_running'] = status.get('harness') == 'victron-claude' and status.get('vision_adapter') is True
         checks['free_model_routing'] = (status.get('model_routing_protocol') == 1 and status.get('configured_fallbacks') == []
@@ -353,6 +361,15 @@ def main():
         checks['model_routing_protocol'] = status.get('model_routing_protocol')
         checks['context_admission'] = status.get('context_admission_policy') == 1
         checks['context_admission_policy'] = status.get('context_admission_policy')
+        if local:
+            chosen = checks['model_profiles'].get(args.profile, {})
+            checks['local_proxy_matches'] = (status.get('local_only') is True
+                and status.get('local_model_protocol') == 1
+                and bool(chosen.get('local_config_sha256'))
+                and status.get('local_config_sha256') == chosen.get('local_config_sha256'))
+            checks['free_model_routing'] = checks['free_model_routing'] and checks['local_proxy_matches']
+        elif status.get('local_only'):
+            checks['free_model_routing'] = False
     except Exception:
         checks['proxy_running'] = False
         checks['free_model_routing'] = False
@@ -459,7 +476,8 @@ def main():
     report['web_network_test'] = 'not performed by doctor; provider/network availability is checked by actual web tool calls'
     report['browser_page_access'] = 'per-site permission or user activeTab gesture required; connection alone does not grant page access'
     report['profile_ready'] = selected_readiness(checks, args.profile, selected)
-    report['live_model_test'] = 'not performed by doctor; use bin/harness run --task-file tasks/observe.md'
+    report['live_model_test'] = ('not performed by doctor; use the bounded text/tool fixture in docs/LOCAL_MODELS.md'
+                                 if local else 'not performed by doctor; use bin/harness run --task-file tasks/observe.md')
     report['service_access'] = 'Adapter readiness only; doctor does not verify authentication, target access, or write authorization. Use bin/services status SERVICE --probe for an explicit identity check.'
     (ROOT / '.state').mkdir(mode=0o700, exist_ok=True)
     (ROOT / '.state/doctor.json').write_text(json.dumps(report, indent=2, ensure_ascii=False) + '\n')
