@@ -1,7 +1,9 @@
 # claude-harness
 
 Install on a machine with **only native Claude Code** using the
-[claude-native guide](docs/NATIVE_CLAUDE.md). This opt-in backend needs no FCC,
+[standalone claude-native operator guide](docs/NATIVE_CLAUDE.md). It covers fresh
+setup, Claude-to-Claude delegation, bounded workflows, upgrades and troubleshooting.
+This opt-in backend needs no FCC,
 OpenCode or agy; it preserves bounded tasks, MCP coordination, evidence and
 optional tool profiles. Existing FCC installations keep their current default.
 
