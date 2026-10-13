@@ -52,6 +52,10 @@ remain the worker's default guidance.
 
 ## Coordinate and verify workers
 
+- [Repository maintenance campaigns](REPOSITORY_MAINTENANCE.md): native-only
+  parent prompts, cross-agent review, strict >80% coverage, GitHub/GitLab CI and
+  merge, bounded iteration, durable goal/checkpoint records and process evaluation.
+
 - [ECC adoption](ECC_ADOPTION.md): reviewed upstream version, selected ideas,
   existing overlap, context costs and installation boundaries.
 - [Research before implementation](RESEARCH_WORKFLOWS.md): read-only repository

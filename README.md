@@ -7,6 +7,10 @@ This opt-in backend needs no FCC,
 OpenCode or agy; it preserves bounded tasks, MCP coordination, evidence and
 optional tool profiles. Existing FCC installations keep their current default.
 
+The [repository maintenance campaign](docs/REPOSITORY_MAINTENANCE.md) provides
+a copyable native-parent prompt, GitHub/GitLab delivery steps, strict coverage
+checks and bounded 2/5/300-attempt or supervised continuous variants.
+
 Private source: [4alvit/claude-harness](https://github.com/4alvit/claude-harness).
 See [repository setup and testing](docs/REPOSITORY.md) for Terraform ownership,
 the directory migration, reproducible dependencies, and CI scope.

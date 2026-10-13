@@ -1,0 +1,52 @@
+{
+  "template_kind": "operator_contract_not_harness_configuration",
+  "charter_version": 1,
+  "campaign_id": "REPLACE_CAMPAIGN_ID",
+  "repository": {
+    "remote": "REPLACE_EXACT_REMOTE",
+    "checkout": "/ABSOLUTE/TARGET",
+    "target_branch": "REPLACE_TARGET_BRANCH",
+    "baseline_commit": "REPLACE_BASELINE_SHA"
+  },
+  "goal": "REPLACE_WITH_MEASURABLE_REPOSITORY_GOAL",
+  "allowed_changes": ["REPLACE_OWNED_PATHS_AND_BEHAVIORS"],
+  "non_goals": ["No deployment or changes to branch protection", "No unrelated refactors"],
+  "components": [{
+    "name": "REPLACE_COMPONENT",
+    "production_source_inventory": "REPLACE_TRUSTED_INVENTORY_REFERENCE",
+    "test_command": "REPLACE_REVIEWED_COMMAND",
+    "coverage_tool_and_version": "REPLACE_PINNED_TOOL_VERSION",
+    "coverage_config_sha256": "REPLACE_TRUSTED_CONFIG_HASH",
+    "line_ratio": ">0.80",
+    "branch_ratio": ">0.80",
+    "changed_code_policy": "REPLACE_TOOL_AND_GT80_POLICY_OR_DOCUMENT_UNSUPPORTED",
+    "exclusions": "REPLACE_EXPLICIT_JUSTIFIED_EXCLUSIONS_OR_NONE"
+  }],
+  "required_ci_gate_names": ["REPLACE_ACTUAL_REQUIRED_GATE_NAMES"],
+  "authority": {
+    "edit_owned_branch": "REPLACE_WITH_AUTHORIZED_SCOPE",
+    "push_and_create_pr_or_mr": "REPLACE_WITH_OWNER_AUTHORIZATION",
+    "merge_when_all_gates_pass": "REPLACE_WITH_OWNER_AUTHORIZATION",
+    "deployment": false
+  },
+  "execution": {
+    "backend": "claude-native",
+    "mode": "finite",
+    "max_attempts": 2,
+    "batch_size": 2,
+    "goal_audit_every_attempts": 2,
+    "max_agent_sessions": 16,
+    "max_ci_repair_attempts_per_cycle": 2,
+    "campaign_deadline_utc": "REPLACE_EXPLICIT_UTC_DEADLINE",
+    "max_active_hours": 8,
+    "stop_after_consecutive_no_progress": 2,
+    "supervisor": null
+  },
+  "workflow_limits": {"max_rounds": 3, "max_jobs": 6, "max_turns": 20, "per_job_timeout": 600, "total_timeout": 3600},
+  "records": {
+    "trusted_charter_sha256": "STORE_OUTSIDE_THIS_FILE_TO_AVOID_SELF_HASH",
+    "checkpoint": "/ABSOLUTE/PRIVATE/CAMPAIGN/checkpoint.json",
+    "evidence_ledger": "/ABSOLUTE/PRIVATE/CAMPAIGN/evidence.jsonl",
+    "owner_mechanism": "REPLACE_HOST_SINGLE_OWNER_MECHANISM"
+  }
+}
