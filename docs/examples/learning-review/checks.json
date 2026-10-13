@@ -1,0 +1,18 @@
+{
+  "record_type": "synthetic_checker_export",
+  "project": "meter-import",
+  "candidate_revision": "7c81d9f60452ab11c365073dda5982a79a34b622",
+  "runtime": "Python 3.14.7",
+  "input_contract": "UTF-8 JSONL supplier exports; one optional initial U+FEFF",
+  "checker": "fixture-reviewer",
+  "cases": [
+    {"name": "unmarked_input", "expected": [{"meter": 1}], "observed": [{"meter": 1}], "passed": true},
+    {"name": "one_initial_marker", "expected": [{"meter": 1}, {"meter": 2}], "observed": [{"meter": 1}, {"meter": 2}], "passed": true},
+    {"name": "marker_at_second_record", "expected": "JSONDecodeError", "observed": "JSONDecodeError", "passed": true},
+    {"name": "two_initial_markers", "expected": "JSONDecodeError", "observed": "JSONDecodeError", "passed": true},
+    {"name": "crlf_and_empty_lines", "expected": [{"meter": 1}, {"meter": 2}], "observed": [{"meter": 1}, {"meter": 2}], "passed": true},
+    {"name": "marker_inside_json_string", "expected": [{"label": "A\ufeffB"}], "observed": [{"label": "A\ufeffB"}], "passed": true}
+  ],
+  "not_checked": ["network retry behavior", "non-UTF-8 input", "other suppliers"],
+  "verified_memory_receipt": null
+}

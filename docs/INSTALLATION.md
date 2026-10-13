@@ -238,6 +238,11 @@ this checkout. It does not install Python/FCC/Claude/Chrome, sign in to services
 grant permissions or install a login service. Do not substitute an unreviewed
 Homebrew Peekaboo build for the pinned local binary.
 
+Worker MCP files use a [strict local-stdio format](WORKER_CONFIG.md). The runner
+and doctor use one validated snapshot per operation; unexpected fields, remote
+transports, duplicate JSON keys and unsafe file types are rejected. Parent
+client registrations have their own format and are not worker profile files.
+
 `proxy start` starts a separate harness-owned process. Run it again after a
 reboot; there is no automatic startup daemon. `proxy stop` uses ownership
 metadata and refuses to stop an unrelated listener. A current proxy advertises

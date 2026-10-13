@@ -39,6 +39,16 @@ RECIPES = {
         "profile": "workspace", "mode": "read", "only_tools": ["Read", "Glob", "Grep"],
         "skills": ["engineering-diagnosis"], "timeout": 180, "max_turns": 8,
         "acceptance": "Cite observed source locations, separate reproduced facts from hypotheses, and make no changes."},
+    "repository-research": {
+        "description": "Investigate existing code and dependencies before recommending a bounded implementation.",
+        "profile": "workspace", "mode": "read", "only_tools": ["Read", "Glob", "Grep"],
+        "skills": ["repository-research"], "timeout": 240, "max_turns": 12,
+        "acceptance": "Support the reuse, extend or build recommendation with source evidence, identify unsearched scope, and propose behavior checks without claiming execution or changing files."},
+    "learning-review": {
+        "description": "Review supplied run evidence for a reusable lesson without changing instructions or accepting results.",
+        "profile": "workspace", "mode": "read", "only_tools": ["Read", "Glob", "Grep"],
+        "skills": ["learning-review"], "timeout": 240, "max_turns": 12,
+        "acceptance": "Trace each proposed lesson to supplied evidence, distinguish observations from hypotheses, and state applicability and limits without modifying memory, instructions or acceptance records."},
     "review-code": {
         "description": "Review specified candidate files for actionable defects with exact source evidence.",
         "profile": "workspace", "mode": "read", "only_tools": ["Read", "Glob", "Grep"],

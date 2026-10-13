@@ -6,6 +6,20 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — selective ECC workflow adoption
+
+- Add optional `repository-research` and `learning-review` skills and read-only
+  recipes: inspect existing solutions before implementation and draft reusable
+  lessons from supplied evidence without automatic memory or skill writes.
+- Expose exact source size, source hash and standalone added context bytes in
+  skill discovery. Skill bodies remain opt-in; token counts are not inferred.
+- Load each worker MCP configuration once with a closed local-stdio schema,
+  rejecting ambiguous JSON, remote transports and unsafe file shapes before
+  execution. Runner and doctor use the same validated snapshot.
+- Document the [reviewed ECC ideas and integration](docs/ECC_ADOPTION.md).
+  Both backends remain supported without an ECC runtime, new frontend code,
+  global hooks or additional native-mode provider dependencies.
+
 ## Unreleased — native Claude execution
 
 - Add `claude-native` as an opt-in installation and execution backend. Workspace
