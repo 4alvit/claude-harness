@@ -24,7 +24,8 @@ async function fixture(t, setup = {}) {
     output: `RAW-${id.toUpperCase()}`, created_at: '2026-10-09T12:00:00Z', exit_code: 0 }));
   const state = { authenticated: true, failResult: false, failArtifact: false, jobs, requests, held, errors, mutations,
     projects: setup.projects || [{ id: 'workspace', name: 'Fixture workspace', path: '/fixture', isolation: 'host' }],
-    providers: setup.providers || [{ id: 'fcc', name: 'FCC', available: true, cost_class: 'fixture' }], plans: setup.plans || [] };
+    providers: setup.providers || [{ id: 'fcc', name: 'FCC', available: true, cost_class: 'fixture' }], plans: setup.plans || [],
+    comparisons: [], deliveries: [], comparisonRequests: [], failNextComparisonResponse: false };
   const files = [
     { id: 'note', name: 'notes.txt', media_type: 'text/plain', preview_kind: 'text', body: 'TEXT-A <img src=x onerror="window.unsafe=true">' },
     { id: 'image', name: 'proof.png', media_type: 'image/png', preview_kind: 'image', body: png },
@@ -41,6 +42,42 @@ async function fixture(t, setup = {}) {
     if (request.method === 'POST') mutations.push(url.pathname);
     if (url.pathname === '/api/login') { state.authenticated = true; return send(response, { ok: true }); }
     if (url.pathname.startsWith('/api/') && !state.authenticated) return send(response, { error: 'Session expired' }, 401);
+    const body = async () => { let text = ''; for await (const chunk of request) text += chunk; return JSON.parse(text); };
+    if (url.pathname === '/api/jobs' && request.method === 'POST') {
+      assert.equal(request.headers['x-csrf-token'], 'fixture-csrf');
+      const data = await body(), job = { ...data, id: 'job-followup', status: 'completed', output: 'Background evidence' };
+      jobs.push(job);
+      if (data.origin_job_id) state.deliveries.push({ id: 'delivery-one', origin_job_id: data.origin_job_id, child_job_id: job.id,
+        summary: 'Background job completed. Review its evidence.', current_status: 'completed', acknowledged_at: null });
+      return send(response, job, 201);
+    }
+    if (/^\/api\/jobs\/[^/]+\/deliveries$/.test(url.pathname)) return send(response, state.deliveries.filter((row) => row.origin_job_id === url.pathname.split('/')[3]));
+    if (url.pathname === '/api/deliveries/delivery-one/acknowledge') {
+      assert.equal(request.headers['x-csrf-token'], 'fixture-csrf'); state.deliveries[0].acknowledged_at = 1;
+      return send(response, state.deliveries[0]);
+    }
+    if (url.pathname === '/api/comparisons') {
+      if (request.method === 'GET') return send(response, state.comparisons.map(({ id, project_id, criterion, status }) => ({ id, project_id, criterion, status })));
+      assert.equal(request.headers['x-csrf-token'], 'fixture-csrf'); const data = await body();
+      state.comparisonRequests.push(data);
+      const existing = state.comparisons.find((row) => row.key === data.idempotency_key);
+      if (existing) return send(response, existing, 201);
+      const comparison = { id: 'comparison-one', project_id: 'workspace', task: 'Fixture evaluation', criterion: data.criterion,
+        key: data.idempotency_key,
+        status: 'awaiting_vote', candidates: ['A', 'B'].map((label) => ({ label, text: `Answer ${label} <img src=x onerror="window.unsafe=true">`,
+          checks: [{ name: 'Process completion', status: 'passed' }] })) };
+      state.comparisons.push(comparison);
+      if (state.failNextComparisonResponse) { state.failNextComparisonResponse = false; return send(response, { error: 'Fixture lost creation response' }, 503); }
+      return send(response, comparison, 201);
+    }
+    if (url.pathname.startsWith('/api/comparisons/')) {
+      const comparison = state.comparisons[0];
+      if (request.method === 'POST') {
+        assert.equal(request.headers['x-csrf-token'], 'fixture-csrf'); comparison.vote = await body(); comparison.status = 'voted';
+        comparison.reveal = Object.fromEntries(['A', 'B'].map((label, index) => [label, { job_id: jobs[index].id, provider_id: 'fcc', result_sha256: 'a'.repeat(64) }]));
+      }
+      return send(response, comparison);
+    }
     if (url.pathname === '/api/state') return send(response, { csrf_token: 'fixture-csrf', projects: state.projects,
       providers: state.providers, jobs, terminals: [], commands: [], plans: state.plans, environments: [], environment_capability: { available: false } });
     if (url.pathname.startsWith('/api/plans/')) {
@@ -312,4 +349,71 @@ test('native plan defaults use provider roles without an FCC route', async (t) =
   assert.equal(await page.locator('#plan-planner').inputValue(), 'native-planner');
   assert.equal(await page.locator('#plan-planner option').count(), 2);
   assert.equal(await page.locator('#plan-planner option[value="fcc-planner"]').count(), 0);
+});
+
+test('comparisons load on demand, hide identities until vote, persist and render inert text', async (t) => {
+  const f = await fixture(t), { page } = f;
+  assert.equal(f.requests.some((name) => name.includes('comparisons')), false);
+  await page.locator('#compare-results').click();
+  await page.locator('#comparison-criterion').fill('Verify correctness against retained evidence.');
+  await page.getByRole('button', { name: 'Hide sources and compare', exact: true }).click();
+  await page.getByRole('region', { name: 'Candidate A', exact: true }).waitFor();
+  assert.equal(await page.locator('.comparison-reveal').count(), 0);
+  assert.equal(await page.locator('#comparison-dialog img').count(), 0);
+  assert.equal(await page.evaluate(() => window.unsafe), undefined);
+  if (process.env.WORKBENCH_UI_TEST_ARTIFACTS) await page.screenshot({ path: path.join(process.env.WORKBENCH_UI_TEST_ARTIFACTS, 'comparison-desktop.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.locator('#comparison-dialog').evaluate((node) => node.scrollWidth <= node.clientWidth + 1), true);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.locator('#comparison-choice').selectOption('B');
+  await page.locator('#comparison-note').fill('Candidate B describes a reproducible check and supports each claim.');
+  await page.getByRole('button', { name: 'Save vote and reveal sources', exact: true }).click();
+  await page.getByText('Vote: Candidate B', { exact: true }).waitFor();
+  assert.equal(await page.locator('.comparison-reveal').count(), 2);
+  assert.equal(f.jobs.some((job) => job.status === 'accepted'), false);
+  if (process.env.WORKBENCH_UI_TEST_ARTIFACTS) await page.screenshot({ path: path.join(process.env.WORKBENCH_UI_TEST_ARTIFACTS, 'comparison-mobile.png') });
+  await page.locator('#comparison-dialog').getByRole('button', { name: 'Close', exact: true }).click();
+  await page.locator('#compare-results').click();
+  await page.getByRole('button', { name: 'Reviewed · Verify correctness against retained evidence.', exact: true }).click();
+  await page.getByText('Vote: Candidate B', { exact: true }).waitFor();
+  f.state.authenticated = false; await page.locator('#comparison-dialog').getByRole('button', { name: 'Close', exact: true }).click();
+  await page.locator('#open-access').click(); await page.waitForSelector('#login-screen:not([hidden])');
+  assert.equal(await page.locator('#comparison-dialog').textContent(), '');
+});
+
+test('background follow-up returns evidence to its origin and mark read never accepts it', async (t) => {
+  const f = await fixture(t), { page } = f;
+  await f.open('A'); await page.locator('#job-related:not([disabled])').waitFor();
+  await page.locator('#job-related').click();
+  await page.getByText('The result will return to the original task: Task A', { exact: true }).waitFor();
+  await page.locator('#job-task').fill('Review this result and return file references without modifying files.');
+  await page.locator('#job-submit').click();
+  await page.locator('#job-deliveries').getByText('Background results (1 unread)', { exact: true }).waitFor();
+  assert.equal(f.jobs.at(-1).origin_job_id, 'job-a');
+  await page.locator('#job-deliveries').getByRole('button', { name: 'Mark read', exact: true }).click();
+  await page.locator('#job-deliveries').getByText('Background results (0 unread)', { exact: true }).waitFor();
+  assert.equal(f.jobs.at(-1).status, 'completed');
+  await page.locator('#job-deliveries').getByRole('button', { name: 'Open evidence', exact: true }).click();
+  await page.locator('#job-deliveries').getByRole('button', { name: 'Return to original task', exact: true }).click();
+  await page.locator('#job-deliveries').getByText('Background results (0 unread)', { exact: true }).waitFor();
+  assert.equal(f.mutations.some((name) => name.endsWith('/accept')), false);
+});
+
+test('comparison create retries keep identity after closing and enforce UTF-8 limits', async (t) => {
+  const f = await fixture(t), { page } = f;
+  const create = async () => {
+    await page.locator('#compare-results').click();
+    await page.locator('#comparison-criterion').fill('é'.repeat(300));
+    assert.equal(await page.locator('#comparison-criterion').evaluate((input) => input.checkValidity()), false);
+    await page.locator('#comparison-criterion').fill('Check the exact source evidence.');
+    await page.getByRole('button', { name: 'Hide sources and compare', exact: true }).click();
+  };
+  f.state.failNextComparisonResponse = true; await create();
+  await page.getByText('Fixture lost creation response', { exact: true }).waitFor();
+  await page.locator('#comparison-dialog').getByRole('button', { name: 'Close', exact: true }).click();
+  await create(); await page.getByRole('region', { name: 'Candidate A', exact: true }).waitFor();
+  assert.equal(f.state.comparisons.length, 1);
+  assert.equal(f.state.comparisonRequests.length, 2);
+  assert.equal(f.state.comparisonRequests[0].idempotency_key, f.state.comparisonRequests[1].idempotency_key);
+  assert.equal(await page.locator('#comparison-choice').inputValue(), '');
 });

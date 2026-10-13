@@ -9,6 +9,7 @@ let projectId = null, authenticated = false, refreshing = false, refreshAgain = 
 let activeTerminal = null, socket = null, terminal = null, fitAddon = null, terminalObserver = null;
 let reconnectTimer = null, retryCount = 0, terminalGeneration = 0;
 let jobPanel = null, jobPanelLoad = null, jobOpenGeneration = 0, closeTerminalId = null, jobAttempt = null, signatures = {};
+let comparisonPanel = null, comparisonLoad = null, jobOrigin = null;
 let selectedPlan = null, planDetailBusy = false, planActionBusy = false, planAttempt = null, planFormProject = null, environmentFormProject = null, environmentAttempt = null;
 let fileEnvironmentId = null;
 let attentionPage = 0, attentionProject = null;
@@ -180,7 +181,7 @@ function connectionHealth(connected) {
   if (!connected) $('connection-banner').textContent = 'Connection interrupted. Reconnecting to the host; existing sessions may still be running.';
 }
 function showLogin(message = '') {
-  authGeneration++; jobOpenGeneration++; jobPanel?.close(); state.csrf_token = ''; accessData = null;
+  authGeneration++; jobOpenGeneration++; jobPanel?.close(); comparisonPanel?.close(); jobOrigin = null; state.csrf_token = ''; accessData = null;
   authenticated = false; disposeTerminal(); $('app').hidden = true; $('boot-screen').hidden = true; $('login-screen').hidden = false;
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   formError('login-error', message); setTimeout(() => $('login-token').focus(), 0);
@@ -217,6 +218,7 @@ function render() {
   for (const id of ['new-job', 'job-add']) $(id).disabled = !projectReady();
   for (const id of ['new-project', 'sidebar-new-project']) $(id).disabled = !state.projects.some((item) => projectType(item) === 'host');
   $('new-plan').disabled = !projectReady() || !projectProviders().some(providerReady);
+  $('compare-results').disabled = !current;
   $('new-environment').disabled = !current || projectType() === 'vm' || state.environment_capability.available === false;
   const hostNotice = document.querySelector('.host-notice span');
   hostNotice.replaceChildren(el('strong', '', projectType() === 'vm' ? 'Linux virtual machine. ' : 'Local host workspace. '), document.createTextNode(projectType() === 'vm' ? 'Commands run inside the guest. The host home directory and credentials are not mounted.' : 'A worktree separates files, not permissions. Commands are not sandboxed.'));
@@ -497,7 +499,15 @@ function updateTaskCount() {
   $('job-task').setAttribute('aria-invalid', String(tooLong));
   return bytes;
 }
-function openJobForm() { if (!projectReady()) return; updateProviderOptions(); updateTaskCount(); $('job-project-label').textContent = project().name; formError('job-form-error', ''); $('job-dialog').showModal(); }
+function openJobForm(origin = null) {
+  jobOrigin = origin?.id ? origin : null;
+  if (jobOrigin) { projectId = jobOrigin.project_id; render(); }
+  if (!projectReady()) return;
+  updateProviderOptions(); updateTaskCount(); $('job-project-label').textContent = project().name;
+  $('job-origin-note').textContent = jobOrigin ? `The result will return to the original task: ${jobOrigin.task}` : '';
+  $('job-origin-note').hidden = !jobOrigin;
+  formError('job-form-error', ''); $('job-dialog').showModal();
+}
 function openProjectForm() { setSidebar(false); const projects = state.projects.filter((item) => projectType(item) === 'host'); $('project-source').replaceChildren(...options(projects, (item) => item.name)); $('project-source').value = String(projects.some((item) => String(item.id) === String(projectId)) ? projectId : projects[0]?.id || ''); formError('project-form-error', ''); $('project-dialog').showModal(); }
 function updatePlanCount() {
   const bytes = taskEncoder.encode($('plan-objective').value).byteLength, tooLong = bytes > OBJECTIVE_MAX_BYTES;
@@ -528,7 +538,8 @@ async function openJob(job) {
     const module = await jobPanelLoad;
     if (!authenticated || generation !== authGeneration || request !== jobOpenGeneration) return;
     jobPanel ||= module.createJobPanel({ $, el, api, formError, statusBadge, jobStatus, jobObservation, providerName, timestamp,
-      runningJobStates, completeJobStates, copyText, toast, refreshState, getAuthGeneration: () => authGeneration });
+      runningJobStates, completeJobStates, copyText, toast, refreshState, getAuthGeneration: () => authGeneration,
+      openRelated: (origin) => { jobPanel.close(); openJobForm(origin); }, openJob });
     jobPanel.open(job);
   } catch (error) { if (generation === authGeneration && request === jobOpenGeneration) toast('Could not load the result view. Refresh the page and try again.', true); }
 }
@@ -666,9 +677,12 @@ actionForm('job-form', 'job-form-error', async () => {
   if (bytes > TASK_MAX_BYTES) throw new Error('Task must be at most 12,000 UTF-8 bytes. Shorten the task to continue.');
   const task = $('job-task').value.trim(); if (!task) throw new Error('Describe the task before starting a job.');
   const providerId = $('job-provider').value, provider = projectProviders().find((item) => String(item.id) === providerId); if (!projectReady() || !provider || !providerReady(provider)) throw new Error('Choose an available provider in a running environment.');
-  const signature = JSON.stringify([projectId, providerId, task]); if (!jobAttempt || jobAttempt.signature !== signature) jobAttempt = { signature, key: crypto.randomUUID() };
-  await api('/api/jobs', { method: 'POST', body: { project_id: projectId, provider_id: providerId, task, timeout_seconds: 600, idempotency_key: jobAttempt.key } });
-  jobAttempt = null; $('job-task').value = ''; updateTaskCount(); $('job-dialog').close(); setMobileView('jobs'); await refreshState(); toast('Job submitted. Review its result when the process completes.');
+  const origin = jobOrigin;
+  const signature = JSON.stringify([projectId, providerId, task, origin?.id]); if (!jobAttempt || jobAttempt.signature !== signature) jobAttempt = { signature, key: crypto.randomUUID() };
+  await api('/api/jobs', { method: 'POST', body: { project_id: projectId, provider_id: providerId, task, timeout_seconds: 600, idempotency_key: jobAttempt.key, ...(origin ? { origin_job_id: origin.id } : {}) } });
+  jobAttempt = null; jobOrigin = null; $('job-task').value = ''; updateTaskCount(); $('job-dialog').close(); setMobileView('jobs'); await refreshState();
+  if (origin) await openJob(origin);
+  toast(origin ? 'Background job submitted. Its result will return here.' : 'Job submitted. Review its result when the process completes.');
 });
 actionForm('project-form', 'project-form-error', async () => {
   const payload = await api('/api/projects', { method: 'POST', body: { source_id: $('project-source').value, name: $('project-label').value.trim() } }); projectId = (payload.project || payload).id;
@@ -717,6 +731,16 @@ $('access-confirm-dialog').addEventListener('cancel', (event) => { if (accessAct
 $('access-confirm-dialog').addEventListener('close', () => { accessConfirmation = null; });
 $('access-dialog').addEventListener('close', () => { accessGeneration++; accessLoading = false; accessData = null; $('access-sessions').replaceChildren(); });
 $('new-plan').addEventListener('click', openPlanForm);
+$('compare-results').addEventListener('click', async () => {
+  const generation = authGeneration, target = projectId;
+  try {
+    comparisonLoad ||= import('./comparisons.js').catch((error) => { comparisonLoad = null; throw error; });
+    const module = await comparisonLoad;
+    if (!authenticated || generation !== authGeneration || target !== projectId) return;
+    comparisonPanel ||= module.createComparisonPanel({ el, api, getAuthGeneration: () => authGeneration, openJob });
+    comparisonPanel.open(project(), projectJobs());
+  } catch (error) { if (generation === authGeneration) toast(error.message, true); }
+});
 $('attention-project-filter').addEventListener('change', () => { attentionPage = 0; renderAttention(attentionItems()); });
 for (const [id, step] of [['attention-prev', -1], ['attention-next', 1]]) $(id).addEventListener('click', () => { attentionPage += step; renderAttention(attentionItems()); });
 $('new-environment').addEventListener('click', openEnvironmentForm);

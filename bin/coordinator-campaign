@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Drive finite, reviewed campaign schedules in an existing local coordinator pool."""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import stat
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+from coordinator_jobs import Store
+from coordinator_campaigns import CampaignStore, TERMINAL
+from coordinator_mcp import bounded_json, parse_json
+
+
+def read_spec(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 131072:
+            raise ValueError("Campaign spec must be a regular file of at most 128 KiB")
+        raw = stream.read(131073)
+    if len(raw) > 131072:
+        raise ValueError("Campaign spec exceeds 128 KiB")
+    return parse_json(raw.decode("utf-8"))
+
+
+def seconds(value):
+    value = float(value)
+    if not math.isfinite(value) or not .1 <= value <= 86400:
+        raise argparse.ArgumentTypeError("Expected 0.1..86400 seconds")
+    return value
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state-dir", type=Path, default=ROOT / ".state/coordinator")
+    commands = parser.add_subparsers(dest="command", required=True)
+    create = commands.add_parser("create", help="Save immutable policy; does not start workers")
+    create.add_argument("--spec", required=True, type=Path)
+    create.add_argument("--key", required=True)
+    listing = commands.add_parser("list")
+    listing.add_argument("--limit", type=int, default=20)
+    for name in ("status", "tick", "run", "pause", "resume", "cancel", "review"):
+        command = commands.add_parser(name)
+        command.add_argument("campaign_id")
+        if name == "run":
+            command.add_argument("--wait-timeout", type=seconds, default=3600)
+            command.add_argument("--poll-interval", type=seconds, default=1)
+        elif name == "review":
+            command.add_argument("--workflow-id", required=True)
+            command.add_argument("--decision", choices=("continue", "finish"), required=True)
+            command.add_argument("--notes", required=True)
+            command.add_argument("--evidence", action="append", required=True)
+    args = parser.parse_args()
+    if os.environ.get("HARNESS_RUN_DIR") or os.environ.get("CLAUDE_HARNESS_CURRENT_RUN_ID"):
+        parser.error("Delegated workers cannot operate host campaigns")
+    os.umask(0o077)
+    try:
+        campaigns = CampaignStore(Store.reopen(args.state_dir))
+        if args.command == "create":
+            value = campaigns.create(read_spec(args.spec), args.key)
+        elif args.command == "list":
+            value = {"campaigns": campaigns.list(args.limit)}
+        elif args.command == "review":
+            value = campaigns.review(args.campaign_id, args.workflow_id, args.decision, args.notes, args.evidence)
+        elif args.command == "run":
+            deadline, previous = time.monotonic() + args.wait_timeout, None
+            while True:
+                value = campaigns.tick(args.campaign_id)
+                progress = {key: value.get(key) for key in ("campaign_id", "state", "paused", "attempts_started", "workflow_id", "reason")}
+                if progress != previous:
+                    print(json.dumps(progress), file=sys.stderr, flush=True)
+                    previous = progress
+                if value["state"] in TERMINAL | {"awaiting_review"} or value["paused"]:
+                    break
+                if time.monotonic() >= deadline:
+                    value["driver_wait_expired"] = True
+                    break
+                time.sleep(min(args.poll_interval, max(0, deadline - time.monotonic())))
+        else:
+            value = getattr(campaigns, args.command)(args.campaign_id)
+        print(bounded_json(value), flush=True)
+        if args.command == "run" and value["state"] not in {"awaiting_review", "finished"}:
+            return 2
+        return 0
+    except KeyboardInterrupt:
+        print("Campaign driver interrupted; jobs can remain live. Inspect the same ID, then resume or cancel.", file=sys.stderr)
+        return 130
+    except (ValueError, OSError, UnicodeError, KeyError, TypeError):
+        print(json.dumps({"ok": False, "error": "Campaign operation failed. Inspect policy and retained evidence; do not replay uncertain operations."}))
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -37,6 +37,13 @@ QUIET_OUTPUT_SECONDS = 30
 # it never grants the provider additional execution time or proves an exit.
 TERMINATION_CONFIRMATION_SECONDS = 10
 TERMINAL = frozenset({"completed", "failed", "timed_out", "cancelled", "uncertain", "accepted"})
+DELIVERY_SUMMARIES = {
+    "completed": "Background process completed; inspect its evidence before acceptance.",
+    "failed": "Background job failed; inspect its evidence and any effects.",
+    "timed_out": "Background job timed out; inspect its evidence and any effects.",
+    "cancelled": "Background job was cancelled; inspect any effects already performed.",
+    "uncertain": "Background job outcome is uncertain; inspect effects before further work.",
+}
 ENV_ALLOWLIST = ("PATH", "HOME", "USER", "LANG", "TMPDIR")
 _QUOTA_CODES = frozenset({"quota_exhausted", "insufficient_quota", "resource_exhausted",
                           "rate_limit_exceeded", "rate_limit_error", "ratelimiterror",
@@ -161,7 +168,8 @@ class JobManager:
     """One event-loop owner per state directory; use start/stop for its lifetime.
 
     start, stop, submit, cancel, resolve and acknowledge are async. list, get, accept and
-    provider_states are synchronous and return detached JSON-compatible values.
+    provider_states and deliveries are synchronous and return detached JSON-compatible values.
+    acknowledge_delivery is async and marks a delivery seen, never accepted.
     Calls must originate on the owner's event loop. ``projects`` is retained by
     reference so newly created server-owned worktrees can be registered.
     """
@@ -229,6 +237,10 @@ class JobManager:
                     db.execute("ALTER TABLE jobs ADD COLUMN request_key TEXT")
                 db.execute("CREATE UNIQUE INDEX IF NOT EXISTS job_request_key ON jobs(request_key) WHERE request_key IS NOT NULL")
                 db.execute("CREATE TABLE IF NOT EXISTS cooldowns (provider_id TEXT PRIMARY KEY, until REAL NOT NULL)")
+                db.execute("CREATE TABLE IF NOT EXISTS deliveries (id TEXT PRIMARY KEY, "
+                           "origin_job_id TEXT NOT NULL, child_job_id TEXT NOT NULL UNIQUE, "
+                           "data TEXT NOT NULL, acknowledged_at REAL)")
+                db.execute("CREATE INDEX IF NOT EXISTS delivery_origin ON deliveries(origin_job_id)")
                 rows = {key: json.loads(data) for key, data in db.execute("SELECT id, data FROM jobs")}
                 cooldowns = dict(db.execute("SELECT provider_id, until FROM cooldowns"))
                 for row in rows.values():
@@ -242,6 +254,7 @@ class JobManager:
                         if status == "failed":
                             row.update(status=status, error_code=code, reason=reason)
                             db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(row), row["id"]))
+                    self._record_delivery(db, row)
             return lease, rows, cooldowns
         except BaseException:
             lease.close()
@@ -250,11 +263,79 @@ class JobManager:
     def _write(self, row, cooldown=None):
         # Disk I/O runs off the event loop, except the small explicit accept write.
         with self._db_mutex, closing(sqlite3.connect(self.db_path, timeout=5)) as db, db:
+            previous = db.execute("SELECT data FROM jobs WHERE id=?", (row["id"],)).fetchone()
+            if previous is not None and json.loads(previous[0]).get("origin_job_id") != row.get("origin_job_id"):
+                raise ValueError("A job's origin cannot change after submission")
             db.execute("INSERT INTO jobs(id,data,request_key) VALUES(?,?,?) "
                        "ON CONFLICT(id) DO UPDATE SET data=excluded.data, request_key=excluded.request_key",
                        (row["id"], json.dumps(row, ensure_ascii=False, allow_nan=False), row.get("idempotency_key")))
+            self._record_delivery(db, row)
             if cooldown is not None:
                 db.execute("INSERT OR REPLACE INTO cooldowns(provider_id,until) VALUES(?,?)", cooldown)
+
+    def _record_delivery(self, db, row):
+        """Capture the first terminal observation in the job's own transaction."""
+        origin_id = row.get("origin_job_id")
+        if origin_id is None or row["status"] not in TERMINAL:
+            return
+        origin = db.execute("SELECT data FROM jobs WHERE id=?", (origin_id,)).fetchone()
+        if (origin is None or origin_id == row["id"]
+                or json.loads(origin[0])["project_id"] != row["project_id"]):
+            raise ValueError("A delivery requires an existing origin in the same project")
+        status = "completed" if row["status"] == "accepted" else row["status"]
+        delivery_id = "delivery-" + hashlib.sha256((origin_id + ":" + row["id"]).encode()).hexdigest()
+        delivery = {"id": delivery_id, "origin_job_id": origin_id, "child_job_id": row["id"],
+                    "project_id": row["project_id"], "provider_id": row["provider_id"],
+                    "status": status, "summary": DELIVERY_SUMMARIES[status],
+                    "created_at": _timestamp(row.get("finished_at")) or time.time(),
+                    "evidence_ref": {"job_id": row["id"]}}
+        # Never replace an uncertain observation after resolution or acceptance.
+        db.execute("INSERT OR IGNORE INTO deliveries(id,origin_job_id,child_job_id,data) VALUES(?,?,?,?)",
+                   (delivery_id, origin_id, row["id"], json.dumps(delivery, allow_nan=False)))
+
+    def _delivery_snapshot(self, data, acknowledged_at, child_data):
+        result = json.loads(data)
+        child = json.loads(child_data)
+        result.update(acknowledged_at=acknowledged_at, current_status=child["status"],
+                      independently_accepted=child.get("independently_accepted", False))
+        return result
+
+    def deliveries(self, origin_job_id):
+        """List retained notifications without copying task text or transcripts."""
+        self._require_started()
+        if not isinstance(origin_job_id, str) or origin_job_id not in self._jobs:
+            raise KeyError("Unknown origin job")
+        with self._db_mutex, closing(sqlite3.connect(self.db_path, timeout=5)) as db:
+            rows = db.execute("SELECT d.data,d.acknowledged_at,j.data FROM deliveries d "
+                              "JOIN jobs j ON j.id=d.child_job_id WHERE d.origin_job_id=? "
+                              "ORDER BY d.rowid LIMIT ?", (origin_job_id, MAX_HISTORY)).fetchall()
+        return [self._delivery_snapshot(*row) for row in rows]
+
+    async def acknowledge_delivery(self, delivery_id):
+        """Persist 'seen' once; this does not inspect, accept or replay a child."""
+        self._require_started()
+        if not isinstance(delivery_id, str):
+            raise KeyError("Unknown delivery")
+
+        def write_acknowledgment():
+            with self._db_mutex, closing(sqlite3.connect(self.db_path, timeout=5)) as db, db:
+                db.execute("UPDATE deliveries SET acknowledged_at=COALESCE(acknowledged_at,?) WHERE id=?",
+                           (time.time(), delivery_id))
+                row = db.execute("SELECT d.data,d.acknowledged_at,j.data FROM deliveries d "
+                                 "JOIN jobs j ON j.id=d.child_job_id WHERE d.id=?", (delivery_id,)).fetchone()
+                if row is None:
+                    raise KeyError("Unknown delivery")
+                return row
+
+        async with self._mutex:
+            self._require_started()
+            operation = asyncio.create_task(asyncio.to_thread(write_acknowledgment))
+            try:
+                record = await asyncio.shield(operation)
+            except asyncio.CancelledError:
+                await operation
+                raise
+            return self._delivery_snapshot(*record)
 
     async def _persist(self, row, cooldown=None):
         operation = asyncio.create_task(asyncio.to_thread(self._write, row, cooldown))
@@ -397,7 +478,8 @@ class JobManager:
                       "quota_remaining": None}
                 for key, cfg in self.providers.items()}
 
-    async def submit(self, project_id, provider_id, task, timeout_seconds=600, *, idempotency_key=None):
+    async def submit(self, project_id, provider_id, task, timeout_seconds=600, *, idempotency_key=None,
+                     origin_job_id=None):
         self._require_started()
         if not isinstance(project_id, str) or project_id not in self.projects:
             raise ValueError("Unknown project")
@@ -421,11 +503,19 @@ class JobManager:
             raise ValueError("idempotency_key must contain 1 to 128 ASCII letters, numbers, or ._:-")
         async with self._mutex:
             self._require_started()
+            if origin_job_id is not None:
+                if not isinstance(origin_job_id, str):
+                    raise ValueError("origin_job_id must be an existing job ID")
+                if origin_job_id not in self._jobs:
+                    raise KeyError("Unknown origin job")
+                if self._jobs[origin_job_id]["project_id"] != project_id:
+                    raise ValueError("Origin job must belong to the same project")
             if idempotency_key is not None:
                 for existing in self._jobs.values():
                     if existing.get("idempotency_key") == idempotency_key:
-                        if (existing["project_id"], existing["provider_id"], existing["task"], existing["timeout_seconds"]) != (
-                                project_id, provider_id, task, timeout_seconds):
+                        if (existing["project_id"], existing["provider_id"], existing["task"],
+                                existing["timeout_seconds"], existing.get("origin_job_id")) != (
+                                project_id, provider_id, task, timeout_seconds, origin_job_id):
                             raise ValueError("idempotency_key already identifies a different request")
                         return self._snapshot(existing)
             workdir = Path(self.projects[project_id]).resolve(strict=True)
@@ -444,6 +534,8 @@ class JobManager:
                    "last_output_at": None, "output_bytes": 0,
                    "reason": "Waiting for a worker and the selected provider.", "accepted_at": None,
                    "independently_accepted": False, "idempotency_key": idempotency_key}
+            if origin_job_id is not None:
+                row["origin_job_id"] = origin_job_id
             row["provider_policy_sha256"] = policy_hash(self.providers[provider_id])
             row["environment_id"] = environment_id
             await self._persist(row)
