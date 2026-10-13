@@ -111,6 +111,8 @@ def main():
     parser.add_argument("--state-dir", type=Path, default=ROOT / ".state/coordinator")
     parser.add_argument("--max-running", type=int, default=2, choices=range(1, 9))
     parser.add_argument("--check", action="store_true", help="Print protocol/catalog metadata without starting workers")
+    parser.add_argument("--backend", choices=("fcc", "claude-native"), help="Execution policy; defaults to the installation")
+    parser.add_argument("--auth", choices=("subscription", "api"), help="Native authentication policy")
     args = parser.parse_args()
     os.umask(0o077)
     if os.environ.get("HARNESS_RUN_DIR") or os.environ.get("CLAUDE_HARNESS_CURRENT_RUN_ID"):
@@ -120,7 +122,8 @@ def main():
                           "protocol_versions": PROTOCOLS, "transport": "stdio", "worker_inheritance": False}))
         return
     from coordinator_jobs import Store
-    store = Store(args.state_dir, harness_root=ROOT, allowed_roots=args.allow_root, max_running=args.max_running)
+    store = Store(args.state_dir, harness_root=ROOT, allowed_roots=args.allow_root, max_running=args.max_running,
+                  backend=args.backend, auth=args.auth)
     server = Server(store)
     output_lock = threading.Lock()
     wait_slots = threading.BoundedSemaphore(MAX_WAIT_REQUESTS)

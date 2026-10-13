@@ -16,6 +16,7 @@ import time
 import uuid
 
 import coordinator_jobs as jobs
+import execution_backend
 from model_policy import resolve_alias
 import workflow_checks
 import review_coverage
@@ -138,7 +139,10 @@ class WorkflowStore:
         required = {"task", "workdir", "acceptance_criteria", "checks"}
         if not isinstance(value, dict) or not required <= set(value) or set(value) - required - set(DEFAULTS):
             raise ValueError("Workflow spec fields must match the documented schema")
-        spec = {**DEFAULTS, **value}
+        defaults = dict(DEFAULTS)
+        if self.store.execution["backend"] == "claude-native":
+            defaults.update(implement_model="sonnet", review_model="sonnet")
+        spec = {**defaults, **value}
         if type(spec["review_contract_version"]) is not int or spec["review_contract_version"] != 2:
             raise ValueError("New workflows require review_contract_version 2")
         _text(spec["task"], "task", 16 * 1024)
@@ -156,7 +160,8 @@ class WorkflowStore:
                     raise ValueError(f"{field} must be a nonempty unique subset of its exact allowed tool names")
                 spec[field] = sorted(tools)
         for name in ("implement_model", "review_model"):
-            spec[name] = resolve_alias(spec[name])[0]
+            spec[name] = (execution_backend.native_model(spec[name]) if self.store.execution["backend"] == "claude-native"
+                          else resolve_alias(spec[name])[0])
         for name, minimum, maximum in (("max_rounds", 1, 5), ("max_jobs", 2, 10), ("max_turns", 1, 100)):
             _number(spec[name], name, minimum, maximum, integer=True)
         _number(spec["total_timeout"], "total_timeout", 1, 86400)

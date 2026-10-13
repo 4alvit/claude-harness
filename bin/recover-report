@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 import delivery_acceptance as facts
 import report_recovery as recovery
+import execution_backend
 
 
 def main():
@@ -21,6 +22,8 @@ def main():
     run = commands.add_parser("run")
     run.add_argument("recovery_id")
     run.add_argument("--model", required=True)
+    run.add_argument("--backend", choices=execution_backend.BACKENDS, help="default: installation policy for a new dispatch")
+    run.add_argument("--auth", choices=execution_backend.AUTH_MODES, help="native authentication policy for a new dispatch")
     run.add_argument("--timeout", type=float, default=120)
     record = commands.add_parser("record")
     record.add_argument("recovery_id")
@@ -33,7 +36,8 @@ def main():
         if args.command == "prepare":
             value = recovery.prepare(ROOT, args.run_id, facts.parse_json(recovery._read(args.manifest.absolute(), 96 * 1024)))
         elif args.command == "run":
-            value = recovery.run(ROOT, args.recovery_id, args.model, timeout=args.timeout)
+            value = recovery.run(ROOT, args.recovery_id, args.model, timeout=args.timeout,
+                                 backend=args.backend, auth=args.auth)
         else:
             value = recovery.record(ROOT, args.recovery_id, facts.parse_json(recovery._read(args.report.absolute(), 96 * 1024)))
         print(facts.canonical(value))

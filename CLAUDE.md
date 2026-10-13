@@ -9,8 +9,8 @@ Keep project documentation, comments and docstrings in English. Use English for
 reports unless the task requests another language; preserve exact identifiers,
 paths and quoted data. Never rewrite historical `.runs` evidence.
 
-For harness operation or changes, first read
-`~/victron/claude-harness/docs/MAINTENANCE.md`. Do not perform maintenance during
+For harness operation or changes, first locate the harness checkout and read
+its `docs/MAINTENANCE.md`. Do not perform maintenance during
 an ordinary delegated task. Selected skills guide workflow without expanding
 permissions. The runner appends trusted rules for the selected capabilities;
 core rules apply even when no skill is selected.
@@ -25,7 +25,7 @@ core rules apply even when no skill is selected.
   only for the exact authorized operation, never for diagnostics or credentials.
 - Do not inspect unrelated personal files, browser profiles, credential stores
   or secret environment/configuration values. Tasks, tool streams and model
-  inputs are logged or sent through OpenRouter to a provider: never expose
+  inputs are logged or sent to the configured model provider: never expose
   passwords, tokens or full authorization URLs. Arrange secrets separately;
   do not request them in reports.
 - Additional agents/tools, arbitrary browser evaluation and permission/security

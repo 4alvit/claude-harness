@@ -6,6 +6,8 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+import execution_backend
 
 
 def main():
@@ -15,13 +17,26 @@ def main():
     parser.add_argument("--state-dir", type=Path, default=ROOT / ".state/coordinator")
     parser.add_argument("--max-running", type=int, choices=range(1, 9), default=2)
     parser.add_argument("--output", type=Path, help="Create a new private file; never overwrite an existing configuration")
+    parser.add_argument("--backend", choices=execution_backend.BACKENDS)
+    parser.add_argument("--auth", choices=execution_backend.AUTH_MODES)
     args = parser.parse_args()
+    execution = execution_backend.resolve_settings(ROOT, args.backend, args.auth)
+    if execution["backend"] == "claude-native":
+        runtime = execution_backend.native_runtime_check()
+        if not runtime["compatible"]:
+            parser.error(runtime["requirement"])
     roots = [path.expanduser().resolve(strict=True) for path in args.allow_root]
     if any(not path.is_dir() for path in roots):
         parser.error("Each allowed root must be a directory")
     command = str(ROOT / "bin/harness-mcp")
     argv = [part for path in roots for part in ("--allow-root", str(path))]
     argv += ["--state-dir", str(args.state_dir.expanduser().resolve()), "--max-running", str(args.max_running)]
+    if execution["backend"] == "claude-native":
+        # Pin the interpreter and execution policy for independent parent clients.
+        argv = [command, *argv, "--backend", "claude-native", "--auth", execution["auth"]]
+        command = sys.executable
+    elif args.backend is not None:
+        argv += ["--backend", "fcc"]
     if args.client == "codex":
         output = '[mcp_servers.fcc-harness]\ncommand = ' + json.dumps(command) + '\nargs = ' + json.dumps(argv) + '\ntool_timeout_sec = 30\n'
     else:

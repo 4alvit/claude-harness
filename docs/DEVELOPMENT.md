@@ -64,6 +64,15 @@ require a new live model/GUI run or invented application acceptance claims.
 
 ## Tests and acceptance
 
+Native-only core changes must also pass `bash scripts/test-native.sh -v` in a
+plain Python environment with no FCC package installed (3.13+ on macOS or
+3.11+ on Linux, with the required `waitid` process controls). Set
+`HARNESS_PYTHON` to that interpreter. CI runs this lane on Python 3.11 and
+3.14.7 without installing provider packages; optional installed-Claude catalog
+tests are skipped there and remain a separate local loopback check. Workbench
+native tests run in the full fixture lane with its normal HTTP dependencies.
+This supplements, rather than replaces, FCC regression coverage below.
+
 For code changes, run the relevant fixture tests first, then the required suite:
 
 ```bash

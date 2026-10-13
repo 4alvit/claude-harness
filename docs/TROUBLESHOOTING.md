@@ -1,5 +1,13 @@
 # Troubleshooting and recovery
 
+For `claude-native` installations, start with [native troubleshooting](NATIVE_CLAUDE.md#troubleshooting-and-upgrades).
+No FCC proxy, OpenCode or agy is required. Check native CLI compatibility and
+local authentication with `python3 bin/doctor --profile workspace`; use
+`harness_capabilities` summary to confirm the pool's execution backend.
+Subscription mode rejects saved API-key authentication instead of silently
+spending an API balance. An old multi-provider Workbench state requires a
+separate native configuration; do not erase it to bypass policy checks.
+
 For optional static application analysis, see the [REA installation and
 troubleshooting guide](REVERSE_ENGINEERING.md#troubleshooting-and-verification),
 including direct npm installation, Node requirements, capture limits, result

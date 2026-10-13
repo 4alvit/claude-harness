@@ -1,6 +1,6 @@
 # Static application investigation with REA
 
-The optional `reverse` profile connects FCC workers to **REA 6.4.0** for static
+The optional `reverse` profile connects harness workers to **REA 6.4.0** for static
 JavaScript/Electron directory and ASAR analysis. Four reviewed operations
 analyze captured inputs, inspect saved results, trace features and compare
 versions. It does not launch applications, browsers, native decompilers,
@@ -8,6 +8,11 @@ debuggers, devices or network captures. Prefer ordinary source tools when the
 maintained source already answers the question.
 
 ## Installation
+
+For a [native Claude installation](NATIVE_CLAUDE.md), use `python3 bin/setup --profile reverse`
+and `python3 bin/doctor --profile reverse` after installing REA. Replace FCC
+model `north` in examples below with `sonnet` or omit the model; no FCC proxy is
+needed. The same evidence and static-analysis limits apply.
 
 Use a reviewed checkout on macOS or Linux with Node.js 22.19+, 24.11+, or 26+
 and npm. The optional [package lock](../reverse/package-lock.json) pins REA and

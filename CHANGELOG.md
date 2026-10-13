@@ -6,6 +6,25 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — native Claude execution
+
+- Add `claude-native` as an opt-in installation and execution backend. Workspace
+  tasks require Python 3.13+ on macOS or 3.11+ on Linux, Git and native Claude CLI, without FCC, OpenRouter,
+  OpenCode or agy. Preserve the legacy FCC default.
+- Keep subscription/OAuth and explicit API authentication separate. Reject
+  unexpected saved API authentication in subscription mode; never silently
+  switch providers or payment modes. Pin backend/auth in coordinator policy,
+  request provenance and runner evidence.
+- Reuse the bounded runner, exact tools, isolated edit worktrees, evidence,
+  cancellation and durable workflows. Native initial instruction/task context
+  is bounded to 64 KiB; ongoing context belongs to Claude CLI rather than an
+  FCC proxy token interceptor.
+- Generate native-only Workbench worker/planner routes and disable unrelated
+  VM/provider setup. Optional tool profiles install separately; native
+  `research`/`full` reject the current FCC-specific web dependency.
+- Document [installation, architecture, test prompts and troubleshooting](docs/NATIVE_CLAUDE.md),
+  with native-only dependency fixtures and installed-CLI loopback verification.
+
 ## Unreleased — optional static REA investigation
 
 - Add an opt-in `reverse` profile and `reverse-javascript` recipe with four

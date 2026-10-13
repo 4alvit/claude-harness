@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Install the tested local Peekaboo release and regenerate absolute MCP paths."""
+"""Configure a local backend and explicit optional capability profiles."""
+import argparse
 import hashlib
 import json
 import os
@@ -15,13 +16,13 @@ import urllib.request
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'lib'))
 import service_profiles
+import execution_backend
 VERSION = '4.5.0'
 DIGEST = 'a65323e5c79a0094c860199c86f99248c60955d9803ac2fa7a62b18494186beb'
 URL = f'https://github.com/openclaw/Peekaboo/releases/download/v{VERSION}/peekaboo-macos-arm64.tar.gz'
 
 
-def main():
-    os.umask(0o077)
+def install_peekaboo():
     if platform.system() != 'Darwin' or platform.machine() != 'arm64':
         raise RuntimeError('This pinned installer targets Apple Silicon macOS; review the release for other architectures.')
     destination = ROOT / '.vendor' / f'peekaboo-{VERSION}'
@@ -50,21 +51,32 @@ def main():
     (ROOT / '.state').mkdir(exist_ok=True, mode=0o700)
     state = {'version': VERSION, 'binary': str(binary), 'archive_sha256': DIGEST, 'source_url': URL}
     (ROOT / '.state/peekaboo.json').write_text(json.dumps(state, indent=2) + '\n')
+    return {'installed': observed, 'binary': str(binary)}
+
+
+def configurations(backend):
+    python = sys.executable if backend == 'claude-native' else os.environ.get('FCC_PYTHON', sys.executable)
     desktop = {'command': str(ROOT / 'bin/desktop-mcp'), 'args': ['--profile', 'desktop']}
     observe = {'command': str(ROOT / 'bin/desktop-mcp'), 'args': ['--profile', 'observe']}
     chrome = {'command': str(ROOT / 'browser/browser-mcp'), 'args': ['--profile', 'control']}
     web = {'command': str(ROOT / 'web/web-mcp'), 'args': []}
     artifacts = {'command': str(ROOT / 'artifacts/artifacts-mcp'), 'args': []}
-    semantic = {'command': os.environ.get('FCC_PYTHON', sys.executable),
+    semantic = {'command': python,
                 'args': [str(ROOT / 'semantic/semantic_mcp.py'), 'mcp']}
-    evidence = {'command': os.environ.get('FCC_PYTHON', sys.executable),
+    evidence = {'command': python,
                 'args': [str(ROOT / 'evidence/evidence_mcp.py'), 'mcp']}
-    rea = {"command": os.environ.get("FCC_PYTHON", sys.executable),
+    rea = {"command": python,
            "args": [str(ROOT / "reverse/reverse_mcp.py"), "mcp"]}
     headless = {'command': shutil.which('node') or 'node', 'args': [str(ROOT / 'headless/headless-mcp.mjs')]}
     services = service_profiles.mcp_config(ROOT, 'services')['mcpServers']['services']
     services_write = service_profiles.mcp_config(ROOT, 'services-write')['mcpServers']['services']
-    configurations = {
+    if backend == 'claude-native':
+        # Pin Python adapters to this installation, never a bundled FCC/Codex runtime.
+        desktop = {'command': python, 'args': [str(ROOT / 'bin/desktop-mcp'), '--profile', 'desktop']}
+        observe = {'command': python, 'args': [str(ROOT / 'bin/desktop-mcp'), '--profile', 'observe']}
+        chrome = {'command': python, 'args': [str(ROOT / 'browser/browser-mcp'), '--profile', 'control']}
+        artifacts = {'command': python, 'args': [str(ROOT / 'artifacts/artifacts_mcp.py')]}
+    return {
         'mcp.observe.json': {'peekaboo': observe},
         'mcp.json': {'peekaboo': desktop},
         'mcp.workspace.json': {},
@@ -79,10 +91,55 @@ def main():
         'mcp.services-write.json': {'services': services_write},
         'mcp.full.json': {'peekaboo': desktop, 'chrome': chrome, 'web': web, 'artifacts': artifacts, 'services': services, 'semantic': semantic, 'headless': headless, 'evidence': evidence},
     }
-    for name, servers in configurations.items():
-        config = {'mcpServers': servers}
-        (ROOT / name).write_text(json.dumps(config, indent=2) + '\n')
-    print(json.dumps({'installed': observed, 'binary': str(binary), 'configs': list(configurations)}))
+
+
+PROFILE_CONFIGS = {
+    'observe': 'mcp.observe.json', 'desktop': 'mcp.json', 'workspace': 'mcp.workspace.json',
+    **{name: f'mcp.{name}.json' for name in ('browser', 'semantic', 'evidence', 'reverse',
+        'headless', 'research', 'artifacts', 'services', 'services-write', 'full')},
+}
+
+
+def write_private_json(path, data):
+    temporary = path.with_name(path.name + '.tmp')
+    temporary.write_text(json.dumps(data, indent=2) + '\n')
+    temporary.chmod(0o600)
+    temporary.replace(path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--backend', choices=('fcc', 'claude-native'), help='default: saved installation, otherwise fcc')
+    parser.add_argument('--auth', choices=('subscription', 'api'), help='native authentication mode; default subscription')
+    parser.add_argument('--profile', action='append', choices=tuple(PROFILE_CONFIGS),
+                        help='configure an optional profile; repeatable (native default: workspace; FCC default: all)')
+    args = parser.parse_args()
+    settings = execution_backend.resolve_settings(ROOT, backend=args.backend, auth=args.auth)
+    native = settings['backend'] == 'claude-native'
+    profiles = list(dict.fromkeys((['workspace', *(args.profile or [])] if native else (args.profile or PROFILE_CONFIGS))))
+    if native:
+        runtime = execution_backend.native_runtime_check()
+        if not runtime['compatible']:
+            missing = ', '.join(runtime['missing_process_controls'])
+            parser.error(runtime['requirement'] + ('; missing: ' + missing if missing else ''))
+        if not shutil.which('claude') or not shutil.which('git'):
+            parser.error('claude-native requires installed Claude CLI (claude) and Git; configure Claude authentication separately')
+        if set(profiles) & {'research', 'full'}:
+            parser.error('research and full include the FCC-backed web adapter; select standalone native profiles instead')
+    os.umask(0o077)
+    (ROOT / '.state').mkdir(exist_ok=True, mode=0o700)
+    result = {'backend': settings['backend'], 'auth': settings['auth']}
+    if set(profiles) & {'observe', 'desktop', 'full'}:
+        result.update(install_peekaboo())
+    configs = configurations(settings['backend'])
+    names = [PROFILE_CONFIGS[profile] for profile in profiles]
+    # Configuration creation does not install optional adapter dependencies.
+    for name in names:
+        write_private_json(ROOT / name, {'mcpServers': configs[name]})
+    write_private_json(ROOT / '.state/installation.json', {'schema_version': 1, **settings})
+    result.update(configs=names, profiles=profiles,
+                  next_step='Run bin/doctor for each selected profile; optional runtime dependencies are installed separately.')
+    print(json.dumps(result))
 
 
 if __name__ == '__main__':

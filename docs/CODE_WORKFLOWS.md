@@ -17,7 +17,8 @@ controls, not a sandbox against programs running as the same OS user.
 
 Use a clean Git checkout and the reviewed Python interpreter. Replace every
 example path with an existing absolute path. The commands below assume the
-harness is installed and its dedicated proxy is ready. They do not provision
+harness is installed and its chosen backend is ready (FCC also requires its
+dedicated proxy). They do not provision
 accounts or install services. The complete [seven-step walkthrough](examples/code-workflow/README.md)
 resolves a checked-in manifest template, establishes an expected failure, and
 shows the exact evidence to inspect after a live run.
@@ -43,7 +44,7 @@ under the same key is rejected.
 The JSON object requires `task` (up to 16 KiB UTF-8), `workdir`,
 `acceptance_criteria` (up to 4 KiB UTF-8) and `checks`. New workflows use
 `review_contract_version: 2` (optional; other values are rejected). Other optional fields are
-`implement_model` (default `north`), `review_model` (default `nemotron`),
+`implement_model` (FCC default `north`), `review_model` (FCC default `nemotron`),
 `implement_tools` (optional exact workspace tool subset; omission keeps the
 workspace catalog),
 `review_tools` (optional subset of `Read`, `Glob`, `Grep`; defaults to all three),
@@ -52,6 +53,11 @@ workspace catalog),
 600), and `total_timeout` (1–86,400 seconds, default 3,600). Unknown keys,
 nonfinite numbers and invalid types are rejected. The deadline starts at
 creation, including time spent waiting for the driver or queue.
+
+Native pools default both model fields to `sonnet`; `opus`, `haiku` or an exact
+`claude-*` ID may be selected explicitly. Their `init` command also accepts
+`--backend claude-native --auth subscription`; omitted flags use installation
+defaults. Backend/auth remain immutable pool policy on reopen.
 
 `checks` contains 1–16 objects, at most 32 KiB combined after normalization:
 

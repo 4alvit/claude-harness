@@ -1,7 +1,7 @@
 # Shared MCP coordinator
 
 The coordinator lets **Codex, OpenCode CLI, Antigravity CLI (`agy`) and Claude
-Code CLI** delegate bounded work to the same local FCC worker pool. Each client
+Code CLI** delegate bounded work to the same local worker pool. Each client
 starts `bin/harness-mcp` over standard input/output. They share a private SQLite
 job store and the existing runner. They do not need one another's SDK, account,
 conversation history or plugins.
@@ -12,7 +12,12 @@ compatibility checks. Guarded stale processes refuse mutations; the first
 upgrade from an unguarded version still requires reconnecting every shared-pool
 client, including idle ones.
 
-FCC is the execution route: Claude Code runs against an explicitly selected,
+The installation selects the execution backend. [Native Claude](NATIVE_CLAUDE.md)
+runs only the installed Claude CLI, with no FCC/OpenCode/agy dependency.
+Backend and native authentication are frozen in each pool, preserved on reopen
+and passed explicitly to every runner; they cannot be switched by a worker.
+
+For the existing FCC backend, FCC is the execution route: Claude Code runs against an explicitly selected,
 reviewed free OpenRouter model. It does not turn that model into an Anthropic
 Claude model or guarantee equal reasoning quality. Delegate small, observable
 tasks; keep decomposition, sensitive decisions and independent acceptance with
@@ -43,7 +48,8 @@ flowchart TD
   M --> D[(Private jobs, idempotency receipts and events)]
   D --> W[Detached job worker]
   W --> R[Existing bounded harness runner]
-  R --> P[Per-request model and context admission]
+  R --> N[Native Claude CLI / configured account]
+  R --> P[FCC per-request model and context admission]
   P --> F[FCC / reviewed free model]
   R --> E[Run evidence and scoped tool results]
   E --> V[Parent performs independent acceptance]

@@ -1,4 +1,4 @@
-"""Bounded, inert presentation of evidence belonging to a completed FCC job."""
+"""Bounded, inert presentation of evidence belonging to a completed Harness job."""
 from contextlib import contextmanager
 import base64
 import hashlib
@@ -10,6 +10,7 @@ import stat
 
 from lib.run_reports import RUN_ID_PATTERN, _open_directory, _read_json, read_report
 from .jobs import policy_hash
+from .config import harness_script
 
 MAX_FILE = 2 * 1024 * 1024
 MAX_SCAN = 16 * 1024 * 1024
@@ -41,8 +42,8 @@ def _read(fd, name, limit):
 @contextmanager
 def _run(job, providers):
     config = providers.get(job.get("provider_id"), {})
-    if config.get("prompt_style") != "fcc":
-        raise ValueError("Structured artifacts are available for FCC jobs only")
+    if config.get("prompt_style") not in {"fcc", "harness"}:
+        raise ValueError("Structured artifacts are available for harness jobs only")
     if job.get("status") not in {"completed", "accepted"}:
         raise ValueError("Structured artifacts become available after completion")
     if job.get("provider_policy_sha256") != policy_hash(config):
@@ -50,10 +51,8 @@ def _run(job, providers):
     envelope = json.loads(job.get("stdout", ""))
     run_id = envelope.get("run_id") if isinstance(envelope, dict) else None
     if not isinstance(run_id, str) or not re.fullmatch(RUN_ID_PATTERN, run_id):
-        raise ValueError("Job output has no valid FCC run identity")
-    executable = Path(config["argv"][0])
-    if not executable.is_absolute() or executable.name != "harness" or executable.parent.name != "bin":
-        raise ValueError("FCC artifacts require the configured absolute bin/harness executable")
+        raise ValueError("Job output has no valid Harness run identity")
+    executable = harness_script(config)
     directory, fd = _open_directory(executable.resolve().parents[1] / ".runs" / run_id)
     try:
         status = _read_json(fd, "status.json", 256 * 1024)

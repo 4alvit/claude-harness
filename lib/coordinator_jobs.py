@@ -28,6 +28,7 @@ import threading
 import uuid
 
 import code_candidates
+import execution_backend
 import evidence_task_contracts
 import launch_lifetime
 import run_reports
@@ -134,16 +135,21 @@ class Store:
     """Shared local store. Constructor options are trusted server startup policy."""
 
     def __init__(self, state_dir, *, harness_root=SOURCE_ROOT, allowed_roots, max_running=2,
-                 runner_command=None):
+                 runner_command=None, backend=None, auth=None):
         self.runtime = _RUNTIME
         self.runtime.assert_current()
         self._initializing = True
+        self.harness_root = Path(harness_root).expanduser().resolve(strict=True)
+        self.execution = execution_backend.resolve_settings(self.harness_root, backend, auth)
+        if self.execution["backend"] == "claude-native":
+            runtime = execution_backend.native_runtime_check()
+            if not runtime["compatible"]:
+                raise ValueError(runtime["requirement"])
         prospective_db = Path(state_dir).expanduser() / "jobs.sqlite3"
         version = runtime_identity.pool_version(prospective_db)
         if version is not None and version != self.runtime.compatibility_version:
             raise runtime_identity.RuntimeMismatchError("Incompatible coordinator pool version; preserve its state")
         self.state_dir = _private_directory(state_dir)
-        self.harness_root = Path(harness_root).expanduser().resolve(strict=True)
         roots = sorted({str(Path(root).expanduser().resolve(strict=True)) for root in allowed_roots})
         if not roots or any(not Path(root).is_dir() for root in roots):
             raise ValueError("At least one existing allowed workspace root is required")
@@ -154,6 +160,8 @@ class Store:
         self.runner_command = tuple(runner_command or [sys.executable, str(self.harness_root / "bin/harness")])
         self.config = {"version": 1, "harness_root": str(self.harness_root), "allowed_roots": roots,
                        "max_running": max_running, "runner_command": list(self.runner_command)}
+        if self.execution["backend"] != "fcc":
+            self.config.update(self.execution)
         self.db_path = self.state_dir / "jobs.sqlite3"
         if self.db_path.is_symlink():
             raise ValueError("Coordinator database must not be a symlink")
@@ -261,7 +269,8 @@ class Store:
         with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)) as db:
             config = json.loads(db.execute("SELECT value FROM configuration WHERE id=1").fetchone()[0])
         return cls(path, harness_root=config["harness_root"], allowed_roots=config["allowed_roots"],
-                   max_running=config["max_running"], runner_command=config["runner_command"])
+                   max_running=config["max_running"], runner_command=config["runner_command"],
+                   backend=config.get("backend", "fcc"), auth=config.get("auth"))
 
     def _inside_roots(self, path):
         return any(path == root or root in path.parents for root in self.allowed_roots)
@@ -288,9 +297,10 @@ class Store:
                 "reason": row["reason"], "independently_accepted": False}
 
     def capabilities(self):
-        return {"runtime": self.runtime_status(), "protocol_version": 1, "allowed_roots": [str(root) for root in self.allowed_roots],
+        return {"runtime": self.runtime_status(), "execution": dict(self.execution), "protocol_version": 1, "allowed_roots": [str(root) for root in self.allowed_roots],
                 "max_running": self.max_running, "modes": ["read", "edit", "act"],
-                "profiles": list(_catalog()), "max_outstanding": MAX_OUTSTANDING,
+                "profiles": [profile for profile in _catalog() if self.execution["backend"] == "fcc"
+                             or profile not in {"research", "full"}], "max_outstanding": MAX_OUTSTANDING,
                 "max_task_utf8_bytes": MAX_TASK_BYTES, "max_acceptance_utf8_bytes": MAX_CRITERIA_BYTES,
                 "max_wait_seconds": 30, "filesystem_not_sandbox": True,
                 "dispatch": "at-most-once; uncertain jobs are never automatically retried",
@@ -356,7 +366,7 @@ class Store:
         if type(max_turns) is not int or not 1 <= max_turns <= 100:
             raise ValueError("max_turns must be between 1 and 100")
         if model is not None and (not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9_./:-]{1,200}", model)):
-            raise ValueError("model must be a reviewed model alias or route")
+            raise ValueError("model must be a supported model alias or route")
         if only_tools is None:
             if profile != "workspace":
                 raise ValueError("Non-workspace profiles require an explicit exact only_tools list")
@@ -379,6 +389,8 @@ class Store:
         request = {"task": task, "workdir": str(directory), "profile": profile, "only_tools": sorted(only_tools),
                    "model": model, "timeout": float(timeout), "max_turns": max_turns,
                    "acceptance_criteria": acceptance_criteria, "mode": mode, "base_commit": base_commit}
+        if self.execution["backend"] != "fcc":
+            request.update(self.execution)
         if evidence_contract is not None:
             run_reports.validate_evidence_contract(evidence_contract, directory, only_tools)
             request["evidence_contract"] = evidence_contract
@@ -416,11 +428,16 @@ class Store:
                 return {**self._summary(dict(existing)), "deduplicated": True}
         if acceptance_criteria:
             request["task_prompt_version"] = 2
-        # This is a reviewed route plan, not a live availability/pricing claim.
-        # The runner still validates the fresh public catalog before inference.
-        from model_policy import select_model
-        request["selected_model"] = select_model(model, profile=profile, offline=True,
-                                                require_image=tool_capabilities.requirements(profile, only_tools)["requires_image"])["fcc_model"]
+        # Selection is not a live availability claim. FCC additionally checks
+        # the fresh public pricing catalog in the runner before inference.
+        if self.execution["backend"] == "claude-native":
+            request["selected_model"] = execution_backend.select_native_model(
+                model, profile=profile, auth=self.execution["auth"], offline=True,
+                require_image=tool_capabilities.requirements(profile, only_tools)["requires_image"])["model"]
+        else:
+            from model_policy import select_model
+            request["selected_model"] = select_model(model, profile=profile, offline=True,
+                require_image=tool_capabilities.requirements(profile, only_tools)["requires_image"])["fcc_model"]
         if skills:
             request["pinned_skills"] = local_skills.snapshot(local_skills.load_selected(self.harness_root / "skills", list(skills)))
         if selected_recipe:
@@ -871,6 +888,9 @@ class Store:
                 raise ValueError("Runner lacks a valid resolved workflow time budget")
         if status.get("dispatch_deadline") != request.get("dispatch_deadline"):
             raise ValueError("Runner absolute workflow deadline does not match its job")
+        if (status.get("backend", "fcc") != request.get("backend", "fcc")
+                or request.get("backend") == "claude-native" and status.get("auth") != request["auth"]):
+            raise ValueError("Runner execution backend or authentication does not match its job")
         if (status.get("model") != request["selected_model"]
                 or status.get("timeout_seconds") != expected_timeout
                 or status.get("max_turns") != request["max_turns"]):
@@ -1159,6 +1179,7 @@ class Store:
                                "source_workdir": request["workdir"], "execution_workdir": row["execution_workdir"],
                                "base_commit": request.get("base_commit"), "model": request["model"],
                                "selected_model": request["selected_model"],
+                               "backend": request.get("backend", "fcc"), "auth": request.get("auth"),
                                "skills": local_skills.metadata(local_skills.restore(request.get("pinned_skills", []))),
                                "recipe": request.get("recipe_snapshot"),
                                "only_tools": request["only_tools"], "request_sha256": row["fingerprint"],
@@ -1327,7 +1348,9 @@ class Store:
                            "--workdir", str(workdir), "--profile", request["profile"],
                            "--only-tools", ",".join(request["only_tools"]), "--timeout", str(request["timeout"]),
                            "--max-turns", str(request["max_turns"])]
-                command.extend(["--model", request["selected_model"]])
+                command.extend(["--model", request["selected_model"], "--backend", request.get("backend", "fcc")])
+                if request.get("backend") == "claude-native":
+                    command.extend(["--auth", request["auth"]])
                 if request.get("evidence_contract") is not None:
                     run_reports.validate_evidence_contract(request["evidence_contract"], workdir, request["only_tools"])
                     contract_path = directory / "evidence-contract.json"
