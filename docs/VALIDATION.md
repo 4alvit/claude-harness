@@ -47,6 +47,11 @@ optional skill adds 1,048 bytes. These are byte measurements, not token counts.
 The four-tool catalog is below 5,000 bytes. Existing `full` instructions and
 the Workbench JavaScript bundle are unchanged.
 
+A separate real-package ASAR smoke packed the checked-in fixture and confirmed
+the exact IPC seed with 12 traced nodes and 13 edges. Fresh isolated coordinator
+MCP discovery returned all four profile tools and the recipe. Neither check
+used the already-running production parent or changed its shared pool.
+
 Private logs, pre-dispatch oracles and independent checks are retained under
 `output/rea-validation/` in the integration checkout; original worker artifacts
 remain in its `.runs/`. The main installation and existing parent processes were

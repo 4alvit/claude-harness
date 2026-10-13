@@ -51,10 +51,10 @@ free-form conclusions still need independent review.
 
 Optional [retained evidence search](docs/EVIDENCE_SEARCH.md), [native editable presentations](docs/NATIVE_PRESENTATIONS.md), [sequence/deployment/change diagrams](docs/DIAGRAM_LAYOUTS.md), and [specification checks](docs/EVIDENCE_AND_DELIVERY.md) extend bounded delivery. See [complete recipes and acceptance](docs/EVIDENCE_AND_DELIVERY.md) for cross-client calls and upgrade checks.
 
-Optional [semantic source queries](docs/SEMANTIC.md), a [task-owned headless browser](docs/HEADLESS_BROWSER.md), and [Office conversion, recalculation and static diagrams](docs/OFFICE_DELIVERY.md) extend those tools without enlarging every worker's context. [Frozen delivery evaluations](docs/DELIVERY_EVALUATION.md) and [report-only recovery](docs/RESULTS.md) preserve evidence and keep independent acceptance separate.
+Optional [semantic source queries](docs/SEMANTIC.md), a [task-owned headless browser](docs/HEADLESS_BROWSER.md), [static REA application analysis](docs/REVERSE_ENGINEERING.md), and [Office conversion, recalculation and static diagrams](docs/OFFICE_DELIVERY.md) extend those tools without enlarging every worker's context. [Frozen delivery evaluations](docs/DELIVERY_EVALUATION.md) and [report-only recovery](docs/RESULTS.md) preserve evidence and keep independent acceptance separate.
 
 **Every FCC harness launch explicitly pins a reviewed free model for the exact selected tools.**
-The default policy uses Qwen for selected image-returning tools, North for text-only workspace/browser DOM tasks, and Nemotron for other text-only profiles. Use `--model ALIAS` to select
+The default policy uses Qwen for selected image-returning tools, Nemotron for research/service tasks, and North for other text-only tasks, including REA. Use `--model ALIAS` to select
 another reviewed route. The public catalog must show current availability,
 required capabilities, and zero pricing. Per-run headers pin auxiliary Claude
 aliases to the same route without changing concurrent runs. Saved FCC fallbacks
@@ -185,8 +185,9 @@ Create `tasks/local-my-task.md` from an appropriate template, replacing its
 placeholders with real inputs. The runner reads the file and sends its contents
 to the model, appending the root [CLAUDE.md](CLAUDE.md) contract and selected
 capability instructions. Exact prompt text, source hashes and byte counts are
-retained privately in the run directory. `full` with Bash keeps every capability
-section because narrowing MCP tools does not narrow shell access.
+retained privately in the run directory. `full` with Bash keeps all of its
+capability sections because narrowing MCP tools does not narrow shell access.
+The separate opt-in `reverse` profile is not included in `full`.
 Add `--dry-run` to validate arguments without starting Claude. Use `--stdin`
 to receive task text from another process.
 

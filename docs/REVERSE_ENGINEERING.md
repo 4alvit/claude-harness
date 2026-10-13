@@ -67,7 +67,7 @@ omitted. A capture is a set of checked reads, not an atomic filesystem snapshot.
 The original application is not modified.
 
 Per-process limits are 2,000 captured entries, 16 MiB of source bytes, 32 directory
-levels, eight analysis/trace/comparison attempts and 128 total calls. Each REA
+levels, eight analysis/trace/comparison attempts and 128 validated tool calls. Each REA
 operation has 90 seconds and a 32 MiB per-file output limit. Successful tool
 payloads have a 16 KiB limit and a 256 KiB session budget. A read returns at most
 ten object/array children or 2,048 Unicode characters.
