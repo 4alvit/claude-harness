@@ -24,6 +24,12 @@ were checked without executing their install, login or publishing instructions.
 The parent prompt is loaded only on request; no shared worker instructions,
 default context, runtime routes or JavaScript sources change.
 
+The full local suite ran 1,168 tests in 283.418 seconds: 1,164 passed and four
+were skipped (three optional LibreOffice fixtures and one optional Serena
+fixture), with no failures. Installed-Claude loopback, headless and REA checks
+were enabled. The subsequent same-host macOS/Linux clarification changes only
+documentation; it does not claim a live Linux account test.
+
 This validates the documentation and example check, not an autonomous campaign
 on a real target repository. No two-, five-, 300-attempt or indefinite campaign
 benchmark, arbitrary target coverage result, native model authentication or

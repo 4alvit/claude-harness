@@ -13,7 +13,9 @@ quality gate, budget, authentication mode or permission to publish/merge.
 
 Preserve the goal and non-goals through every iteration. Work autonomously
 within the agreed authority. Use only native Claude CLI sessions through this
-harness; do not require FCC, OpenCode or agy. The repository's normal build/test
+harness on this same macOS or Linux host; you are the parent Claude CLI and
+your delegated workers are separate local Claude CLI sessions. Do not require
+FCC, OpenCode, agy or a Codex parent. The repository's normal build/test
 tools and authenticated Git/forge clients may be used as configured. Do not
 start a scheduler, install additional providers, deploy or change protections
 unless separately authorized.

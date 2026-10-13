@@ -13,6 +13,9 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 - Provide 2/5/300-attempt and supervised continuous protocols, charter/checkpoint
   templates, recovery instructions, goal-drift controls and process evaluation.
   These examples do not install a campaign engine or scheduler.
+- Clarify the native topology: a Claude CLI parent starts separate Claude CLI
+  workers on the same macOS or Linux host, with Linux core CI and macOS-only
+  desktop capabilities distinguished from live authenticated acceptance.
 - Add a dependency-free example coverage.py JSON gate with regression tests:
   line and branch ratios must each exceed 80% using consistent raw counts.
   Source completeness, freshness and independent acceptance remain host duties.

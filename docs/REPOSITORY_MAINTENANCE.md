@@ -7,6 +7,12 @@ Start with the [copyable prompt and templates](examples/repository-maintenance/R
 and the [native installation guide](NATIVE_CLAUDE.md). The target repository's
 build and test dependencies are still needed; FCC, OpenCode and agy are not.
 
+The intended parent is an interactive Claude CLI session coordinating separate
+Claude CLI workers on the **same macOS or Linux machine**, through the local
+harness MCP coordinator. The parent and workers use one installed CLI with
+separate contexts; this example does not require Codex or a remote agent fleet.
+See the native guide's [Linux boundary](NATIVE_CLAUDE.md#the-same-setup-on-linux).
+
 The outer campaign described here is **an operator protocol, not an installed
 campaign engine**. The harness implements bounded code workflows and durable
 worker evidence. It does not automatically enforce the campaign JSON, count

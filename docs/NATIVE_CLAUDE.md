@@ -1,7 +1,9 @@
 # Claude-native: installation and operator guide
 
-This is the standalone guide for a machine whose only AI client is **Claude
-Code CLI**. Follow the core setup below before considering any optional tools.
+This is the standalone guide for **one Claude Code CLI parent orchestrating
+other Claude Code CLI sessions on the same machine**. macOS is the primary
+local setup; the native workspace core also supports Linux. Claude Code is the
+only required AI client. Follow the core setup before adding optional tools.
 Commands and examples are maintained in English and describe the native backend
 as of 13 October 2026. Existing installations on other machines are unaffected.
 
@@ -11,6 +13,7 @@ review, strict coverage gates, CI repair, verified merge and 2/5/300/continuous
 operator variants, with explicit limits on what a prompt can automate.
 
 - [Requirements and architecture](#requirements-and-architecture)
+- [The same setup on Linux](#the-same-setup-on-linux)
 - [Fresh installation](#fresh-installation)
 - [Authentication and models](#authentication-and-model-selection)
 - [First task and context limits](#direct-task-and-minimal-context)
@@ -40,27 +43,67 @@ The Python build must expose `os.waitid`, `P_PID`, `WEXITED`, `WNOHANG` and
 Python 3.14.7 is the locally tested macOS interpreter. Python added macOS
 `waitid` support in [version 3.13](https://docs.python.org/3.13/library/os.html#os.waitid).
 
-There are two entry points into the same runner:
+The primary entry point is the parent Claude CLI. A direct terminal command
+can also use the same runner for a single task:
 
 ```mermaid
 flowchart LR
-  terminal[Terminal] --> runner[Harness runner]
-  parent[Parent Claude CLI] -->|MCP| coordinator[Harness coordinator]
-  coordinator --> runner
-  runner --> worker[Native Claude CLI worker]
-  worker --> anthropic[Anthropic]
+  subgraph host[Same macOS or Linux machine]
+    parent[Parent Claude CLI] -->|stdio MCP| coordinator[Harness coordinator]
+    terminal[Optional direct command] --> runner[Harness runner]
+    coordinator --> runner
+    runner --> implementer[Claude CLI implementer]
+    runner --> reviewer[Claude CLI reviewer]
+  end
+  implementer --> anthropic[Anthropic]
+  reviewer --> anthropic
+  parent --> anthropic
 ```
 
 The coordinator records jobs and selects tools, budgets and isolated edit
 worktrees. Each worker receives its own task, selected instructions and reporting
 tool. It does not inherit the parent's entire conversation or coordinator tools.
 The parent reviews results against source files and actual check results.
-Using the same Claude executable for both roles does not require another AI CLI.
+These are separate local processes using the same installed Claude executable
+and the same OS user's authorized account, with fresh task contexts. The parent
+owns delegation and acceptance; workers do not recursively coordinate other
+workers. There is no required Codex parent, separate agent server or remote
+worker fleet. Model inference still uses the configured network service.
 
 The target machine needs its own authorized Git access and Claude authentication.
 The native backend does not provide free model access: usage remains subject to
 the selected account and model's terms and limits. Turn, timeout and concurrency
 bounds are execution limits, not a spending cap or quota guarantee.
+
+## The same setup on Linux
+
+Use the same fresh-installation and Claude-parent commands below on Linux;
+select Python 3.11+ with the required process primitives and a working native
+Claude CLI. Install Bash, Git, Python's venv support and the target project's
+build/test dependencies through the distribution's normal package manager.
+The [official Claude Code setup guide](https://code.claude.com/docs/en/setup#system-requirements)
+lists its supported distributions and additional platform dependencies.
+
+The workspace workflow needs no graphical desktop: the parent, stdio MCP
+coordinator, local worktrees, checks and child Claude processes run on that
+Linux host. A terminal reached over SSH can host the parent, but SSH is not a
+distributed worker protocol. Preserve the terminal/process lifecycle when
+disconnecting and follow the normal job/uncertainty recovery procedure.
+
+The native-core CI jobs run on Ubuntu with Python 3.11 and 3.14.7, without FCC
+or other provider packages. They exercise installation, runner/coordinator,
+recovery and policy fixtures. CI does not install the proprietary Claude CLI
+or make real authenticated model calls; run the documented smoke/delegation
+check on the actual Linux machine before treating it as ready.
+
+Desktop automation is a separate capability: `observe` and `desktop` require
+the reviewed Apple Silicon macOS Peekaboo build and do not become Linux GUI
+automation. The current Chrome native-host installer also defaults to a macOS
+registration path; do not assume the interactive `browser` setup is portable.
+The separate [headless browser](HEADLESS_BROWSER.md) documents Linux runtime
+dependencies. Other optional profiles retain their own prerequisites. macOS
+launchd helpers are not Linux services. The core needs neither those helpers
+nor Workbench, FCC, OpenCode or agy.
 
 ## Fresh installation
 
