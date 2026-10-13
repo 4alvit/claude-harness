@@ -91,6 +91,11 @@ private home directory, model directory and temporary directory. It refuses
 to adopt or stop an unrelated process occupying that port. No login item or
 system service is installed.
 
+Both `install` and `serve` require a native arm64 Python process on macOS.
+A Rosetta/x86_64 terminal is rejected before Ollama launches; use a native
+terminal and arm64 Python. Read-only `status` and executable `check` remain
+available without launching the runtime.
+
 `download` is the explicit model-weight network operation. It checks the source
 manifest digest, creates the managed 64K model, verifies its metadata, and only
 then saves the local configuration. A digest mismatch is a failure, not an

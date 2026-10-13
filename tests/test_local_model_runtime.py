@@ -46,6 +46,9 @@ class LocalModelRuntimeTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        # These fixture operations model the reviewed Mac host on every CI OS.
+        self.enterContext(patch.object(runtime.platform, "system", return_value="Darwin"))
+        self.enterContext(patch.object(runtime.platform, "machine", return_value="arm64"))
         self.root = Path(self.temp.name).resolve()
         runtime._private_dirs(self.root)
         self.config_path = runtime.state_dir(self.root) / "config.json"
@@ -172,6 +175,25 @@ class LocalModelRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(runtime.LocalModelError, "occupied"):
                 runtime.serve(self.root)
         spawn.assert_not_called()
+
+    def test_install_and_serve_reject_rosetta_and_non_mac_hosts_before_side_effects(self):
+        destination = self.root / "not-created"
+        for system, machine in (("Darwin", "x86_64"), ("Linux", "aarch64"),
+                                ("Linux", "arm64"), ("Windows", "ARM64")):
+            for operation in (runtime.install, runtime.serve):
+                with self.subTest(system=system, machine=machine, operation=operation.__name__), patch.object(runtime.platform, "system", return_value=system), patch.object(runtime.platform, "machine", return_value=machine), patch.object(runtime, "_opener") as opener, patch.object(runtime.subprocess, "Popen") as spawn:
+                    with self.assertRaisesRegex(runtime.LocalModelError, "native arm64 Python.*Rosetta"):
+                        operation(destination)
+                opener.assert_not_called()
+                spawn.assert_not_called()
+                self.assertFalse(destination.exists())
+
+    def test_read_only_status_and_install_check_remain_portable(self):
+        with patch.object(runtime, "_require_native_host", side_effect=AssertionError("read-only checks do not execute native code")), patch.object(runtime.platform, "system", return_value="Linux"):
+            self.assertEqual(runtime.status(self.root)["status"], "stopped")
+            # A missing receipt is diagnosed without a host-architecture gate.
+            with self.assertRaisesRegex(runtime.LocalModelError, "not configured"):
+                runtime._check_install(self.root)
 
     def test_alive_unready_child_does_not_spawn_duplicate(self):
         runtime._write_json(self.server_path, self.state())

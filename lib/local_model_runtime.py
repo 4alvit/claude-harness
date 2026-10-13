@@ -322,9 +322,14 @@ def _extract_archive(archive: Path, destination: Path) -> None:
             raise LocalModelError("Unsafe or invalid Ollama archive") from None
 
 
-def install(root: Path = ROOT) -> dict:
+def _require_native_host() -> None:
     if platform.system() != "Darwin" or platform.machine() != "arm64":
-        raise LocalModelError("The pinned optional installer requires Apple Silicon macOS")
+        raise LocalModelError(
+            "The optional Ollama runtime requires native arm64 Python on Apple Silicon macOS; Rosetta/x86_64 is unsupported")
+
+
+def install(root: Path = ROOT) -> dict:
+    _require_native_host()
     _private_dirs(root)
     destination = install_dir(root)
     if destination.exists():
@@ -385,6 +390,7 @@ def _port_available() -> bool:
 
 
 def serve(root: Path = ROOT) -> dict:
+    _require_native_host()
     _private_dirs(root)
     old = _read_json(state_dir(root) / "server.json", optional=True)
     if _same_process(old, root):

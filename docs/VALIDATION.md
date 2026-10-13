@@ -17,13 +17,19 @@ Ollama projection, within the 32,768-unit initial allowance. All three requests
 in that fixture passed admission and a real temporary file was written.
 These measurements are not exact model token counts or model-quality scores.
 
-A full local fixture run passed 1,278 of 1,282 tests, with four explicit optional
-skips, in 318.903 seconds. Installed-Claude, headless Chromium and installed REA
-fixtures were enabled. The native-only lane passed 143 tests without FCC.
-The full run preceded the final ownership-record write-failure cleanup; that
-change has its own focused regression and is checked again on the published
-revision. The first development run was invalidated by source changes during
-execution; only the later frozen-source run is counted here.
+The final local fixture run executed 1,286 tests in 313.824 seconds: 1,282
+passed, four explicitly skipped, none failed. Installed-Claude, headless
+Chromium and installed REA fixtures were enabled; the skips were optional
+LibreOffice and Serena checks. The native-only lane passed 147 tests without
+FCC. All 35 runtime tests also passed separately, including failed ownership
+publication cleanup, invalid archive checksums and incomplete download handling.
+These runs include the final cleanup fix on `aa8e202`. An earlier development
+run was invalidated by source changes during execution and is not counted as
+successful validation.
+
+A subsequent native-host guard requires arm64 macOS for both installation and
+server launch, rejecting Rosetta before executing Ollama. All 37 focused runtime
+tests passed, including the new platform cases; read-only checks stay portable.
 
 Actual model downloading uses direct transport. A controlled downloader-only
 termination and retry retained 1,056,096,448 bytes of partial data with the
