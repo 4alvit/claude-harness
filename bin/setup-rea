@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Install only the pinned optional backend. Never changes agent registrations.
+set -euo pipefail
+rea_root="$(cd "$(dirname "$0")/.." && pwd)"
+case "${1:-}" in
+  "") npm_command=(npm) ;;
+  --direct) npm_command=(env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY
+    -u http_proxy -u https_proxy -u all_proxy NO_PROXY='*' no_proxy='*'
+    npm --noproxy='*' --registry=https://registry.npmjs.org) ;;
+  *) echo "Usage: bin/setup-rea [--direct]" >&2; exit 2 ;;
+esac
+cd "$rea_root/reverse"
+"${npm_command[@]}" ci --ignore-scripts --no-audit --no-fund
+exec "${FCC_PYTHON:-python3}" "$rea_root/reverse/reverse_mcp.py" check

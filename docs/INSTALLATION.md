@@ -727,6 +727,8 @@ procedure remains a host deployment and does not install the Mac VZ backend.
 
 ## Optional scoped capabilities
 
+The optional `reverse` profile uses pinned REA 6.4.0 for static JavaScript/Electron analysis. Run `bin/setup-rea` (or `bin/setup-rea --direct` when npm must bypass proxy settings), then regenerate profile files with `bin/setup`. Existing installations require the coherent coordinator restart described above. See [REA installation, architecture, test prompts and troubleshooting](REVERSE_ENGINEERING.md).
+
 After upgrading, run `bin/setup` to generate `mcp.semantic.json`,
 `mcp.headless.json` and `mcp.evidence.json` as well as the existing profiles. They
 are local absolute paths, not portable files to commit. Restart parent MCP connections after

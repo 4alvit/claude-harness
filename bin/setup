@@ -59,6 +59,8 @@ def main():
                 'args': [str(ROOT / 'semantic/semantic_mcp.py'), 'mcp']}
     evidence = {'command': os.environ.get('FCC_PYTHON', sys.executable),
                 'args': [str(ROOT / 'evidence/evidence_mcp.py'), 'mcp']}
+    rea = {"command": os.environ.get("FCC_PYTHON", sys.executable),
+           "args": [str(ROOT / "reverse/reverse_mcp.py"), "mcp"]}
     headless = {'command': shutil.which('node') or 'node', 'args': [str(ROOT / 'headless/headless-mcp.mjs')]}
     services = service_profiles.mcp_config(ROOT, 'services')['mcpServers']['services']
     services_write = service_profiles.mcp_config(ROOT, 'services-write')['mcpServers']['services']
@@ -69,6 +71,7 @@ def main():
         'mcp.browser.json': {'chrome': chrome},
         'mcp.semantic.json': {'semantic': semantic},
         'mcp.evidence.json': {'evidence': evidence},
+        'mcp.reverse.json': {'rea': rea},
         'mcp.headless.json': {'headless': headless},
         'mcp.research.json': {'web': web},
         'mcp.artifacts.json': {'artifacts': artifacts},

@@ -44,6 +44,8 @@ guards, because the reviewed CLI omits those tools in bare mode. Other subsets
 retain bare mode. Actual CLI loopback tests, not only fake runner tests, establish
 this compatibility behavior.
 
+The optional `reverse` profile adds four static REA operations for captured JavaScript/Electron applications. It is deliberately absent from `full` and requires an explicit selection. See [installation, limits and prompts](REVERSE_ENGINEERING.md).
+
 ## Read, edit and act
 
 Profile discovery returns each tool's `coordinator_modes`, `read_only`,
