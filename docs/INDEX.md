@@ -7,7 +7,9 @@ remain the worker's default guidance.
 
 ## Install, operate and publish
 
-- [Native Claude only](NATIVE_CLAUDE.md): install without FCC/OpenCode/agy; authentication, native models, MCP delegation, optional tools, context bounds and recovery.
+- [Native Claude only](NATIVE_CLAUDE.md): standalone installation and operator
+  guide without FCC/OpenCode/agy; first smoke, Claude-to-Claude MCP delegation,
+  research/learning prompts, optional Workbench, troubleshooting and upgrades.
 
 - [Static REA investigation](REVERSE_ENGINEERING.md): optional JavaScript/Electron analysis, bounded evidence, direct npm installation, task prompts and troubleshooting.
 

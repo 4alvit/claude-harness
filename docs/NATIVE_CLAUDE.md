@@ -1,4 +1,23 @@
-# Install with native Claude Code only
+# Claude-native: installation and operator guide
+
+This is the standalone guide for a machine whose only AI client is **Claude
+Code CLI**. Follow the core setup below before considering any optional tools.
+Commands and examples are maintained in English and describe the native backend
+as of 13 October 2026. Existing installations on other machines are unaffected.
+
+- [Requirements and architecture](#requirements-and-architecture)
+- [Fresh installation](#fresh-installation)
+- [Authentication and models](#authentication-and-model-selection)
+- [First task and context limits](#direct-task-and-minimal-context)
+- [Claude coordinating Claude workers](#let-claude-coordinate-other-claude-sessions)
+- [Research and learning workflows](#research-and-learning-with-small-contexts)
+- [Report-only recovery](#recover-only-a-report)
+- [Optional tools and Workbench](#optional-tools-and-workbench)
+- [Troubleshooting](#troubleshooting-and-upgrades)
+- [Updating or moving the installation](#update-or-move-a-native-installation)
+- [Development checks and publishing](#development-checks-and-publishing)
+
+## Requirements and architecture
 
 `claude-native` runs the installed `claude` executable directly. It does not
 install, import or contact Free Claude Code (FCC), OpenRouter, OpenCode or agy.
@@ -16,23 +35,67 @@ The Python build must expose `os.waitid`, `P_PID`, `WEXITED`, `WNOHANG` and
 Python 3.14.7 is the locally tested macOS interpreter. Python added macOS
 `waitid` support in [version 3.13](https://docs.python.org/3.13/library/os.html#os.waitid).
 
+There are two entry points into the same runner:
+
+```mermaid
+flowchart LR
+  terminal[Terminal] --> runner[Harness runner]
+  parent[Parent Claude CLI] -->|MCP| coordinator[Harness coordinator]
+  coordinator --> runner
+  runner --> worker[Native Claude CLI worker]
+  worker --> anthropic[Anthropic]
+```
+
+The coordinator records jobs and selects tools, budgets and isolated edit
+worktrees. Each worker receives its own task, selected instructions and reporting
+tool. It does not inherit the parent's entire conversation or coordinator tools.
+The parent reviews results against source files and actual check results.
+Using the same Claude executable for both roles does not require another AI CLI.
+
+The target machine needs its own authorized Git access and Claude authentication.
+The native backend does not provide free model access: usage remains subject to
+the selected account and model's terms and limits. Turn, timeout and concurrency
+bounds are execution limits, not a spending cap or quota guarantee.
+
 ## Fresh installation
 
 Use an unused directory on the target machine. Do not copy generated absolute
 paths, another machine's `.state`/`.runs`, or credentials. The private repository
 requires the machine's own authorized Git access.
 
+First check the prerequisites in the terminal that will run the harness:
+
+```bash
+python3 --version
+git --version
+claude --version
+claude auth status --json
+```
+
+Use a supported Python interpreter; creating a virtual environment with an old
+interpreter does not upgrade it. If Claude CLI is absent, follow Anthropic's
+[native installation instructions](https://code.claude.com/docs/en/setup#install-claude-code),
+then open a new terminal and repeat `claude --version`. The native installer is
+an option that does not require npm. If authentication is absent, run
+`claude auth login` and complete the login yourself. An already working login
+can be reused by the same OS user.
+
+Clone and configure the minimal workspace installation:
+
 ```bash
 git clone git@github.com:4alvit/claude-harness.git "$HOME/claude-harness"
 cd "$HOME/claude-harness"
-python3 --version
-claude --version
-claude auth login
-python3 bin/setup --backend claude-native --auth subscription
-python3 bin/doctor --profile workspace
+python3 -m venv .venv
+. .venv/bin/activate
+python3 bin/setup --backend claude-native --auth subscription --profile workspace
+python3 bin/doctor --backend claude-native --auth subscription --profile workspace
 ```
 
-Skip `claude auth login` when the existing Claude login is already working.
+The remaining core examples assume this checkout is the current directory and
+this virtual environment is active. In a new terminal, run
+`cd "$HOME/claude-harness"` and `. .venv/bin/activate` again, or invoke
+`/absolute/path/to/claude-harness/.venv/bin/python` explicitly.
+
 Setup records `{"schema_version":1,"backend":"claude-native","auth":"subscription"}`
 in the private `.state/installation.json` and creates `mcp.workspace.json`.
 It does not install a model service, start a proxy or alter the Claude account.
@@ -41,17 +104,17 @@ flags override installation defaults; they are never worker-controlled MCP
 parameters. A present malformed installation record fails instead of silently
 falling back to FCC.
 
-An optional virtual environment can select a stable interpreter:
+Use that same interpreter for coordinator configuration and runtime. A virtual
+environment is recommended for a stable path; the core needs no pip packages
+and can also use a supported system interpreter directly. There is no need to
+install `requirements-test.txt` on a native production machine: that file
+includes FCC and dependencies for the full development test matrix.
 
-```bash
-python3 -m venv .venv
-.venv/bin/python bin/setup --backend claude-native --auth subscription
-.venv/bin/python bin/doctor --profile workspace
-```
-
-Use that same interpreter for coordinator configuration and runtime. There is
-no need to install `requirements-test.txt` on a native production machine: that
-file includes FCC and dependencies for the full development test matrix.
+Confirm that setup reports `claude-native` and that the workspace doctor exits
+successfully. Doctor checks readiness, executable compatibility and local
+authentication selection; it does not prove that a real model request succeeds.
+Do not run the FCC quick-start commands elsewhere in the repository for this
+installation.
 
 ## Authentication and model selection
 
@@ -96,8 +159,23 @@ cross-provider fallback. Official behavior is described in the Claude docs for
 
 ## Direct task and minimal context
 
-Replace the absolute example directory with an existing project. Read-only
-tasks should select only the tools they need:
+The first smoke uses this checkout's README and only the `Read` tool. Start by
+checking construction without asking the model to work:
+
+```bash
+python3 bin/harness run --backend claude-native --auth subscription \
+  --profile workspace --model sonnet --workdir "$PWD" --only-tools Read \
+  --timeout 120 --max-turns 6 --dry-run \
+  --prompt 'Read README.md. Quote one complete sentence exactly and identify its source. State that you read documentation and did not test installation.'
+```
+
+Remove `--dry-run` and rerun to make a real model request. A dry run records its
+construction artifacts; it does not establish model availability or a correct
+answer. Inspect the returned run ID, `.runs/<run-id>/result.json` and the actual
+quote in README.md. Do not accept a claim that installation was tested here.
+
+For another project, replace the absolute directory below with an existing
+project. Read-only tasks should select only the tools they need:
 
 ```bash
 python3 bin/harness run --profile workspace --model sonnet \
@@ -106,8 +184,30 @@ python3 bin/harness run --profile workspace --model sonnet \
   --prompt 'Read README.md. Explain the documented installation in five bullets. Cite the file; state anything you did not verify.'
 ```
 
-For interactive use, substitute `interactive` for `run` and omit both `--prompt`
-and `--max-turns` (which apply to noninteractive tasks).
+For interactive use from a terminal:
+
+```bash
+python3 bin/harness interactive --profile workspace --model sonnet \
+  --workdir /absolute/path/to/project --only-tools Read,Glob,Grep --timeout 1800
+```
+
+There is no `--prompt` or `--max-turns` argument for `interactive`; enter the task
+in the session. A direct `run` or `interactive` invocation uses the supplied
+workdir directly. Automatic isolated edit worktrees belong to coordinator edit
+mode, not every CLI invocation. `--workdir` alone is not a filesystem sandbox.
+
+For direct-runner monitoring, substitute the exact returned run ID:
+
+```bash
+python3 bin/harness list --limit 10
+python3 bin/harness status RUN_ID
+python3 bin/harness stop RUN_ID --wait 10
+```
+
+The stop command requests cancellation; it does not undo completed actions.
+For coordinator jobs use the `harness_*` MCP tools below instead of confusing
+a `job-...` identifier with a direct runner's run ID.
+
 Use `--skill NAME` only for a task that needs that skill. No OpenCode/agy prompts,
 full manual or full tool catalog are added to native startup. The runner retains
 its exact tool selection, per-profile instructions, bounded history handoff,
@@ -121,14 +221,21 @@ token admission/interception; run metadata states that distinction.
 
 ## Let Claude coordinate other Claude sessions
 
-Generate a private configuration without editing any existing registration:
+Choose an existing parent directory containing the projects workers may use.
+The example uses `$HOME/projects`; replace it with your actual directory. From
+the configured harness checkout, generate a private configuration and start
+the parent Claude session:
 
 ```bash
+native_projects="$HOME/projects"
+native_parent_config="$PWD/.state/native-parent.mcp.json"
+test -d "$native_projects"
 python3 bin/coordinator-config --client claude \
   --backend claude-native --auth subscription \
-  --allow-root /absolute/path/to/projects --max-running 2 \
-  --output /absolute/path/to/new-native-mcp.json
-claude --mcp-config /absolute/path/to/new-native-mcp.json
+  --allow-root "$native_projects" --max-running 2 \
+  --state-dir "$PWD/.state/coordinator-native" --output "$native_parent_config"
+cd "$native_projects"
+claude --strict-mcp-config --mcp-config "$native_parent_config"
 ```
 
 The output pins the current Python interpreter, harness path, allowed root,
@@ -136,7 +243,20 @@ native backend and authentication policy. `fcc-harness` remains the historical
 registration name for compatibility; it does not mean FCC is required.
 Only one parent CLI is needed. OpenCode, agy and Codex are not prerequisites.
 
-Ask the parent to call `harness_capabilities` with `{"topic":"summary"}` and
+The output file is created exclusively: generating it again refuses to overwrite
+it. For later parent sessions, reuse its absolute path. For a reviewed change to
+the configuration, create a new file and use it only after closing the old parent
+sessions. Do not change an existing pool's backend/auth/root/interpreter policy
+by relabeling its JSON; use a separate state directory for a different pool.
+Keep a coordinator parent connected while queued work needs supervision.
+
+`--strict-mcp-config` restricts this parent's MCP servers to the supplied file;
+the parent otherwise retains its normal Claude settings and permissions. Worker
+isolation is applied separately by the harness. Start with two workers as shown;
+the supported pool limit is 1–8, and extra workers share the account's capacity.
+
+Open `/mcp` in the parent to inspect the connection if necessary. Ask the parent
+to call `harness_capabilities` with `{"topic":"summary"}` and
 `{"topic":"models"}`. Confirm `execution.backend` is `claude-native` and the
 native models are listed. Then a minimal delegation can use:
 
@@ -156,13 +276,125 @@ native models are listed. Then a minimal delegation can use:
 }
 ```
 
-Keep the returned job ID and wait cursor. `harness_result` provides provenance
+Replace the example workdir with a real project under the configured root and
+use `harness_submit` to submit that JSON. The `idempotency_key` is an example:
+use a new key for a deliberately new task, but reuse the original key and exact
+request after a lost submission response. Do not add `backend` or `auth` to a
+submission; these are host startup settings.
+
+Keep the returned job ID and wait cursor. With the actual job ID, call
+`harness_wait` repeatedly using its last returned cursor. These values are
+placeholders, not an existing job:
+
+```json
+{"job_id":"job-0123456789abcdef0123456789abcdef","cursor":0,"timeout":20}
+```
+
+When it finishes, call `harness_result`:
+
+```json
+{"job_id":"job-0123456789abcdef0123456789abcdef"}
+```
+
+The same single-field payload can be sent to `harness_cancel` when cancellation
+is intended. A wait timeout does not cancel a job. If a result is uncertain,
+inspect that job and its evidence rather than resubmitting the task under a new
+key. Continue reading pages while `has_more` is true.
+
+`harness_result` provides provenance
 including backend/auth/model and retained evidence. A completed process and
 worker-reported success are not independent acceptance; compare the quote with
 the source. Edit tasks still use isolated Git worktrees and explicit acceptance.
 Durable [code workflows](CODE_WORKFLOWS.md) default both implementation and
 review to `sonnet` in a native pool; either stage can explicitly select another
 native model. Backend/auth are frozen pool policy, not fields in task prompts.
+
+For an edit, select `mode: "edit"`, `profile: "workspace"` and only the required
+tools. The source must be a clean Git checkout, including untracked files, and
+the whole repository must be inside an allowed root. The coordinator creates a
+detached worktree at the selected base. It does not copy ignored environments,
+automatically commit, merge, push or delete the candidate. Inspect the returned
+execution workdir and diff; run appropriate checks there before integrating it.
+Absolute-path writes and external actions still share the host account.
+
+## Research and learning with small contexts
+
+The optional ECC-inspired workflows also work with only native Claude. They
+add no ECC installer, hook runtime, observer or extra provider. Run CLI commands
+below from the harness checkout with its Python environment active.
+
+Inspect available skill names, descriptions, source hashes and byte sizes:
+
+```bash
+python3 bin/harness skills
+```
+
+In a parent session, request only relevant discovery metadata:
+
+```json
+{"topic":"recipes","query":"repository-research","limit":1}
+```
+
+```json
+{"topic":"skills","query":"learning-review","limit":1}
+```
+
+**Research before an implementation.** The `repository-research` recipe reads
+existing code, callers, tests and dependency manifests, then recommends reuse,
+extension or a bounded new implementation. This `harness_submit` example needs
+a real workdir and paths substituted before use:
+
+```json
+{
+  "idempotency_key":"native-import-research-001",
+  "recipe":"repository-research",
+  "model":"sonnet",
+  "workdir":"/absolute/path/to/projects/example",
+  "task":"Inspect src/imports, src/validation, their callers, relevant tests and dependency manifests. Recommend how to validate imported records before storage. Cite inspected source, explain what to reuse or extend, and propose checks. Do not edit files or execute commands.",
+  "acceptance_criteria":"The proposed approach follows the inspected code, names the smallest change boundary, and distinguishes proposed checks from executed checks. Missing evidence is explicit."
+}
+```
+
+This fixes the read-only workspace tool ceiling to `Read`, `Glob` and `Grep`,
+with only its own skill, at most 240 seconds and 12 turns. It is local repository
+research: the similarly named `research` profile is a different, unavailable
+FCC web adapter. Supply missing vendor documentation as named local inputs or
+retrieve it separately through an authorized parent capability.
+
+**Review a possible reusable lesson.** The `learning-review` recipe compares
+supplied evidence with existing instructions and proposes at most one draft,
+an addition to existing guidance, or a reason to discard the lesson. It has the
+same read-only tool/budget ceilings. Run the checked-in synthetic exercise:
+
+```bash
+python3 bin/harness run --backend claude-native --auth subscription \
+  --profile workspace --model sonnet --only-tools Read \
+  --skill learning-review --timeout 240 --max-turns 12 \
+  --workdir "$PWD/docs/examples/learning-review" \
+  --task-file "$PWD/docs/examples/learning-review/TASK.md"
+```
+
+This makes a real model request; add `--dry-run` for construction only. Compare
+the output against the separate [host checklist](examples/learning-review/README.md).
+The exercise is static review: its parser and reported checker results are
+inputs to read, not code to execute or freshly attested results. No memory,
+instructions or acceptance receipt are written automatically. Recorded FCC
+trials had incomplete reviews; they do not establish native model quality.
+
+Use recipes in `harness_submit`; the direct runner has no `--recipe` argument.
+For direct execution, select the equivalent `--skill`, exact tools and limits.
+Recipe overrides can narrow the selection and budgets, not add write access,
+another skill or a larger budget. See [research](RESEARCH_WORKFLOWS.md) and
+[learning review](LEARNING_REVIEW.md) for the full contracts.
+
+With no selected skill, no skill body is injected. In the reviewed source, the
+research pack adds 1,918 standalone UTF-8 context bytes and the learning pack
+2,201. Discovery's `standalone_context_utf8_bytes` includes the single-pack
+wrapper; `bytes` is the source-file size. Use the current values after updates.
+These are not token counts, and adding standalone sizes double-counts the shared
+wrapper. Select exact tools, provide source paths rather than whole files, and
+pass a compact checked summary to each new task. The parent conversation and
+this operator guide need not be included in every worker prompt.
 
 ## Recover only a report
 
@@ -187,6 +419,12 @@ credentials are never written into the intent. Recovered reports still require
 independent acceptance.
 
 ## Optional tools and Workbench
+
+Discover exactly which profiles and tools this backend exposes:
+
+```bash
+python3 bin/harness profiles --backend claude-native
+```
 
 Add only the required profile, using the same Python used during installation:
 
@@ -219,6 +457,47 @@ and offers no OpenCode VM execution. Its HTTP/UI dependencies are separate from
 the standard-library core. Do not reuse an old multi-provider Workbench state as
 if it were a native-only installation.
 
+For the optional browser interface, install tmux and Node/npm using your normal
+system package manager, then run the following from the configured native
+checkout. These additional dependencies are for Workbench, not the core runner:
+
+```bash
+python3 -m pip install -r workbench/requirements.txt
+bin/workbench init --state-dir "$HOME/.local/state/harness-native"
+cd workbench/ui
+env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
+  -u http_proxy -u https_proxy -u all_proxy NO_PROXY='*' no_proxy='*' \
+  npm_config_proxy='' npm_config_https_proxy='' npm_config_noproxy='*' \
+  npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+npm run check
+npm run build
+cd ../..
+bin/workbench serve --state-dir "$HOME/.local/state/harness-native"
+```
+
+The npm installation above uses direct access for that command only. In a
+second terminal opened in the checkout, use:
+
+```bash
+bin/workbench open --state-dir "$HOME/.local/state/harness-native"
+```
+
+`init` creates a demonstration project and private configuration. To add a real
+project, finish active jobs, stop foreground `serve` with Ctrl-C and edit the
+`projects` member in `$HOME/.local/state/harness-native/config.json`. The following
+is an example **value for that member only**, not a complete configuration;
+replace the path with an existing project directory:
+
+```json
+{"my-app":{"name":"My app","path":"/absolute/path/to/my-app"}}
+```
+
+Preserve the generated `backend`, providers, commands and other settings. Start
+`serve` again with the same state directory. Reusing `init` will not replace
+existing configuration. For background operation use the service instructions
+in [Workbench](WORKBENCH.md), keeping this native state directory and the same
+Python interpreter.
+
 Supervised Workbench jobs can inherit `CLAUDE_CODE_OAUTH_TOKEN` and
 `CLAUDE_CONFIG_DIR` transiently from the Workbench server process. They are not
 copied into generated configuration or job records. Persistent terminal tabs
@@ -244,6 +523,19 @@ authentication differences.
   compatibility check or substitute a different provider.
 - **Missing optional adapter:** install that profile's prerequisites and rerun
   setup/doctor with the same Python. Workspace operation needs none of them.
+- **Worker MCP configuration is rejected:** regenerate the affected profile
+  using the native setup. Worker files must be regular, non-symlink UTF-8 JSON
+  files of at most 64 KiB, with exact reviewed server names and local stdio
+  fields. Duplicated keys, remote transport fields or unknown fields fail.
+  The parent coordinator configuration is a different file and must not be
+  copied into `mcp.workspace.json`. See [the schema](WORKER_CONFIG.md).
+- **Initial context exceeds 64 KiB:** shorten the task/history, select fewer
+  skills and point to the necessary files. File-byte and token limits differ;
+  this does not mean the model's entire context window is 64 KiB.
+- **Startup unexpectedly selects FCC:** run commands from the intended clone
+  and confirm its setup saved the native backend. An unconfigured legacy clone
+  defaults to FCC. Regenerate native parent configuration explicitly; do not
+  edit an existing FCC pool into a different backend.
 - **Wrong model:** native aliases differ from FCC aliases; discover native
   models and remove copied `north`/`nemotron` arguments.
 - **Different coordinator startup policy:** use a new state directory for a
@@ -260,7 +552,94 @@ authentication differences.
   Repair-only report retries do not count as clean first-pass acceptance.
   Never replay an uncertain mutation merely to obtain a success report.
 
-Development verification and signed PR/push procedures are in
-[DEVELOPMENT.md](DEVELOPMENT.md). Native-only fixtures are separate from the full
-FCC regression suite. Installing this backend on another computer does not
-change the backend of an existing FCC installation.
+## Update or move a native installation
+
+Updating source and reconnecting running processes are separate operations.
+Use this sequence for an existing native installation:
+
+1. Record the current commit, configured profiles, parent configuration path,
+   Python path, allowed roots and coordinator/Workbench state directories.
+   Finish active work, or deliberately cancel it and inspect partial effects.
+   Keep the original job IDs and idempotency keys.
+2. Exit every parent Claude session using this installation and stop its
+   Workbench service if present. Even an idle connected coordinator can
+   reconcile queued jobs. Confirm that these processes have stopped before
+   changing their source or Python environment.
+3. With writers stopped, make a private coherent backup of the checkout and
+   its state: `.state`, `.runs`, any separate coordinator/Workbench state,
+   retained worktrees and their Git metadata. Preserve generated configuration
+   and dependency/version records. Keep credentials in their existing secure
+   account mechanism, outside Git and task reports.
+4. Inspect the intended release/change and require a clean source checkout.
+   For an installation tracking reviewed `main`, update from the checkout:
+
+   ```bash
+   git status --short --branch
+   git fetch origin
+   git log --oneline HEAD..origin/main
+   git merge --ff-only origin/main
+   . .venv/bin/activate
+   python3 bin/setup --backend claude-native --auth subscription --profile workspace
+   python3 bin/doctor --backend claude-native --auth subscription --profile workspace
+   ```
+
+   Run the merge only after reviewing the incoming commits and confirming no
+   local changes. If fast-forward fails, inspect divergence rather than reset
+   local work. The commands assume the subscription installation from this
+   guide; preserve `--auth api` for an explicitly configured API installation.
+5. Regenerate and check every optional profile actually used, for example
+   `python3 bin/setup --profile evidence` followed by its doctor. Rebuild the
+   Workbench assets when applicable. Reuse parent configuration only while
+   its absolute paths and pool policy remain correct; otherwise generate a
+   reviewed new file. Do not overwrite a pool's identity by hand.
+6. Restart Workbench if used and reopen the parent Claude session with the
+   correct MCP file. In that actual session, request `harness_capabilities`
+   with `{"topic":"runtime"}` and require `source_matches_loaded`,
+   `pool_compatible` and `mutation_allowed` to be true. Inspect native backend
+   and model discovery, retained jobs and one small read-only task before
+   resuming normal work.
+
+No FCC proxy needs to be started or restarted for this sequence. A successful
+doctor or a new standalone MCP process does not prove an older parent session
+reconnected. Treat a source update and a Claude CLI update separately, and
+rerun compatibility checks after either. For a rollback, stop writers first;
+use a coherent compatible code/state backup instead of attaching old code to
+newer state blindly. Preserve evidence created after the backup separately.
+
+For a **new machine**, clone and run fresh native setup there. Reauthenticate
+as its own OS user and regenerate paths with its own Python. Do not transplant
+`.venv`, generated MCP files or another machine's login. For the relocation of
+existing durable jobs, preserve their original installation and evidence and
+follow [the relocation procedure](INSTALLATION.md#backups-relocation-and-rollback);
+a fresh native pool is not a migration of old absolute paths or job history.
+
+## Development checks and publishing
+
+The core native fixture lane needs no FCC package. From a development clone
+with the supported environment active:
+
+```bash
+HARNESS_PYTHON="$PWD/.venv/bin/python" bash scripts/test-native.sh -v
+```
+
+To additionally test the installed Claude CLI against a synthetic local
+provider, explicitly select its executable:
+
+```bash
+HARNESS_PYTHON="$PWD/.venv/bin/python" \
+HARNESS_TEST_CLAUDE_CLI="$(command -v claude)" bash scripts/test-native.sh -v
+```
+
+The loopback checks make no public model requests and do not verify the account's
+live subscription. Without the executable opt-in, those optional checks are
+skipped. Read [the validation record](VALIDATION.md) for tested versions and
+the distinction between fixtures, live trials and independent acceptance.
+The project's full regression CI also tests FCC; it is separate from what
+must be installed to operate native mode.
+
+For changes to the harness itself, use a separate development branch, validate
+the affected behavior and documentation, create a signed commit, push the branch
+and open/update a PR. Follow [the publishing procedure](DEVELOPMENT.md), including
+verification of the signature and checks on the exact pushed revision. A push
+or merge does not update this machine's running installation; use the upgrade
+sequence above when that deployment is intended.
