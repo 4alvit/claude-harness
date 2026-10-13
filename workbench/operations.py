@@ -47,7 +47,7 @@ def build_registry(jobs=None, providers=None):
                   {"type": "object", "properties": {"id": ID, "status": string(64), "output": string(600000)},
                    "required": ["id", "status", "output"], "additionalProperties": True},
                   (lambda job_id: job_view(jobs.get(job_id), True)) if jobs else None, read_only=True, idempotent=True),
-        Operation("workbench.job.result", "Read a verified FCC report and bounded artifact manifest.", obj({"job_id": ID}), RESULT,
+        Operation("workbench.job.result", "Read a verified harness report and bounded artifact manifest.", obj({"job_id": ID}), RESULT,
                   (lambda job_id: result_view(jobs.get(job_id), providers or {})) if jobs else None, read_only=True, idempotent=True),
         Operation("workbench.artifact.read", "Read one content-bound artifact as base64; HTML and SVG remain downloads.",
                   obj({"job_id": ID, "artifact_id": HASH}), obj({**DESCRIPTOR, "encoding": {"const": "base64"}, "data": string(2796204)}),

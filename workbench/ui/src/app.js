@@ -509,8 +509,8 @@ function updatePlanProviders() {
   for (const id of ['plan-planner', 'plan-worker']) {
     const prior = $(id).value;
     $(id).replaceChildren(...providers.map((provider) => { const option = el('option', '', `${provider.name} — ${providerDescription(provider)}`); option.value = provider.id; option.disabled = !providerReady(provider); return option; }));
-    const preferred = id === 'plan-planner' ? 'fcc-planner' : 'fcc';
-    const fallback = providers.find((item) => String(item.id) === preferred && providerReady(item)) || providers.find(providerReady);
+    const preferred = id === 'plan-planner' ? 'planner' : 'worker';
+    const fallback = providers.find((item) => item.role === preferred && providerReady(item)) || providers.find(providerReady);
     $(id).value = providers.some((item) => String(item.id) === prior && providerReady(item)) ? prior : String(fallback?.id || '');
   }
   $('plan-submit').disabled = $('plan-form').dataset.submitting === 'true' || !projectReady(target) || !providers.some(providerReady); updatePlanProviderNote();

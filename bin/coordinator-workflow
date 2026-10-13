@@ -47,6 +47,8 @@ def main():
     initialize = commands.add_parser("init", help="Initialize a pool with explicit allowed workspace roots")
     initialize.add_argument("--allow-root", type=Path, action="append", required=True)
     initialize.add_argument("--max-running", type=int, choices=range(1, 9), default=2)
+    initialize.add_argument("--backend", choices=("fcc", "claude-native"))
+    initialize.add_argument("--auth", choices=("subscription", "api"))
     create = commands.add_parser("create", help="Save a host-authored task and check manifest; does not run it")
     create.add_argument("--spec", type=Path, required=True)
     create.add_argument("--key", required=True, help="Stable idempotency key for this logical workflow")
@@ -73,7 +75,8 @@ def main():
     os.umask(0o077)
     try:
         if args.command == "init":
-            store = Store(args.state_dir, allowed_roots=args.allow_root, max_running=args.max_running)
+            store = Store(args.state_dir, allowed_roots=args.allow_root, max_running=args.max_running,
+                          backend=args.backend, auth=args.auth)
             value = {"state_dir": str(store.state_dir), **store.capabilities()}
         else:
             store = Store.reopen(args.state_dir)

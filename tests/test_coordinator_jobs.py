@@ -28,6 +28,8 @@ parser.add_argument('--only-tools')
 parser.add_argument('--timeout')
 parser.add_argument('--max-turns')
 parser.add_argument('--model')
+parser.add_argument('--backend')
+parser.add_argument('--auth')
 parser.add_argument('--wait')
 a = parser.parse_args()
 run = root / '.runs' / (a.run_id or a.id)
@@ -48,7 +50,7 @@ task = pathlib.Path(a.task_file).read_text()
 (run / 'task.md').write_text(task)
 status = {'run_id': a.run_id, 'workdir': a.workdir, 'profile': a.profile,
           'controller_pid': os.getpid(), 'status': 'running', 'permitted_tools': a.only_tools.split(','),
-          'model': a.model, 'max_turns': int(a.max_turns), 'timeout_seconds': float(a.timeout)}
+          'model': a.model, 'backend': a.backend or 'fcc', 'auth': a.auth, 'max_turns': int(a.max_turns), 'timeout_seconds': float(a.timeout)}
 def write(name, value):
     temporary = run / (name + '.tmp')
     temporary.write_text(json.dumps(value))

@@ -23,7 +23,7 @@ def check_catalog(cli: str, selected: list[str], *, deny: list[str] | None = Non
                   forced_tool: str = "Write", thinking_before_tool: bool = False,
                   bounded_read: bool = False, explicit_read_limit: bool = False,
                   append_system_prompt: str | None = None,
-                  reporting_evidence: bool | None = None) -> dict:
+                  reporting_evidence: bool | None = None, native_backend: bool = False) -> dict:
     if forced_tool not in {"Write", "Glob", "Grep"}:
         raise ValueError("Only the bounded Write, Glob, and Grep fixtures are supported")
     with tempfile.TemporaryDirectory(prefix="claude-tool-catalog-") as temporary:
@@ -170,11 +170,19 @@ def check_catalog(cli: str, selected: list[str], *, deny: list[str] | None = Non
                    ANTHROPIC_AUTH_TOKEN="synthetic-local-token", CLAUDE_CONFIG_DIR=str(root / "config"),
                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1",
                    DISABLE_ERROR_REPORTING="1", DISABLE_TELEMETRY="1")
+        if native_backend:
+            # Test-only loopback endpoint is restored AFTER the production native
+            # environment policy. Production has no endpoint override flag.
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+            from execution_backend import native_environment
+            env = native_environment(env, "subscription")
+            env.update(ANTHROPIC_BASE_URL=f"http://127.0.0.1:{server.server_port}",
+                       ANTHROPIC_AUTH_TOKEN="synthetic-local-token")
         if isolated_context:
             env.update(CLAUDE_CODE_DISABLE_CLAUDE_MDS="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1",
                        CLAUDE_CODE_DISABLE_BACKGROUND_TASKS="1", CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS="1",
                        CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL="1")
-        if bounded_read:
+        if bounded_read and not native_backend:
             # Exercise the real installed FCC environment adapter, including
             # replacement of an inherited oversized Read setting.
             sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))

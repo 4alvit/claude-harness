@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import copy
+from .config import native_auth_environment
+
 from contextlib import closing
 import errno
 import fcntl
@@ -106,7 +108,7 @@ def _quota_error(value):
 
 
 def classify_output(stdout: str, stderr: str, exit_code: int) -> tuple[str, str | None, str]:
-    """Recognize FCC summaries, agy result JSON, and OpenCode JSONL errors."""
+    """Recognize harness summaries, agy result JSON, and OpenCode JSONL errors."""
     failed = False
     quota = False
     empty_result = False
@@ -181,7 +183,7 @@ class JobManager:
                 raise ValueError("Provider argv must contain nonempty strings without NUL")
             if cfg.get("cost_class") not in {"free", "subscription"}:
                 raise ValueError("Provider cost_class must be free or subscription")
-            if cfg.get("prompt_style", "arg") not in {"arg", "stdin", "fcc", "opencode", "agy"}:
+            if cfg.get("prompt_style", "arg") not in {"arg", "stdin", "fcc", "harness", "opencode", "agy"}:
                 raise ValueError("Unsupported provider prompt_style")
             cooldown = cfg.get("cooldown_seconds", 900)
             if (isinstance(cooldown, bool) or not isinstance(cooldown, (int, float))
@@ -389,7 +391,7 @@ class JobManager:
     def provider_states(self):
         now = time.time()
         return {key: {"id": key, "name": cfg.get("name", key), "cost_class": cfg["cost_class"],
-                      "model": cfg.get("model"), "status": "cooldown" if self._cooldowns.get(key, 0) > now else "ready",
+                      "model": cfg.get("model"), "role": cfg.get("role", "planner" if key == "fcc-planner" else "worker" if key == "fcc" else None), "status": "cooldown" if self._cooldowns.get(key, 0) > now else "ready",
                       "cooldown_until": self._cooldowns.get(key),
                       "cooldown_remaining_seconds": max(0, self._cooldowns.get(key, 0) - now),
                       "quota_remaining": None}
@@ -547,7 +549,7 @@ class JobManager:
                 return remote
         argv = list(cfg["argv"])
         style = cfg.get("prompt_style", "arg")
-        if style == "fcc":
+        if style in {"fcc", "harness"}:
             argv.extend(["--workdir", str(workdir), "--timeout", str(row["timeout_seconds"]), "--prompt=" + row["task"]])
         elif style == "opencode":
             argv.extend(["--", row["task"]])
@@ -558,6 +560,8 @@ class JobManager:
         elif style == "arg":
             argv.append(row["task"])
         env = {key: os.environ[key] for key in ENV_ALLOWLIST if key in os.environ}
+        if style == "harness" and any(pair == ("--backend", "claude-native") for pair in zip(argv, argv[1:])):
+            env.update(native_auth_environment(os.environ))
         env.update(cfg.get("env", {}))
         return argv, env, workdir, style
 

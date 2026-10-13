@@ -22,9 +22,9 @@ from aiohttp import web, WSMsgType
 
 from .auth import OwnerAuth, fingerprint
 from .network import read_lan, setup_lan
-from .config import identifier, initialize, private_dir, read_config, write_private
+from .config import harness_script, identifier, initialize, private_dir, read_config, validate_installation, write_private
 from .jobs import JobManager
-from .environments import EnvironmentManager, guest_provider
+from .environments import DisabledEnvironments, EnvironmentManager, guest_provider
 from .execution import ExecutionRouter
 from .plans import PlanManager
 from .results import read_result
@@ -62,7 +62,9 @@ class Workbench:
     def __init__(self, state_dir, config, port, *, terminals=None, jobs=None, environments=None, plans=None):
         self.state = private_dir(state_dir)
         self.config = copy.deepcopy(config)
-        self.config["providers"]["vm-opencode"] = guest_provider()
+        self.native_only = self.config.get("backend") == "claude-native"
+        if not self.native_only:
+            self.config["providers"]["vm-opencode"] = guest_provider()
         self.port = port
         self.lan = read_lan(self.state)
         self.projects = {key: Path(value["path"]) for key, value in config["projects"].items()}
@@ -78,7 +80,7 @@ class Workbench:
                     raise ValueError("Invalid persisted workspace path")
                 self.projects[key] = path
                 self.project_info[key] = value
-        self.environments = environments or EnvironmentManager(self.state / "environments")
+        self.environments = DisabledEnvironments() if self.native_only else environments or EnvironmentManager(self.state / "environments")
         for row in self.environments.list():
             self.register_environment(row["id"])
         self.executor = ExecutionRouter(self.environments, self.project_info)
@@ -254,15 +256,25 @@ class Workbench:
             item["id"] = key
             argv = self.config["providers"][key]["argv"]
             item["project_types"] = ["vm"] if key == "vm-opencode" else ["host"]
-            item["available"] = capability["available"] if key == "vm-opencode" else bool(shutil.which(argv[0]))
+            executable = self.config["providers"][key].get("required_executable")
+            item["available"] = (capability["available"] if key == "vm-opencode"
+                else bool(shutil.which(argv[0])) and (not executable or bool(shutil.which(executable))))
             item["readiness"] = ("Provision a VM to use its anonymous free route; quota not probed" if key == "vm-opencode"
                 else "Executable found; account and quota not probed" if item["available"] else "Executable missing")
+            if self.config["providers"][key].get("prompt_style") == "harness":
+                try:
+                    item["available"] = item["available"] and harness_script(self.config["providers"][key]).is_file()
+                except ValueError:
+                    item["available"] = False
+                if not item["available"]:
+                    item["readiness"] = "Executable missing"
             providers.append(item)
         return web.json_response({"version": "0.4", "csrf_token": self.session(request)["csrf"],
             "projects": [{"id": key, "name": item.get("name", key), "path": str(self.projects[key]),
                 "environment_id": item.get("environment_id"), "guest_path": item.get("guest_path"),
                 "isolation": "virtual-machine" if item.get("environment_id") else "git-worktree" if item.get("managed") else "host-directory"}
                 for key, item in self.project_info.items()],
+            "backend": "claude-native" if self.native_only else "fcc",
             "providers": providers, "commands": [{"id": key, "name": item.get("name", key),
                 "project_types": ["host", "vm"] if key == "shell" else ["host"]} for key, item in self.config["commands"].items()],
             "terminals": await asyncio.to_thread(self.terminals.list), "jobs": [job_view(job) for job in self.jobs.summaries()],
@@ -477,7 +489,12 @@ class Workbench:
 
         self.environment_tasks[environment_id] = asyncio.create_task(perform(), name=environment_id)
 
+    def require_environments(self):
+        if self.native_only:
+            raise ValueError("Virtual environments are disabled in a Claude-native installation")
+
     async def create_environment(self, request):
+        self.require_environments()
         data = await object_body(request)
         source = identifier(data["source_id"])
         async with self.project_lock:
@@ -495,9 +512,11 @@ class Workbench:
         return web.json_response(row, status=202)
 
     async def get_environment(self, request):
+        self.require_environments()
         return web.json_response(await asyncio.to_thread(self.environments.status, request.match_info["id"]))
 
     async def change_environment(self, request):
+        self.require_environments()
         environment_id = request.match_info["id"]
         action = request.match_info["action"]
         if action not in {"start", "stop"}:
@@ -522,6 +541,7 @@ class Workbench:
         return web.json_response({"id": environment_id, "operation": action}, status=202)
 
     async def environment_file(self, request):
+        self.require_environments()
         path = request.query.get("path", "")
         content = await asyncio.to_thread(self.environments.read_file, request.match_info["id"], path)
         return web.json_response({"path": path, "text": content.decode("utf-8", "replace")})
@@ -765,6 +785,7 @@ def main():
     try:
         with instance_lock(args.state_dir):
             config = read_config(args.config or args.state_dir / "config.json")
+            validate_installation(config, args.harness_root)
             owner = Workbench(args.state_dir, config, args.port)
             asyncio.run(serve(owner))
     except (OSError, ValueError, RuntimeError) as error:

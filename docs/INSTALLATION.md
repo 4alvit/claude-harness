@@ -10,7 +10,23 @@ The [runtime/operations guide](OPERATIONS_AND_RUNTIME.md) covers the bundled
 host CLIs, result-panel build, per-client runtime verification and the first
 upgrade to compatibility fencing. No PhreshOS dependency is installed.
 
-## Supported and reviewed environment
+## Choose the execution backend
+
+For a machine with only Claude Code, use [native Claude installation](NATIVE_CLAUDE.md):
+`python3 bin/setup --backend claude-native --auth subscription`, followed by
+`python3 bin/doctor --profile workspace`. The core requires Python 3.13+ on macOS or 3.11+ on Linux, Git
+and the native CLI on macOS or Linux; do not install FCC, OpenCode or agy for
+this mode. Optional Workbench initialization creates only Claude worker/planner
+routes. Native `research`/`full` profiles are unavailable because their current
+web adapter depends on FCC. Other optional profiles retain their own dependencies.
+
+The remaining full installation recipe below describes **FCC mode**. In that
+mode the reviewed FCC/Python/Peekaboo requirements still apply. Native-only
+upgrades still require draining/reconnecting the coordinator, but never require
+starting an FCC proxy. Do not convert an existing pool's frozen backend/auth
+policy in place; preserve its history and initialize a separate state directory.
+
+## Supported and reviewed FCC environment
 
 The complete local installation is supported and exercised on **Apple Silicon
 macOS**. `bin/setup` rejects other operating systems and CPU architectures.
