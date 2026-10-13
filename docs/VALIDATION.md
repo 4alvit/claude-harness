@@ -1,5 +1,32 @@
 # Validation on this Mac
 
+## 2026-10-13 — local model lifecycle commands
+
+The `local-model install|start|stop|uninstall` convenience interface was added
+on the PR #26 baseline (`fffe164`). Separate agents implemented and reviewed
+model removal, regression fixtures and English documentation. Cross-review
+found and corrected temporary-server cleanup failures and replacement process
+ownership before publication. Legacy `setup-local-model install|download` and
+`local-model serve` remain available.
+
+The focused runtime, lifecycle, registration, server and model-policy suite
+passed **98 tests in 6.995 seconds**. The native-only lane passed **180 tests
+in 27.213 seconds** in a plain Python environment without FCC, including the
+installed-Claude catalog checks. Fixtures verify exact-tag removal, preservation
+of unrelated files and models, digest drift, partial deletion and lost responses,
+configuration retention on failure, temporary startup/cleanup, replacement
+process refusal and serialization by the existing lifecycle lock. The HTTP
+adapter separately accepts Ollama's empty successful DELETE response while
+retaining strict JSON parsing for normal requests.
+
+On the installed M5 Pro runtime, the new `install` command returned
+`changed: false` with the original pinned digests and no model download. The
+new `start` command verified the existing model and server. The local FCC
+proxy was restarted and model selection passed. No new inference benchmark
+was run, and the installed model weights were not uninstalled. Removal evidence
+is from isolated fixtures, not live deletion or a measured disk-space recovery.
+Private evidence is in `output/local-lifecycle-*` in the retained installation.
+
 ## 2026-10-13 — optional local FCC model installation
 
 The [local-model integration](LOCAL_MODELS.md) was developed from `cfacc409`
