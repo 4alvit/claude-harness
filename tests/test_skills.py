@@ -116,7 +116,28 @@ class SkillLoadingTests(unittest.TestCase):
         self.write()
         loaded = skills.load_selected(self.root, ["sample"])
         self.assertNotIn("body", skills.metadata(loaded)[0])
-        self.assertEqual(skills.list_available(self.root), [{"name": "sample", "description": "An explicit workflow."}])
+        self.assertEqual(skills.list_available(self.root), [{
+            "name": "sample", "description": "An explicit workflow.",
+            "bytes": loaded[0]["bytes"], "sha256": loaded[0]["sha256"],
+            "standalone_context_utf8_bytes": len(skills.context(loaded).encode("utf-8")),
+        }])
+
+    def test_discovery_measures_utf8_context_without_disclosing_body(self):
+        raw = b'---\nname: sample\ndescription: Small workflow.\n---\n' + 'Private body: café, α and 日本語.\n'.encode()
+        self.write(raw=raw)
+        page = skills.discover(self.root, query="small", limit=1)
+        entry = page["skills"][0]
+        self.assertEqual(entry["bytes"], len(raw))
+        self.assertEqual(entry["sha256"], hashlib.sha256(raw).hexdigest())
+        self.assertEqual(entry["standalone_context_utf8_bytes"],
+                         len(skills.context(skills.load_selected(self.root, ["sample"])).encode("utf-8")))
+        self.assertNotIn("Private body", str(page))
+        self.assertNotIn("path", entry)
+        self.assertFalse(page["automatically_injected"])
+        self.write(raw=raw + b'Changed.\n')
+        newer = skills.discover(self.root)["skills"][0]
+        self.assertNotEqual(entry["sha256"], newer["sha256"])
+        self.assertEqual(newer["standalone_context_utf8_bytes"] - entry["standalone_context_utf8_bytes"], 9)
 
 
 if __name__ == "__main__":

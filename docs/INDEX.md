@@ -50,6 +50,15 @@ remain the worker's default guidance.
 
 ## Coordinate and verify workers
 
+- [ECC adoption](ECC_ADOPTION.md): reviewed upstream version, selected ideas,
+  existing overlap, context costs and installation boundaries.
+- [Research before implementation](RESEARCH_WORKFLOWS.md): read-only repository
+  research, reuse decisions, scoped implementation and independent checks.
+- [Review reusable lessons](LEARNING_REVIEW.md): evidence-bound drafts, overlap
+  checks and explicit promotion through the normal repository workflow.
+- [Worker MCP configuration](WORKER_CONFIG.md): accepted local configuration,
+  one-snapshot loading, rejection behavior and troubleshooting.
+
 - [Evidence and delivery extensions](EVIDENCE_AND_DELIVERY.md): cross-client recipes, architecture, verification, compact context and publishing.
 - [Retained evidence search](EVIDENCE_SEARCH.md): immutable text snapshots, literal search, exact ranges and continuation.
 - [Evidence task contracts](EVIDENCE_TASK_CONTRACTS.md): optional host-authored

@@ -29,6 +29,16 @@ and [coordinator setup](COORDINATOR.md#install-for-a-coordinator). The
 execution contract, see [maintenance](MAINTENANCE.md),
 [result semantics](RESULTS.md) and [known capability gaps](CONTROL_GAPS.md).
 
+## Worker MCP configuration is rejected
+
+For a `Worker MCP configuration` or `Worker MCP server` validation error, inspect
+the selected generated profile locally. Only the documented local-stdio fields
+are accepted; duplicate keys, remote transport fields and nonregular/symlinked
+files fail before a worker starts. Regenerate the affected profile and reconcile
+reviewed overrides using [the configuration guide](WORKER_CONFIG.md). Do not
+copy secrets into diagnostics or weaken validation to accept a parent-client
+configuration as a worker profile.
+
 ## FCC 6.16.0 upgrade errors
 
 The [upgrade guide](FCC_UPGRADE_2026_10.md) covers the exact Python/runtime pin,

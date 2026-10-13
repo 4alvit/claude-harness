@@ -11,12 +11,21 @@ For side-by-side tasks with no skill, one skill or combined capabilities, see
 how to measure added context. The coordinator supports bounded on-demand discovery and a `skills` array;
 selected source bytes are pinned at submission. See [exact capabilities](CAPABILITIES.md).
 
-Every `run` and `interactive` launch passes an explicit reviewed model through
-the local FCC launcher adapter. See [MODELS.md](MODELS.md). Saved model
+Every `run` and `interactive` launch passes an explicit model through the selected
+backend: the reviewed FCC launcher adapter or native Claude CLI. See
+[FCC models](MODELS.md) and [native installation](NATIVE_CLAUDE.md). Saved model
 preferences are not used. The examples below invoke the harness so that model,
 profile, limits, and run evidence are supplied together.
 
 ## Available packs
+
+- [repository-research](../skills/repository-research/SKILL.md): inspect existing
+  code, dependencies and tests before proposing reuse, extension or new code.
+  Its [read-only recipe](RESEARCH_WORKFLOWS.md) works with both backends.
+- [learning-review](../skills/learning-review/SKILL.md): review supplied evidence
+  and existing guidance, then propose one reusable lesson or explain why to
+  discard it. [Drafting a lesson](LEARNING_REVIEW.md) never records acceptance
+  or installs a skill automatically.
 
 - [reverse-javascript](../skills/reverse-javascript/SKILL.md): investigate a supplied JavaScript/Electron build with static REA evidence and explicit coverage limits. Use the optional `reverse` profile; see [setup and prompts](REVERSE_ENGINEERING.md).
 
@@ -58,7 +67,14 @@ catalog, dependencies or account configuration.
 
 Call `harness_capabilities` with `topic: "skills"`, optional `query`, `limit`
 (1–10) and `offset`. The result contains names/descriptions and `next_offset`,
-not skill bodies. `topic: "recipes"` returns bounded task shapes. Both use the
+not skill bodies. Each item also returns `bytes` (raw UTF-8 source size),
+`sha256` (source revision), and `standalone_context_utf8_bytes` (the exact added
+user-context bytes when that skill is selected alone, including its wrapper).
+These are not token counts or a complete model request size. Adding several
+standalone sizes repeats the shared wrapper; measure `loaded-skills.md` for the
+actual combined selection. Discovery does not pin a later submission: the
+result's loaded-skill metadata identifies the source actually submitted.
+`topic: "recipes"` returns bounded task shapes. Both use the
 existing coordinator tool; the parent still discovers five tools total.
 
 Submit an optional array such as `"skills": ["code-review"]` alongside the real

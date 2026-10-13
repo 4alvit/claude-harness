@@ -147,7 +147,7 @@ class RunnerTests(unittest.TestCase):
         for module in ("skills.py", "model_policy.py", "context_budget.py", "run_reports.py", "service_profiles.py",
                        "worker_instructions.py", "launch_lifetime.py", "stage_handoff.py", "verified_memory.py",
                        "token_accounting.py", "tool_capabilities.py", "evidence_receipts.py",
-                       "evidence_task_contracts.py", "operation_contracts.py", "execution_backend.py"):
+                       "evidence_task_contracts.py", "operation_contracts.py", "execution_backend.py", "worker_config.py"):
             shutil.copy2(SOURCE.parents[1] / "lib" / module, self.root / "lib" / module)
         shutil.copytree(SOURCE.parents[1] / "integrations", self.root / "integrations", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(SOURCE.parents[1] / "reporting", self.root / "reporting", ignore=shutil.ignore_patterns("__pycache__"))
@@ -534,9 +534,17 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse(canary.exists())
 
     def test_skills_list_is_explicit_and_does_not_load_without_flag(self):
-        self.add_skill(body="UNSELECTED_SKILL_MARKER")
+        path = self.add_skill(body="UNSELECTED_SKILL_MARKER")
         process = subprocess.run([sys.executable, str(self.runner), "skills"], capture_output=True, text=True, check=True)
-        self.assertEqual(json.loads(process.stdout), {"skills": [{"name": "fixture-workflow", "description": "A local fixture workflow."}]})
+        entries = json.loads(process.stdout)["skills"]
+        self.assertEqual(len(entries), 1)
+        entry = entries[0]
+        self.assertEqual(entry["name"], "fixture-workflow")
+        self.assertEqual(entry["description"], "A local fixture workflow.")
+        self.assertEqual(entry["bytes"], len(path.read_bytes()))
+        self.assertEqual(entry["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertGreater(entry["standalone_context_utf8_bytes"], len("UNSELECTED_SKILL_MARKER"))
+        self.assertNotIn("UNSELECTED_SKILL_MARKER", process.stdout)
         process, result = self.run_task("unchanged user task")
         received = json.loads((self.root / "received.json").read_text())
         self.assertEqual(received["task"], "unchanged user task")

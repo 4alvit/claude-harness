@@ -18,7 +18,7 @@ instruction mappings. Unknown server mappings fail before launch.
 
 At run preparation, the runner computes requirements from the actual selected
 tools and records `capability_requirements` in `command.json` and `status.json`.
-It validates the generated profile configuration, then writes private
+It loads one [strictly validated local profile configuration](WORKER_CONFIG.md), then writes private
 `mcp.run.json` with only selected servers. Automated runs additionally include
 the single reporting server. Interactive sessions use the same server filtering.
 Omitted native tools are removed with `--tools`; omitted MCP tools are explicitly
@@ -33,16 +33,17 @@ if a task intentionally reads image files through it, explicitly select a
 reviewed image-capable model. Tool metadata cannot infer the type of a future
 path argument.
 
-The default route is `qwen` for an image requirement, `nemotron` for text-only
+In FCC mode the default route is `qwen` for an image requirement, `nemotron` for text-only
 research/services, and `north` for other text-only work. An explicit route is
 never replaced: incompatible or unavailable routes fail with evidence. Every
 real run still validates a fresh public catalog and zero pricing; offline
 planning is not live availability. See [model policy](MODELS.md).
 
-Native `Write`, `Glob` or `Grep` selects standard CLI mode with existing isolation
+On the FCC backend, native `Write`, `Glob` or `Grep` selects standard CLI mode with existing isolation
 guards, because the reviewed CLI omits those tools in bare mode. Other subsets
 retain bare mode. Actual CLI loopback tests, not only fake runner tests, establish
-this compatibility behavior.
+this compatibility behavior. The `claude-native` backend always uses standard
+CLI mode and native model selection, without the FCC catalog or proxy.
 
 The optional `reverse` profile adds four static REA operations for captured JavaScript/Electron applications. It is deliberately absent from `full` and requires an explicit selection. See [installation, limits and prompts](REVERSE_ENGINEERING.md).
 
