@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Explicit lifecycle and read-only checks for the optional local runtime."""
+"""Install, uninstall, start, stop, or inspect the optional local model."""
 from pathlib import Path
 import sys
 

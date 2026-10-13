@@ -73,26 +73,50 @@ they intentionally use **DIRECT transport**, bypassing inherited proxy settings.
 No global proxy setting is changed.
 
 ```bash
+bin/local-model install
+bin/local-model verify
+```
+
+`bin/local-model install` performs the complete optional setup: install or
+check the pinned runtime, start its owned local server, and download or verify
+the pinned source and managed models. Repeating it reuses verified assets; it
+does not silently upgrade the runtime or select a newer model. It leaves the
+owned server running, but does not change FCC settings or start the FCC proxy.
+
+For bounded harness tasks, continue with:
+
+```bash
+bin/proxy start --local-only
+bin/doctor --backend fcc --profile workspace --model local --only-tools Read,Write
+```
+
+For the ordinary FCC model picker, use the separate
+[registration steps](#ordinary-fcc-model-picker) after installation instead.
+Neither setup path silently migrates an existing FCC configuration.
+
+The lower-level commands remain available for inspecting each setup stage:
+
+```bash
 bin/setup-local-model install
 bin/local-model check
 bin/local-model serve
 bin/setup-local-model download
 bin/local-model verify
-bin/proxy start --local-only
-bin/doctor --backend fcc --profile workspace --model local --only-tools Read,Write
 ```
 
-`install` downloads the pinned upstream Darwin archive, checks its exact size
-and SHA-256, safely extracts it, records file hashes, and checks that both the
-CLI and inference runner contain native `arm64` code. Repeating the command
-checks an existing installation; it does not silently upgrade it.
+The runtime installation stage downloads the pinned upstream Darwin archive,
+checks its exact size and SHA-256, safely extracts it, records file hashes, and
+checks that both the CLI and inference runner contain native `arm64` code.
+Repeating the command checks an existing installation; it does not silently
+upgrade it.
 
 `serve` starts an owned background process on **127.0.0.1:11435**, using a
 private home directory, model directory and temporary directory. It refuses
 to adopt or stop an unrelated process occupying that port. No login item or
 system service is installed.
 
-Both `install` and `serve` require a native arm64 Python process on macOS.
+Installation, `start` and the lower-level `serve` require a native arm64 Python
+process on macOS.
 A Rosetta/x86_64 terminal is rejected before Ollama launches; use a native
 terminal and arm64 Python. Read-only `status` and executable `check` remain
 available without launching the runtime.
@@ -113,9 +137,9 @@ deadline is checked when a stream read returns rather than being an exact
 wall-clock interruption. A heartbeat confirms the helper is alive; it does
 not guarantee that more model data has arrived.
 
-To pause an in-progress download, interrupt only the foreground
-`bin/setup-local-model download` helper with Ctrl-C and leave its owned Ollama
-server running. Do not delete partial model files. Run the same explicit
+To pause the model-download phase, interrupt only the foreground
+`bin/local-model install` or `bin/setup-local-model download` helper with Ctrl-C
+and leave its owned Ollama server running. Do not delete partial model files. Run the same explicit
 download command again to let Ollama resume reusable partial data. The helper
 still requires the final pinned digest and metadata checks before accepting
 the configuration. A controlled interruption/resume check on October 13
@@ -286,6 +310,7 @@ them with the Python interpreter that contains the reviewed FCC package:
 FCC_PYTHON="${FCC_PYTHON:-$HOME/.local/share/uv/tools/free-claude-code/bin/python}"
 "$FCC_PYTHON" -m unittest \
   tests.test_local_model_runtime \
+  tests.test_local_model_lifecycle \
   tests.test_local_model_policy \
   tests.test_local_fcc_server
 ```
@@ -386,7 +411,9 @@ This is **local inference, not a whole-machine network sandbox**. In particular:
   incidental network activity; it is not an OS-level egress guarantee.
 - The model server's cloud-disable setting does not forbid an operator from
   deliberately invoking its model-download API. The helper exposes downloads
-  only through the explicit setup step.
+  through explicit `bin/local-model install` or
+  `bin/setup-local-model download`; `start`, verification and task execution
+  never download weights.
 - Local state and loopback endpoints are controlled by the current OS user.
   Process identity and configuration checks prevent accidental cross-routing;
   they do not defend against another program with the same user's authority.
@@ -462,10 +489,15 @@ requests and documented guarantees.
 For a normal restart with weights already present:
 
 ```bash
-bin/local-model serve
-bin/local-model verify
+bin/local-model start
 bin/proxy start --local-only
 ```
+
+`start` requires a saved local model configuration before launching the owned
+runtime, then verifies the model. It never installs a runtime or downloads
+missing weights. Use `install` for first setup or an explicit reinstall.
+The lower-level `serve` command remains available when starting the runtime
+before a separate model download; it does not replace model verification.
 
 To stop the optional components after finishing their active tasks:
 
@@ -477,10 +509,72 @@ bin/local-model stop
 These commands address their owned processes; they do not kill an unrelated
 Ollama application or the ordinary cloud proxy. Stopping does not delete weights.
 
+### Remove the managed model weights
+
+Finish active local tasks and stop new requests from ordinary FCC or other
+clients of this Ollama server. Then stop the harness's local proxy and explicitly
+uninstall the two model entries:
+
+```bash
+bin/proxy stop --local-only
+bin/local-model uninstall
+```
+
+`uninstall` verifies ownership and model digests, unloads each present target
+with an empty `keep_alive: 0` request, then uses the local Ollama DELETE API to
+remove exactly `harness-qwen3-coder:30b-64k` and its pinned `qwen3-coder:30b`
+source. It does not remove models by deleting their storage directory. Other
+model entries, the installed runtime, logs and FCC settings are preserved.
+A digest mismatch refuses deletion of a different model using one of those
+names. The helper lock serializes its own lifecycle commands, not direct
+requests to Ollama: do not run concurrent model retagging, deletion or inference
+through another client during uninstall.
+
+If there is no saved configuration, uninstall returns `not_configured` with
+`changed: false`, takes no server action and does not delete untracked models.
+A corrupt or invalid saved configuration causes a refusal before server access.
+
+If the owned server was stopped, uninstall temporarily starts it with
+`OLLAMA_NOPRUNE=1` for deletion and restores the stopped state afterward. If it
+was already running, it stays running; stopping it is a separate action:
+
+```bash
+bin/local-model stop
+```
+
+The saved harness model configuration is cleared only after both entries are
+confirmed absent and any temporary server has been successfully stopped.
+If a DELETE response is lost, a fresh inventory can confirm that the target
+was removed; a transport error alone does not decide the outcome. Failed or
+uncertain deletion or temporary-server cleanup retains the configuration for
+inspection and a deliberate retry. A retry can skip entries already absent.
+
+Uninstall does not unregister or rewrite the ordinary FCC endpoint. The local
+model will be unavailable until explicitly installed again; this does not
+authorize cloud fallback. Run `bin/local-model install` to restore the pinned
+models. Reclaimed disk space can depend on data shared with other retained
+models; removing the two entries does not promise a fixed number of free bytes.
+
+The uninstall procedure is covered with isolated fixtures. **Live deletion of
+the installed model weights has not been exercised.** Do not confuse the
+earlier live stop/restart checks with an uninstall test.
+
+### Troubleshooting
+
 - **Port occupied / owned server not ready:** inspect `bin/local-model status`
   and the private server log. Do not delete ownership state or kill a guessed
   PID to bypass the check. Resolve the unrelated listener or stop the known
-  owner, then retry `serve`.
+  owner, then retry `start` for a configured model or `serve` for a lower-level
+  setup in progress.
+- **Start reports missing configuration or weights:** `start` deliberately
+  does not install or download. Run `bin/local-model install` when setup or
+  reinstallation is intended; do not fabricate a configuration file.
+- **Uninstall fails or reports a digest mismatch:** preserve its diagnostics
+  and inspect the owned server and local model inventory. Do not delete the
+  model directory or change recorded digests to bypass the refusal. A partial
+  failure is not proof that both entries were removed; the configuration is
+  cleared only after both are confirmed absent and any temporary server is
+  stopped. Inspect `bin/local-model status` if cleanup could not be confirmed.
 - **Native architecture or installation hash failure:** the pinned extraction
   is incomplete or changed. Preserve diagnostics and review the isolated
   installation. Do not turn off checksum or architecture checks, or replace
