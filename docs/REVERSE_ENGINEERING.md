@@ -1,5 +1,9 @@
 # Static application investigation with REA
 
+For the broader upstream catalog, including native binaries, APKs and runtime
+workflows, see the separate opt-in [reverse-extended profile](REA_EXTENDED.md).
+This static profile retains its captured-input boundary and four-tool catalog.
+
 The optional `reverse` profile connects harness workers to **REA 6.4.0** for static
 JavaScript/Electron directory and ASAR analysis. Four reviewed operations
 analyze captured inputs, inspect saved results, trace features and compare

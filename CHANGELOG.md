@@ -6,6 +6,21 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — on-demand REA capabilities
+
+- Add optional `reverse-extended` for the pinned REA 6.4.0 catalog, with lazy
+  operation/schema/guide discovery, persistent upstream sessions and bounded
+  retained-result reading. Preserve the static `reverse` and existing `full`
+  profiles unchanged.
+- Add the compact `reverse-engineer-anything` skill plus discovery/action
+  recipes for FCC and native Claude. Full upstream guidance is retrieved only
+  when needed; ordinary worker context does not grow.
+- Classify upstream execution as `act`, reserve desktop coordination, and
+  document its broader authority and lack of an OS sandbox. Keep dependency
+  installation, adapter readiness and independently accepted results distinct.
+- Document optional installation, operator configuration, task examples and
+  failure recovery in [On-demand REA](docs/REA_EXTENDED.md).
+
 ## Unreleased — optional Apple Silicon local inference
 
 - Add `bin/local-model install` for pinned runtime setup, owned-server startup

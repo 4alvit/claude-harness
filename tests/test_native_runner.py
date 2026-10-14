@@ -147,6 +147,7 @@ class NativeRunnerTests(unittest.TestCase):
     def command(self, *extra, prompt='fixture'):
         return [sys.executable, str(self.root / 'bin/harness'), 'run',
                 '--backend', 'claude-native', '--executable', str(self.fixture),
+                '--lock-file', str(self.root / 'fixture-desktop.lock'),
                 '--workdir', str(self.root), '--prompt', prompt, *extra]
 
     def run_task(self, *extra, prompt='fixture'):
@@ -180,7 +181,8 @@ class NativeRunnerTests(unittest.TestCase):
             self.assertIsNone(received['env'][key], key)
         run_dir = Path(status['artifacts'])
         config = json.loads((run_dir / 'mcp.run.json').read_text())
-        self.assertEqual(config['mcpServers']['reporting']['env']['HARNESS_REPORTING_PYTHON'], sys.executable)
+        self.assertEqual(Path(config['mcpServers']['reporting']['env']['HARNESS_REPORTING_PYTHON']).resolve(),
+                         Path(sys.executable).resolve())
         self.assertNotIn('test-api', (run_dir / 'command.json').read_text())
         self.assertNotIn('test-subscription', (run_dir / 'command.json').read_text())
 
