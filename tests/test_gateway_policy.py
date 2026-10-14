@@ -265,13 +265,31 @@ class GatewayPolicyTests(unittest.TestCase):
         self.assertNotIn(self.secret, json.dumps(gateway.load_config(self.path)))
 
     def test_environment_credential_is_resolved_without_shell_expansion(self):
-        self.config["auth"] = {"env": "FIXTURE_GATEWAY_KEY"}
+        self.config["auth"] = {"env": "CLAUDE_HARNESS_GATEWAY_FIXTURE_KEY"}
         self.write_config()
         fingerprint = gateway.load_config(self.path)["config_sha256"]
-        with patch.dict(os.environ, {"FIXTURE_GATEWAY_KEY": self.secret}):
+        with patch.dict(os.environ, {"CLAUDE_HARNESS_GATEWAY_FIXTURE_KEY": self.secret}):
             self.assertEqual(gateway.resolve_credential(config_path=self.path, expected_fingerprint=fingerprint), self.secret)
         with patch.dict(os.environ, {}, clear=True), self.assertRaises(gateway.GatewayPolicyError):
             gateway.resolve_credential(config_path=self.path, expected_fingerprint=fingerprint)
+
+    def test_environment_references_require_reserved_prefix_and_bounded_name(self):
+        for name in ("HOME", "ANTHROPIC_API_KEY", "CUSTOM_GATEWAY_KEY", "CLAUDE_HARNESS_GATEWAY_",
+                     "CLAUDE_HARNESS_GATEWAY_lowercase", "CLAUDE_HARNESS_GATEWAY_" + "A" * 106):
+            self.write_config({**self.config, "auth": {"env": name}})
+            with self.subTest(name=name), self.assertRaises(gateway.GatewayPolicyError):
+                gateway.load_config(self.path)
+
+    def test_malformed_optional_config_cannot_leak_reserved_worker_credentials(self):
+        self.config["auth"] = {"env": "CLAUDE_HARNESS_GATEWAY_FIXTURE_KEY"}
+        self.config.pop("connection_id")
+        self.write_config()
+        source = {gateway.CONFIG_ENV: str(self.path), "CLAUDE_HARNESS_GATEWAY_FIXTURE_KEY": self.secret,
+                  "CLAUDE_HARNESS_GATEWAY_API_KEY": self.secret, "HOME": str(self.root)}
+        with patch.object(gateway, "load_config", side_effect=AssertionError("Optional configuration must not be read")):
+            self.assertEqual(gateway.worker_environment(source), {"HOME": str(self.root)})
+        with self.assertRaises(gateway.GatewayPolicyError):
+            gateway.worker_environment(source, require_config=True)
 
     def test_invalid_credentials_are_not_echoed_in_errors(self):
         for content in (b"", b"SECRET\nSECOND", b"SECRET token", b"SECRET\x00", b"SECRET\xff",

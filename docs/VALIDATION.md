@@ -9,6 +9,15 @@ into worker environments, FCC recovery waits after 429/503, hidden gateway
 same-account retry behavior, redirects, native build sequencing and failure
 cleanup. No Workbench JavaScript or default worker instructions changed.
 
+Final review also found two boundary cases: a malformed optional gateway
+configuration could leave an arbitrarily named credential in a native worker's
+environment, and failed pilot evidence writes could leave an accepted receipt.
+Gateway environment credentials are now limited to the reserved namespace that
+is always removed from workers, and evidence-write failures invalidate the pilot
+receipt. The copied-installation runner fixture was updated with its four new
+transitive modules; its missing imports had initially appeared as deadline-test
+failures. These findings were repaired before publication was marked ready.
+
 The deterministic fixtures exercise private configuration, zero-price catalog
 eligibility, fixed model/connection binding, request-scoped dispatch counts,
 actual installed FCC conversion against a synthetic loopback gateway, streaming,
@@ -18,14 +27,16 @@ actual FCC returns promptly after synthetic 429/503 with a very long
 or making a second owned gateway call. These are synthetic transport tests,
 not evidence that the actual OmniRoute server is installed.
 
-The focused policy, runner, health and pilot suites passed 25, 13, 25 and 19
-tests respectively. After the live-disconnect correction, another agent
+The focused policy, runner, health and pilot suites passed 27, 14, 25 and 22
+tests respectively. The copied-installation runner regression filter also
+passed 88 tests, including both deadline cases. After the live-disconnect correction, another agent
 independently reran the 20 observer and 11 gateway runtime cases: all 31 passed.
 The native-only regression run completed 228 tests in 33.054 seconds with two
 optional installed-REA fixtures skipped, using plain Homebrew Python without
 FCC and the installed Claude CLI against synthetic loopback providers. Full
 repository and Linux CI results are required on the final PR head; these
-focused counts do not replace those checks.
+focused counts do not replace those checks. The final publication status and
+full-suite results are recorded in [PR #29](https://github.com/4alvit/claude-harness/pull/29).
 
 A live ordinary-FCC protocol probe used a separate temporary proxy on port
 18085 and the already-retained public catalog from
