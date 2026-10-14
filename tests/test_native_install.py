@@ -265,7 +265,7 @@ else:
         with mock.patch.object(sys, 'path', [str(ROOT / 'bin'), *sys.path]):
             doctor = runpy.run_path(str(ROOT / 'bin/doctor'))
         profiles = ('observe', 'desktop', 'workspace', 'browser', 'research', 'artifacts',
-                    'services', 'services-write', 'semantic', 'evidence', 'reverse', 'headless', 'full')
+                    'services', 'services-write', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'headless', 'full')
         checks = {'backend': 'claude-native', 'native_runtime': {'compatible': True},
                   'claude_cli': {'compatible': True}, 'native_auth': {'ready': True},
                   'reporting_available': True, 'mcp': {},
@@ -275,7 +275,8 @@ else:
                   'chrome_connected': True, 'chrome_runtime': {'compatible': True},
                   'web_available': True, 'artifacts_available': True, 'office_converter_available': True,
                   'services_available': True, 'semantic_available': True, 'evidence_available': True,
-                  'rea_available': True, 'headless_available': True, 'headless_scope_valid': True}
+                  'rea_available': True, 'rea_extended_available': True,
+                  'headless_available': True, 'headless_scope_valid': True}
         selected = ['mcp__artifacts__artifact_sheet_read']
         self.assertTrue(all(doctor['profile_readiness'](checks).values()))
         self.assertTrue(doctor['selected_readiness'](checks, 'artifacts', selected))

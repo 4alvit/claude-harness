@@ -245,8 +245,8 @@ bin/doctor --profile workspace --model north
 ```
 
 `setup` verifies the downloaded Peekaboo archive, installs it under `.vendor/`,
-writes `.state/peekaboo.json`, and generates twelve ignored `mcp*.json` files for
-this checkout. It does not install Python/FCC/Claude/Chrome, sign in to services,
+writes `.state/peekaboo.json`, and generates ignored `mcp*.json` files for the
+selected profiles in this checkout. It does not install Python/FCC/Claude/Chrome, sign in to services,
 grant permissions or install a login service. Do not substitute an unreviewed
 Homebrew Peekaboo build for the pinned local binary.
 
@@ -761,6 +761,15 @@ procedure remains a host deployment and does not install the Mac VZ backend.
 ## Optional scoped capabilities
 
 The optional `reverse` profile uses pinned REA 6.4.0 for static JavaScript/Electron analysis. Run `bin/setup-rea` (or `bin/setup-rea --direct` when npm must bypass proxy settings), then regenerate profile files with `bin/setup`. Existing installations require the coherent coordinator restart described above. See [REA installation, architecture, test prompts and troubleshooting](REVERSE_ENGINEERING.md).
+
+For the broader pinned REA catalog, select the separate `reverse-extended`
+profile with `python3 bin/setup --profile reverse-extended`, then run
+`python3 bin/doctor --profile reverse-extended`. It shares the pinned npm package
+but loads schemas and upstream guides only when requested. Its execution tool
+requires an `act` job and may operate on applications, processes and networks;
+it is not the static profile's captured-input boundary. Engine installation
+remains separate. The [extended REA guide](REA_EXTENDED.md) covers native-only
+setup, private operator configuration, recipes and troubleshooting.
 
 After upgrading, run `bin/setup` to generate `mcp.semantic.json`,
 `mcp.headless.json` and `mcp.evidence.json` as well as the existing profiles. They

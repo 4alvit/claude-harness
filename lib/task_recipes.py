@@ -6,6 +6,18 @@ import hashlib
 import json
 
 RECIPES = {
+    "reverse-capabilities": {
+        "description": "Inspect the pinned REA catalog and selected workflow guidance without opening a target or invoking an engine.",
+        "profile": "reverse-extended", "mode": "read",
+        "only_tools": ["mcp__rea_extended__rea_catalog"],
+        "skills": ["reverse-engineer-anything"], "timeout": 180, "max_turns": 8,
+        "acceptance": "Name the installed catalog operations relevant to the supplied target and separate required dependencies from verified availability. Do not claim target analysis or run engines."},
+    "reverse-engineer-anything": {
+        "description": "Investigate an explicitly authorized application or artifact with on-demand REA schemas and retained evidence.",
+        "profile": "reverse-extended", "mode": "act",
+        "only_tools": ["mcp__rea_extended__rea_catalog", "mcp__rea_extended__rea_execute", "mcp__rea_extended__rea_result"],
+        "skills": ["reverse-engineer-anything"], "timeout": 600, "max_turns": 20,
+        "acceptance": "Stay within the declared targets and actions; cite retained hashes and evidence, distinguish observations from inferences, disclose missing engines and coverage, and leave independent acceptance to the host."},
     "reverse-javascript": {
         "description": "Investigate a captured JavaScript/Electron application with bounded REA evidence views.",
         "profile": "reverse", "mode": "read",

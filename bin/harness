@@ -54,6 +54,7 @@ WEB_TOOLS = ("web_fetch", "web_search")
 ARTIFACT_TOOLS = ("artifact_inspect", "artifact_create", "artifact_sheet_read", "artifact_render_pdf", "artifact_office_convert", "artifact_diagram")
 SEMANTIC_TOOLS = ("semantic_outline", "semantic_definition", "semantic_references")
 REA_TOOLS = ("rea_analyze", "rea_read_result", "rea_trace", "rea_compare")
+REA_EXTENDED_TOOLS = ("rea_catalog", "rea_execute", "rea_result")
 EVIDENCE_TOOLS = ("evidence_index", "evidence_search", "evidence_read")
 HEADLESS_TOOLS = ("headless_open", "headless_snapshot", "headless_act", "headless_upload", "headless_close", "headless_screenshot")
 RUN_ID_PATTERN = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
@@ -66,6 +67,7 @@ PROFILES = {
     "browser": {"config": "mcp.browser.json", "native": (), "mcp": {"chrome": CHROME_TOOLS}},
     "semantic": {"config": "mcp.semantic.json", "native": (), "mcp": {"semantic": SEMANTIC_TOOLS}},
     "reverse": {"config": "mcp.reverse.json", "native": (), "mcp": {"rea": REA_TOOLS}},
+    "reverse-extended": {"config": "mcp.reverse-extended.json", "native": (), "mcp": {"rea_extended": REA_EXTENDED_TOOLS}},
     "evidence": {"config": "mcp.evidence.json", "native": (), "mcp": {"evidence": EVIDENCE_TOOLS}},
     "headless": {"config": "mcp.headless.json", "native": (), "mcp": {"headless": HEADLESS_TOOLS}},
     "research": {"config": "mcp.research.json", "native": (), "mcp": {"web": WEB_TOOLS}},

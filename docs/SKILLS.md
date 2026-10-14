@@ -28,6 +28,11 @@ profile, limits, and run evidence are supplied together.
   or installs a skill automatically.
 
 - [reverse-javascript](../skills/reverse-javascript/SKILL.md): investigate a supplied JavaScript/Electron build with static REA evidence and explicit coverage limits. Use the optional `reverse` profile; see [setup and prompts](REVERSE_ENGINEERING.md).
+- [reverse-engineer-anything](../skills/reverse-engineer-anything/SKILL.md): route
+  explicitly scoped application, binary, APK, firmware or runtime investigation
+  through `reverse-extended`. Schemas and pinned upstream guidance load on
+  demand; broader execution requires an `act` job. See
+  [installation, prompts and boundaries](REA_EXTENDED.md).
 
 - [office-artifacts](../skills/office-artifacts/SKILL.md): read and create basic
   DOCX, PDF, XLSX, and PPTX artifacts with independent content readback and PDF

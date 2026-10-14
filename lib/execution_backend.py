@@ -16,7 +16,7 @@ import sys
 BACKENDS = ("fcc", "claude-native")
 AUTH_MODES = ("subscription", "api")
 NATIVE_MODELS = ("sonnet", "opus", "haiku")
-NATIVE_PROFILES = ("workspace", "observe", "desktop", "browser", "semantic", "reverse", "evidence",
+NATIVE_PROFILES = ("workspace", "observe", "desktop", "browser", "semantic", "reverse", "reverse-extended", "evidence",
                    "headless", "artifacts", "services", "services-write")
 NATIVE_INPUT_LIMIT = 64 * 1024
 

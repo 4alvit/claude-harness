@@ -68,6 +68,11 @@ Optional [retained evidence search](docs/EVIDENCE_SEARCH.md), [native editable p
 
 Optional [semantic source queries](docs/SEMANTIC.md), a [task-owned headless browser](docs/HEADLESS_BROWSER.md), [static REA application analysis](docs/REVERSE_ENGINEERING.md), and [Office conversion, recalculation and static diagrams](docs/OFFICE_DELIVERY.md) extend those tools without enlarging every worker's context. [Frozen delivery evaluations](docs/DELIVERY_EVALUATION.md) and [report-only recovery](docs/RESULTS.md) preserve evidence and keep independent acceptance separate.
 
+For broader application investigation, the optional [on-demand REA profile](docs/REA_EXTENDED.md)
+exposes the pinned native, package and runtime catalog through three compact
+tools. Load the `reverse-engineer-anything` skill only for that task; engine
+dependencies and permitted actions remain explicit.
+
 **Every FCC harness launch explicitly pins a reviewed free model for the exact selected tools.**
 The default policy uses Qwen for selected image-returning tools, Nemotron for research/service tasks, and North for other text-only tasks, including REA. Use `--model ALIAS` to select
 another reviewed route. The public catalog must show current availability,
