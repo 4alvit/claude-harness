@@ -563,6 +563,18 @@ def synthetic_check(root=ROOT):
         port = probe.getsockname()[1]
     receipt = {"revision": REVISION, "synthetic": True, "live_model_tested": False,
                "accepted": False, "checks": {}, "evidence_directory": str(run)}
+    transcript = {}
+    checks_completed = False
+
+    def persist_evidence(name, value):
+        try:
+            _write(run / name, value)
+        except Exception as error:
+            receipt["accepted"] = False
+            receipt.setdefault("evidence_errors", []).append({"file": name, "error_type": type(error).__name__})
+            return False
+        return True
+
     try:
         start(test_root, port=port, fixture=True)
         configure(test_root, fixture_url=f"http://127.0.0.1:{fixture.server_port}/v1")
@@ -573,13 +585,14 @@ def synthetic_check(root=ROOT):
         tool = {"type": "function", "function": {"name": "read_fixture", "description": "Read a synthetic value",
                 "parameters": {"type": "object", "properties": {"value": {"type": "string"}}, "required": ["value"]}}}
         first = _request(port, "/v1/chat/completions", token, {"model": model, "messages": messages, "tools": [tool], "stream": False}, connection_id=connection_id)
+        transcript["first"] = first
         call = first.get("choices", [{}])[0].get("message", {}).get("tool_calls", [{}])[0]
         receipt["checks"]["tool_call"] = (call.get("function", {}).get("name") == "read_fixture"
             and json.loads(call.get("function", {}).get("arguments", "null")) == {"value": "evidence"})
         second_messages = messages + [first["choices"][0]["message"], {"role": "tool", "tool_call_id": call["id"], "content": "evidence"}]
         second = _request(port, "/v1/chat/completions", token, {"model": model, "messages": second_messages, "tools": [tool], "stream": False}, connection_id=connection_id)
+        transcript["second"] = second
         receipt["checks"]["tool_roundtrip"] = second.get("choices", [{}])[0].get("message", {}).get("content") == "fixture-tool-result-ok"
-        transcript = {"first": first, "second": second}
         opener = _opener()
         for name in ("stream", "truncated", "transport_error", "rate_limit"):
             scenario["name"] = name
@@ -605,9 +618,9 @@ def synthetic_check(root=ROOT):
         receipt["checks"]["fixed_upstream_model"] = bool(observed) and all(row["body"].get("model") == MODELS["north"] for row in observed)
         receipt["checks"]["no_compression"] = observed[0]["body"].get("messages") == messages
         receipt["checks"]["one_attempt_per_scenario"] = all(sum(row["scenario"] == name for row in observed) == 1 for name in ("stream", "truncated", "transport_error", "rate_limit"))
-        receipt["accepted"] = all(receipt["checks"].values())
-        _write(run / "transcript.json", transcript)
+        checks_completed = True
     except Exception as error:
+        receipt["accepted"] = False
         receipt["error"] = type(error).__name__ + (": " + str(error) if isinstance(error, PilotError) else " (inspect retained local evidence)")
     finally:
         cleanup_errors = []
@@ -619,10 +632,14 @@ def synthetic_check(root=ROOT):
         if cleanup_errors:
             receipt["accepted"] = False
             receipt["cleanup_errors"] = cleanup_errors
-        try:
-            _write(run / "upstream-observed.json", observed)
-        finally:
-            _write(run / "receipt.json", receipt)
+        persist_evidence("transcript.json", transcript)
+        persist_evidence("upstream-observed.json", observed)
+        receipt["accepted"] = (checks_completed and bool(receipt["checks"])
+            and all(receipt["checks"].values()) and not cleanup_errors
+            and not receipt.get("error") and not receipt.get("evidence_errors"))
+        # A failed final receipt write is also a failure in the returned CLI
+        # report, even when no on-disk receipt could be retained.
+        persist_evidence("receipt.json", receipt)
     return receipt
 
 

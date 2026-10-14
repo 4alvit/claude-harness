@@ -52,9 +52,9 @@ class GatewayFixture(unittest.TestCase):
         self.config = {"schema_version": 1, "provider": "omniroute", "base_url": "http://127.0.0.1:20138/v1",
                        "connection_id": "11111111-1111-4111-8111-111111111111",
                        "routes": {alias: gateway.gateway_model(alias) for alias in gateway.REVIEWED_MODELS},
-                       "auth": {"env": "GATEWAY_FIXTURE_SECRET"}}
+                       "auth": {"env": "CLAUDE_HARNESS_GATEWAY_FIXTURE_SECRET"}}
         self.write_config()
-        self.env = patch.dict(os.environ, {gateway.CONFIG_ENV: str(self.path), "GATEWAY_FIXTURE_SECRET": "synthetic-gateway-secret"})
+        self.env = patch.dict(os.environ, {gateway.CONFIG_ENV: str(self.path), "CLAUDE_HARNESS_GATEWAY_FIXTURE_SECRET": "synthetic-gateway-secret"})
         self.env.start()
         self.addCleanup(self.env.stop)
 
@@ -107,20 +107,21 @@ class GatewayCatalogIntegrationTests(GatewayFixture):
                     execution_backend.select_native_model(model, profile="workspace", offline=True)
 
     def test_native_environment_removes_gateway_setup_but_preserves_native_transport(self):
-        source = {gateway.CONFIG_ENV: str(self.path), "GATEWAY_FIXTURE_SECRET": "synthetic-gateway-secret",
+        source = {gateway.CONFIG_ENV: str(self.path), "CLAUDE_HARNESS_GATEWAY_FIXTURE_SECRET": "synthetic-gateway-secret",
                   "CLAUDE_CODE_OAUTH_TOKEN": "synthetic-native-token", "HTTPS_PROXY": "http://native-proxy.invalid",
                   "ANTHROPIC_BASE_URL": "http://127.0.0.1:18084", "OPENROUTER_API_KEY": "synthetic-provider-key"}
         actual = execution_backend.native_environment(source)
         self.assertEqual(actual["CLAUDE_CODE_OAUTH_TOKEN"], "synthetic-native-token")
         self.assertEqual(actual["HTTPS_PROXY"], "http://native-proxy.invalid")
-        for key in (gateway.CONFIG_ENV, "GATEWAY_FIXTURE_SECRET", "ANTHROPIC_BASE_URL", "OPENROUTER_API_KEY"):
+        for key in (gateway.CONFIG_ENV, "CLAUDE_HARNESS_GATEWAY_FIXTURE_SECRET", "ANTHROPIC_BASE_URL", "OPENROUTER_API_KEY"):
             self.assertNotIn(key, actual)
         self.assertNotIn("synthetic-gateway-secret", json.dumps(actual))
 
     def test_broken_optional_gateway_config_does_not_block_native_launch(self):
-        self.path.write_text('{}')
+        self.config.pop("connection_id")
+        self.write_config()
         actual = execution_backend.native_environment({gateway.CONFIG_ENV: str(self.path),
-            "CLAUDE_HARNESS_GATEWAY_API_KEY": "synthetic-gateway-secret", "HOME": str(self.root)})
+            "CLAUDE_HARNESS_GATEWAY_FIXTURE_SECRET": "synthetic-gateway-secret", "HOME": str(self.root)})
         self.assertEqual(actual["HOME"], str(self.root))
         self.assertNotIn(gateway.CONFIG_ENV, actual)
         self.assertNotIn("synthetic-gateway-secret", json.dumps(actual))
@@ -140,17 +141,28 @@ class GatewayLauncherIntegrationTests(GatewayFixture):
 
     def test_gateway_worker_does_not_inherit_gateway_key_or_ambient_proxy(self):
         base = {"CLAUDE_HARNESS_MODEL": gateway.gateway_ref("north"), "CLAUDE_HARNESS_CURRENT_RUN_ID": "gateway-test",
-                gateway.CONFIG_ENV: str(self.path), "GATEWAY_FIXTURE_SECRET": "synthetic-gateway-secret",
+                gateway.CONFIG_ENV: str(self.path), "CLAUDE_HARNESS_GATEWAY_FIXTURE_SECRET": "synthetic-gateway-secret",
                 "HTTP_PROXY": "http://proxy.invalid", "https_proxy": "http://proxy.invalid",
                 "ALL_PROXY": "socks5://proxy.invalid", "NO_PROXY": "", "CLAUDE_CODE_USE_GATEWAY": "1"}
         actual = client.build_harness_env(proxy_root_url="http://127.0.0.1:18084", auth_token="freecc", base_env=base)
-        self.assertNotIn("GATEWAY_FIXTURE_SECRET", actual)
+        self.assertNotIn("CLAUDE_HARNESS_GATEWAY_FIXTURE_SECRET", actual)
         self.assertNotIn("synthetic-gateway-secret", json.dumps(actual))
         self.assertTrue(all(key.upper() not in {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"} for key in actual))
         self.assertNotIn("CLAUDE_CODE_USE_GATEWAY", actual)
         self.assertEqual(actual["ANTHROPIC_BASE_URL"], "http://127.0.0.1:18084")
         self.assertIn("127.0.0.1", actual["NO_PROXY"])
         self.assertIn(gateway.gateway_ref("north"), actual["ANTHROPIC_CUSTOM_HEADERS"])
+
+    def test_ordinary_fcc_worker_removes_gateway_key_even_when_optional_config_is_broken(self):
+        self.config.pop("connection_id")
+        self.write_config()
+        source = {"CLAUDE_HARNESS_MODEL": "open_router/" + gateway.REVIEWED_MODELS["north"],
+                  "CLAUDE_HARNESS_CURRENT_RUN_ID": "ordinary-no-gateway", gateway.CONFIG_ENV: str(self.path),
+                  "CLAUDE_HARNESS_GATEWAY_FIXTURE_SECRET": "synthetic-gateway-secret"}
+        actual = client.build_harness_env(proxy_root_url="http://127.0.0.1:18082", auth_token="freecc", base_env=source)
+        self.assertFalse(any(key.startswith("CLAUDE_HARNESS_GATEWAY_") for key in actual))
+        self.assertNotIn("synthetic-gateway-secret", json.dumps(actual))
+        self.assertEqual(actual["ANTHROPIC_BASE_URL"], "http://127.0.0.1:18082")
 
 
 class GatewayProxyPreflightTests(GatewayFixture):
