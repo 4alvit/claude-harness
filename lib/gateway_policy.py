@@ -24,7 +24,7 @@ REVIEWED_MODELS = {
 MAX_CONFIG_BYTES = 16 * 1024
 MAX_CREDENTIAL_BYTES = 8 * 1024
 _CONFIG_FIELDS = {"schema_version", "provider", "base_url", "connection_id", "routes", "auth"}
-_ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,127}\Z")
+_ENV_NAME = re.compile(r"CLAUDE_HARNESS_GATEWAY_[A-Z0-9_]{1,105}\Z")
 _BASE_URL = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/v1\Z")
 _CONNECTION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z")
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
@@ -133,7 +133,7 @@ def _validate_config(value: object) -> dict:
         raise GatewayPolicyError("Gateway authentication requires one credential reference")
     if set(auth) == {"env"}:
         if not isinstance(auth["env"], str) or not _ENV_NAME.fullmatch(auth["env"]):
-            raise GatewayPolicyError("Gateway credential environment reference is invalid")
+            raise GatewayPolicyError("Gateway credentials require a reserved CLAUDE_HARNESS_GATEWAY_ environment reference")
     elif set(auth) == {"file"}:
         _absolute_path(auth["file"])
     else:
@@ -240,19 +240,11 @@ def resolve_credential(*, config_path: str | Path | None = None, expected_finger
 def worker_environment(base_env: dict, *, require_config: bool = False) -> dict:
     """Remove gateway setup and its referenced credential from worker processes.
 
-    Only the separate proxy needs the credential. An absent or broken optional
-    configuration must not block ordinary/native workers, while a gateway
-    worker requires the same validated configuration as model selection.
+    Only the separate proxy needs the credential. Ordinary/native workers never
+    read optional gateway configuration, while a gateway worker requires the
+    same validated configuration as model selection.
     """
-    omitted = {CONFIG_ENV, "CLAUDE_HARNESS_GATEWAY_API_KEY"}
-    path = base_env.get(CONFIG_ENV)
-    if path is not None or require_config:
-        try:
-            config = load_config(path)
-            if "env" in config["auth"]:
-                omitted.add(config["auth"]["env"])
-        except GatewayPolicyError:
-            if require_config:
-                raise
+    if require_config:
+        load_config(base_env.get(CONFIG_ENV))
     return {key: value for key, value in base_env.items()
-            if key not in omitted and not key.startswith("CLAUDE_HARNESS_GATEWAY_")}
+            if not key.startswith("CLAUDE_HARNESS_GATEWAY_")}

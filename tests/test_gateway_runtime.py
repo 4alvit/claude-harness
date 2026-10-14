@@ -37,9 +37,9 @@ class GatewayFixture:
         self.config_value = {"schema_version": 1, "provider": "omniroute", "base_url": f"http://127.0.0.1:{port}/v1",
             "connection_id": CONNECTION_ID,
             "routes": {name: policy.gateway_model(name) for name in ("north", "nemotron")},
-            "auth": {"env": "TEST_GATEWAY_RUNTIME_KEY"}}
+            "auth": {"env": "CLAUDE_HARNESS_GATEWAY_RUNTIME_TEST_KEY"}}
         self.save_config()
-        self.enterContext(patch.dict(os.environ, {"TEST_GATEWAY_RUNTIME_KEY": SECRET,
+        self.enterContext(patch.dict(os.environ, {"CLAUDE_HARNESS_GATEWAY_RUNTIME_TEST_KEY": SECRET,
                                                   policy.CONFIG_ENV: str(self.path)}))
         self.config = policy.load_config(self.path)
         self.selected = self.select("north")

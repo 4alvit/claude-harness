@@ -1,5 +1,7 @@
 """The optional lifecycle must stay isolated and make no inference claim."""
 import copy
+from contextlib import redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -231,6 +233,73 @@ class GatewayPilotTests(unittest.TestCase):
             self.assertIn("original startup failure", saved["error"])
             self.assertIn("cleanup failure", saved["cleanup_errors"][0])
             self.assertEqual(pilot._read(Path(result["evidence_directory"]) / "upstream-observed.json"), [])
+
+    def _check_with_evidence_failure(self, failed_file):
+        """Complete every fixture check through a local test relay, then fail storage."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pilot._write(pilot.state_dir(root) / "installation.json", {"status": "installed", "revision": pilot.REVISION})
+            relay = {}
+            class Relay(pilot.BaseHTTPRequestHandler):
+                def log_message(self, *_args):
+                    pass
+                def do_POST(self):
+                    raw = self.rfile.read(int(self.headers["Content-Length"]))
+                    body = json.loads(raw)
+                    body["model"] = body["model"].removeprefix("openrouter/")
+                    request = urllib.request.Request(relay["fixture"] + "/chat/completions",
+                        data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+                    try:
+                        response = pilot._opener().open(request, timeout=5)
+                    except urllib.error.HTTPError as error:
+                        response = error
+                    with response:
+                        self.send_response(response.status)
+                        self.send_header("Content-Type", response.headers["Content-Type"])
+                        self.end_headers()
+                        self.wfile.write(response.read())
+            def start(_root, *, port, fixture):
+                relay["server"] = pilot.ThreadingHTTPServer(("127.0.0.1", port), Relay)
+                relay["thread"] = threading.Thread(target=relay["server"].serve_forever, daemon=True)
+                relay["thread"].start()
+            def configure(test_root, *, fixture_url):
+                relay["fixture"] = fixture_url
+                directory = pilot.state_dir(test_root)
+                pilot._write(directory / "binding.json", {"connection_id": "11111111-1111-4111-8111-111111111111"})
+                (directory / "inference-key").write_text("synthetic-inference")
+            def stop(_root):
+                relay["server"].shutdown()
+                relay["server"].server_close()
+                relay["thread"].join(timeout=2)
+            original_write = pilot._write
+            def write(path, value):
+                if path.name == failed_file:
+                    raise OSError("synthetic storage failure")
+                return original_write(path, value)
+            original_check = pilot.synthetic_check
+            stdout = io.StringIO()
+            with patch.object(pilot, "ROOT", root), patch.object(pilot, "start", side_effect=start), patch.object(pilot, "configure", side_effect=configure), patch.object(pilot, "stop", side_effect=stop) as stopped, patch.object(pilot, "_write", side_effect=write), patch.object(pilot, "synthetic_check", side_effect=lambda: original_check(root)), redirect_stdout(stdout):
+                code = pilot.main(["check"])
+            stopped.assert_called_once()
+            result = json.loads(stdout.getvalue())
+            self.assertEqual(code, 2)
+            self.assertTrue(result["checks"])
+            self.assertTrue(all(result["checks"].values()), result)
+            self.assertFalse(result["accepted"])
+            self.assertIn({"file": failed_file, "error_type": "OSError"}, result["evidence_errors"])
+            if failed_file != "receipt.json":
+                self.assertEqual(pilot._read(Path(result["evidence_directory"]) / "receipt.json"), result)
+            else:
+                self.assertFalse((Path(result["evidence_directory"]) / "receipt.json").exists())
+
+    def test_transcript_write_failure_cannot_be_accepted(self):
+        self._check_with_evidence_failure("transcript.json")
+
+    def test_upstream_observation_write_failure_cannot_be_accepted(self):
+        self._check_with_evidence_failure("upstream-observed.json")
+
+    def test_final_receipt_write_failure_returns_failed_cli_report(self):
+        self._check_with_evidence_failure("receipt.json")
 
     def test_fixture_rejects_deceptive_loopback_urls_before_writes(self):
         for url in ("http://127.0.0.1:12@example.org/v1", "http://127.0.0.1:12/v1?x=/v1", "http://127.0.0.1:99999/v1"):
