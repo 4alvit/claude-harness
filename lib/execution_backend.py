@@ -132,7 +132,11 @@ def native_environment(base_env: dict, auth: str = "subscription", *, require_cr
     if auth == "api" and require_credentials and (not isinstance(api_key, str) or not api_key.strip()):
         raise ValueError("Native API authentication requires ANTHROPIC_API_KEY; no subscription fallback is allowed")
     oauth = base_env.get("CLAUDE_CODE_OAUTH_TOKEN") if auth == "subscription" else None
-    environment = {name: value for name, value in base_env.items()
+    if __package__:
+        from .gateway_policy import worker_environment
+    else:
+        from gateway_policy import worker_environment
+    environment = {name: value for name, value in worker_environment(base_env).items()
                    if not name.startswith(("ANTHROPIC_", "FCC_", "OPENROUTER_", "CLAUDE_CODE_"))
                    and name not in _CUSTOMIZATION_VARIABLES}
     if oauth:

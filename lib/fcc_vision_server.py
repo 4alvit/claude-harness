@@ -6,15 +6,18 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import secrets
 import sys
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from urllib.parse import urlsplit
 
 from fcc_vision import compatibility, install
 from context_budget import ContextBudgetError, admit_request
 from token_accounting import HEALTH_KEYS as TOKENIZER_HEALTH_KEYS
 from model_policy import MODEL_HEADER, RUN_HEADER, ROUTING_PROTOCOL, RUN_ID_RE, ModelPolicyError, is_local_model, record_health, select_model
+from routing_observation import ResponseObservation
+from gateway_policy import is_gateway_model
 
 FREE_MODEL = "open_router/openrouter/free"  # Legacy identity only; requests require an explicit route header.
 MAX_REQUEST_BYTES = 24 * 1024 * 1024
@@ -161,11 +164,14 @@ def context_health(metrics):
 class ModelRoutingMiddleware:
     """Bind every Claude alias to one validated route without shared settings changes."""
 
-    def __init__(self, app, *, selector=select_model, health_path=None, local_selection=None):
+    def __init__(self, app, *, selector=select_model, health_path=None, local_selection=None, gateway_config=None):
         self.app = app
         self.selector = selector
         self.health_path = health_path
         self.local_selection = local_selection
+        self.gateway_config = gateway_config
+        if gateway_config is not None and local_selection is not None:
+            raise ValueError("A proxy cannot combine local-only and gateway-only routing")
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "websocket":
@@ -195,6 +201,11 @@ class ModelRoutingMiddleware:
             if self.local_selection is not None:
                 if model != self.local_selection["fcc_model"]:
                     raise ModelPolicyError("This local-only proxy accepts only its configured Ollama model")
+            elif self.gateway_config is not None:
+                if not is_gateway_model(model):
+                    raise ModelPolicyError("This gateway-only proxy accepts only configured gateway routes")
+            elif is_gateway_model(model):
+                raise ModelPolicyError("Gateway inference requires the separate gateway-only proxy")
             elif is_local_model(model):
                 raise ModelPolicyError("Local inference requires the separate local-only proxy")
             raw = bytearray()
@@ -226,12 +237,26 @@ class ModelRoutingMiddleware:
             local = self.local_selection is not None
             if local and selection.get("local_config_sha256") != self.local_selection["local_config_sha256"]:
                 raise ModelPolicyError("Local model configuration changed; restart the local-only proxy")
+            if self.gateway_config is not None:
+                import gateway_policy
+                gateway_policy.verify_binding(selection["gateway_runtime"])
+                if selection.get("gateway_config_sha256") != self.gateway_config["config_sha256"]:
+                    raise ModelPolicyError("Gateway configuration changed; restart the gateway-only proxy")
             payload["model"] = selection["fcc_model"]
             is_count = path.endswith("/count_tokens")
             requested_output = payload.get("max_tokens")
             if local and not is_count and (requested_output is None or (type(requested_output) is int and requested_output == 0)):
                 payload["max_tokens"] = selection["context_limits"]["max_completion_tokens"]
-            projection = None if is_count else preview_fcc_request(payload, local=local)
+            if is_count:
+                projection = None
+            elif self.gateway_config is not None:
+                import gateway_runtime
+                try:
+                    projection = gateway_runtime.preview_request(payload, selection)
+                except Exception:
+                    raise ContextBudgetError("Cannot project the request through the reviewed FCC gateway converter") from None
+            else:
+                projection = preview_fcc_request(payload, local=local)
             context = await asyncio.to_thread(admit_request, payload, selection, token_count=is_count, converted_payload=projection)
             body = json.dumps(payload, separators=(",", ":")).encode()
         except ContextBudgetError as error:
@@ -249,9 +274,13 @@ class ModelRoutingMiddleware:
             await send_error(send, 400, message)
             return
         event = {"kind": "proxy_request", "request_kind": "token_count" if path.endswith("/count_tokens") else "inference", "run_id": run_id, "alias": selection["alias"], "catalog_id": selection["catalog_id"], "fcc_model": selection["fcc_model"], "catalog_fetched_at": selection["catalog"]["fetched_at"], "status": "dispatching", "resolved_upstream_model": None, "resolved_upstream_provider": None, "resolution_provenance": "unknown; FCC model echo is not upstream evidence", "provider_dispatch_observed": None, **context_health(context)}
+        event["request_observation_id"] = secrets.token_hex(8)
         if self.local_selection is not None:
             event.update(local_only=True, local_config_sha256=selection["local_config_sha256"],
                          local_model_digest=selection["local_runtime"]["model_digest"])
+        if self.gateway_config is not None:
+            event.update(gateway_config_sha256=self.gateway_config["config_sha256"],
+                         gateway_attempt_count=0, gateway_dispatch_observed=False)
         # An unwritable audit record fails before dispatch. Completion records
         # never trigger a retry, even if the downstream request already ran.
         try:
@@ -262,13 +291,18 @@ class ModelRoutingMiddleware:
         routed_scope = {**scope, "headers": [(k, v) for k, v in headers if k.lower() not in {b"content-length", b"x-harness-model", b"x-harness-run-id"}] + [(b"content-length", str(len(body)).encode())]}
         delivered = False
         started = time.monotonic()
+        observation = ResponseObservation(request_kind=event["request_kind"], requested_model=selection["fcc_model"])
+        cancelled = interrupted = False
 
         async def routed_receive():
             nonlocal delivered
             if not delivered:
                 delivered = True
                 return {"type": "http.request", "body": body, "more_body": False}
-            return await receive()
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                observation.disconnect()
+            return message
 
         async def routed_send(message):
             if message["type"] == "http.response.start":
@@ -276,23 +310,37 @@ class ModelRoutingMiddleware:
                 event["status"] = "rate_limited" if message["status"] == 429 else "http_error" if message["status"] >= 400 else "http_response"
                 if message["status"] == 429:
                     event["rate_limit_origin"] = "unknown_upstream_or_fcc_recovery"
+                observation.start(message["status"], message.get("headers", []))
                 message = {**message, "headers": list(message.get("headers", [])) + [(b"x-harness-routing-protocol", str(ROUTING_PROTOCOL).encode())]}
             await send(message)
+            if message["type"] == "http.response.body":
+                observation.body(message.get("body", b""), more_body=message.get("more_body", False))
 
-        try:
-            await self.app(routed_scope, routed_receive, routed_send)
-        except BaseException as error:
-            event.update(status="interrupted", error_type=type(error).__name__)
-            raise
-        finally:
-            event["elapsed_seconds"] = round(time.monotonic() - started, 3)
+        if self.gateway_config is not None:
+            import gateway_runtime
+            transport_scope = gateway_runtime.request_scope(selection)
+        else:
+            transport_scope = nullcontext(None)
+        with transport_scope as gateway_metrics:
             try:
-                record_health(event, path=self.health_path)
-            except OSError:
-                print("harness: routing completion evidence could not be persisted; no request replayed", file=sys.stderr)
+                await self.app(routed_scope, routed_receive, routed_send)
+            except BaseException as error:
+                cancelled = isinstance(error, asyncio.CancelledError)
+                interrupted = not cancelled
+                event.update(status="interrupted", error_type=type(error).__name__)
+                raise
+            finally:
+                event.update(observation.finish(cancelled=cancelled, interrupted=interrupted))
+                if gateway_metrics is not None:
+                    event.update(gateway_metrics)
+                event["elapsed_seconds"] = round(time.monotonic() - started, 3)
+                try:
+                    record_health(event, path=self.health_path)
+                except OSError:
+                    print("harness: routing completion evidence could not be persisted; no request replayed", file=sys.stderr)
 
 
-def build_inference_app(settings, *, log_file=None):
+def build_inference_app(settings, *, log_file=None, runtime_factory=None):
     """Own only provider requests, never FCC's shared interactive application.
 
     The upstream HTTP factory retains authentication, request cancellation,
@@ -309,7 +357,7 @@ def build_inference_app(settings, *, log_file=None):
         from free_claude_code.config.logging_config import configure_logging
         configure_logging(log_file, level=settings.log_level, verbose_third_party=False)
 
-    manager = ProviderRuntimeManager(settings)
+    manager = ProviderRuntimeManager(settings, **({"runtime_factory": runtime_factory} if runtime_factory is not None else {}))
     app = create_app(ApiServices(requests=manager, admin=None, tasks=None, web_tools=None))
     allowed = {"/health", "/v1/messages", "/v1/messages/count_tokens"}
     # FastAPI may defer included routers, so filter the upstream endpoint
@@ -340,9 +388,12 @@ def main():
     parser.add_argument("action", choices=["check", "run"])
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--local-only", action="store_true", help="Use only the verified managed Ollama runtime; no cloud settings or fallback")
+    parser.add_argument("--gateway-only", action="store_true", help="Use only the explicit loopback gateway configuration; no saved FCC credentials or fallback")
     args = parser.parse_args()
+    if args.local_only and args.gateway_only:
+        parser.error("local-only and gateway-only are mutually exclusive")
     if args.port is None:
-        args.port = 18083 if args.local_only else 18082
+        args.port = 18084 if args.gateway_only else 18083 if args.local_only else 18082
     report = compatibility()
     if args.action == "check":
         print(json.dumps(report, indent=2))
@@ -354,11 +405,19 @@ def main():
     import uvicorn
 
     task_root = Path(__file__).resolve().parents[1]
-    task_logs = task_root / "runs" / ("local-vision-server" if args.local_only else "vision-server")
+    task_logs = task_root / "runs" / ("gateway-vision-server" if args.gateway_only else "local-vision-server" if args.local_only else "vision-server")
     task_logs.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.environ["LOG_FILE"] = str(task_logs / "server.log")
     local_selection = None
-    if args.local_only:
+    gateway_config = None
+    provider_factory = None
+    if args.gateway_only:
+        import gateway_policy
+        import gateway_runtime
+        gateway_config = gateway_policy.load_config()
+        settings = gateway_runtime.gateway_settings(gateway_config, port=args.port)
+        provider_factory = gateway_runtime.runtime_factory(gateway_config)
+    elif args.local_only:
         local_selection = select_model("local", "workspace")
         install_local_network_guard(local_selection["local_runtime"]["base_url"])
         settings = local_harness_settings(local_selection, port=args.port)
@@ -372,7 +431,8 @@ def main():
         managed = managed_env_path()
         values = dotenv_values_from_file(managed) if managed.is_file() else {}
         settings = harness_settings(compose_settings_snapshot(values, env).settings)
-    app = ModelRoutingMiddleware(build_inference_app(settings, log_file=task_logs / "server.log"), local_selection=local_selection)
+    app = ModelRoutingMiddleware(build_inference_app(settings, log_file=task_logs / "server.log", runtime_factory=provider_factory),
+                                 local_selection=local_selection, gateway_config=gateway_config)
     fcc_version = version("free-claude-code")
 
     async def wrapped(scope, receive, send):
@@ -381,6 +441,9 @@ def main():
             response = {"harness": "victron-claude", "vision_adapter": True, "native_tool_images": True, "runtime_scope": "inference_only", "assistant_placeholder_adapter": True, "context_admission_policy": 1, "context_estimator": "utf8_bytes_plus_image_reserve_v1", "default_model": None, "model_routing_protocol": ROUTING_PROTOCOL, "routing_headers": [MODEL_HEADER, RUN_HEADER], "configured_fallbacks": [], "port": args.port, "pid": os.getpid(), "control_nonce": os.environ.get("HARNESS_PROXY_NONCE")}
             response.update(fcc_version=fcc_version, reviewed_fcc_revision=report["reviewed_fcc_revision"])
             response["local_only"] = args.local_only
+            response["gateway_only"] = args.gateway_only
+            if gateway_config is not None:
+                response.update(gateway_model_protocol=1, gateway_config_sha256=gateway_config["config_sha256"])
             if local_selection is not None:
                 response.update(local_model_protocol=1, local_config_sha256=local_selection["local_config_sha256"],
                                 local_model=local_selection["fcc_model"], local_context_length=local_selection["context_limits"]["context_length"])
