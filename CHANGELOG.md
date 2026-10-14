@@ -6,6 +6,23 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — routing observations and isolated gateway pilot
+
+- Observe terminal JSON/SSE responses, interrupted streams and bounded retry
+  guidance independently of HTTP response start and model self-reports.
+- Add read-only `bin/models health` and per-run transport receipts, with
+  request-linked deduplication and explicitly unknown upstream attempts/quota.
+- Add opt-in fixed `gateway:north`, `gateway:nemotron` and `gateway:omni` routes
+  through a separate FCC custom-provider proxy, with private config binding,
+  exact model metadata checks and one owned dispatch per admitted request.
+- Add source-pinned, direct-npm OmniRoute pilot lifecycle and synthetic checks.
+  Preserve ordinary FCC, native Claude and offline local routing independently.
+  No Workbench JavaScript, default worker prompt or mandatory dependency grows.
+- Document setup, diagnostic limits, comparison and recovery in
+  [Routing observations](docs/MODEL_ROUTING.md). The development machine's
+  blocked npm TLS connection prevented a built OmniRoute/live model comparison;
+  deterministic harness fixtures do not substitute for that acceptance.
+
 ## Unreleased — on-demand REA capabilities
 
 - Add optional `reverse-extended` for the pinned REA 6.4.0 catalog, with lazy

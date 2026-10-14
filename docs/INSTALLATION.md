@@ -17,6 +17,11 @@ upgrade to compatibility fencing. No PhreshOS dependency is installed.
 
 ## Choose the execution backend
 
+For an optional, separate OmniRoute experiment in FCC mode, follow
+[Routing observations and gateway installation](MODEL_ROUTING.md#install-and-operate-the-isolated-pilot).
+It uses an explicit private binding and a gateway-only proxy on port 18084.
+Ordinary setup does not download or enable it. `claude-native` does not need it.
+
 For optional offline text/tool inference on an Apple Silicon Mac, follow
 [Local models](LOCAL_MODELS.md). It adds an explicitly downloaded, pinned
 Ollama runtime and model plus a separate local-only FCC proxy. It does not

@@ -222,7 +222,9 @@ def admit_request(payload: dict, selection: dict, *, token_count: bool = False, 
                "stage": "continued" if continued else "initial", **components,
                "image_count": image_count, "image_token_reserve": image_units,
                "converted_text_json_bytes": converted_bytes if converted_payload is not None else None,
-               "measurement_scope": ("anthropic_and_fcc_ollama_projection" if selection.get("runtime_scope") == "local_only" else "anthropic_and_fcc_openrouter_projection") if converted_payload is not None else "anthropic_body",
+               "measurement_scope": ({"local_only": "anthropic_and_fcc_ollama_projection",
+                                       "loopback_gateway": "anthropic_and_fcc_gateway_projection"}.get(
+                                           selection.get("runtime_scope"), "anthropic_and_fcc_openrouter_projection")) if converted_payload is not None else "anthropic_body",
                "input_token_estimate": estimate, "output_token_reserve": output,
                "uncertainty_token_reserve": margin, "input_token_allowance": allowance,
                "estimated_remaining_tokens": allowance - estimate}
