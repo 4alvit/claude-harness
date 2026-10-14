@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "lib"))
 import skills as local_skills
 import model_policy
+import model_health
 import run_reports
 import service_profiles
 import worker_instructions
@@ -207,7 +208,7 @@ def parser() -> argparse.ArgumentParser:
         run.add_argument("--continue-browser", metavar="RUN_ID", help="reuse a finished browser/full run's owned tabs; starts a fresh Claude session")
         run.add_argument("--dry-run", action="store_true", help="validate and save command without starting Claude")
         run.add_argument("--executable", help="worker executable; defaults to the FCC launcher or native claude on PATH")
-        run.add_argument("--proxy-port", type=port_number, default=None, help="FCC proxy port (default: 18083 for local model, otherwise 18082)")
+        run.add_argument("--proxy-port", type=port_number, default=None, help="FCC proxy port (default: local 18083, gateway 18084, cloud 18082)")
         run.add_argument("--lock-file", type=Path, default=DEFAULT_LOCK, help="shared desktop lock; override only for independent/test desktops")
     status = commands.add_parser("status", help="read the latest or a specific run status")
     status.add_argument("run_id", nargs="?")
@@ -612,7 +613,15 @@ def proxy_preflight(port: int, selection=None) -> dict:
             or status.get("routing_headers") != [model_policy.MODEL_HEADER, model_policy.RUN_HEADER]
             or status.get("model_routing_protocol") != 1 or status.get("configured_fallbacks") != []):
         raise ValueError("isolated proxy needs per-run routing protocol 1, context admission policy 1 and no configured fallbacks; restart it with bin/proxy stop and bin/proxy start")
-    if selection and model_policy.is_local_model(selection.get("fcc_model")):
+    if selection and model_policy.gateway_policy.is_gateway_model(selection.get("fcc_model")):
+        model_policy.gateway_policy.verify_binding(selection.get("gateway_runtime"))
+        if (status.get("gateway_only") is not True or status.get("gateway_model_protocol") != 1
+                or not selection.get("gateway_config_sha256")
+                or status.get("gateway_config_sha256") != selection.get("gateway_config_sha256")):
+            raise ValueError("Gateway model needs the matching gateway-only FCC proxy; run bin/proxy start --gateway-only")
+    elif status.get("gateway_only"):
+        raise ValueError("Ordinary and local models cannot use a gateway-only FCC proxy")
+    elif selection and model_policy.is_local_model(selection.get("fcc_model")):
         if (status.get("local_only") is not True or status.get("local_model_protocol") != 1
                 or not selection.get("local_config_sha256")
                 or status.get("local_config_sha256") != selection.get("local_config_sha256")):
@@ -620,6 +629,7 @@ def proxy_preflight(port: int, selection=None) -> dict:
     elif status.get("local_only"):
         raise ValueError("Cloud model cannot use an offline-only FCC proxy")
     return {"model_routing_protocol": 1, "context_admission_policy": 1, "configured_fallbacks": [],
+            **({"gateway_only": True, "gateway_config_sha256": status["gateway_config_sha256"]} if status.get("gateway_only") else {}),
             **({"local_only": True, "local_config_sha256": status["local_config_sha256"]} if status.get("local_only") else {})}
 
 
@@ -699,7 +709,8 @@ def run_task(args: argparse.Namespace) -> int:
                                               offline=args.dry_run)
         args.model_ref = selection["fcc_model"]
     if args.proxy_port is None:
-        args.proxy_port = 18083 if not native and model_policy.is_local_model(args.model_ref) else 18082
+        args.proxy_port = (18083 if not native and model_policy.is_local_model(args.model_ref) else
+                           18084 if not native and model_policy.gateway_policy.is_gateway_model(args.model_ref) else 18082)
     cli_mode = 'standard' if native or STANDARD_NATIVE_TOOLS.intersection(selected) else 'bare'
     proxy_state = proxy_preflight(args.proxy_port, selection) if not native and not args.dry_run else None
     if dispatch_deadline is not None and time.time() >= dispatch_deadline:
@@ -880,9 +891,16 @@ def run_task(args: argparse.Namespace) -> int:
             reason = "harness context admission rejected accumulated input; inspect evidence and narrow the next task"
         elif diagnostic and diagnostic["code"] == "missing_worker_report":
             reason = "Claude finished without a valid structured report; task outcome remains unverified"
+        transport = None
+        if not native:
+            try:
+                transport = model_health.run_health_receipt(model_policy.DEFAULT_HEALTH, run_id, model=args.model_ref)
+            except (OSError, ValueError):
+                transport = {"available": False, "reason": "Local routing observations could not be read",
+                             "independently_accepted": False}
         metadata.update(status=status, task_outcome=outcome, report_source=report_source,
                         report_error=report_error, diagnostic=diagnostic, independently_accepted=False,
-                        evidence_verification=verification,
+                        evidence_verification=verification, transport_observations=transport,
                         finished_at=now(), exit_code=exit_code, reason=reason)
         metadata.update(contract_fields)
         write_json(directory / "status.json", metadata)
@@ -891,6 +909,7 @@ def run_task(args: argparse.Namespace) -> int:
                                                "report_source": report_source, "report_error": report_error,
                                                "diagnostic": diagnostic,
                                                "evidence_verification": verification,
+                                               "transport_observations": transport,
                                                **contract_fields,
                                                "independently_accepted": False})
         emit(metadata)

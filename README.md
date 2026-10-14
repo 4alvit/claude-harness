@@ -451,6 +451,12 @@ isolated proxy. The runner supplies these settings and the explicit model.
 
 ## Free-model behavior
 
+Use `bin/models health` to inspect recent local request evidence without calling
+a model. FCC run receipts now distinguish transport completion from task
+acceptance. [Routing observations and the optional gateway](docs/MODEL_ROUTING.md)
+documents fixed `gateway:*` selectors, the isolated OmniRoute pilot and its
+validation limits. It adds no default dependency or worker prompt content.
+
 The default is a named model, chosen by task capability. `--model free` explicitly
 opts into OpenRouter's variable free router. Availability and quality can change;
 current catalog metadata does not guarantee successful inference. Run

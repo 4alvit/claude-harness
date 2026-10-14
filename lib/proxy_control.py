@@ -77,10 +77,13 @@ def write_state(state):
     temporary.replace(STATE)
 
 
-def start(port, *, local_only=False):
+def start(port, *, local_only=False, gateway_only=False):
+    if local_only and gateway_only:
+        raise ValueError("Choose either the offline proxy or the gateway proxy")
     existing = read_state()
     if running(existing):
-        if existing["port"] != port or bool(existing.get("local_only")) != local_only:
+        if (existing["port"] != port or bool(existing.get("local_only")) != local_only
+                or bool(existing.get("gateway_only")) != gateway_only):
             raise RuntimeError(f"Proxy already runs on port {existing['port']}; stop it before changing ports.")
         print(f"running pid={existing['pid']} http://127.0.0.1:{port} (vision adapter enabled)")
         return 0
@@ -97,7 +100,7 @@ def start(port, *, local_only=False):
     with CONSOLE.open("ab") as log:
         CONSOLE.chmod(0o600)
         child = subprocess.Popen([str(ROOT / "bin" / "fcc-vision-server"), "run", "--port", str(port)]
-            + (["--local-only"] if local_only else []), stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True, close_fds=True)
+            + (["--local-only"] if local_only else ["--gateway-only"] if gateway_only else []), stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True, close_fds=True)
     identity = None
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and child.poll() is None:
@@ -107,7 +110,8 @@ def start(port, *, local_only=False):
         time.sleep(0.05)
     if not identity or SERVER_SCRIPT not in identity["command"]:
         raise RuntimeError(f"Proxy failed before its identity was established; inspect {CONSOLE}.")
-    state = {"pid": child.pid, "port": port, "nonce": nonce, "identity": identity, "local_only": local_only}
+    state = {"pid": child.pid, "port": port, "nonce": nonce, "identity": identity,
+             "local_only": local_only, "gateway_only": gateway_only}
     write_state(state)
     while time.monotonic() < deadline and child.poll() is None:
         if running(state):
@@ -151,11 +155,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["start", "stop", "status", "check"])
     parser.add_argument("--port", type=int, default=None)
-    parser.add_argument("--local-only", action="store_true", help="manage the separate offline-only FCC proxy (default port 18083)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--local-only", action="store_true", help="manage the separate offline-only FCC proxy (default port 18083)")
+    mode.add_argument("--gateway-only", action="store_true", help="manage the separate OmniRoute FCC proxy (default port 18084)")
     args = parser.parse_args()
-    args.port = args.port if args.port is not None else 18083 if args.local_only else 18082
-    if args.local_only:
-        RUNTIME = ROOT / "runs" / "local-vision-server"
+    args.port = args.port if args.port is not None else 18083 if args.local_only else 18084 if args.gateway_only else 18082
+    if args.local_only or args.gateway_only:
+        RUNTIME = ROOT / "runs" / ("local-vision-server" if args.local_only else "gateway-vision-server")
         STATE, CONSOLE = RUNTIME / "proxy.json", RUNTIME / "console.log"
     if not 1024 <= args.port <= 65535:
         parser.error("port must be in 1024..65535")
@@ -169,7 +175,7 @@ def main():
         except BlockingIOError:
             raise RuntimeError("Another proxy lifecycle operation is in progress; retry after it finishes.")
         if args.action == "start":
-            return start(args.port, local_only=args.local_only)
+            return start(args.port, local_only=args.local_only, gateway_only=args.gateway_only)
         if args.action == "stop":
             return stop()
         state = read_state()

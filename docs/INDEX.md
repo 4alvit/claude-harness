@@ -7,6 +7,10 @@ remain the worker's default guidance.
 
 ## Install, operate and publish
 
+- [Routing observations and optional gateway](MODEL_ROUTING.md): bounded health
+  reports, request/route provenance, isolated OmniRoute pilot, installation,
+  comparison protocol and recovery without changing native/local defaults.
+
 - [Optional local FCC model](LOCAL_MODELS.md): pinned Apple Silicon Ollama,
   Qwen3-Coder installation, Metal verification, offline routing, context limits,
   model selection and troubleshooting.

@@ -295,7 +295,8 @@ def main():
     if settings['backend'] == 'claude-native':
         return native_doctor(args, settings, parser)
     local = model_policy.is_local_model(args.model)
-    args.proxy_port = args.proxy_port if args.proxy_port is not None else 18083 if local else 18082
+    gateway = model_policy.gateway_policy.is_gateway_model(args.model)
+    args.proxy_port = args.proxy_port if args.proxy_port is not None else 18083 if local else 18084 if gateway else 18082
     if local and (args.catalog_file is not None or args.refresh_models):
         parser.error('Local inference does not use an OpenRouter catalog')
     report = {'model': None, 'model_passed_explicitly': True,
@@ -363,7 +364,16 @@ def main():
         checks['model_routing_protocol'] = status.get('model_routing_protocol')
         checks['context_admission'] = status.get('context_admission_policy') == 1
         checks['context_admission_policy'] = status.get('context_admission_policy')
-        if local:
+        if gateway:
+            chosen = checks['model_profiles'].get(args.profile, {})
+            checks['gateway_proxy_matches'] = (status.get('gateway_only') is True
+                and status.get('gateway_model_protocol') == 1
+                and bool(chosen.get('gateway_config_sha256'))
+                and status.get('gateway_config_sha256') == chosen.get('gateway_config_sha256'))
+            checks['free_model_routing'] = checks['free_model_routing'] and checks['gateway_proxy_matches']
+        elif status.get('gateway_only'):
+            checks['free_model_routing'] = False
+        elif local:
             chosen = checks['model_profiles'].get(args.profile, {})
             checks['local_proxy_matches'] = (status.get('local_only') is True
                 and status.get('local_model_protocol') == 1

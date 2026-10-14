@@ -1,5 +1,60 @@
 # Validation on this Mac
 
+## 2026-10-14 — routing observations and optional OmniRoute transport
+
+Developed from `c31a533` in a separate checkout. Three agents implemented and
+cross-reviewed route policy, transport observations and the isolated gateway
+pilot. Review found and repaired gateway credentials/proxy variables leaking
+into worker environments, FCC recovery waits after 429/503, hidden gateway
+same-account retry behavior, redirects, native build sequencing and failure
+cleanup. No Workbench JavaScript or default worker instructions changed.
+
+The deterministic fixtures exercise private configuration, zero-price catalog
+eligibility, fixed model/connection binding, request-scoped dispatch counts,
+actual installed FCC conversion against a synthetic loopback gateway, streaming,
+rate-limit errors and independent task-acceptance boundaries. In particular,
+actual FCC returns promptly after synthetic 429/503 with a very long
+`Retry-After`; the original guidance remains in the receipt without sleeping
+or making a second owned gateway call. These are synthetic transport tests,
+not evidence that the actual OmniRoute server is installed.
+
+The focused policy, runner, health and pilot suites passed 25, 13, 25 and 19
+tests respectively. After the live-disconnect correction, another agent
+independently reran the 20 observer and 11 gateway runtime cases: all 31 passed.
+The native-only regression run completed 228 tests in 33.054 seconds with two
+optional installed-REA fixtures skipped, using plain Homebrew Python without
+FCC and the installed Claude CLI against synthetic loopback providers. Full
+repository and Linux CI results are required on the final PR head; these
+focused counts do not replace those checks.
+
+A live ordinary-FCC protocol probe used a separate temporary proxy on port
+18085 and the already-retained public catalog from
+`2026-10-14T17:35:56.213231+00:00`, still within the six-hour policy window.
+No cache timestamp was changed. A fresh catalog fetch was unavailable on that
+network attempt. The first successful probe exposed an observation bug: a
+normal client disconnect after the final body was labeled as failure. The
+fix records disconnect timing and preserves early-disconnect failures.
+The final two-request tool/nonce probe passed in **6.743 seconds**, and both
+request observations were `complete`, with complete bodies and terminal
+responses. Evidence is in `output/routing-live-probe-final.json` and
+`output/routing-live-health-final.json` in the development checkout. The
+temporary proxy was stopped. This proves that narrow protocol exercise, not
+autonomous code quality or the identity of the underlying model weights.
+
+The OmniRoute installer was actually attempted using the pinned source and
+DIRECT npm configuration. Source checkout succeeded, but the official registry
+connection failed with `ENOTCONN` during dependency installation. Consequently
+the real gateway build, its synthetic check, and the planned gateway-versus-FCC
+model-quality/latency comparison **were not completed**. No gateway process was
+started and no real provider key was imported. The private installation record
+is `output/gateway-pilot-install-20261014.json`; the install log is under
+`.state/gateway-pilot/`. The stopped local Ollama model remained stopped.
+
+Code publication and installation acceptance are separate: shipping these
+opt-in scripts does not enable the gateway or refresh an existing shared MCP
+connection. Use [routing operations](MODEL_ROUTING.md) and the normal
+[maintenance window](INSTALLATION.md#step-2-disconnect-stop-and-back-up).
+
 ## 2026-10-14 — on-demand REA gateway
 
 Developed from `af8e047` with separate agents reviewing upstream contracts,

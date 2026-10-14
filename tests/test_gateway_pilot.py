@@ -1,0 +1,300 @@
+"""The optional lifecycle must stay isolated and make no inference claim."""
+import copy
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import gateway_pilot as pilot
+
+
+class GatewayPilotTests(unittest.TestCase):
+    def test_direct_environment_drops_proxies_and_credentials(self):
+        inherited = {"PATH": "/bin", "HOME": "/unchanged", "HTTPS_PROXY": "secret-proxy",
+                     "ANTHROPIC_API_KEY": "secret", "OPENROUTER_API_KEY": "secret",
+                     "npm_config_proxy": "secret-proxy", "NODE_OPTIONS": "--require evil"}
+        env = pilot.direct_environment(Path("/private/pilot"), inherited)
+        self.assertEqual(env["HOME"], "/unchanged")
+        self.assertEqual(env["NO_PROXY"], "*")
+        self.assertFalse(any(value in {"secret", "secret-proxy", "--require evil"} for value in env.values()))
+        self.assertEqual(env["npm_config_registry"], "https://registry.npmjs.org")
+
+    def test_plan_is_explicitly_experimental_and_side_effect_free(self):
+        with tempfile.TemporaryDirectory() as temp:
+            value = pilot.plan(Path(temp))
+            self.assertTrue(value["experimental"])
+            self.assertFalse(value["automatic_inference"])
+            self.assertFalse(value["model_acceptance"])
+            self.assertFalse(pilot.state_dir(Path(temp)).exists())
+
+    def test_state_requires_owned_private_regular_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "private" / "state.json"
+            pilot._write(path, {"safe": True})
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+            self.assertEqual(pilot._read(path), {"safe": True})
+            path.chmod(0o644)
+            with self.assertRaises(pilot.PilotError):
+                pilot._read(path)
+
+    def test_symlink_state_and_directory_are_refused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            target = root / "state.json"
+            target.write_text("{}")
+            target.chmod(0o600)
+            link = root / "linked.json"
+            link.symlink_to(target)
+            with self.assertRaises(pilot.PilotError):
+                pilot._read(link)
+            link.unlink()
+            link.symlink_to(root, target_is_directory=True)
+            with self.assertRaises(pilot.PilotError):
+                pilot._private_dir(link)
+
+    def test_incorrect_source_revision_never_starts_installation(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(pilot, "_revision", return_value="wrong"), patch.object(pilot, "_run") as run:
+            with self.assertRaises(pilot.PilotError):
+                pilot.install(Path(temp), Path(temp))
+            run.assert_not_called()
+
+    def test_unowned_process_is_never_signalled(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(pilot, "_read", return_value={"pid": 99}), patch.object(pilot, "_owned", return_value=False), patch.object(pilot.os, "killpg") as kill:
+            self.assertEqual(pilot.stop(Path(temp))["status"], "not_running")
+            kill.assert_not_called()
+
+    def test_process_ownership_requires_own_group_and_nonce(self):
+        state = {"pid": 42, "server": "/pilot/dist/server-ws.mjs", "nonce": "unique"}
+        with patch.object(pilot.subprocess, "check_output", return_value="node /pilot/dist/server-ws.mjs --harness-pilot=unique"), patch.object(pilot.os, "getpgid", return_value=99):
+            self.assertFalse(pilot._owned(state))
+        with patch.object(pilot.subprocess, "check_output", return_value="node /pilot/dist/server-ws.mjs --harness-pilot=other"), patch.object(pilot.os, "getpgid", return_value=42):
+            self.assertFalse(pilot._owned(state))
+
+    def test_configure_does_not_adopt_existing_credentials(self):
+        calls = []
+        def api(path, *args):
+            calls.append(path)
+            return {"connections": [{"id": "existing"}]}
+        with patch.object(pilot, "_api", return_value=api):
+            with self.assertRaises(pilot.PilotError):
+                pilot.configure(fixture_url="http://127.0.0.1:9999/v1")
+        self.assertEqual(calls, ["/api/providers"])
+
+    def test_failed_readback_cannot_be_reported_verified(self):
+        with patch.object(pilot, "_api", return_value=lambda *_: {}):
+            with self.assertRaises(pilot.PilotError):
+                pilot.audit_configuration()
+
+    def test_fixture_overrides_validation_and_inference_urls(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pilot._write(pilot.state_dir(root) / "server.json", {"port": 12345})
+            calls = []
+            created = []
+            def api(path, body=None, method=None):
+                calls.append((path, body, method))
+                if path == "/api/providers" and method == "POST":
+                    created.append(True)
+                    return {"connection": {"id": "11111111-1111-4111-8111-111111111111"}}
+                if path == "/api/providers":
+                    return {"connections": [{"id": "11111111-1111-4111-8111-111111111111", "isActive": True}] if created else []}
+                if path == "/api/keys":
+                    return {"id": "fixture-key", "key": "synthetic-inference"}
+                return {}
+            with patch.object(pilot, "_api", return_value=api), patch.object(pilot, "audit_configuration", return_value={"verified": True}):
+                pilot.configure(root, fixture_url="http://127.0.0.1:12346/v1")
+            provider = next(body for path, body, method in calls if path == "/api/providers" and method == "POST")
+            self.assertEqual(provider["providerSpecificData"], {
+                "baseUrl": "http://127.0.0.1:12346/v1", "modelsUrl": "http://127.0.0.1:12346/v1/models",
+                "validationModelId": pilot.MODELS["north"], "autoFetchModels": False})
+            key_patch = next(body for path, body, method in calls if path == "/api/keys/fixture-key")
+            self.assertFalse(key_patch["allowAutoCombos"])
+            self.assertFalse(key_patch["autoResolve"])
+            self.assertEqual(key_patch["cacheDefaultMode"], "bypass")
+            config = pilot._read(pilot.state_dir(root) / "connection.json")
+            self.assertEqual(config["connection_id"], "11111111-1111-4111-8111-111111111111")
+            self.assertEqual(config["auth"], {"file": str(pilot.state_dir(root) / "inference-key")})
+            self.assertNotIn("synthetic-inference", json.dumps(config))
+
+    def test_configure_requires_explicit_private_credential(self):
+        with patch.object(pilot, "_api", return_value=lambda *_: {"connections": []}):
+            with self.assertRaisesRegex(pilot.PilotError, "explicit private"):
+                pilot.configure()
+
+    def test_required_settings_contain_no_dynamic_or_paid_route(self):
+        self.assertEqual(pilot.SAFE_SETTINGS["requestRetry"], 0)
+        self.assertEqual(pilot.SAFE_SETTINGS["freeAccessPolicy"], "strict")
+        self.assertTrue(pilot.SAFE_SETTINGS["hideAutoCombos"])
+        self.assertTrue(all(route.startswith("openrouter/") and route.endswith(":free")
+                            for route in pilot.SAFE_SETTINGS["modelVisibilityAllowlist"]))
+
+    def test_rejected_redirect_never_sends_credentials_to_second_endpoint(self):
+        received = []
+        class Target(pilot.BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+            def do_GET(self):
+                received.append(self.headers.get("Authorization"))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+        target = pilot.ThreadingHTTPServer(("127.0.0.1", 0), Target)
+        class Redirect(pilot.BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{target.server_port}/target")
+                self.end_headers()
+        redirect = pilot.ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
+        threads = [threading.Thread(target=server.serve_forever, daemon=True) for server in (target, redirect)]
+        for thread in threads:
+            thread.start()
+        try:
+            with self.assertRaises(pilot.PilotError):
+                pilot._request(redirect.server_port, "/source", "private-token")
+            request = urllib.request.Request(f"http://127.0.0.1:{redirect.server_port}/source",
+                headers={"Authorization": "Bearer private-token"})
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                pilot._opener().open(request, timeout=5)
+            self.assertEqual(error.exception.code, 302)
+            error.exception.close()
+            self.assertEqual(received, [])
+        finally:
+            for server in (target, redirect):
+                server.shutdown()
+                server.server_close()
+            for thread in threads:
+                thread.join(timeout=2)
+
+    def test_install_verifies_native_runtime_before_build_and_uses_real_output_path(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            checkout = pilot.state_dir(root) / "source"
+            checkout.mkdir(parents=True)
+            commands = []
+            def run(command, *_args):
+                commands.append(command)
+                if command == ["node", "scripts/build/build-next-isolated.mjs"]:
+                    server = checkout / ".build/next/standalone/server-ws.mjs"
+                    server.parent.mkdir(parents=True)
+                    server.write_text("// synthetic build output")
+            with patch.object(pilot, "_revision", return_value=pilot.REVISION), patch.object(pilot, "_validate_node", return_value="v24.1.0"), patch.object(pilot, "_run", side_effect=run):
+                result = pilot.install(root)
+            self.assertEqual(result["server"], str(checkout / ".build/next/standalone/server-ws.mjs"))
+            native = commands.index(["npm", "rebuild", "--foreground-scripts", "better-sqlite3", "esbuild"])
+            load = next(index for index, command in enumerate(commands) if command[:2] == ["node", "-e"])
+            build = commands.index(["node", "scripts/build/build-next-isolated.mjs"])
+            self.assertLess(native, load)
+            self.assertLess(load, build)
+            self.assertIn("new DB(':memory:')", commands[load][2])
+            self.assertEqual(result["status"], "installed")
+
+    def test_missing_standalone_artifact_marks_installation_failed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (pilot.state_dir(root) / "source").mkdir(parents=True)
+            with patch.object(pilot, "_revision", return_value=pilot.REVISION), patch.object(pilot, "_validate_node", return_value="v24.1.0"), patch.object(pilot, "_run"):
+                with self.assertRaisesRegex(pilot.PilotError, "entrypoint"):
+                    pilot.install(root)
+            result = pilot._read(pilot.state_dir(root) / "installation.json")
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual(result["stage"], "backend_build")
+
+    def test_node_engine_range_is_checked(self):
+        for version, supported in (("v22.22.1", False), ("v22.22.2", True), ("v23.0.0", False),
+                                   ("v24.0.0", True), ("v26.1.0", True), ("v27.0.0", False)):
+            with self.subTest(version=version), patch.object(pilot.subprocess, "check_output", return_value=version):
+                if supported:
+                    self.assertEqual(pilot._validate_node({}), version)
+                else:
+                    with self.assertRaises(pilot.PilotError):
+                        pilot._validate_node({})
+
+    def test_synthetic_failure_retains_receipt_even_when_stop_also_fails(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pilot._write(pilot.state_dir(root) / "installation.json", {"status": "installed", "revision": pilot.REVISION})
+            with patch.object(pilot, "start", side_effect=pilot.PilotError("original startup failure")), patch.object(pilot, "stop", side_effect=pilot.PilotError("cleanup failure")):
+                result = pilot.synthetic_check(root)
+            saved = pilot._read(Path(result["evidence_directory"]) / "receipt.json")
+            self.assertFalse(saved["accepted"])
+            self.assertIn("original startup failure", saved["error"])
+            self.assertIn("cleanup failure", saved["cleanup_errors"][0])
+            self.assertEqual(pilot._read(Path(result["evidence_directory"]) / "upstream-observed.json"), [])
+
+    def test_fixture_rejects_deceptive_loopback_urls_before_writes(self):
+        for url in ("http://127.0.0.1:12@example.org/v1", "http://127.0.0.1:12/v1?x=/v1", "http://127.0.0.1:99999/v1"):
+            calls = []
+            def api(path, *args):
+                calls.append(path)
+                return {"connections": []}
+            with self.subTest(url=url), patch.object(pilot, "_api", return_value=api):
+                with self.assertRaises(pilot.PilotError):
+                    pilot.configure(fixture_url=url)
+            self.assertEqual(calls, ["/api/providers"])
+
+    def test_audit_rejects_reenabled_retries_memory_cache_fallback_or_scopes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            directory = pilot.state_dir(root)
+            connection = "11111111-1111-4111-8111-111111111111"
+            pilot._write(directory / "server.json", {"port": 12345})
+            pilot._write(directory / "binding.json", {"connection_id": connection, "key_id": "inference",
+                "upstream_url": "https://openrouter.ai/api/v1", "synthetic": False})
+            pilot._write(directory / "connection.json", {"schema_version": 1, "provider": "omniroute",
+                "connection_id": connection, "base_url": "http://127.0.0.1:12345/v1",
+                "routes": {key: "openrouter/" + value for key, value in pilot.MODELS.items()},
+                "auth": {"file": str(directory / "inference-key")}})
+            baseline = {
+                "/api/settings": pilot.SAFE_SETTINGS,
+                "/api/settings/compression": {"enabled": False, "defaultMode": "off"},
+                "/api/settings/cache-config": pilot.CACHE_SETTINGS,
+                "/api/settings/memory": pilot.MEMORY_SETTINGS,
+                "/api/resilience": pilot.RESILIENCE_SETTINGS,
+                "/api/settings/feature-flags": {"flags": [{"key": "OMNIROUTE_EMERGENCY_FALLBACK", "effectiveValue": "false"}]},
+                "/api/combos": {"combos": []}, "/api/models/alias": {"aliases": {}},
+                "/api/settings/model-aliases": {"custom": {}},
+                "/api/providers": {"connections": [{"id": connection, "provider": "openrouter", "isActive": True,
+                    "providerSpecificData": {"baseUrl": "https://openrouter.ai/api/v1"}}]},
+                "/api/keys": {"keys": [{"id": "inference", "modelAccessMode": "restricted",
+                    "allowedModels": ["openrouter/" + value for value in pilot.MODELS.values()],
+                    "allowedCombos": [], "allowedConnections": [connection], "autoResolve": False,
+                    "allowAutoCombos": False, "compressionEnabled": False, "cacheDefaultMode": "bypass",
+                    "chaosModeEnabled": False, "noLog": True, "scopes": []}]},
+            }
+            with patch.object(pilot, "_api", return_value=lambda path: baseline[path]):
+                self.assertEqual(pilot.audit_configuration(root)["status"], "configuration_verified")
+            mutations = [
+                ("/api/resilience", ("streamRecovery", "enabled"), True),
+                ("/api/resilience", ("streamRecovery", "continueMidStream"), True),
+                ("/api/resilience", ("waitForCooldown", "enabled"), True),
+                ("/api/resilience", ("comboCooldownWait", "enabled"), True),
+                ("/api/settings/cache-config", ("semanticCacheVectorEnabled",), True),
+                ("/api/settings/memory", ("skillsEnabled",), True),
+                ("/api/settings/feature-flags", ("flags", 0, "effectiveValue"), "true"),
+                ("/api/keys", ("keys", 0, "scopes"), ["self:usage"]),
+                ("/api/keys", ("keys", 0, "noLog"), False),
+            ]
+            for endpoint, keys, value in mutations:
+                changed = copy.deepcopy(baseline)
+                node = changed[endpoint]
+                for key in keys[:-1]:
+                    node = node[key]
+                node[keys[-1]] = value
+                with self.subTest(endpoint=endpoint, keys=keys), patch.object(pilot, "_api", return_value=lambda path: changed[path]):
+                    with self.assertRaises(pilot.PilotError):
+                        pilot.audit_configuration(root)
+
+
+if __name__ == "__main__":
+    unittest.main()
