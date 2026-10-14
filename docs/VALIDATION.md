@@ -20,6 +20,13 @@ results, malformed-response handling, process-group cleanup and no automatic
 replay after timeout or uncertain transport. A test fixture now compares Python
 executable identity across symlink spellings and uses its own desktop lock.
 
+The full local regression run completed **1,368 tests in 402.412 seconds**:
+1,364 passed and four optional fixtures were skipped. It used the installed
+FCC Python, `HARNESS_TEST_REA=1` and the installed Claude CLI. The final log is
+`output/rea-full-final.log`; the native-only log is
+`output/rea-native-verified.log`. These local results do not substitute for
+GitHub CI or a refreshed shared MCP installation.
+
 The real REA process initialized without an open binary. Installed-package
 fixtures exercised static JavaScript analysis and preserved source hashes.
 A separate agent followed the skill to inspect a synthetic ZIP, then independently

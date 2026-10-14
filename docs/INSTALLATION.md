@@ -245,8 +245,8 @@ bin/doctor --profile workspace --model north
 ```
 
 `setup` verifies the downloaded Peekaboo archive, installs it under `.vendor/`,
-writes `.state/peekaboo.json`, and generates twelve ignored `mcp*.json` files for
-this checkout. It does not install Python/FCC/Claude/Chrome, sign in to services,
+writes `.state/peekaboo.json`, and generates ignored `mcp*.json` files for the
+selected profiles in this checkout. It does not install Python/FCC/Claude/Chrome, sign in to services,
 grant permissions or install a login service. Do not substitute an unreviewed
 Homebrew Peekaboo build for the pinned local binary.
 
