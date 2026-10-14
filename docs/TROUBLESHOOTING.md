@@ -286,6 +286,11 @@ route does not prove the upstream provider identity or task quality.
 
 For rate limiting, inspect numeric status/health evidence, reduce concurrent
 work and allow the provider to recover. There is no automatic paid fallback.
+`bin/models health --model north` reads recent local transport observations
+without inference. Use `--run-id RUN_ID` for a task or `--model gateway:north`
+for the separate gateway route. It distinguishes HTTP start, complete response,
+truncation and observed retry guidance; expired guidance is not proof of quota
+recovery. See [routing diagnostics and gateway recovery](MODEL_ROUTING.md).
 Do not invent an unreviewed route, falsify cache timestamps or change prices.
 `bin/models probe --model ALIAS` performs live model inference and consumes
 provider quota; it is a separate explicit diagnostic, not part of ordinary
