@@ -478,6 +478,17 @@ independent acceptance.
 
 ## Optional tools and Workbench
 
+The optional [`reverse-extended` profile](REA_EXTENDED.md) and
+`reverse-engineer-anything` skill also work with a native Claude parent and
+native Claude workers. Install the pinned REA package with
+`bin/setup-rea --direct`, configure it with
+`python3 bin/setup --profile reverse-extended`, then check
+`python3 bin/doctor --profile reverse-extended`. Node/npm and selected analysis
+engines are optional dependencies; FCC, OpenCode and agy are not required.
+The catalog/guide can be inspected in `read` mode; upstream execution requires
+an explicitly scoped `act` job. Broader execution is not an OS sandbox, and
+engine/platform support is separate from native-backend compatibility.
+
 Discover exactly which profiles and tools this backend exposes:
 
 ```bash

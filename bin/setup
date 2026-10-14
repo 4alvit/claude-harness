@@ -67,6 +67,8 @@ def configurations(backend):
                 'args': [str(ROOT / 'evidence/evidence_mcp.py'), 'mcp']}
     rea = {"command": python,
            "args": [str(ROOT / "reverse/reverse_mcp.py"), "mcp"]}
+    rea_extended = {"command": python,
+                    "args": [str(ROOT / "reverse/extended_mcp.py"), "mcp"]}
     headless = {'command': shutil.which('node') or 'node', 'args': [str(ROOT / 'headless/headless-mcp.mjs')]}
     services = service_profiles.mcp_config(ROOT, 'services')['mcpServers']['services']
     services_write = service_profiles.mcp_config(ROOT, 'services-write')['mcpServers']['services']
@@ -84,6 +86,7 @@ def configurations(backend):
         'mcp.semantic.json': {'semantic': semantic},
         'mcp.evidence.json': {'evidence': evidence},
         'mcp.reverse.json': {'rea': rea},
+        'mcp.reverse-extended.json': {'rea_extended': rea_extended},
         'mcp.headless.json': {'headless': headless},
         'mcp.research.json': {'web': web},
         'mcp.artifacts.json': {'artifacts': artifacts},
@@ -95,7 +98,7 @@ def configurations(backend):
 
 PROFILE_CONFIGS = {
     'observe': 'mcp.observe.json', 'desktop': 'mcp.json', 'workspace': 'mcp.workspace.json',
-    **{name: f'mcp.{name}.json' for name in ('browser', 'semantic', 'evidence', 'reverse',
+    **{name: f'mcp.{name}.json' for name in ('browser', 'semantic', 'evidence', 'reverse', 'reverse-extended',
         'headless', 'research', 'artifacts', 'services', 'services-write', 'full')},
 }
 
