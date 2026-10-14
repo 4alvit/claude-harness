@@ -1,5 +1,59 @@
 # Validation on this Mac
 
+## 2026-10-14 — on-demand REA gateway
+
+Developed from `af8e047` with separate agents reviewing upstream contracts,
+profile integration, transport behavior and regression coverage. The optional
+`reverse-extended` profile preserves the existing static `reverse` profile and
+ordinary worker context. It uses REA 6.4.0's 170-operation catalog and bundled
+skill version 37; repository-main skill version 42 is not this runtime contract.
+The catalog SHA-256 is
+`517d425a46e0a29ce45919a4f810a257d52211177ba828e3beafd4cc37b75792`.
+
+The final native-only lane passed **228 tests in 46.121 seconds**, including
+installed-Claude catalog checks and real installed-REA fixtures, in the plain
+Homebrew Python environment. The new suites cover 10 profile/skill/native
+integration cases, 20 gateway cases and 18 transport cases. Checks include
+complete catalog and guide hashes, exact execution allowlists, no inherited
+provider secrets/startup target, large-schema pagination, immutable retained
+results, malformed-response handling, process-group cleanup and no automatic
+replay after timeout or uncertain transport. A test fixture now compares Python
+executable identity across symlink spellings and uses its own desktop lock.
+
+The full local regression run completed **1,368 tests in 402.412 seconds**:
+1,364 passed and four optional fixtures were skipped. It used the installed
+FCC Python, `HARNESS_TEST_REA=1` and the installed Claude CLI. The final log is
+`output/rea-full-final.log`; the native-only log is
+`output/rea-native-verified.log`. These local results do not substitute for
+GitHub CI or a refreshed shared MCP installation.
+
+The real REA process initialized without an open binary. Installed-package
+fixtures exercised static JavaScript analysis and preserved source hashes.
+A separate agent followed the skill to inspect a synthetic ZIP, then independently
+verified its source hash, `note.txt` member name, 42-byte size/content hash and
+retained result hash. The result reported central-directory coverage and no
+runtime-behavior proof. This verifies the package-inventory path; it does not
+validate native decompilers, Android devices, firmware extraction or browser
+instrumentation on this Mac. Native Claude account authentication was unavailable;
+its live provider was not tested. FCC and native local transport checks are
+separate from account readiness.
+
+The first live North/FCC trial selected upstream `detail: summary`, spent its
+16-turn budget searching omitted details and produced no accepted report. The
+skill now explains the distinction between gateway pagination and upstream
+summary evidence; execution starts its preview at the decoded evidence pointer.
+This observation is not a claim of reliable autonomous model acceptance.
+A second free-form trial still selected a summary and ended without a valid
+structured report; it is not accepted. The documented bounded prompt then
+completed through live North/FCC in 11 turns, with one analysis call and a
+valid control-tool report. The host independently matched `estimateTariff`,
+`index.js` line 1 columns 0–63, the unchanged fixture bytes and result SHA-256
+`2c8804f13fa22c9a2e9adeea2f19f4e1981d8ea1780dc5ce50cc7d7eecd8f032`.
+This establishes that specific extraction, not broad autonomous reverse
+engineering; the run's independent-acceptance flag remains false.
+Private run evidence is retained under `output/rea-*` and `.runs/` in the
+`claude-harness-rea-on-demand` checkout. The local Ollama model remained stopped.
+
 ## 2026-10-13 — local model lifecycle commands
 
 The `local-model install|start|stop|uninstall` convenience interface was added

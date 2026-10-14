@@ -47,6 +47,13 @@ CLI mode and native model selection, without the FCC catalog or proxy.
 
 The optional `reverse` profile adds four static REA operations for captured JavaScript/Electron applications. It is deliberately absent from `full` and requires an explicit selection. See [installation, limits and prompts](REVERSE_ENGINEERING.md).
 
+The separate [`reverse-extended` profile](REA_EXTENDED.md) exposes three wrapper
+tools for the pinned full REA catalog: `rea_catalog`, `rea_execute` and
+`rea_result`. Schemas and guides are retrieved on demand. Catalog/result reads
+support `read`; `rea_execute` requires `act` and reserves the desktop because
+upstream operations can execute or attach to applications. This optional
+profile is absent from `full`, has no native Bash tool and is not a sandbox.
+
 ## Read, edit and act
 
 Profile discovery returns each tool's `coordinator_modes`, `read_only`,

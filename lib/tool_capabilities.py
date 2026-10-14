@@ -16,12 +16,13 @@ READ_NAMES = {
     "web": {"web_fetch", "web_search"},
     "semantic": {"semantic_outline", "semantic_definition", "semantic_references"},
     "rea": {"rea_analyze", "rea_read_result", "rea_trace", "rea_compare"},
+    "rea_extended": {"rea_catalog", "rea_result"},
     "evidence": {"evidence_index", "evidence_search", "evidence_read"},
     "headless": {"headless_snapshot"},
 }
 IMAGE_NAMES = {"peekaboo": {"see", "image"}, "artifacts": {"artifact_render_pdf"},
                "headless": {"headless_screenshot"}}
-SERVERS = frozenset({"peekaboo", "chrome", "artifacts", "web", "services", "semantic", "headless", "evidence", "rea", "reporting"})
+SERVERS = frozenset({"peekaboo", "chrome", "artifacts", "web", "services", "semantic", "headless", "evidence", "rea", "rea_extended", "reporting"})
 
 
 def describe(name: str, profile: str) -> dict:
@@ -57,8 +58,11 @@ def describe(name: str, profile: str) -> dict:
 def requirements(profile: str, selected) -> dict:
     details = [describe(name, profile) for name in selected]
     servers = sorted({item["server"] for item in details if item["server"]})
-    # Bash in full can touch the GUI; retain coordination even with no MCP.
-    desktop = bool({"peekaboo", "chrome"}.intersection(servers)) or (profile == "full" and "Bash" in selected)
+    # Full-profile Bash and broad REA execution can touch the GUI. Discovery
+    # and retained-result reads do not acquire desktop authority or its lock.
+    desktop = (bool({"peekaboo", "chrome"}.intersection(servers))
+               or (profile == "full" and "Bash" in selected)
+               or "mcp__rea_extended__rea_execute" in selected)
     return {"requires_image": any(item["requires_image"] for item in details),
             "mcp_servers": servers, "desktop_lock": desktop,
             "native_cli_mode": "standard" if {"Write", "Glob", "Grep"}.intersection(selected) else "bare"}
