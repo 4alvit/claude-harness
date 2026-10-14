@@ -158,8 +158,15 @@ def _capabilities(store, **arguments):
                     "availability": "Claude CLI/account determines availability. No FCC, OpenRouter catalog, or cross-backend fallback."}
         import model_policy
         local = model_policy.resolve_alias("local")[1]
-        return {"models": {**model_policy.REGISTRY, "local": local}, "default_policy": "exact-tool modality and profile default; explicit route; no paid fallback",
-                "availability": "Registry only. Cloud routes require a fresh public catalog. The explicit local route requires the optional managed Ollama installation and offline-only FCC proxy; no automatic cross-route fallback."}
+        gateway = {}
+        try:
+            config = model_policy.gateway_policy.load_config()
+            gateway = {"gateway:" + alias: {"id": model_policy.gateway_policy.gateway_ref(alias),
+                       "experimental": True, "transport": "omniroute"} for alias in config["routes"]}
+        except model_policy.gateway_policy.GatewayPolicyError:
+            pass
+        return {"models": {**model_policy.REGISTRY, "local": local, **gateway}, "default_policy": "exact-tool modality and profile default; explicit route; no paid fallback",
+                "availability": "Registry only. Cloud and gateway routes require a fresh public catalog. Gateway routes additionally need an explicit private configuration and matching gateway-only proxy. The explicit local route requires the optional managed Ollama installation and offline-only FCC proxy; no automatic cross-route fallback."}
     if topic == "profile":
         import runpy
         import tool_capabilities

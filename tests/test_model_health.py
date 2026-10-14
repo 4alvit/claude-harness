@@ -1,0 +1,277 @@
+"""Local observations must not become invented readiness or retry guarantees."""
+from copy import deepcopy
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import gateway_policy
+import model_health as health
+
+NOW = 1792000000.0
+SECRET = "SECRET_PROMPT_KEY_AND_ERROR_BODY"
+
+
+def iso(seconds):
+    return dt.datetime.fromtimestamp(seconds, dt.timezone.utc).isoformat()
+
+
+def event(**changes):
+    result = {
+        "recorded_at": iso(NOW - 10), "run_id": "run-a", "kind": "proxy_request",
+        "request_kind": "inference", "alias": "north",
+        "catalog_id": gateway_policy.REVIEWED_MODELS["north"],
+        "fcc_model": "open_router/" + gateway_policy.REVIEWED_MODELS["north"],
+        "status": "http_response", "http_status": 200,
+        "response_state": "complete", "response_terminal_observed": True,
+        "response_body_complete": True, "response_model_matches_requested": True,
+        "response_observation_limited": False,
+    }
+    result.update(changes)
+    return result
+
+
+def gateway_event(**changes):
+    return event(alias="gateway:north", fcc_model=gateway_policy.gateway_ref("north"), **changes)
+
+
+class ModelHealthTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.path = Path(self.directory.name) / "health.jsonl"
+
+    def write(self, *events):
+        self.path.write_text("".join(json.dumps(value) + "\n" for value in events))
+        self.path.chmod(0o600)
+
+    def summary(self, **kwargs):
+        return health.summarize_health(self.path, now=NOW, **kwargs)
+
+    def test_missing_and_empty_logs_are_unknown_not_healthy(self):
+        missing = self.summary()
+        self.assertEqual(missing["source"]["status"], "missing")
+        self.assertEqual(missing["observations"], [])
+        self.assertFalse(missing["live_check_performed"])
+        self.write()
+        empty = self.summary()
+        self.assertEqual(empty["source"]["status"], "available")
+        self.assertEqual(empty["routes"], [])
+
+    def test_complete_transport_remains_distinct_from_task_acceptance(self):
+        self.write(event())
+        result = self.summary()
+        route = result["routes"][0]
+        self.assertEqual(route["current_status_inference"], "recent_protocol_response_complete")
+        self.assertIsNone(route["inference_ready"])
+        self.assertFalse(route["task_success_verified"])
+        self.assertFalse(result["live_check_performed"])
+        self.assertIsNone(result["observations"][0]["resolved_upstream_model"])
+
+    def test_http_200_without_terminal_is_not_complete(self):
+        for change in ({"response_state": "headers_only", "response_terminal_observed": False},
+                       {"response_body_complete": False}, {"response_terminal_observed": False},
+                       {"response_observation_limited": True}):
+            self.write(event(**change))
+            with self.subTest(change=change):
+                self.assertEqual(self.summary()["routes"][0]["current_status_inference"], "http_response_no_terminal_observed")
+
+    def test_dispatch_only_is_not_asserted_still_running(self):
+        self.write(event(status="dispatching", http_status=None, response_state=None,
+                         response_body_complete=None, response_terminal_observed=None))
+        route = self.summary()["routes"][0]
+        self.assertEqual(route["current_status_inference"], "request_started_no_terminal_observed")
+
+    def test_terminal_error_after_http_200_overrides_success(self):
+        self.write(event(response_state="stream_error"))
+        self.assertEqual(self.summary()["routes"][0]["current_status_inference"], "recent_response_failed_or_incomplete")
+
+    def test_token_count_never_establishes_inference_readiness(self):
+        self.write(event(request_kind="token_count"))
+        route = self.summary()["routes"][0]
+        self.assertEqual(route["current_status_inference"], "unknown_no_inference_observation")
+        self.assertEqual(route["token_count_observations"], 1)
+        self.assertEqual(route["inference_observations"], 0)
+        self.write(event(response_state="stream_error"), event(request_kind="token_count"))
+        self.assertEqual(self.summary()["routes"][0]["current_status_inference"], "recent_response_failed_or_incomplete")
+
+    def test_stale_success_is_historical_only(self):
+        self.write(event(recorded_at=iso(NOW - health.RECENT_SECONDS - 1)))
+        self.assertEqual(self.summary()["routes"][0]["current_status_inference"], "unknown_stale_observation")
+
+    def test_rate_limit_without_retry_after_does_not_invent_quota_or_reset(self):
+        self.write(event(status="rate_limited", http_status=429, response_state="http_error"))
+        result = self.summary()
+        self.assertEqual(result["routes"][0]["current_status_inference"], "recent_rate_limit_quota_unknown")
+        item = result["observations"][0]
+        self.assertIsNone(item["retry_after_until"])
+        self.assertIsNone(item["quota_remaining"])
+        self.assertIsNone(item["quota_limit"])
+        self.assertEqual(item["quota_scope"], "unknown")
+
+    def test_retry_after_deadline_uses_header_time_not_completion(self):
+        self.write(event(recorded_at=iso(NOW - 10), http_status=429,
+                         retry_after_seconds=120, retry_after_observed_at=NOW - 100))
+        result = self.summary()
+        self.assertEqual(result["observations"][0]["retry_after_until"], iso(NOW + 20))
+        self.assertEqual(result["routes"][0]["current_status_inference"], "backoff_advised_by_observed_header")
+        self.write(event(recorded_at=iso(NOW - 10), http_status=429,
+                         retry_after_seconds=120, retry_after_observed_at=NOW - 200))
+        result = self.summary()
+        self.assertEqual(result["observations"][0]["retry_after_state"], "elapsed_unverified")
+        self.assertEqual(result["routes"][0]["current_status_inference"], "backoff_elapsed_availability_unverified")
+
+    def test_historical_header_delay_without_timestamp_cannot_establish_cooldown(self):
+        self.write(event(http_status=429, retry_after_seconds=120))
+        item = self.summary()["observations"][0]
+        self.assertEqual(item["retry_after_state"], "timing_unknown")
+        self.assertIsNone(item["retry_after_until"])
+
+    def test_gateway_header_time_and_delay_are_kept_as_one_pair(self):
+        self.write(gateway_event(gateway_retry_after_seconds=60, gateway_retry_after_observed_at=NOW - 30,
+                                 retry_after_seconds=200, retry_after_observed_at=NOW - 10))
+        item = self.summary()["observations"][0]
+        self.assertEqual(item["retry_after_until"], iso(NOW + 30))
+        self.assertEqual(item["retry_after_source"], "gateway_response_header")
+        self.write(gateway_event(gateway_retry_after_seconds=60, retry_after_seconds=200,
+                                 retry_after_observed_at=NOW - 10))
+        self.assertEqual(self.summary()["observations"][0]["retry_after_state"], "timing_unknown")
+
+    def test_invalid_retry_after_values_never_create_active_backoff(self):
+        for value in (True, -1, 86401, float("inf"), float("nan"), "120", {}, [1]):
+            self.write(event(retry_after_seconds=value, retry_after_observed_at=NOW - 1))
+            result = self.summary()
+            with self.subTest(value=value):
+                if result["observations"]:
+                    self.assertEqual(result["observations"][0]["retry_after_state"], "unknown")
+
+    def test_run_and_model_filters_are_exact_and_gateway_routes_stay_separate(self):
+        self.write(event(), gateway_event(), gateway_event(run_id="run-b"))
+        self.assertEqual(len(self.summary(model="north")["observations"]), 1)
+        filtered = self.summary(run_id="run-a", model=gateway_policy.gateway_ref("north"))
+        self.assertEqual(len(filtered["observations"]), 1)
+        self.assertEqual(filtered["observations"][0]["route"], "gateway:north")
+        self.assertEqual(self.summary(run_id="not-present")["observations"], [])
+
+    def test_request_id_collapses_dispatch_and_final_without_counting_twice(self):
+        self.write(event(request_observation_id="a" * 16, status="dispatching", response_state=None),
+                   event(request_observation_id="a" * 16))
+        result = self.summary()
+        self.assertEqual(result["source"]["matching_records"], 2)
+        self.assertEqual(result["linked_request_observations"], 1)
+        self.assertEqual(len(result["observations"]), 1)
+        self.assertEqual(result["observations"][0]["status"], "http_response")
+
+    def test_unidentified_historical_records_are_not_claimed_unique_requests(self):
+        self.write(event(), event())
+        result = self.summary()
+        self.assertEqual(result["linked_request_observations"], 0)
+        self.assertEqual(result["legacy_record_observations"], 2)
+
+    def test_privacy_unknown_identifiers_and_unverified_gateway_claims(self):
+        self.write(event(alias=SECRET, fcc_model=SECRET, catalog_id=SECRET, error=SECRET,
+                         prompt=SECRET, authorization=SECRET, resolved_upstream_model=SECRET),
+                   gateway_event(gateway_metadata_status="accepted", gateway_reported_model=SECRET,
+                                 gateway_reported_provider=SECRET, gateway_metadata_provenance=SECRET))
+        result = self.summary()
+        self.assertNotIn(SECRET, json.dumps(result))
+        self.assertEqual(result["observations"][1]["route"], "unrecognized")
+        self.assertIsNone(result["observations"][0]["gateway_reported_model"])
+
+    def test_allowlisted_gateway_report_is_not_upstream_attestation(self):
+        self.write(gateway_event(gateway_metadata_status="accepted", gateway_reported_model=gateway_policy.REVIEWED_MODELS["north"],
+                                 gateway_reported_provider="openrouter", gateway_metadata_provenance="configured_gateway_response_header"))
+        item = self.summary()["observations"][0]
+        self.assertEqual(item["gateway_reported_model"], gateway_policy.REVIEWED_MODELS["north"])
+        self.assertIsNone(item["resolved_upstream_model"])
+
+    def test_gateway_policy_and_retry_rejections_override_complete_shape(self):
+        for changes, expected in (({"gateway_retry_blocked": True}, "recent_gateway_retry_blocked"),
+                                  ({"gateway_transport_status": "route_rejected"}, "recent_gateway_policy_rejection")):
+            self.write(gateway_event(**changes))
+            with self.subTest(changes=changes):
+                self.assertEqual(self.summary()["routes"][0]["current_status_inference"], expected)
+        self.write(gateway_event(gateway_route_metadata="missing_or_mismatch", gateway_transport_status=SECRET))
+        item = self.summary()["observations"][0]
+        self.assertEqual(item["gateway_route_metadata"], "missing_or_mismatch")
+        self.assertIsNone(item["gateway_transport_status"])
+
+    def test_invalid_truncated_duplicate_or_future_rows_are_skipped(self):
+        self.write(event())
+        with self.path.open("ab") as stream:
+            stream.write(b'{"kind":"proxy_request","kind":"protocol_probe"}\n')
+            stream.write(b"not json\n\xff\n")
+            stream.write((json.dumps(event(recorded_at=iso(NOW + 100))) + "\n").encode())
+            stream.write(b'{"truncated":"SECRET')
+        result = self.summary()
+        self.assertEqual(len(result["observations"]), 1)
+        self.assertEqual(result["source"]["invalid_records"], 4)
+        self.assertTrue(result["source"]["trailing_partial_discarded"])
+        self.assertNotIn("SECRET", json.dumps(result))
+
+    def test_invalid_field_types_do_not_crash_or_echo_data(self):
+        for key in ("kind", "request_kind", "status", "run_id", "recorded_at", "gateway_metadata_provenance"):
+            self.write(event(**{key: {"secret": SECRET}}))
+            self.assertNotIn(SECRET, json.dumps(self.summary()))
+        self.write(event(alias="north", fcc_model=gateway_policy.gateway_ref("omni")))
+        self.assertEqual(self.summary()["observations"], [])
+
+    def test_byte_and_record_scanning_are_bounded_even_when_filter_has_no_match(self):
+        self.write(*(event(run_id="old-match" if index == 0 else "other") for index in range(100)))
+        with patch.object(health, "MAX_TAIL_BYTES", 4096), patch.object(health, "MAX_SCAN_RECORDS", 3):
+            result = self.summary(run_id="old-match")
+        self.assertEqual(result["observations"], [])
+        self.assertLessEqual(result["source"]["bytes_read"], 4096)
+        self.assertLessEqual(result["source"]["records_scanned"], 3)
+        self.assertTrue(result["source"]["byte_limit_reached"])
+        self.assertTrue(result["source"]["record_limit_reached"])
+
+    def test_output_limit_and_oversized_line_do_not_expand_result(self):
+        self.write(*(event(run_id=f"run-{index}") for index in range(30)))
+        with self.path.open("a") as stream:
+            stream.write(json.dumps({"body": SECRET * health.MAX_RECORD_BYTES}) + "\n")
+        with patch.object(health, "MAX_TAIL_BYTES", 2 * 1024 * 1024):
+            result = self.summary(limit=2)
+        self.assertEqual(len(result["observations"]), 2)
+        self.assertTrue(result["source"]["result_limit_reached"])
+        self.assertEqual(result["source"]["invalid_records"], 1)
+        self.assertNotIn(SECRET, json.dumps(result))
+
+    def test_symlink_and_nonregular_sources_are_not_followed(self):
+        self.write(event())
+        link = self.path.with_suffix(".link")
+        link.symlink_to(self.path)
+        self.assertEqual(health.summarize_health(link, now=NOW)["source"]["status"], "unavailable")
+        self.path.unlink()
+        os.mkfifo(self.path, 0o600)
+        self.assertEqual(self.summary()["source"]["status"], "unavailable")
+
+    def test_bad_arguments_fail_with_fixed_errors(self):
+        for kwargs in ({"limit": True}, {"limit": 0}, {"limit": 101}, {"run_id": "bad\nSECRET"},
+                       {"model": SECRET}, {"now": float("nan")}, {"now": 10 ** 1000}, {"now": True}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(health.ModelHealthError) as caught:
+                health.summarize_health(self.path, **kwargs)
+            self.assertNotIn(SECRET, str(caught.exception))
+
+    def test_run_receipt_separates_owned_attempts_and_avoids_duplicate_or_legacy_sums(self):
+        self.write(gateway_event(request_observation_id="a" * 16, status="dispatching", gateway_attempt_count=1),
+                   gateway_event(request_observation_id="a" * 16, gateway_attempt_count=1, gateway_dispatch_observed=True),
+                   gateway_event(request_observation_id="b" * 16, gateway_attempt_count=2, gateway_dispatch_observed=True),
+                   gateway_event(gateway_attempt_count=99, gateway_dispatch_observed=True),
+                   gateway_event(request_kind="token_count", request_observation_id="c" * 16, gateway_attempt_count=10))
+        receipt = health.run_health_receipt(self.path, "run-a", now=NOW)
+        metrics = receipt["gateway_attempt_metrics"]
+        self.assertEqual(metrics["linked_request_attempt_total"], 3)
+        self.assertEqual(len(metrics["observations"]), 3)
+        self.assertIsNone(metrics["gateway_inner_attempts"])
+        self.assertFalse(metrics["upstream_execution_verified"])
+        self.assertFalse(receipt["task_acceptance_changed"])
+
+
+if __name__ == "__main__":
+    unittest.main()

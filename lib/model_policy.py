@@ -26,8 +26,12 @@ import zlib
 
 if __package__:
     from .context_budget import ContextBudgetError, catalog_limits
+    from . import gateway_policy
+    from .routing_observation import HEALTH_KEYS as RESPONSE_HEALTH_KEYS
 else:
     from context_budget import ContextBudgetError, catalog_limits
+    import gateway_policy
+    from routing_observation import HEALTH_KEYS as RESPONSE_HEALTH_KEYS
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_URL = "https://openrouter.ai/api/v1/models"
@@ -63,6 +67,9 @@ def utc_now() -> str:
 def resolve_alias(value: str) -> tuple[str, dict]:
     if not isinstance(value, str):
         raise ModelPolicyError("Model must be a reviewed alias or exact OpenRouter reference")
+    if gateway_policy.is_gateway_model(value):
+        alias = gateway_policy.gateway_alias(value)
+        return "gateway:" + alias, REGISTRY[alias]
     if is_local_model(value):
         if __package__:
             from .local_model_runtime import MODEL
@@ -79,7 +86,8 @@ def resolve_alias(value: str) -> tuple[str, dict]:
 def known_model_ref(value: str) -> bool:
     """Validate historical references without making a current availability claim."""
     return isinstance(value, str) and (any(value == "open_router/" + entry["id"] for entry in REGISTRY.values())
-                                      or (value.startswith("ollama/") and is_local_model(value)))
+                                      or (value.startswith("ollama/") and is_local_model(value))
+                                      or gateway_policy.is_gateway_model(value))
 
 
 def is_local_model(value: str | None) -> bool:
@@ -215,6 +223,13 @@ def select_model(model_name: str | None = None, profile: str = "observe", *, ref
     """Select one fixed route. Offline results are plans and cannot authorize inference."""
     default = default_model(profile)
     needs_image = profile in IMAGE_PROFILES if require_image is None else require_image
+    if gateway_policy.is_gateway_model(model_name):
+        try:
+            core = select_model(gateway_policy.gateway_alias(model_name), profile, refresh=refresh,
+                                cache_path=cache_path, offline=offline, require_image=require_image, snapshot=snapshot)
+            return gateway_policy.bind_selection(core, model_name)
+        except gateway_policy.GatewayPolicyError as error:
+            raise ModelPolicyError(str(error)) from None
     if is_local_model(model_name):
         if refresh or cache_path is not None or snapshot is not None:
             raise ModelPolicyError("OpenRouter catalog options do not apply to the local route")
@@ -263,6 +278,11 @@ def record_health(event: dict, *, path: Path | None = None) -> None:
     allowed.update({"tokenizer_status", "tokenizer_method", "tokenizer_backend", "tokenizer_fingerprint",
                     "tokenizer_source", "tokenizer_exact_request", "tokenizer_anthropic_json_tokens",
                     "tokenizer_converted_json_tokens", "local_config_sha256", "local_model_digest", "local_only"})
+    allowed.update(RESPONSE_HEALTH_KEYS)
+    allowed.update({"gateway_config_sha256", "gateway_only", "gateway_attempt_count", "gateway_dispatch_observed",
+                    "gateway_http_status", "gateway_retry_after_seconds", "gateway_reported_provider", "gateway_reported_model",
+                    "gateway_metadata_status", "gateway_metadata_provenance", "request_observation_id",
+                    "gateway_retry_after_observed_at", "gateway_route_metadata", "gateway_retry_blocked", "gateway_transport_status"})
     safe = {key: value for key, value in event.items() if key in allowed and (value is None or isinstance(value, (str, int, float, bool)))}
     safe = {key: value[:256] if isinstance(value, str) else value for key, value in safe.items()}
     safe["recorded_at"] = utc_now()
@@ -317,12 +337,13 @@ def _probe_content(envelope: object) -> list[dict]:
 def probe_model(model_name: str, *, port: int | None = None, image: bool = False, timeout: float = 60, cache_path: Path | None = None, health_path: Path | None = None) -> dict:
     """Send at most two synthetic requests; never execute a tool or replay an action."""
     if port is None:
-        port = 18083 if is_local_model(model_name) else 18082
+        port = 18083 if is_local_model(model_name) else 18084 if gateway_policy.is_gateway_model(model_name) else 18082
     if not 1024 <= port <= 65535 or not 1 <= timeout <= 120:
         raise ModelPolicyError("Probe requires port 1024..65535 and timeout 1..120 seconds")
     selection = select_model(model_name, "observe" if image else "workspace", cache_path=cache_path)
     run_id = "probe-" + secrets.token_hex(8)
-    auth = {"Authorization": "Bearer freecc"} if is_local_model(model_name) else proxy_auth_headers()
+    gateway = gateway_policy.is_gateway_model(model_name)
+    auth = {"Authorization": "Bearer freecc"} if is_local_model(model_name) or gateway else proxy_auth_headers()
     headers = {"Content-Type": "application/json", "anthropic-version": "2023-06-01", MODEL_HEADER: selection["fcc_model"], RUN_HEADER: run_id, **auth}
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     started = time.monotonic()
@@ -341,14 +362,20 @@ def probe_model(model_name: str, *, port: int | None = None, image: bool = False
             return json.loads(raw)
 
     try:
-        if is_local_model(model_name):
+        if is_local_model(model_name) or gateway:
             request = urllib.request.Request(f"http://127.0.0.1:{port}/_harness/status")
             with opener.open(request, timeout=timeout) as response:
                 raw_status = response.read(65537)
             if len(raw_status) > 65536:
                 raise ModelPolicyError("Oversized local proxy status")
             status = json.loads(raw_status)
-            if (not isinstance(status, dict) or status.get("local_only") is not True or status.get("local_model_protocol") != 1
+            if gateway:
+                if (not isinstance(status, dict) or status.get("gateway_only") is not True
+                        or status.get("gateway_model_protocol") != 1
+                        or status.get("gateway_config_sha256") != selection["gateway_config_sha256"]
+                        or status.get("configured_fallbacks") != []):
+                    raise ModelPolicyError("Probe requires the matching gateway-only proxy")
+            elif (not isinstance(status, dict) or status.get("local_only") is not True or status.get("local_model_protocol") != 1
                     or status.get("local_config_sha256") != selection["local_config_sha256"]
                     or status.get("local_model") != selection["fcc_model"]
                     or status.get("configured_fallbacks") != []):
@@ -391,15 +418,28 @@ def probe_model(model_name: str, *, port: int | None = None, image: bool = False
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["list", "refresh", "select", "probe"])
+    parser.add_argument("action", choices=["list", "refresh", "select", "probe", "health"])
     parser.add_argument("--model", default=None, help="Reviewed alias or exact model ID")
     parser.add_argument("--profile", choices=sorted(PROFILES), default="observe")
     parser.add_argument("--offline", action="store_true", help="Structural planning only; cannot prove availability or authorize inference")
     parser.add_argument("--image", action="store_true", help="Include an image inside the synthetic tool result")
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--timeout", type=float, default=60)
+    parser.add_argument("--run-id", help="filter recorded health by exact run ID")
+    parser.add_argument("--limit", type=int, default=20, help="maximum health observations (1..100)")
+    parser.add_argument("--health-path", type=Path, default=DEFAULT_HEALTH, help="local health log to inspect")
     args = parser.parse_args()
-    if args.action == "probe":
+    if args.action == "health":
+        if __package__:
+            from . import model_health
+        else:
+            import model_health
+        try:
+            value = model_health.summarize_health(args.health_path, run_id=args.run_id,
+                                                 model=args.model, limit=args.limit)
+        except model_health.ModelHealthError as error:
+            raise ModelPolicyError(str(error)) from None
+    elif args.action == "probe":
         if args.offline:
             parser.error("A protocol probe cannot be offline")
         value = probe_model(args.model or default_model(args.profile), port=args.port, image=args.image, timeout=args.timeout)
@@ -419,6 +459,18 @@ def main() -> int:
             rows.append({"role": "Optional local Ollama text and tool tasks", **local})
         except ModelPolicyError as error:
             rows.append({"alias": "local", "available": False, "reason": str(error)})
+        if os.environ.get(gateway_policy.CONFIG_ENV):
+            try:
+                config = gateway_policy.load_config()
+                for alias in config["routes"]:
+                    name = "gateway:" + alias
+                    try:
+                        rows.append({"role": "Optional fixed OmniRoute route",
+                                     **select_model(name, "workspace", offline=args.offline, snapshot=snapshot)})
+                    except ModelPolicyError as error:
+                        rows.append({"alias": name, "available": False, "reason": str(error)})
+            except gateway_policy.GatewayPolicyError as error:
+                rows.append({"alias": "gateway", "available": False, "reason": str(error)})
         value = {"models": rows, "max_catalog_age_seconds": MAX_CATALOG_AGE}
     print(json.dumps(value, indent=2))
     return 0 if args.action != "probe" or value["status"] == "passed" else 2
