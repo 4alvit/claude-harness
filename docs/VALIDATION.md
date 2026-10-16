@@ -16,6 +16,16 @@ the new idle tests prohibit writable connections and source assertions on
 unchanged idle paths. The maintenance/runtime suites also run in the native
 core CI lane without FCC installed. These fixtures do not call a live model.
 
+The frozen-source full local suite completed **1,531 tests in 371.239 seconds,
+24 skipped, no failures**, using the installed FCC Python 3.14.7 on macOS
+26.7.1 arm64. The native-only lane completed **255 tests in 42.608 seconds,
+4 skipped, no failures**, using plain Homebrew Python 3.14.7. Optional installed
+integration flags were not enabled in this full local run; these results do
+not replace the CI lane that explicitly enables headless, REA and LibreOffice
+fixtures. A fresh virtual environment created from the FCC interpreter also
+confirmed that FCC was absent and user-site imports were disabled, validating
+the package-isolation strategy for the shared CI host.
+
 The [idle operation guide](COORDINATOR_PERFORMANCE.md) records the separate
 real-machine stopping observation and the reproducible eight-client empty-pool
 CPU comparison. The comparison observed 1.55 CPU seconds for the old installed

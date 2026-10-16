@@ -76,8 +76,9 @@ tests plus a bundle-size comparison; operator docs must not enter worker context
 Native-only core changes must also pass `bash scripts/test-native.sh -v` in a
 plain Python environment with no FCC package installed (3.13+ on macOS or
 3.11+ on Linux, with the required `waitid` process controls). Set
-`HARNESS_PYTHON` to that interpreter. CI runs this lane on Python 3.11 and
-3.14.7 without installing provider packages; optional installed-Claude catalog
+`HARNESS_PYTHON` to that interpreter. CI selects Python 3.11 and 3.14.7 for this
+lane, with a fresh per-job virtual environment and no provider packages;
+optional installed-Claude catalog
 tests are skipped there and remain a separate local loopback check. Workbench
 native tests run in the full fixture lane with its normal HTTP dependencies.
 This supplements, rather than replaces, FCC regression coverage below.
@@ -122,12 +123,64 @@ scoped fixture/task, separate evidence and independent inspection. For model
 admission changes, test both initial and continued requests and the actual FCC
 projection; byte heuristics must never be described as exact token counts.
 
-The current [CI workflow](../.github/workflows/tests.yml) runs on PRs, pushes to
-`main` and manual dispatch. It uses Ubuntu, Python 3.14.7, Node 24, pinned Actions
-commits, Poppler/DejaVu and the pinned requirements. Its fixture job has a
-25-minute limit, including pinned headless Chromium and LibreOffice fixture installation. It does not install the proprietary Claude CLI, run macOS GUI
-tasks or validate provider/account readiness. Documentation-only PR updates
-still trigger this workflow. No package-publish or release workflow is installed.
+The current [CI workflow](../.github/workflows/tests.yml) admits jobs only for
+the private `4alvit/claude-harness` repository: a PR must have its head in that
+same repository, and push/manual-dispatch jobs must target its default branch.
+The push trigger is currently `main`; update that trigger explicitly if the
+default branch changes. Fork PRs and manual dispatch on other branches do not
+receive these runners. Documentation-only PR updates still trigger the workflow.
+No package-publish or release workflow is installed.
+
+### Private CI runner contract
+
+CI is assigned to the approved self-hosted k3s pool and must **never run on
+`syn`**. Configure repository Actions variables before expecting admission:
+
+- `CI_RUNNER_MODE` must be `self-hosted` or `k3s`.
+- `CI_RUNNER_LABELS` must be a nonempty JSON array containing the exact selector
+  supported by the approved registered pool. Do not invent label names from
+  this guide. ARC configurations can require a scale-set selector instead of
+  generic `self-hosted`, `linux` and architecture labels.
+
+The jobs parse that array through `fromJSON`. An absent or unsupported mode,
+missing/empty labels, or malformed JSON does not select a GitHub-hosted runner.
+There is **no hosted fallback**, including when the approved pool is offline.
+The workflow follows the variable convention described in the pinned
+[shared toolkit runner guide](https://github.com/victron-venus/venus-os-ci-toolkit/blob/9fe14e681dc359385ddebe00b2952609a74775bc/docs/RUNNERS.md),
+but deliberately does not adopt that toolkit's default hosted routing or its
+`CI_RUNNER_MODE=github` rollback. This personal-account repository needs its own
+applicable variables and runner access; another organization's registration
+does not make its runners available here.
+
+Labels select a runner; they are not proof of node placement or isolation.
+Infrastructure admission must establish the approved node, exclude `syn`, and
+provide an isolated job workspace without production state, signing keys or
+host control sockets. Record the real runner/node identity and completion of a
+job on the exact PR revision before claiming the migration works. Committed
+workflow configuration alone does not establish registration, live execution
+or cleanup. Keep the installed local harness stopped during this CI migration;
+running checks does not authorize enabling its parent connections or services.
+
+The runner image must preinstall Poppler, DejaVu, tmux, LibreOffice and the
+system libraries required by the pinned Chromium version. Jobs verify these
+prerequisites and do not use sudo or install OS packages. The runner also needs
+Python 3.11 and 3.14.7 through `setup-python`, Node 24, Git, pinned Actions and
+a writable toolcache. The fixture job installs isolated Python requirements
+and the pinned headless Chromium binary, then builds/tests the UI. npm uses
+the official registry directly, with inherited proxy settings cleared.
+The native job has a 10-minute limit; the fixture job has a 25-minute limit,
+including setup. Toolchain downloads still need network access even though
+the tests use synthetic providers.
+
+Every job creates a new `harness-python.*` virtual environment under
+`RUNNER_TEMP`, uses `PYTHONNOUSERSITE=1`, and clears inherited `PYTHONPATH` and
+`PYTHONHOME` for subsequent steps. Native jobs verify that `free_claude_code`
+cannot be imported; FCC and artifact packages are installed only in the
+separate fixture job's environment. The `always()` cleanup step removes the
+recorded job environment. This package separation is not an OS sandbox or a
+guarantee of cleanup after a runner crash; lifecycle and workspace isolation
+remain infrastructure responsibilities. CI does not install the proprietary
+Claude CLI, run macOS GUI tasks or validate provider/account readiness.
 
 ## Create and verify a signed commit
 
