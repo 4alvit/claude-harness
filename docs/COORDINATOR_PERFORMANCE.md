@@ -37,7 +37,8 @@ read-only probe is selected again inside the actual write transaction.
 
 The lock file is permanent. Never remove it to release ownership: replacing
 its inode could split ownership between different files. The implementation
-checks lock identity and rejects unsafe paths. A process exit releases the
+checks lock identity before and after acquisition and rejects unsafe paths.
+An already-held lease is also rechecked before each maintenance pass. A process exit releases the
 kernel lock. EOF requests maintenance shutdown; the lock remains held until
 the maintainer stops or its process exits. If that interrupts reconciliation,
 the next owner inspects the persisted state without replaying uncertain work.
@@ -52,6 +53,17 @@ reinspection. Unchanged uncertainty becomes eligible for a full audit after
 observation set. These hints
 only schedule inspection: the original evidence and ownership checks remain
 responsible for every state transition.
+
+An unreadable ownership hint or an inspection error escaping a job's normal
+evidence checks keeps that job's reservation; the tick reports its ID in
+`deferred_jobs`. Maintenance
+continues for other jobs, including queued deadlines. The MCP server emits a
+generic warning at most once per minute without including private paths or job
+content. Invalid cheap hints are checked again on the next pass; readable,
+unchanged hints with a deeper inspection failure retain the 60-second audit
+interval. Repair the original retained files through the normal recovery
+procedure; a failed inspection is never proof that an owner exited. A runtime
+identity mismatch still aborts the entire tick instead of being deferred.
 
 Explicit operations can still reconcile or dispatch transactionally. The
 shared owner limits background duplication; it does not replace SQLite's
@@ -72,6 +84,11 @@ and reports `source_check: "content"`. Thread synchronization protects the
 cache and the permanent stale latch. A changed-then-restored source cannot
 make an already stale participant current again. Bounded, nonblocking source
 reads reject links and changes observed during verification.
+
+The pool-version probe rejects symlinks and nonregular database paths before
+opening SQLite, so a FIFO cannot block diagnostics indefinitely. SQLite
+read-only access may still update shared-memory coordination files. Inspect a
+private copy when preservation of every original file's metadata is required.
 
 These checks are a cooperating-process upgrade guard, not a filesystem sandbox
 or a lock against arbitrary edits by another process. A coordinated upgrade

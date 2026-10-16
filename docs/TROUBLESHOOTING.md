@@ -416,6 +416,13 @@ ownership belongs to its kernel lock, not its existence or a recorded PID.
 For high CPU or battery use while no jobs are active, follow
 [idle coordinator diagnosis](COORDINATOR_PERFORMANCE.md#stop-an-unused-installation).
 
+`Coordinator job reconciliation deferred; inspect local job evidence.` means that
+maintenance could not safely inspect one or more retained jobs. Those jobs keep
+their reservations while unrelated work continues; repeated warnings are
+limited to once per minute. Inspect the original job's evidence directory and
+ownership files. Do not delete locks or replay an uncertain job to clear the
+warning. See [ownership and progress](COORDINATOR_PERFORMANCE.md#ownership-and-progress).
+
 The pool serializes `observe`, `desktop`, `browser` and `full` jobs. The runner
 also uses `~/.local/state/claude-harness/desktop.lock`, so direct runs outside
 the queue can occupy the same desktop. Use `bin/harness list --limit 10` and the

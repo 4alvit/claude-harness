@@ -327,6 +327,9 @@ The MCP server itself rejects writes in read mode. Every tool call reloads local
 configuration and runs in a bounded child process, with its own known import
 path independent of task workdir. Input writing and output reading are bounded
 concurrently: a child that refuses stdin cannot escape the request timeout.
+Temporary nonblocking-pipe backpressure preserves the pending bytes and the
+original deadline while output continues to drain. Retrying a local pipe write
+does not launch another worker or repeat a service API request.
 Requests are capped at 300 KiB and worker output at 2 MiB; adapters impose smaller
 operation-specific limits. Raw CLI errors and token-bearing URLs are suppressed.
 

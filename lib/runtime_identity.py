@@ -187,12 +187,20 @@ def capture(root, executed=None):
 
 
 def pool_version(path):
-    """Read the additive compatibility record without creating or changing files."""
+    """Read the compatibility record without enrollment or logical DB writes.
+
+    SQLite may maintain WAL shared memory even in read-only mode. Offline
+    inspections requiring unchanged evidence files must use a disposable copy.
+    """
     path = Path(path)
-    if not path.exists():
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
         return None
-    if path.is_symlink():
-        raise RuntimeMismatchError("Coordinator database must not be a symlink")
+    # SQLite's busy timeout does not bound opening a FIFO. Reject special files
+    # before entering SQLite, including dangling links that exists() would hide.
+    if not stat.S_ISREG(info.st_mode):
+        raise RuntimeMismatchError("Coordinator database must be a regular file, not a symlink or special file")
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
         exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runtime_compatibility'").fetchone()
         if not exists:

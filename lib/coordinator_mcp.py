@@ -158,7 +158,10 @@ def main():
                     if lease is None:
                         lease = MaintenanceLease(store.state_dir)
                     if lease.acquire():
-                        store.tick()
+                        result = store.tick()
+                        if result and result.get("deferred_jobs") and time.monotonic() >= next_warning:
+                            print("Coordinator job reconciliation deferred; inspect local job evidence.", file=sys.stderr)
+                            next_warning = time.monotonic() + 60
                 except RuntimeMismatchError:
                     print("Coordinator runtime changed; reconnect this client before mutations.", file=sys.stderr)
                     break

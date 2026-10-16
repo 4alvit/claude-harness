@@ -8,6 +8,15 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 
 ## Unreleased — inexpensive idle coordinator
 
+- Revalidate maintenance lock identity after acquisition, reject nonregular
+  pool database paths before SQLite opens them, and keep a malformed job's
+  ownership hints from blocking maintenance of unrelated jobs. Unreadable
+  ownership retains its reservation; runtime mismatches still stop mutations.
+- Bound diagnostic MCP message size, pending messages, request transport waits
+  and shutdown. Reject malformed output without copying that output into
+  errors, and report elapsed request deadlines as `TimeoutError`.
+- Handle temporary pipe backpressure in local service commands without losing
+  pending input, restarting the worker or extending its deadline.
 - Route private CI to the configured self-hosted k3s runner with no hosted
   fallback. Restrict admission to same-repository PRs and default-branch runs,
   exclude `syn` from infrastructure placement, and isolate each job's Python

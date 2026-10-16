@@ -58,6 +58,10 @@ def bounded_command(argv, *, input_data=None, timeout=15, limit=MAX_SECRET, env=
                         try:
                             written = os.write(key.fileobj.fileno(), pending[:4096])
                             pending = pending[written:]
+                        except (BlockingIOError, InterruptedError):
+                            # Readiness is advisory. Retain the exact suffix
+                            # and retry within the original command deadline.
+                            continue
                         except BrokenPipeError:
                             pending = pending[len(pending):]
                         if not pending:

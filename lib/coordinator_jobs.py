@@ -66,7 +66,10 @@ def _read_json(path, limit=262144):
     path = Path(path)
     if path.is_symlink() or not path.is_file() or path.stat().st_size > limit:
         raise ValueError("Expected a bounded regular JSON evidence file")
-    value = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except RecursionError as error:
+        raise ValueError("Evidence JSON nesting exceeds the parser limit") from error
     if not isinstance(value, dict):
         raise ValueError("Evidence must be a JSON object")
     return value
@@ -1151,18 +1154,37 @@ class Store:
                 rows = [dict(row) for row in db.execute("SELECT * FROM jobs WHERE state IN ('dispatching','running','cancelling','uncertain')")]
             uncertain = {row["job_id"] for row in rows if row["state"] == "uncertain"}
             self._uncertain_observations = {key: value for key, value in self._uncertain_observations.items() if key in uncertain}
+            deferred = []
             for row in rows:
-                if row["state"] == "uncertain":
-                    observation = self._uncertain_observation(row)
-                    previous, due = self._uncertain_observations.get(row["job_id"], (None, 0))
-                    if observation == previous and time.monotonic() < due:
-                        continue
+                observation = None
+                try:
+                    if row["state"] == "uncertain":
+                        observation = self._uncertain_observation(row)
+                        previous, due = self._uncertain_observations.get(row["job_id"], (None, 0))
+                        if observation == previous and time.monotonic() < due:
+                            continue
                     self._reconcile(row)
+                    if row["state"] == "uncertain":
+                        observation = self._uncertain_observation(row)
+                except runtime_identity.RuntimeMismatchError:
+                    raise  # A stale participant must stop every mutation.
+                except (OSError, ValueError):
+                    # A broken ownership/evidence file reserves this job's
+                    # slot, not the whole pool. Never reconcile an unreadable
+                    # ownership hint as if it proved the owner had exited.
+                    self._uncertain(row["job_id"], "Job evidence or ownership could not be checked; inspect retained files")
+                    deferred.append(row["job_id"])
+                if observation is not None:
+                    # A readable, unchanged hint still gets a periodic retry
+                    # when richer evidence could not be inspected this time.
                     self._uncertain_observations[row["job_id"]] = (
-                        self._uncertain_observation(row), time.monotonic() + UNCERTAIN_AUDIT_SECONDS)
+                        observation, time.monotonic() + UNCERTAIN_AUDIT_SECONDS)
                 else:
-                    self._reconcile(row)
-            return self._dispatch_queued()
+                    self._uncertain_observations.pop(row["job_id"], None)
+            result = self._dispatch_queued()
+            if deferred:
+                result["deferred_jobs"] = deferred
+            return result
         finally:
             self._maintenance_lock.release()
 
