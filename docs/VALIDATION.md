@@ -1,5 +1,29 @@
 # Validation on this Mac
 
+## 2026-10-16 — shared maintenance and inexpensive idle operation
+
+Developed from `4b5e20acd3811503fb572cd19305b19d30c32e3a` in a separate
+checkout. Three agents implemented, cross-checked and independently reviewed
+shared maintenance ownership and diagnostic source caching. Independent review
+caught a possible FIFO hang in a new uncertainty lock probe; the final probe
+uses nonblocking opens and validates the file. A separate reviewer exercised
+real stdio owner handoff after EOF, SIGTERM and SIGKILL.
+
+Focused tests passed: **25 coordinator job tests**, **9 MCP tests**, **10 new
+maintenance tests**, and **17 runtime identity tests**. The latter preserve
+same-size/restored-mtime detection, stale latching and transaction rollback;
+the new idle tests prohibit writable connections and source assertions on
+unchanged idle paths. The maintenance/runtime suites also run in the native
+core CI lane without FCC installed. These fixtures do not call a live model.
+
+The [idle operation guide](COORDINATOR_PERFORMANCE.md) records the separate
+real-machine stopping observation and the reproducible eight-client empty-pool
+CPU comparison. The comparison observed 1.55 CPU seconds for the old installed
+source and 0.01 CPU seconds for the changed source over separate 20-second
+windows. SQLite shared-memory metadata still changed in the new measurement;
+the claim is reduced maintenance work, not zero I/O. All benchmark children
+were reaped and the production MCP connection stayed disabled.
+
 ## 2026-10-15 — installer recovery, five languages and documentation
 
 Developed from `1ce53905e8e0911023401dc7203039b6085c4c31` in a separate

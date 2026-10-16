@@ -146,6 +146,7 @@ class ProtocolTests(unittest.TestCase):
             class Store:
                 def __init__(self, state_dir, **kwargs):
                     self.state = state_dir
+                    self.state_dir = state_dir
                     self.state.mkdir()
 
                 def assert_runtime_current(self):
