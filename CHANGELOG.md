@@ -6,6 +6,30 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — installation recovery, languages and documentation
+
+- Recover the narrowly recognized empty Git init/fetch state left by an
+  interrupted gateway checkout. Preserve unknown repositories and local files;
+  record the failing installation stage and command boundaries for diagnosis.
+- Stop and reap owned installer process groups on interruption and timeout,
+  including descendants that ignore termination. Clean up a started server if
+  its ownership record cannot be saved; reject shared Git metadata in recovery.
+- Add a DIRECT terminal installer with build-only/check-only modes and retained
+  step reports. Evidence-write failures cannot be reported as successful checks.
+- Drain already queued desktop MCP replies after client EOF within a bounded
+  snapshot. Outstanding replies produce a transport failure; repeated native
+  notifications cannot extend the shutdown grace period indefinitely.
+- Add English/Russian/German/Spanish/French Workbench localization, persistent language selection,
+  lazy translation loading and unchanged task/evidence/terminal content. Keep
+  existing terminal connections alive when switching languages and fix narrow
+  viewport action wrapping.
+- Publish matching READMEs and installation/operations guides for all five
+  languages, architecture SVGs, a versioned wiki and offline wiki export. Add local documentation/link
+  checks to CI. The separate GitHub Wiki tab remains unavailable for the current
+  private Free-plan repository; the in-repository wiki works without it.
+- Keep detailed documentation and locale catalogs out of worker startup context.
+  Canonical technical documents and machine-facing identifiers remain English.
+
 ## Unreleased — routing observations and isolated gateway pilot
 
 - Observe terminal JSON/SSE responses, interrupted streams and bounded retry

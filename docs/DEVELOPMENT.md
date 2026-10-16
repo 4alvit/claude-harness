@@ -4,8 +4,10 @@ This guide covers changing and pushing the harness source. Installation and
 deployment of an approved revision are separate steps in
 [INSTALLATION.md](INSTALLATION.md). Read [MAINTENANCE.md](MAINTENANCE.md) for
 component ownership, worker boundaries and behavior that changes must preserve.
-The repository's documentation, comments, task templates and docstrings are
-maintained in English. Private run evidence is never rewritten for publication.
+Canonical technical documentation, comments, task templates and docstrings are
+maintained in English. Localized READMEs and operator guides follow the
+[internationalization policy](INTERNATIONALIZATION.md). Private run evidence is
+never translated or rewritten for publication.
 
 ## Establish the change boundary
 
@@ -62,6 +64,13 @@ executing** install, login, mutation or push examples. Placeholder IDs and paths
 must be labeled. Use `git diff --check` for whitespace. Such a change does not
 require a new live model/GUI run or invented application acceptance claims.
 
+Run `python3 scripts/docs.py check` for local Markdown links/anchors, language
+entry points and accessible SVG checks. Regenerate diagrams with
+`python3 scripts/docs.py render`; review both the SVGs and the architecture
+manual. Maintain wiki source under `docs/wiki`, with publication/export described
+in [WIKI.md](WIKI.md). Workbench locale changes also require its locale and browser
+tests plus a bundle-size comparison; operator docs must not enter worker context.
+
 ## Tests and acceptance
 
 Native-only core changes must also pass `bash scripts/test-native.sh -v` in a
@@ -78,6 +87,14 @@ For code changes, run the relevant fixture tests first, then the required suite:
 ```bash
 bash scripts/test.sh -v
 ```
+
+Freeze runtime source edits before starting the full suite, including edits by
+other agents in the same checkout. The coordinator captures all `lib/*.py`,
+`bin/harness` and `bin/harness-mcp` at import; changing them mid-run deliberately
+marks that process stale. Later coordinator tests can then fail with a runtime
+mismatch even if the files are restored. Finish the edits and start a fresh test
+process, or validate an isolated immutable checkout. Do not bypass the identity
+guard to make a concurrent editing run pass.
 
 For a checkout using the isolated environment:
 

@@ -2,13 +2,17 @@
 import copy
 from contextlib import redirect_stdout
 import io
+import hashlib
 import json
 import os
+import signal
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -28,6 +32,239 @@ class GatewayPilotTests(unittest.TestCase):
         self.assertEqual(env["NO_PROXY"], "*")
         self.assertFalse(any(value in {"secret", "secret-proxy", "--require evil"} for value in env.values()))
         self.assertEqual(env["npm_config_registry"], "https://registry.npmjs.org")
+        self.assertNotIn("npm_config_devdir", env)
+        self.assertEqual(env["npm_package_config_node_gyp_devdir"], "/private/pilot/node-gyp")
+
+    def _fetched_repository(self, root):
+        upstream = root / "upstream"
+        upstream.mkdir()
+        env = pilot._git_environment()
+        def git(path, *args):
+            return subprocess.check_output(["git", "-C", str(path), *args],
+                env=env, stderr=subprocess.DEVNULL, text=True).strip()
+        git(upstream, "init", "--quiet")
+        (upstream / "fixture.txt").write_text("reviewed fixture\n")
+        git(upstream, "add", "fixture.txt")
+        git(upstream, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "fixture")
+        revision = git(upstream, "rev-parse", "HEAD")
+        checkout = pilot.state_dir(root) / "source"
+        checkout.mkdir(parents=True)
+        git(checkout, "init", "--quiet")
+        git(checkout, "remote", "add", "origin", pilot.REPOSITORY)
+        git(checkout, "fetch", "--quiet", str(upstream), revision)
+        return checkout, revision, git
+
+    def test_install_resumes_only_the_reviewed_empty_fetched_checkout(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            checkout, revision, _ = self._fetched_repository(root)
+            original_run = pilot._run
+            def run(command, *args):
+                if command[0] == "git":
+                    return original_run(command, *args)
+                if command == ["node", "scripts/build/build-next-isolated.mjs"]:
+                    server = checkout / pilot.SERVER_PATH
+                    server.parent.mkdir(parents=True)
+                    server.write_text("// fixture")
+            with patch.object(pilot, "REVISION", revision), patch.object(pilot, "_validate_node", return_value="v24.1.0"), patch.object(pilot, "_run", side_effect=run):
+                result = pilot.install(root)
+            self.assertEqual(result["status"], "installed")
+            self.assertEqual(pilot._revision(checkout), revision)
+            self.assertEqual((checkout / "fixture.txt").read_text(), "reviewed fixture\n")
+
+    def test_interrupted_checkout_with_ambiguous_state_is_preserved(self):
+        for fault in ("worktree_file", "wrong_remote", "wrong_fetch", "local_config", "branch", "index", "symlink", "commondir", "gitdir"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                checkout, revision, git = self._fetched_repository(root)
+                if fault == "worktree_file":
+                    (checkout / "precious.txt").write_text("preserve this")
+                elif fault == "wrong_remote":
+                    git(checkout, "remote", "set-url", "origin", "https://example.invalid/other.git")
+                elif fault == "wrong_fetch":
+                    (checkout / ".git/FETCH_HEAD").write_text("0" * 40 + "\t\twrong\n")
+                elif fault == "local_config":
+                    git(checkout, "config", "core.hooksPath", "/tmp/untrusted-hooks")
+                elif fault == "branch":
+                    git(checkout, "update-ref", "refs/heads/other", revision)
+                elif fault == "index":
+                    (checkout / ".git/index").write_bytes(b"preserve index")
+                elif fault == "symlink":
+                    (checkout / ".git/linked").symlink_to(root / "upstream")
+                elif fault in {"commondir", "gitdir"}:
+                    (checkout / ".git" / fault).write_text(str(root / "upstream/.git"))
+                before = (checkout / ".git/HEAD").read_bytes()
+                with patch.object(pilot, "REVISION", revision), patch.object(pilot, "_run") as run:
+                    with self.assertRaisesRegex(pilot.PilotError, "preserve it"):
+                        pilot._resume_fetched_checkout(checkout, {}, root / "log")
+                    run.assert_not_called()
+                self.assertEqual((checkout / ".git/HEAD").read_bytes(), before)
+                self.assertFalse((checkout / "fixture.txt").exists())
+
+    def test_git_revision_ignores_inherited_repository_overrides(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _, revision, _ = self._fetched_repository(root)
+            with patch.dict(os.environ, {"GIT_DIR": str(root / "missing"), "GIT_WORK_TREE": "/wrong"}):
+                self.assertEqual(pilot._revision(root / "upstream"), revision)
+
+    def test_checkout_failure_has_a_persisted_stage_and_reason(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(pilot, "_validate_node", return_value="v24.1.0"), patch.object(pilot, "_run", side_effect=pilot.PilotError("interrupted fetch")):
+                with self.assertRaisesRegex(pilot.PilotError, "interrupted fetch"):
+                    pilot.install(root)
+            receipt = pilot._read(pilot.state_dir(root) / "installation.json")
+            self.assertEqual(receipt["status"], "failed")
+            self.assertEqual(receipt["stage"], "source_checkout")
+            self.assertEqual(receipt["error"], "interrupted fetch")
+
+    def test_command_start_failure_retains_command_evidence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            log = Path(temp) / "install.log"
+            with self.assertRaisesRegex(pilot.PilotError, "Cannot start"):
+                pilot._run(["/missing-gateway-command", "fixture"], Path(temp), {}, log, 1)
+            self.assertIn("/missing-gateway-command fixture", log.read_text())
+
+    def test_keyboard_interrupt_stops_detached_command_before_unlock(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pid_file = root / "child.pid"
+            command = [sys.executable, "-c", "import os, pathlib, time; "
+                       f"pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid())); time.sleep(60)"]
+            real_wait = subprocess.Popen.wait
+            interrupted = []
+            def wait(child, timeout=None):
+                if not interrupted:
+                    deadline = time.monotonic() + 5
+                    while not pid_file.exists() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertTrue(pid_file.exists(), "fixture did not start")
+                    interrupted.append(child.pid)
+                    raise KeyboardInterrupt
+                return real_wait(child, timeout=timeout)
+            with pilot._lock(root), patch.object(subprocess.Popen, "wait", wait):
+                with self.assertRaises(KeyboardInterrupt):
+                    pilot._run(command, root, pilot._git_environment(), root / "install.log", 60)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(interrupted[0], 0)
+            self.assertIn("KeyboardInterrupt; process group stopped", (root / "install.log").read_text())
+
+    def test_interrupted_installation_retains_failure_receipt(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(pilot, "_validate_node", return_value="v24.1.0"), patch.object(pilot, "_run", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    pilot.install(root)
+            receipt = pilot._read(pilot.state_dir(root) / "installation.json")
+            self.assertEqual(receipt["status"], "failed")
+            self.assertEqual(receipt["stage"], "source_checkout")
+            self.assertTrue(receipt["interrupted"])
+            self.assertEqual(receipt["error"], "KeyboardInterrupt")
+
+    def test_cli_interrupt_signals_stop_child_and_retain_failure(self):
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=signum), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                pid_file = root / "child.pid"
+                command = [sys.executable, "-c", "import os, pathlib, time; "
+                    f"pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid())); time.sleep(60)"]
+                program = (
+                    "import pathlib, sys\n"
+                    f"sys.path.insert(0, {str(Path(pilot.__file__).parent)!r})\n"
+                    "import gateway_pilot as p\n"
+                    f"p.ROOT = pathlib.Path({str(root)!r})\n"
+                    "p._validate_node = lambda env: 'v24.1.0'\n"
+                    "install = p.install\n"
+                    "p.install = lambda source=None: install(p.ROOT, source=source)\n"
+                    "run = p._run\n"
+                    f"p._run = lambda cmd, directory, env, log, timeout: run({command!r}, directory, env, log, 60)\n"
+                    "raise SystemExit(p.main(['install']))\n"
+                )
+                parent = subprocess.Popen([sys.executable, "-c", program],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                try:
+                    deadline = time.monotonic() + 10
+                    while not pid_file.exists() and parent.poll() is None and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    self.assertTrue(pid_file.exists(), "CLI fixture did not launch its command")
+                    parent.send_signal(signum)
+                    _, stderr = parent.communicate(timeout=10)
+                    self.assertEqual(parent.returncode, 128 + signum, stderr)
+                    self.assertIn(signal.Signals(signum).name, stderr)
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(int(pid_file.read_text()), 0)
+                    receipt = pilot._read(pilot.state_dir(root) / "installation.json")
+                    self.assertEqual(receipt["status"], "failed")
+                    self.assertTrue(receipt["interrupted"])
+                    with pilot._lock(root):
+                        pass
+                finally:
+                    if parent.poll() is None:
+                        parent.kill()
+                    parent.communicate(timeout=5)
+                    if pid_file.exists():
+                        try:
+                            os.killpg(int(pid_file.read_text()), signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+
+    def test_timeout_kills_descendant_that_ignores_sigterm(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pid_file = root / "grandchild.pid"
+            descendant = ("import os, pathlib, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                          f"pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid())); time.sleep(60)")
+            program = f"import subprocess, time; subprocess.Popen([{sys.executable!r}, '-c', {descendant!r}]); time.sleep(60)"
+            try:
+                with self.assertRaisesRegex(pilot.PilotError, "timed out"):
+                    pilot._run([sys.executable, "-c", program], root, pilot._git_environment(), root / "log", 2)
+                self.assertTrue(pid_file.exists())
+                deadline = time.monotonic() + 3
+                state = ""
+                while time.monotonic() < deadline:
+                    status = subprocess.run(["ps", "-p", pid_file.read_text(), "-o", "stat="],
+                        text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                    state = status.stdout.strip()
+                    if not state or state.startswith("Z"):
+                        break
+                    time.sleep(0.02)
+                self.assertTrue(not state or state.startswith("Z"), state)
+            finally:
+                if pid_file.exists():
+                    try:
+                        os.kill(int(pid_file.read_text()), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+    def test_start_failure_to_save_ownership_reaps_spawned_server(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            server = pilot.state_dir(root) / "source" / pilot.SERVER_PATH
+            server.parent.mkdir(parents=True)
+            server.write_text("import time\ntime.sleep(60)\n")
+            pilot._write(pilot.state_dir(root) / "installation.json", {
+                "status": "installed", "revision": pilot.REVISION,
+                "server": str(server), "node": sys.executable,
+                "entrypoint_sha256": hashlib.sha256(server.read_bytes()).hexdigest()})
+            write, popen = pilot._write, subprocess.Popen
+            children = []
+            def failing_write(path, value):
+                if path.name == "server.json":
+                    raise OSError("cannot retain ownership")
+                return write(path, value)
+            def spawn(*args, **kwargs):
+                child = popen(*args, **kwargs)
+                children.append(child)
+                return child
+            with patch.object(pilot, "_revision", return_value=pilot.REVISION), patch.object(pilot, "_write", side_effect=failing_write), patch.object(pilot.subprocess, "Popen", side_effect=spawn):
+                with self.assertRaisesRegex(OSError, "ownership"):
+                    pilot.start(root, port=0)
+            self.assertEqual(len(children), 1)
+            self.assertIsNotNone(children[0].returncode)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(children[0].pid, 0)
 
     def test_plan_is_explicitly_experimental_and_side_effect_free(self):
         with tempfile.TemporaryDirectory() as temp:
