@@ -13,6 +13,7 @@ Claude CLI aus. FCC, OpenCode und agy werden dafür nicht benötigt.
 
 - [Erste Schritte](Getting-started.md): Installationsvariante und erste Prüfungen.
 - [Architektur und Diagramme](Architecture.md): Steuerung, Ausführung und Daten.
+- [Prozess und Ergebnisse](Process-and-results.md): vom Auftrag bis zur Veröffentlichung, mit gemessenen UI-Dateigrößen.
 - [Betrieb und Wiederherstellung](Operations.md): Aufgaben, Updates, lokales Modell und Gateway.
 - [Sprachen](Languages.md): Übersetzungen von Oberfläche und Dokumentation.
 - [Entwicklung und Veröffentlichung](Development.md): Tests, Reviews und CI.

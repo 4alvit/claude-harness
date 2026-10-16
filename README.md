@@ -46,6 +46,24 @@ See [capabilities](docs/CAPABILITIES.md) and [recipes](docs/TASK_RECIPES.md).
 Tool profiles are not an OS sandbox: Bash, native UI access and external services
 still use the authorized host account.
 
+## From a goal to a verified result
+
+![A bounded task through independent checks, review and authorized delivery](docs/assets/agent-workflow.svg)
+
+Start with one measurable repository change, give an implementer a limited
+task, run host checks and ask a fresh worker to review the same candidate.
+Repair findings before authorized push, CI on the accepted revision and merge.
+The [worked delivery example](docs/DELIVERY_WALKTHROUGH.md) includes native/FCC
+commands, review evidence and bounded next iterations.
+
+![Initial JavaScript and separately loaded language catalogs](docs/assets/language-payloads.svg)
+
+The five-language UI measurement on 15 October 2026 added **1.06% raw / 2.19%
+gzip** to initial JavaScript; each non-English catalog loads separately.
+**16 locale/static checks and 20 browser tests passed.** These figures measure
+this implementation, not model quality or a coverage percentage.
+[Measurement method](docs/UI_PERFORMANCE.md) · [validation and limits](docs/VALIDATION.md).
+
 ## Execution backends
 
 **`claude-native`** runs the installed authenticated Claude CLI directly. The core

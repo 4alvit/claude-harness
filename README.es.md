@@ -41,6 +41,24 @@ visuales conservan los permisos de la cuenta del host. El informe de éxito del
 modelo no sustituye la aceptación independiente. [Capacidades](docs/CAPABILITIES.md)
 · [recetas](docs/TASK_RECIPES.md).
 
+## Del objetivo al resultado verificado
+
+![Tarea acotada, comprobaciones independientes, revisión y publicación autorizada](docs/assets/agent-workflow.svg)
+
+Define un cambio medible, asigna una tarea limitada al implementador y verifica
+el mismo candidato con pruebas del host y un revisor independiente. Corrige los
+hallazgos antes del push autorizado, CI sobre la revisión aceptada y la fusión.
+El [ejemplo completo](docs/DELIVERY_WALKTHROUGH.md) incluye comandos native/FCC,
+evidencias de revisión e iteraciones posteriores acotadas.
+
+![JavaScript inicial y catálogos de idiomas cargados por separado](docs/assets/language-payloads.svg)
+
+La medición de cinco idiomas del 15 de octubre de 2026 mostró un aumento del
+JavaScript inicial del **1,06% sin comprimir / 2,19% con gzip**; los demás idiomas
+se cargan por separado. Pasaron **16 comprobaciones de localización/estructura y
+20 pruebas de navegador**. No son métricas de calidad del modelo ni de cobertura.
+[Método de medición](docs/UI_PERFORMANCE.md) · [validación y límites](docs/VALIDATION.md).
+
 ## Backends de ejecución
 
 **`claude-native`** ejecuta el Claude CLI instalado y autenticado. El núcleo usa

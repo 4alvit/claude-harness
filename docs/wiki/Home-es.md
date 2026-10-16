@@ -13,6 +13,7 @@ de Claude; no se necesitan FCC, OpenCode ni agy.
 
 - [Primeros pasos](Getting-started.md): modalidad de instalación y comprobaciones iniciales.
 - [Arquitectura y diagramas](Architecture.md): coordinación, ejecución y datos.
+- [Proceso y resultados](Process-and-results.md): ejemplo completo de entrega y mediciones de la interfaz.
 - [Operación y recuperación](Operations.md): tareas, actualizaciones, modelo local y gateway.
 - [Idiomas](Languages.md): traducciones de la interfaz y la documentación.
 - [Desarrollo y publicación](Development.md): pruebas, revisiones y CI.

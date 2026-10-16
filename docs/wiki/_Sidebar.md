@@ -3,6 +3,7 @@
 
 - [Getting started](Getting-started.md)
 - [Architecture](Architecture.md)
+- [Process and results](Process-and-results.md)
 - [Operations](Operations.md)
 - [Languages](Languages.md)
 - [Development](Development.md)

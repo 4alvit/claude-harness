@@ -29,6 +29,13 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   private Free-plan repository; the in-repository wiki works without it.
 - Keep detailed documentation and locale catalogs out of worker startup context.
   Canonical technical documents and machine-facing identifiers remain English.
+- Add a visual delivery walkthrough, colorful architecture and agent-workflow
+  diagrams, and charts generated from recorded JavaScript-size measurements.
+  Explain implementation, independent review, repair, exact-head CI and
+  publication in the five READMEs and the versioned wiki.
+- Make real-Git integration fixture waits and the copied-runner preflight clock
+  independent of ordinary host scheduling delays, while preserving execution
+  budgets, strict result assertions and deadline enforcement.
 
 ## Unreleased — routing observations and isolated gateway pilot
 
