@@ -59,7 +59,11 @@ stage took 21.776 seconds on the busy Mac. A separate worker profile attributed
 most work to bounded Git subprocesses, not lock waits. Only that fixture class's
 completion collection was extended to 60 seconds, including its uncertain-state
 check; production budgets, integrity checks and explicit deadline tests remain
-unchanged. Final immutable-source checks and publication are recorded in
+unchanged. The preflight-deadline fixture also gained a clock controlled only
+inside its copied runner: it now proves entry into real preflight before expiry,
+even when interpreter startup is delayed. Both deadline tests passed, including
+a separate delayed-startup check; production clocks were not changed.
+Final immutable-source checks and publication are recorded in
 [PR #31](https://github.com/4alvit/claude-harness/pull/31).
 
 Source publication is separate from updating the shared running installation.
