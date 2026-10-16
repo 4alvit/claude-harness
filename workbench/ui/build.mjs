@@ -1,13 +1,14 @@
 import { build } from 'esbuild';
 import { mkdir, copyFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 await mkdir(new URL('./dist', import.meta.url), { recursive: true });
 const result = await build({
-  entryPoints: { app: new URL('./src/app.js', import.meta.url).pathname,
-    comparisons: new URL('./src/comparisons.css', import.meta.url).pathname,
-    'job-detail': new URL('./src/job-detail.css', import.meta.url).pathname },
-  outdir: new URL('./dist', import.meta.url).pathname,
+  entryPoints: { app: fileURLToPath(new URL('./src/app.js', import.meta.url)),
+    comparisons: fileURLToPath(new URL('./src/comparisons.css', import.meta.url)),
+    'job-detail': fileURLToPath(new URL('./src/job-detail.css', import.meta.url)) },
+  outdir: fileURLToPath(new URL('./dist', import.meta.url)),
   bundle: true,
   minify: true,
   sourcemap: false,
