@@ -44,6 +44,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
+      - name: Validate documentation and language entry points
+        run: python scripts/docs.py check
       - name: Install fixture dependencies
         run: |
           sudo apt-get update -qq

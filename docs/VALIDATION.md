@@ -1,5 +1,82 @@
 # Validation on this Mac
 
+## 2026-10-15 — installer recovery, five languages and documentation
+
+Developed from `1ce53905e8e0911023401dc7203039b6085c4c31` in a separate
+checkout. Three agents implemented and cross-reviewed gateway recovery,
+Workbench localization, operator documentation and desktop transport handling.
+Independent review found and repaired shared Git metadata being accepted during
+recovery, detached installer descendants surviving interruption, an untracked
+server after a failed ownership-record write, and dropped queued desktop MCP
+replies after client EOF. A second review caught notification traffic extending
+the new EOF drain indefinitely; the drain now has a finite queue snapshot.
+
+The actual optional gateway source directory on this Mac contained an empty
+worktree with only `.git`, an unborn branch and the exact reviewed `FETCH_HEAD`.
+A private copy was preserved before recovery. The guarded recovery checked out
+`ab1abecf261594deda56ce40089e4055c40728e7`; the resulting tracked tree was clean.
+This establishes source recovery only. It does not establish an npm build,
+synthetic gateway acceptance or live provider readiness. Terminal npm preflight
+had succeeded for the user while this agent's direct npm connection still failed
+with `ENOTCONN`. No proxy, alternate registry or TLS bypass was substituted.
+
+The gateway family passed **91 tests in 29.698 seconds** in the reviewed FCC
+Python environment. Tests exercise actual SIGINT/SIGTERM exit statuses, retained
+failure stages, process-group cleanup including a descendant that ignores
+SIGTERM, rejected shared Git metadata and cleanup after a failed server-state
+write. Separate final checks passed **11 clipboard** and **12 desktop-policy**
+tests. The transport fixtures use synthetic messages; no real clipboard was
+read or written. The native-only lane passed **228 tests in 70.267 seconds**
+using plain Homebrew Python and the installed Claude CLI against loopback
+fixtures; two optional installed-REA cases were skipped.
+
+Documentation checks cover five matching root READMEs, translated installation
+and operations guides, local links and anchors, six accessible SVGs and a
+14-page versioned wiki. The illustrated [delivery walkthrough](DELIVERY_WALKTHROUGH.md)
+separates a reusable maintenance scenario from recorded UI measurements.
+The exporter was tested for preservation of code
+examples and existing nonempty destinations. The separate GitHub Wiki tab is
+not published: this private repository currently has the Free plan and
+`has_wiki=false`. The in-repository wiki remains available with the source.
+Detailed locale measurements are recorded in [UI performance](UI_PERFORMANCE.md).
+All four translated catalogs contain **486 source entries** with matching
+placeholder multiplicity. **16 locale/static checks** and **20 real Chromium
+browser tests** passed, including language/documentation agreement, selective
+catalog loading, in-place switching, saved preferences, form preservation and
+terminal connection continuity. German, Spanish and French desktop/mobile
+screenshots were inspected, as were the earlier Russian views. The initial
+JavaScript grew by **1.06% raw / 2.19% gzip**; optional catalogs remain separate.
+The compact worker contract decreased from 3,031 to 3,022 bytes; neither the
+translation catalogs nor these operator manuals enter worker startup context.
+
+An FCC translation attempt produced no usable catalog and was not accepted on
+the basis of its report. The maintained German, Spanish and French UI catalogs
+were then written and reviewed by separate agents. The initial exploratory full
+test run overlapped source edits: the coordinator correctly rejected its stale
+loaded fingerprint. That run is not final acceptance and the identity guard was
+not weakened. A subsequent frozen-source run exposed an overly short eight-second
+completion wait in the real-Git candidate fixtures. A diagnostic edit/review/fix
+cycle passed all original assertions with longer collection waits; its review
+stage took 21.776 seconds on the busy Mac. A separate worker profile attributed
+most work to bounded Git subprocesses, not lock waits. Only that fixture class's
+completion collection was extended to 60 seconds, including its uncertain-state
+check; production budgets, integrity checks and explicit deadline tests remain
+unchanged. The preflight-deadline fixture also gained a clock controlled only
+inside its copied runner: it now proves entry into real preflight before expiry,
+even when interpreter startup is delayed. Both deadline tests passed, including
+a separate delayed-startup check; production clocks were not changed.
+A four-job, two-round workflow fixture reached `ready` with all original
+assertions after 99.681 seconds, beyond its old 30-second observation window.
+Its test-only collection bound was extended to 180 seconds; workflow and
+individual job execution budgets remain unchanged.
+Final immutable-source checks and publication are recorded in
+[PR #31](https://github.com/4alvit/claude-harness/pull/31).
+
+Source publication is separate from updating the shared running installation.
+The existing FCC services were not replaced during source recovery, and the
+local Ollama model remained stopped. A live installation update still requires
+the documented drain, backup, service checks and refreshed MCP acceptance.
+
 ## 2026-10-14 — routing observations and optional OmniRoute transport
 
 Developed from `c31a533` in a separate checkout. Three agents implemented and

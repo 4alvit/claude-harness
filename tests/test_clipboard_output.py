@@ -1,13 +1,18 @@
 """Clipboard fixtures never read or modify the real macOS clipboard."""
 import copy
+from contextlib import redirect_stdout
+import io
 import json
 from pathlib import Path
+import queue
 import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'bin'))
@@ -39,6 +44,78 @@ def call(identifier, name, **arguments):
 
 
 class ClipboardOutputTests(unittest.TestCase):
+    def run_queued_transport(self, events):
+        """Simulate reader output queued while the main thread is descheduled."""
+        received = queue.Queue()
+        for event in events:
+            received.put(event)
+        child = SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO())
+        output = io.StringIO()
+        namespace = PROXY['serve'].__globals__
+        with patch.dict(namespace, {
+            'queue': SimpleNamespace(Queue=lambda: received, Empty=queue.Empty),
+            'threading': SimpleNamespace(Thread=lambda **_: SimpleNamespace(start=lambda: None)),
+            'time': SimpleNamespace(monotonic=iter([0, 4]).__next__),
+        }), redirect_stdout(output):
+            PROXY['serve'](child, 'desktop')
+        return [json.loads(line) for line in output.getvalue().splitlines()]
+
+    def test_eof_grace_does_not_discard_already_queued_native_reply(self):
+        request = call(1, 'clipboard', action='get', prefer='public.plain-text')
+        response = {'jsonrpc': '2.0', 'id': 1, 'result': {'content': [
+            {'type': 'text', 'text': 'fixture'}, {'type': 'image', 'data': 'BINARY_PAYLOAD'}]}}
+        output = self.run_queued_transport([
+            ('client', json.dumps(request)), ('client', None),
+            ('native', json.dumps(response)), ('native', None),
+        ])
+        self.assertEqual([item['id'] for item in output], [1])
+        self.assertNotIn('BINARY_PAYLOAD', json.dumps(output))
+
+    def test_eof_grace_expiry_with_pending_reply_is_transport_failure(self):
+        with self.assertRaises(TimeoutError):
+            self.run_queued_transport([
+                ('client', json.dumps(call(1, 'clipboard', action='get', prefer='public.plain-text'))),
+                ('client', None),
+            ])
+
+    def test_native_eof_with_pending_reply_is_transport_failure(self):
+        with self.assertRaises(BrokenPipeError):
+            self.run_queued_transport([
+                ('client', json.dumps(call(1, 'clipboard', action='get', prefer='public.plain-text'))),
+                ('native', None),
+            ])
+
+    def test_native_chatter_cannot_extend_expired_eof_grace(self):
+        class BusyQueue(queue.Queue):
+            def __init__(self):
+                super().__init__()
+                self.put(('client', json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'ping'})))
+                self.put(('client', None))
+                self.notice = ('native', json.dumps({'jsonrpc': '2.0', 'method': 'notifications/progress'}))
+                self.put(self.notice)
+                self.reads = 0
+
+            def get_nowait(self):
+                item = super().get_nowait()
+                self.reads += 1
+                if item == self.notice:
+                    self.put(self.notice)
+                if self.reads > 20:
+                    raise AssertionError('Native notifications extended EOF grace indefinitely')
+                return item
+
+        events = BusyQueue()
+        namespace = PROXY['serve'].__globals__
+        child = SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO())
+        with patch.dict(namespace, {
+            'queue': SimpleNamespace(Queue=lambda: events, Empty=queue.Empty),
+            'threading': SimpleNamespace(Thread=lambda **_: SimpleNamespace(start=lambda: None)),
+            'time': SimpleNamespace(monotonic=iter([0, 4]).__next__),
+        }), redirect_stdout(io.StringIO()):
+            with self.assertRaises(TimeoutError):
+                PROXY['serve'](child, 'desktop')
+        self.assertEqual(events.reads, 3)
+
     def test_text_limit_strips_alternate_payloads_and_keeps_receipt(self):
         original = {'isError': True, 'content': [
             {'type': 'text', 'text': 'a' * 22000, '_meta': {'private': 'HIDDEN_PAYLOAD'}},

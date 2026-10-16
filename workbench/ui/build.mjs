@@ -18,6 +18,7 @@ const result = await build({
   entryNames: '[name]',
   chunkNames: '[name]-[hash]',
   legalComments: 'eof',
+  charset: 'utf8',
 });
 await copyFile(new URL('./src/index.html', import.meta.url), new URL('./dist/index.html', import.meta.url));
 const assets = Object.keys(result.metafile.outputs).map((file) => path.basename(file)).sort();
