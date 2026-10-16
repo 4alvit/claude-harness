@@ -100,9 +100,14 @@ Linux host. A terminal reached over SSH can host the parent, but SSH is not a
 distributed worker protocol. Preserve the terminal/process lifecycle when
 disconnecting and follow the normal job/uncertainty recovery procedure.
 
-The native-core CI jobs run on Ubuntu with Python 3.11 and 3.14.7, without FCC
-or other provider packages. They exercise installation, runner/coordinator,
-recovery and policy fixtures. CI does not install the proprietary Claude CLI
+The native-core CI jobs select Python 3.11 and 3.14.7 on the approved private
+Linux runner pool, with a fresh virtual environment per job and no FCC or other
+provider packages. They check that FCC cannot be imported and exercise
+installation, runner/coordinator, recovery and policy fixtures. The
+[private CI runner contract](DEVELOPMENT.md#private-ci-runner-contract) requires
+verified k3s placement, excludes `syn`, and provides no GitHub-hosted fallback.
+Configured labels do not establish that a runner has been registered or that
+these jobs have passed there. CI does not install the proprietary Claude CLI
 or make real authenticated model calls; run the documented smoke/delegation
 check on the actual Linux machine before treating it as ready.
 
