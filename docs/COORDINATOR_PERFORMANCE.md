@@ -38,8 +38,10 @@ read-only probe is selected again inside the actual write transaction.
 The lock file is permanent. Never remove it to release ownership: replacing
 its inode could split ownership between different files. The implementation
 checks lock identity and rejects unsafe paths. A process exit releases the
-kernel lock. EOF stops maintenance; work already being reconciled finishes
-under its existing ownership. Another initialized client can then take over.
+kernel lock. EOF requests maintenance shutdown; the lock remains held until
+the maintainer stops or its process exits. If that interrupts reconciliation,
+the next owner inspects the persisted state without replaying uncertain work.
+Another initialized client can then take over.
 There is no extra daemon, wall-clock leader lease or automatic idle disconnect
 that would cause a parent to reconnect repeatedly.
 
@@ -94,7 +96,8 @@ still requires stopping every old participant. See
 4. If the optional Workbench and isolated proxies are unused, stop them with
    their own controllers. The normal shared FCC service is separate.
 
-From the installation root, using its reviewed Python environment:
+On macOS, from the installation root, using its reviewed Python environment
+(Linux operators use the systemd procedure in [Workbench](WORKBENCH.md)):
 
 ```bash
 # This example uses the existing FCC-mode interpreter; native-only installs
