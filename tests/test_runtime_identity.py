@@ -1,11 +1,13 @@
 """Offline loaded-code identity and shared-pool fencing without model calls."""
 from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -65,6 +67,127 @@ class RuntimeIdentityTests(unittest.TestCase):
         self.assertTrue(fresh["mutation_allowed"])
         self.assertNotEqual(fresh["instance_id"], initial["instance_id"])
         self.assertIsNone(fresh["source_revision"])
+
+    def test_unchanged_diagnostics_do_not_read_source_but_mutations_do(self):
+        identity = self.identity()
+        with mock.patch.object(runtime, "_read_source", wraps=runtime._read_source) as read:
+            for _ in range(8):
+                state = identity.status()
+                self.assertTrue(state["mutation_allowed"])
+                self.assertEqual(state["source_check"], "metadata-cached")
+            read.assert_not_called()
+            identity.assert_current()
+            self.assertEqual(read.call_count, 3)
+            state = identity.status(strict=True)
+            self.assertEqual(state["source_check"], "content")
+            self.assertEqual(read.call_count, 6)
+
+    def test_unchanged_bytes_after_touch_are_still_current(self):
+        identity = self.identity()
+        before = identity.status()["current_source_sha256"]
+        info = self.code.stat()
+        os.utime(self.code, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000))
+        with mock.patch.object(runtime, "_read_source", wraps=runtime._read_source) as read:
+            state = identity.status()
+            self.assertTrue(state["mutation_allowed"])
+            self.assertEqual(state["current_source_sha256"], before)
+            self.assertEqual([call.args[0] for call in read.call_args_list], [self.code])
+        identity.assert_current()
+
+    def test_strict_mutation_check_never_trusts_diagnostic_metadata_cache(self):
+        # Model indistinguishable filesystem metadata. Even if diagnostics are
+        # fooled, bytes are independently checked before permission to mutate.
+        with mock.patch.object(runtime, "_file_signature", return_value=("same metadata",)):
+            identity = self.identity()
+            self.code.write_text("VALUE = 2\n")
+            self.assertTrue(identity.status()["mutation_allowed"])
+            with self.assertRaises(runtime.RuntimeMismatchError):
+                identity.assert_current()
+            self.assertFalse(identity.status()["mutation_allowed"])
+
+    def test_new_and_deleted_sources_invalidate_the_manifest(self):
+        identity = self.identity()
+        added = self.source / "lib/added.py"
+        added.write_text("VALUE = 2\n")
+        self.assertFalse(identity.status()["mutation_allowed"])
+        fresh = self.identity()
+        added.unlink()
+        self.assertFalse(fresh.status()["mutation_allowed"])
+        added.write_text("VALUE = 2\n")
+        with self.assertRaises(runtime.RuntimeMismatchError):
+            fresh.assert_current()
+
+    def test_replaced_source_symlink_and_missing_launcher_are_rejected(self):
+        identity = self.identity()
+        target = self.root / "external.py"
+        target.write_bytes(self.code.read_bytes())
+        self.code.unlink()
+        self.code.symlink_to(target)
+        self.assertFalse(identity.status()["mutation_allowed"])
+        self.code.unlink()
+        self.code.write_bytes(target.read_bytes())
+        fresh = self.identity()
+        (self.source / "bin/harness").unlink()
+        with self.assertRaises(runtime.RuntimeMismatchError):
+            fresh.assert_current()
+
+    def test_linked_source_directory_is_rejected(self):
+        identity = self.identity()
+        library = self.source / "lib"
+        target = self.root / "external-library"
+        library.rename(target)
+        library.symlink_to(target, target_is_directory=True)
+        self.assertFalse(identity.status()["mutation_allowed"])
+        with self.assertRaises(runtime.RuntimeMismatchError):
+            self.identity()
+
+    def test_change_during_content_scan_fails_closed(self):
+        identity = self.identity()
+        original_read = runtime._read_source
+        changed = False
+
+        def concurrent_change(path, signature):
+            nonlocal changed
+            result = original_read(path, signature)
+            if not changed:
+                changed = True
+                self.code.write_text("VALUE = 2\n")
+            return result
+
+        with mock.patch.object(runtime, "_read_source", side_effect=concurrent_change):
+            with self.assertRaises(runtime.RuntimeMismatchError):
+                identity.assert_current()
+        self.code.write_text("VALUE = 1\n")
+        self.assertFalse(identity.status()["mutation_allowed"])
+
+    def test_concurrent_diagnostics_do_not_clear_stale_latch(self):
+        identity = self.identity()
+        self.code.write_text("VALUE = 2\n")
+        entered, release = threading.Event(), threading.Event()
+        original_read = runtime._read_source
+
+        def delayed_read(path, signature):
+            if not entered.is_set():
+                entered.set()
+                if not release.wait(5):
+                    raise AssertionError("Test did not release source reader")
+            return original_read(path, signature)
+
+        with mock.patch.object(runtime, "_read_source", side_effect=delayed_read):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                first = executor.submit(identity.status)
+                try:
+                    self.assertTrue(entered.wait(5))
+                    self.code.write_text("VALUE = 1\n")
+                    second = executor.submit(identity.status)
+                finally:
+                    release.set()
+                self.assertFalse(first.result(5)["mutation_allowed"])
+                self.assertFalse(second.result(5)["mutation_allowed"])
+        with mock.patch.object(runtime, "_read_source") as read:
+            with self.assertRaises(runtime.RuntimeMismatchError):
+                identity.assert_current()
+            read.assert_not_called()
 
     def test_cached_executed_code_cannot_claim_current_disk_source(self):
         old_code = compile(self.code.read_bytes(), str(self.code), "exec")

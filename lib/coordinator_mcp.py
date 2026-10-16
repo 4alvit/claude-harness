@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import sys
 import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_REQUEST = 128 * 1024
@@ -19,6 +20,7 @@ PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 
 from coordinator_operations import MCP_NAMES, build_registry, mcp_tools, schema, string, integer
 from operation_contracts import parse_json, validate
+from coordinator_maintenance import MaintenanceLease
 
 TOOLS = mcp_tools()
 BY_NAME = {entry["name"]: entry for entry in TOOLS}
@@ -122,6 +124,7 @@ def main():
                           "protocol_versions": PROTOCOLS, "transport": "stdio", "worker_inheritance": False}))
         return
     from coordinator_jobs import Store
+    from runtime_identity import RuntimeMismatchError
     store = Store(args.state_dir, harness_root=ROOT, allowed_roots=args.allow_root, max_running=args.max_running,
                   backend=args.backend, auth=args.auth)
     server = Server(store)
@@ -142,14 +145,33 @@ def main():
             slots.release()
 
     def maintain():
-        while not stop.wait(2):
-            if server.initialized:
+        # A permanent kernel lock elects one maintainer across every stdio
+        # client sharing this pool. A closed/crashed owner releases it without
+        # PID guessing, lease expiry or another daemon process.
+        lease = None
+        next_warning = 0
+        try:
+            while not stop.wait(2):
+                if not server.initialized:
+                    continue
                 try:
-                    store.tick()
+                    if lease is None:
+                        lease = MaintenanceLease(store.state_dir)
+                    if lease.acquire():
+                        store.tick()
+                except RuntimeMismatchError:
+                    print("Coordinator runtime changed; reconnect this client before mutations.", file=sys.stderr)
+                    break
                 except Exception:
-                    print("Coordinator reconciliation deferred; inspect local state.", file=sys.stderr)
+                    if time.monotonic() >= next_warning:
+                        print("Coordinator reconciliation deferred; inspect local state.", file=sys.stderr)
+                        next_warning = time.monotonic() + 60
+        finally:
+            if lease is not None:
+                lease.close()
 
-    threading.Thread(target=maintain, daemon=True).start()
+    maintenance = threading.Thread(target=maintain, daemon=True, name="coordinator-maintenance")
+    maintenance.start()
     # Admission matches each pool's capacity: excess requests are rejected, not
     # queued, and long polls cannot consume the control tools' reserved workers.
     with (
@@ -189,6 +211,10 @@ def main():
                     emit(server.handle(request))
         finally:
             stop.set()
+            # Release ownership before waiting for in-flight protocol workers.
+            # A maintainer already reconciling must finish before its lock can
+            # be released; its thread owns that lifetime, never the reader.
+            maintenance.join(timeout=1)
 
 
 if __name__ == "__main__":

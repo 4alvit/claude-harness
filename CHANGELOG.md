@@ -6,6 +6,18 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — inexpensive idle coordinator
+
+- Share background queue maintenance across stdio clients using one permanent
+  kernel lock per pool, with owner handoff on disconnect or process exit.
+- Avoid writer transactions and runtime content scans when no work is
+  actionable. Preserve uncertain reservations, inspect evidence/ownership
+  changes and periodically audit unchanged uncertain work without replay.
+- Cache source digests for read-only diagnostics while retaining complete
+  content verification before mutations and the permanent stale-runtime latch.
+- Add an isolated multi-client CPU benchmark and document safe stopping,
+  resumption, ownership and measurement limits.
+
 ## Unreleased — installation recovery, languages and documentation
 
 - Recover the narrowly recognized empty Git init/fetch state left by an
