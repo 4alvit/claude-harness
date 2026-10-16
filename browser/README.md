@@ -256,3 +256,35 @@ APIs.
 For separate page development, Chrome DevTools MCP can also
 [connect to an existing Chrome 144+ session with explicit permission](https://developer.chrome.com/docs/devtools/agents/get-started/configuration).
 Our browser profile uses the extension APIs needed to manage actual tab groups.
+
+
+## Browser acceptance
+
+`acceptance.cjs` loads the actual MV3 background, controller, isolated content
+script and popup in a fresh Chromium profile. Ten scenarios exercise tab and
+group ownership, observe-only denial, real form snapshots and edits, wrapping
+labels, stale DOM identity, scrolling, privileged-URL rejection and cleanup.
+The production extension files are hashed into the evidence.
+
+Only the native messaging transport is synthetic: a temporary extension copy
+replaces `connectNative` before background startup. It never connects to an
+installed native host. That copy grants access only to a disposable loopback
+fixture. It uses no existing browser profile, signed-in account or real website.
+Unexpected external requests fail acceptance; traces and failures are retained.
+Native protocol unit tests remain separate and mandatory.
+
+The shared CI pipeline runs current Chromium on Linux, Windows and macOS for
+PRs and pushes. Scheduled and manual runs cover three pinned browser generations
+on all three operating systems (nine targets). Firefox/WebKit and branded Chrome
+are excluded because this harness tests Chromium extension side-loading; it does
+not claim those engines support this extension. Isolated Playwright locks under
+`tools/browser-compatibility/` preserve the historical browser generations.
+
+To reproduce one target after installing its locked Playwright dependencies and
+browser, set `CI_PLAYWRIGHT_MODULE` to its absolute `node_modules/playwright` path,
+`CI_BROWSER_ENGINE=chromium`, `CI_BROWSER_DIAGNOSTICS` to an empty evidence
+directory, and `CI_BROWSER_EVIDENCE` to a JSON path inside that directory, then run
+`node browser/acceptance.cjs`. Never point the harness at a personal profile.
+
+The `CI gate` job requires native-core, fixtures and browser acceptance to succeed;
+no failed or skipped browser row is converted into a pass.
