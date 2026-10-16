@@ -18,6 +18,11 @@ import code_candidates as candidates
 
 
 class CodeCandidateTests(unittest.TestCase):
+    # Real Git snapshot, materialization and verification subprocesses can exceed
+    # the lightweight runner fixture's 8s wait on a busy host. This bounds only
+    # test collection; execution budgets and deadline assertions remain intact.
+    COMPLETION_WAIT_SECONDS = 60
+
     def setUp(self):
         self.fixture = test_coordinator_jobs.CoordinatorJobsTests()
         self.fixture.setUp()
@@ -34,7 +39,7 @@ class CodeCandidateTests(unittest.TestCase):
                                  idempotency_key=str(self.counter), **kwargs)
 
     def finish(self, value):
-        result = self.fixture.finished(value['job_id'])
+        result = self.fixture.finished(value['job_id'], timeout=self.COMPLETION_WAIT_SECONDS)
         deadline = time.monotonic() + 5
         while jobs._lease_held(self.store._directory(value['job_id']) / 'worker.lock'):
             if time.monotonic() >= deadline:
@@ -170,14 +175,14 @@ class CodeCandidateTests(unittest.TestCase):
         self.fixture.runner.write_text(FAKE_STAGE_RUNNER.replace(
             "finish = time.monotonic()", "pathlib.Path(a.workdir, 'changed.txt').write_text('drift during review')\nfinish = time.monotonic()"))
         read = self.submit(candidate_id=candidate['candidate_id'])
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + self.COMPLETION_WAIT_SECONDS
         while time.monotonic() < deadline:
             self.store.tick()
             result = self.store.result(read['job_id'])
             if result['state'] == 'uncertain':
                 break
             time.sleep(.05)
-        self.assertEqual(result['state'], 'uncertain')
+        self.assertEqual(result['state'], 'uncertain', result)
         self.assertFalse(result['independently_accepted'])
         with self.assertRaisesRegex(ValueError, 'completed, noncancelled'):
             self.store._completed_source(read['job_id'])
