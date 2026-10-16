@@ -5,6 +5,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: "23 7 * * 2"
 
 permissions:
   contents: read
@@ -69,7 +71,40 @@ jobs:
           FCC_PYTHON="$(command -v python)"
           export FCC_PYTHON
           export HARNESS_ARTIFACT_PYTHON="$FCC_PYTHON"
-          export HARNESS_TEST_SOFFICE="$(command -v soffice)"
+          HARNESS_TEST_SOFFICE="$(command -v soffice)"
+          export HARNESS_TEST_SOFFICE
           export HARNESS_TEST_HEADLESS=1
           export HARNESS_TEST_REA=1
           bash scripts/test.sh -v
+
+  browser-compatibility:
+    name: Extension browser acceptance
+    uses: victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@d1bab20ac35bf75398a6a89ff59db113a2c82301
+    permissions:
+      contents: read
+    with:
+      node-version: '24'
+      run-node-ci: false
+      browser-matrix-file: .github/browser-compatibility.json
+      browser-prepare-command: node --check browser/acceptance.cjs
+      browser-test-command: node browser/acceptance.cjs
+      browser-extended: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+
+  ci-gate:
+    name: CI gate
+    if: always()
+    needs: [native-core, fixtures, browser-compatibility]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every check
+        env:
+          CHECK_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os
+          results = json.loads(os.environ['CHECK_RESULTS'])
+          failed = {name: job['result'] for name, job in results.items() if job['result'] != 'success'}
+          if failed:
+              raise SystemExit(f'Required checks did not succeed: {failed}')
+          PYTHON
