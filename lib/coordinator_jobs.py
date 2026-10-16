@@ -48,6 +48,7 @@ MAX_TASK_BYTES = 32 * 1024
 MAX_CRITERIA_BYTES = 8 * 1024
 MAX_OUTSTANDING = 100
 START_GRACE_SECONDS = 10
+UNCERTAIN_AUDIT_SECONDS = 60
 
 # Freeze before any Store is constructed; cached modules cannot relabel themselves.
 _RUNTIME = runtime_identity.capture(SOURCE_ROOT, {"lib/coordinator_jobs.py": sys._getframe().f_code})
@@ -139,6 +140,8 @@ class Store:
         self.runtime = _RUNTIME
         self.runtime.assert_current()
         self._initializing = True
+        self._maintenance_lock = threading.Lock()
+        self._uncertain_observations = {}
         self.harness_root = Path(harness_root).expanduser().resolve(strict=True)
         self.execution = execution_backend.resolve_settings(self.harness_root, backend, auth)
         if self.execution["backend"] == "claude-native":
@@ -304,7 +307,7 @@ class Store:
                 "max_task_utf8_bytes": MAX_TASK_BYTES, "max_acceptance_utf8_bytes": MAX_CRITERIA_BYTES,
                 "max_wait_seconds": 30, "filesystem_not_sandbox": True,
                 "dispatch": "at-most-once; uncertain jobs are never automatically retried",
-                "queue_progress": "submit dispatches available slots; a coordinator background tick services queued jobs and crash recovery",
+                "queue_progress": "submit dispatches available slots; one elected coordinator per pool maintains queued jobs and crash recovery",
                 "desktop_concurrency": 1,
                 "independent_acceptance": "Coordinator must verify evidence; self-reports are not acceptance",
                 "nested_coordinator": False,
@@ -1081,6 +1084,11 @@ class Store:
         self._uncertain(job_id, "Dispatch ownership was lost; execution may have started. No automatic replay; inspect the run and worktree")
 
     def _uncertain(self, job_id, reason):
+        # Repeated observation is not a state change and must not acquire a
+        # writer transaction, update the WAL or rehash runtime source.
+        row = self._job(job_id)
+        if row["state"] in TERMINAL or row["state"] == "uncertain":
+            return
         with self._db() as db:
             self._begin_write(db)
             row = self._job(job_id, db)
@@ -1089,46 +1097,120 @@ class Store:
                 self._event(db, job_id, "uncertain", {"reason": reason})
             self._commit_write(db)
 
+    def _uncertain_observation(self, row):
+        """Cheap wakeup hints, never evidence of success or lost ownership.
+
+        Rich file metadata detects ordinary late evidence/repair; shared lock
+        probes detect owners exiting without changing a file. A periodic full
+        audit also covers provenance outside these two evidence directories.
+        Every actual reconciliation still validates the original evidence.
+        """
+        directory = self.state_dir / "jobs" / row["job_id"]
+        run = self.harness_root / ".runs" / row["run_id"]
+        paths = [directory, run]
+        paths += [directory / name for name in ("launch-contract.json", "prelaunch-failure.json", "runner-exit.json")]
+        paths += [run / name for name in ("status.json", "result.json", "task.md", "command.json", "worker-report.json")]
+        signature = [row["updated_at"], row["cancel_requested"]]
+        for path in paths:
+            try:
+                value = path.lstat()
+                signature.append((value.st_dev, value.st_ino, value.st_mode, value.st_size,
+                                  value.st_mtime_ns, value.st_ctime_ns))
+            except FileNotFoundError:
+                signature.append(None)
+        for name in ("worker.lock", "execution.lock"):
+            try:
+                fd = os.open(directory / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+            except FileNotFoundError:
+                signature.append(False)
+                continue
+            try:
+                value = os.fstat(fd)
+                if not stat.S_ISREG(value.st_mode) or value.st_uid != os.getuid() or value.st_nlink != 1:
+                    raise ValueError("Job ownership probe requires an owned regular lock file")
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    signature.append(False)
+                except BlockingIOError:
+                    signature.append(True)
+            finally:
+                os.close(fd)
+        return tuple(signature)
+
     def tick(self):
-        """Reconcile and reserve capacity atomically, then launch outside the DB."""
-        self.assert_runtime_current()
-        with self._db() as db:
-            rows = [dict(row) for row in db.execute("SELECT * FROM jobs WHERE state IN ('dispatching','running','cancelling','uncertain')")]
-        for row in rows:
-            self._reconcile(row)
-        return self._dispatch_queued()
+        """Reconcile actionable work, reserve atomically, launch outside the DB.
+
+        An idle tick reads only job state and optional uncertainty wakeup hints.
+        It neither opens a writer nor performs runtime content verification.
+        Mutation paths retain their complete runtime and pool checks.
+        """
+        if not self._maintenance_lock.acquire(blocking=False):
+            return {"dispatched": []}
+        try:
+            with self._db(readonly=True) as db:
+                rows = [dict(row) for row in db.execute("SELECT * FROM jobs WHERE state IN ('dispatching','running','cancelling','uncertain')")]
+            uncertain = {row["job_id"] for row in rows if row["state"] == "uncertain"}
+            self._uncertain_observations = {key: value for key, value in self._uncertain_observations.items() if key in uncertain}
+            for row in rows:
+                if row["state"] == "uncertain":
+                    observation = self._uncertain_observation(row)
+                    previous, due = self._uncertain_observations.get(row["job_id"], (None, 0))
+                    if observation == previous and time.monotonic() < due:
+                        continue
+                    self._reconcile(row)
+                    self._uncertain_observations[row["job_id"]] = (
+                        self._uncertain_observation(row), time.monotonic() + UNCERTAIN_AUDIT_SECONDS)
+                else:
+                    self._reconcile(row)
+            return self._dispatch_queued()
+        finally:
+            self._maintenance_lock.release()
+
+    def _dispatch_candidates(self, db):
+        active = db.execute("SELECT request FROM jobs WHERE state IN ('dispatching','running','cancelling','uncertain')").fetchall()
+        capacity = max(0, self.max_running - len(active))
+        def desktop_request(row):
+            request = json.loads(row["request"])
+            return tool_capabilities.requirements(request["profile"], request["only_tools"])["desktop_lock"]
+        desktop_busy = any(desktop_request(row) for row in active)
+        queued = db.execute("SELECT job_id,request FROM jobs WHERE state='queued' ORDER BY created_at LIMIT 100").fetchall()
+        expired, reserved = [], []
+        for row in queued:
+            request = json.loads(row["request"])
+            if request.get("dispatch_deadline") is not None and request["dispatch_deadline"] - time.time() < .1:
+                expired.append(row["job_id"])
+                continue
+            if not capacity:
+                continue
+            desktop = tool_capabilities.requirements(request["profile"], request["only_tools"])["desktop_lock"]
+            if desktop and desktop_busy:
+                continue
+            desktop_busy = desktop_busy or desktop
+            capacity -= 1
+            reserved.append(row["job_id"])
+        return expired, reserved
 
     def _dispatch_queued(self):
+        # This snapshot is only an idle fast path. Any available work is
+        # selected again under BEGIN IMMEDIATE, preserving shared reservations.
+        with self._db(readonly=True) as db:
+            if not db.execute("SELECT 1 FROM jobs WHERE state='queued' LIMIT 1").fetchone():
+                return {"dispatched": []}
+            expired, reserved = self._dispatch_candidates(db)
+        if not expired and not reserved:
+            return {"dispatched": []}
         self.assert_runtime_current()
-        reserved = []
         with self._db() as db:
             self._begin_write(db)
-            active = db.execute("SELECT request FROM jobs WHERE state IN ('dispatching','running','cancelling','uncertain')").fetchall()
-            capacity = max(0, self.max_running - len(active))
-            def desktop_request(row):
-                request = json.loads(row["request"])
-                return tool_capabilities.requirements(request["profile"], request["only_tools"])["desktop_lock"]
-            desktop_busy = any(desktop_request(row) for row in active)
-            queued = db.execute("SELECT job_id,request FROM jobs WHERE state='queued' ORDER BY created_at LIMIT 100").fetchall()
-            for row in queued:
-                request = json.loads(row["request"])
-                if request.get("dispatch_deadline") is not None and request["dispatch_deadline"] - time.time() < .1:
-                    reason = "Workflow time budget expired before dispatch; no runner was started"
-                    db.execute("UPDATE jobs SET state='failed',reason=?,updated_at=? WHERE job_id=?",
-                               (reason, _now(), row["job_id"]))
-                    self._event(db, row["job_id"], "failed", {"reason": reason})
-                    continue
-                if not capacity:
-                    continue
-                desktop = tool_capabilities.requirements(request["profile"], request["only_tools"])["desktop_lock"]
-                if desktop and desktop_busy:
-                    continue
-                desktop_busy = desktop_busy or desktop
-                capacity -= 1
-                job_id = row["job_id"]
+            expired, reserved = self._dispatch_candidates(db)
+            for job_id in expired:
+                reason = "Workflow time budget expired before dispatch; no runner was started"
+                db.execute("UPDATE jobs SET state='failed',reason=?,updated_at=? WHERE job_id=?",
+                           (reason, _now(), job_id))
+                self._event(db, job_id, "failed", {"reason": reason})
+            for job_id in reserved:
                 db.execute("UPDATE jobs SET state='dispatching',dispatch_time=?,updated_at=? WHERE job_id=?", (time.time(), _now(), job_id))
                 self._event(db, job_id, "dispatching")
-                reserved.append(job_id)
             self._commit_write(db)
         for job_id in reserved:
             try:

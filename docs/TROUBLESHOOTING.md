@@ -376,6 +376,12 @@ coordinator to reconnect with the **same** state directory/policy. There is no
 standalone scheduler daemon or cross-machine queue. An individual
 `harness_wait` call only observes events; it is not a forced dispatch command.
 
+One initialized client holds the pool's `maintenance.lock`; the other clients
+wait without polling SQLite. Never delete that file to force a new owner:
+ownership belongs to its kernel lock, not its existence or a recorded PID.
+For high CPU or battery use while no jobs are active, follow
+[idle coordinator diagnosis](COORDINATOR_PERFORMANCE.md#stop-an-unused-installation).
+
 The pool serializes `observe`, `desktop`, `browser` and `full` jobs. The runner
 also uses `~/.local/state/claude-harness/desktop.lock`, so direct runs outside
 the queue can occupy the same desktop. Use `bin/harness list --limit 10` and the

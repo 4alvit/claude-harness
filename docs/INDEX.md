@@ -144,6 +144,8 @@ remain the worker's default guidance.
   persistence, context and independent acceptance.
 - [Durable code workflows](CODE_WORKFLOWS.md): immutable code candidates,
   bounded implementation/review/repair, host checks and restart recovery.
+- [Coordinator idle operation](COORDINATOR_PERFORMANCE.md): shared maintenance
+  ownership, safe stopping, strict runtime guards and repeatable CPU measurement.
 - [Coordinator API](COORDINATOR_API.md): exact fields/defaults/bounds, state
   machine, browser continuation, compact handoffs, event cursors, memory and recovery.
 - [Results](RESULTS.md): structured reports, process status and acceptance.
