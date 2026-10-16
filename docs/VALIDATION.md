@@ -52,8 +52,8 @@ the basis of its report. The maintained German, Spanish and French UI catalogs
 were then written and reviewed by separate agents. The initial exploratory full
 test run overlapped source edits: the coordinator correctly rejected its stale
 loaded fingerprint. That run is not final acceptance and the identity guard was
-not weakened. Final immutable-source checks and publication are recorded with
-the corresponding pull request.
+not weakened. Final immutable-source checks and publication are recorded in
+[PR #31](https://github.com/4alvit/claude-harness/pull/31).
 
 Source publication is separate from updating the shared running installation.
 The existing FCC services were not replaced during source recovery, and the
