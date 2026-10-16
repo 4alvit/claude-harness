@@ -15,7 +15,7 @@ El modo nativo no necesita FCC, OpenCode, agy ni una pasarela.
 
 - [Instalación en español](docs/i18n/es/INSTALLATION.md) y [operación y diagnóstico](docs/i18n/es/OPERATIONS.md).
 - [Guía nativa completa](docs/NATIVE_CLAUDE.md), [instalación FCC](docs/INSTALLATION.md) y [campañas de mantenimiento](docs/REPOSITORY_MAINTENANCE.md).
-- [Arquitectura](docs/ARCHITECTURE.md), [fuentes de la wiki](docs/wiki/Home.md) e [índice](docs/INDEX.md).
+- [Arquitectura](docs/ARCHITECTURE.md), [fuentes de la wiki](docs/wiki/Home-es.md) e [índice](docs/INDEX.md).
 
 Las referencias técnicas canónicas están en inglés. El [registro de cambios](CHANGELOG.md)
 describe las novedades; la [validación](docs/VALIDATION.md) recoge pruebas fechadas
@@ -233,7 +233,7 @@ CI correcto y merge autorizado no sustituyen la instalación posterior.
 
 ## Mapa de documentación
 
-- [Índice](docs/INDEX.md) · [arquitectura](docs/ARCHITECTURE.md) · [wiki](docs/wiki/Home.md).
+- [Índice](docs/INDEX.md) · [arquitectura](docs/ARCHITECTURE.md) · [wiki](docs/wiki/Home-es.md).
 - [Instalación en español](docs/i18n/es/INSTALLATION.md) · [operación en español](docs/i18n/es/OPERATIONS.md).
 - [Nativo](docs/NATIVE_CLAUDE.md) · [FCC](docs/INSTALLATION.md) · [diagnóstico](docs/TROUBLESHOOTING.md).
 - [API](docs/COORDINATOR_API.md) · [flujos de código](docs/CODE_WORKFLOWS.md) · [campañas](docs/REPOSITORY_MAINTENANCE.md).

@@ -15,7 +15,7 @@ Apple Silicon. Le mode natif ne nécessite ni FCC, ni OpenCode, ni agy, ni passe
 
 - [Installation en français](docs/i18n/fr/INSTALLATION.md) et [exploitation et dépannage](docs/i18n/fr/OPERATIONS.md).
 - [Guide natif complet](docs/NATIVE_CLAUDE.md), [installation FCC](docs/INSTALLATION.md) et [campagnes de maintenance](docs/REPOSITORY_MAINTENANCE.md).
-- [Architecture](docs/ARCHITECTURE.md), [sources du wiki](docs/wiki/Home.md) et [index](docs/INDEX.md).
+- [Architecture](docs/ARCHITECTURE.md), [sources du wiki](docs/wiki/Home-fr.md) et [index](docs/INDEX.md).
 
 Les références techniques canoniques restent en anglais. Le [journal des modifications](CHANGELOG.md)
 décrit les évolutions ; la [validation](docs/VALIDATION.md) conserve des essais datés
@@ -235,7 +235,7 @@ CI réussi et fusion autorisée ne remplacent pas l'installation ultérieure.
 
 ## Plan de la documentation
 
-- [Index](docs/INDEX.md) · [architecture](docs/ARCHITECTURE.md) · [wiki](docs/wiki/Home.md).
+- [Index](docs/INDEX.md) · [architecture](docs/ARCHITECTURE.md) · [wiki](docs/wiki/Home-fr.md).
 - [Installation française](docs/i18n/fr/INSTALLATION.md) · [exploitation française](docs/i18n/fr/OPERATIONS.md).
 - [Natif](docs/NATIVE_CLAUDE.md) · [FCC](docs/INSTALLATION.md) · [dépannage](docs/TROUBLESHOOTING.md).
 - [API](docs/COORDINATOR_API.md) · [flux de code](docs/CODE_WORKFLOWS.md) · [campagnes](docs/REPOSITORY_MAINTENANCE.md).

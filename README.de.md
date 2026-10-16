@@ -15,7 +15,7 @@ auf Apple Silicon. Der native Betrieb benötigt weder FCC noch OpenCode, agy ode
 
 - [Installation auf Deutsch](docs/i18n/de/INSTALLATION.md) und [Betrieb und Fehlerbehebung](docs/i18n/de/OPERATIONS.md).
 - [Vollständige native Anleitung](docs/NATIVE_CLAUDE.md), [FCC-Installation](docs/INSTALLATION.md) und [Wartungskampagnen](docs/REPOSITORY_MAINTENANCE.md).
-- [Architektur](docs/ARCHITECTURE.md), [Wiki-Quellen](docs/wiki/Home.md) und [Dokumentationsindex](docs/INDEX.md).
+- [Architektur](docs/ARCHITECTURE.md), [Wiki-Quellen](docs/wiki/Home-de.md) und [Dokumentationsindex](docs/INDEX.md).
 
 Die technischen Referenzen sind auf Englisch maßgeblich. Das [Changelog](CHANGELOG.md)
 beschreibt Änderungen; [Validierung](docs/VALIDATION.md) dokumentiert datierte
@@ -234,7 +234,7 @@ und autorisiertes Merge ersetzen die anschließende Installation nicht.
 
 ## Dokumentationsübersicht
 
-- [Gesamtindex](docs/INDEX.md) · [Architektur](docs/ARCHITECTURE.md) · [Wiki](docs/wiki/Home.md).
+- [Gesamtindex](docs/INDEX.md) · [Architektur](docs/ARCHITECTURE.md) · [Wiki](docs/wiki/Home-de.md).
 - [Deutsche Installation](docs/i18n/de/INSTALLATION.md) · [deutscher Betrieb](docs/i18n/de/OPERATIONS.md).
 - [Native](docs/NATIVE_CLAUDE.md) · [FCC](docs/INSTALLATION.md) · [Fehlerbehebung](docs/TROUBLESHOOTING.md).
 - [Koordinator-API](docs/COORDINATOR_API.md) · [Code-Workflows](docs/CODE_WORKFLOWS.md) · [Kampagnen](docs/REPOSITORY_MAINTENANCE.md).
