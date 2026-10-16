@@ -241,6 +241,62 @@ settings, other clients, or the local Ollama installation. Startup generates
 private management, JWT and storage-encryption secrets and binds to
 `127.0.0.1:20138`. Keep this directory private; it contains credentials and logs.
 
+### Run installation from your own terminal
+
+If npm works in your terminal but the agent's process receives `ENOTCONN`, run
+the same pinned installer from that terminal:
+
+```bash
+cd /path/to/claude-harness
+bash scripts/install-gateway-direct.sh
+```
+
+This wrapper checks direct access to the official npm registry, builds the pilot,
+and runs its isolated synthetic checks. It stops at the first failure and does
+not import provider credentials, start a persistent gateway, reconfigure FCC,
+or start the local model. No MCP disconnection is needed for this optional build;
+it does not replace the running harness source. Node, npm, Git and Python 3 must
+already be available. `HARNESS_PYTHON` can select the Python executable.
+
+DIRECT means no proxy: the wrapper removes HTTP proxy environment variables and
+uses private npm configuration with `proxy=null`, `https-proxy=null` and
+`NO_PROXY=*`. Do not use the literal npm option `--proxy=direct`: npm expects a URL
+and warns that this value is invalid. Global npm settings are not changed.
+
+Each invocation prints a private log directory under
+`.state/gateway-pilot/terminal-runs/`. It contains `terminal.log`, `exit-code` and
+`result.json`, plus `install.json` and/or `check.json` for the steps executed.
+The receipt records the selected mode, last stage, exit status, direct network
+mode and whether synthetic checks passed. `live_model_accepted` remains false:
+this script never performs live-provider acceptance. The detailed build log
+remains `.state/gateway-pilot/install.log`. Failed step output is printed with
+its saved path. A failure to preserve required receipts also makes the run fail.
+
+The synthetic check prints its retained evidence directory. A nonzero exit code
+means the build or checks have not been accepted. To repeat checks after a
+successful build without downloading or rebuilding:
+
+```bash
+bash scripts/install-gateway-direct.sh --check-only
+```
+
+To build without launching the temporary synthetic-check gateway:
+
+```bash
+bash scripts/install-gateway-direct.sh --install-only
+```
+
+This mode does not report synthetic acceptance. Run `--check-only` later before
+a live experiment. It still requires npm/Git/Node/Python and direct registry
+access; `--check-only` needs the existing build, Node/Git/Python but skips npm.
+
+After an interrupted initial fetch, installation can resume only the owned,
+empty checkout whose Git metadata matches the expected origin and exact fetched
+pin. Unexpected files, refs, index state, redirects or custom Git configuration
+are preserved and rejected rather than reset or removed. Inspect the saved
+failure receipt and build log before repair. A log ending during fetch alone
+does not establish why the earlier process was interrupted.
+
 `check` uses a separate temporary data directory with a synthetic loopback
 provider. It records tool round-trip, stream, rate-limit, truncation and content
 preservation evidence. It must finish successfully before any live experiment.

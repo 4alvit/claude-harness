@@ -23,7 +23,7 @@ async function fixture(t, setup = {}) {
     task: `Task ${id.toUpperCase()}`, status: ['running', 'uncertain'].includes(id) ? id : 'completed',
     output: `RAW-${id.toUpperCase()}`, created_at: '2026-10-09T12:00:00Z', exit_code: 0 }));
   const state = { authenticated: true, failResult: false, failArtifact: false, jobs, requests, held, errors, mutations,
-    projects: setup.projects || [{ id: 'workspace', name: 'Fixture workspace', path: '/fixture', isolation: 'host' }],
+    projects: setup.projects || [{ id: 'workspace', name: setup.projectName || 'Fixture workspace', path: '/fixture', isolation: 'host' }],
     providers: setup.providers || [{ id: 'fcc', name: 'FCC', available: true, cost_class: 'fixture' }], plans: setup.plans || [],
     comparisons: [], deliveries: [], comparisonRequests: [], failNextComparisonResponse: false };
   const files = [
@@ -35,7 +35,7 @@ async function fixture(t, setup = {}) {
   const send = (response, payload, status = 200) => { response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(payload)); };
   const result = (job) => ({ job_id: job.id, status: job.status, report_source: 'fixture', independently_accepted: job.status === 'accepted',
     notices: ['Fixture evidence only.'], artifacts_truncated: false,
-    report: job.id === 'job-running' ? null : { outcome: 'succeeded', summary: `REPORT-${job.id} <script>window.unsafe=true</script>`, evidence: ['Observed fixture output'], changes: ['Prepared example artifact'], blockers: [] },
+    report: job.id === 'job-running' ? null : { outcome: 'succeeded', summary: setup.reportSummary || `REPORT-${job.id} <script>window.unsafe=true</script>`, evidence: ['Observed fixture output'], changes: ['Prepared example artifact'], blockers: [] },
     artifacts: job.id === 'job-a' ? files.map(({ body, ...file }) => ({ ...file, bytes: Buffer.byteLength(body), sha256: 'a'.repeat(64) })) : [] });
   const respond = async (request, response) => {
     const url = new URL(request.url, 'http://fixture'); requests.push(url.pathname);
@@ -79,7 +79,7 @@ async function fixture(t, setup = {}) {
       return send(response, comparison);
     }
     if (url.pathname === '/api/state') return send(response, { csrf_token: 'fixture-csrf', projects: state.projects,
-      providers: state.providers, jobs, terminals: [], commands: [], plans: state.plans, environments: [], environment_capability: { available: false } });
+      providers: state.providers, jobs, terminals: setup.terminals || [], commands: setup.commands || [], plans: state.plans, environments: [], environment_capability: { available: false } });
     if (url.pathname.startsWith('/api/plans/')) {
       const plan = state.plans.find((item) => item.id === url.pathname.split('/')[3]);
       return send(response, plan || { error: 'Missing plan' }, plan ? 200 : 404);
@@ -117,9 +117,10 @@ async function fixture(t, setup = {}) {
   };
   const server = http.createServer((request, response) => respond(request, response).catch((error) => { errors.push(error.message); if (!response.headersSent) response.writeHead(500); response.end(); }));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const origin = `http://127.0.0.1:${server.address().port}`, context = await browser.newContext({ viewport: { width: 1280, height: 950 } });
+  const origin = `http://127.0.0.1:${server.address().port}`, context = await browser.newContext({ viewport: { width: 1280, height: 950 }, locale: setup.locale || 'en-US' });
   await context.route('**/*', (route) => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
   const page = await context.newPage(); page.on('pageerror', (error) => errors.push(error.message));
+  if (setup.websocket) await page.routeWebSocket('**/api/terminals/**/ws?*', setup.websocket);
   page.setDefaultTimeout(10000);
   t.after(async () => { await context.close(); server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); assert.deepEqual(errors, []); });
   await page.goto(origin); await page.waitForSelector('#app:not([hidden])');
@@ -417,3 +418,144 @@ test('comparison create retries keep identity after closing and enforce UTF-8 li
   assert.equal(f.state.comparisonRequests[0].idempotency_key, f.state.comparisonRequests[1].idempotency_key);
   assert.equal(await page.locator('#comparison-choice').inputValue(), '');
 });
+
+test('English stays lean; Russian changes labels without changing evidence or API identities', async (t) => {
+  const f = await fixture(t, { projectName: 'New job', reportSummary: 'Needs review' }), { page } = f;
+  assert.equal(f.requests.some((name) => /\/ru-[\w-]+\.js$/.test(name)), false);
+  await page.locator('.topbar-meta [data-locale-select]').selectOption('ru');
+  await page.waitForFunction(() => document.documentElement.lang === 'ru');
+  assert.ok(f.requests.some((name) => /\/ru-[\w-]+\.js$/.test(name)));
+  assert.equal(await page.locator('#new-job').textContent(), 'Новая задача');
+  assert.equal(await page.locator('#project-name').textContent(), 'New job');
+  assert.equal(await page.locator('#new-terminal').textContent(), 'Новый терминал');
+  assert.equal(await page.locator('#app [data-locale-select]').getAttribute('aria-label'), 'Язык интерфейса');
+  assert.equal(await page.evaluate(() => localStorage.getItem('harness-workbench.locale')), 'ru');
+  assert.equal(await page.locator('#job-list .job-status').first().textContent(), 'Ожидает проверки');
+  await page.locator('#job-list [data-card-key="job-a"]').click();
+  await page.locator('.result-summary').getByText('Needs review', { exact: true }).waitFor();
+  assert.equal(await page.locator('#job-detail-task').textContent(), 'Task A');
+  await page.locator('#job-raw-details > summary').click();
+  assert.equal(await page.locator('#job-detail-output').textContent(), 'RAW-A');
+  await page.getByRole('button', { name: 'Просмотр notes.txt', exact: true }).click();
+  await page.getByText('TEXT-A', { exact: false }).waitFor();
+  assert.equal(await page.locator('.result-preview img').count(), 0);
+  await f.close();
+  await page.locator('#compare-results').click();
+  await page.locator('#comparison-criterion').fill('Keep {name} and <text> unchanged');
+  await page.getByRole('button', { name: 'Скрыть авторов и сравнить', exact: true }).click();
+  await page.getByRole('region', { name: 'Вариант A', exact: true }).waitFor();
+  assert.equal(await page.locator('.comparison-text').first().textContent(), 'Answer A <img src=x onerror="window.unsafe=true">');
+  assert.equal(f.state.comparisonRequests[0].criterion, 'Keep {name} and <text> unchanged');
+  assert.deepEqual(f.state.comparisonRequests[0].job_ids, ['job-a', 'job-b']);
+  await page.locator('#comparison-dialog').getByRole('button', { name: 'Закрыть', exact: true }).click();
+  await page.locator('#open-access').click();
+  await page.locator('#access-content:not([hidden])').waitFor();
+  assert.equal(await page.locator('#access-title').textContent(), 'Доступ');
+  await page.locator('#access-dialog [data-close]').click();
+  await page.reload(); await page.waitForSelector('#app:not([hidden])');
+  assert.equal(await page.locator('html').getAttribute('lang'), 'ru');
+  if (process.env.WORKBENCH_UI_TEST_ARTIFACTS) await page.screenshot({ path: path.join(process.env.WORKBENCH_UI_TEST_ARTIFACTS, 'i18n-ru-desktop.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+  for (const button of await page.locator('.workspace-actions button').all()) {
+    const bounds = await button.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390, 'Every workspace action is visible without clipping');
+  }
+  if (process.env.WORKBENCH_UI_TEST_ARTIFACTS) await page.screenshot({ path: path.join(process.env.WORKBENCH_UI_TEST_ARTIFACTS, 'i18n-ru-mobile.png') });
+  await page.locator('.topbar-meta [data-locale-select]').selectOption('en');
+  await page.waitForFunction(() => document.documentElement.lang === 'en');
+  assert.equal(await page.locator('#new-job').textContent(), 'New job');
+  assert.equal(await page.locator('#project-name').textContent(), 'New job');
+});
+
+test('Russian browser preference reaches login; static controls stay translated after switching', async (t) => {
+  const f = await fixture(t, { locale: 'ru-RU' }), { page } = f;
+  assert.equal(await page.locator('html').getAttribute('lang'), 'ru');
+  assert.equal(await page.evaluate(() => localStorage.getItem('harness-workbench.locale')), null);
+  f.state.authenticated = false;
+  await page.locator('#open-access').click(); await page.waitForSelector('#login-screen:not([hidden])');
+  assert.equal(await page.locator('label[for="login-token"]').textContent(), 'Токен доступа');
+  assert.equal(await page.locator('#login-token').getAttribute('placeholder'), 'Вставьте токен Workbench');
+  assert.deepEqual(await page.locator('#login-token-help code').allTextContents(), ['bin/workbench open', 'bin/workbench token', '127.0.0.1']);
+  if (process.env.WORKBENCH_UI_TEST_ARTIFACTS) await page.screenshot({ path: path.join(process.env.WORKBENCH_UI_TEST_ARTIFACTS, 'i18n-ru-login.png') });
+  await page.locator('#login-token').fill('private-unsent-token');
+  await page.locator('#login-screen [data-locale-select]').selectOption('en');
+  assert.equal(await page.locator('#login-token').inputValue(), 'private-unsent-token');
+  await page.waitForFunction(() => document.documentElement.lang === 'en');
+  assert.equal(await page.locator('label[for="login-token"]').textContent(), 'Access token');
+  await page.locator('#login-token').fill('fixture-only'); await page.locator('#login-form [type=submit]').click();
+  await page.waitForSelector('#app:not([hidden])');
+  assert.equal(await page.locator('#new-job').textContent(), 'New job');
+});
+
+test('locale download failure keeps the interface usable and retains the selected preference', async (t) => {
+  const { page } = await fixture(t);
+  await page.route('**/ru-*.js', (route) => route.abort());
+  await page.locator('.topbar-meta [data-locale-select]').selectOption('ru');
+  await page.getByText('Language could not be loaded. Refresh the page and try again.', { exact: true }).waitFor();
+  assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+  assert.equal(await page.locator('.topbar-meta [data-locale-select]').inputValue(), 'en');
+  assert.equal(await page.locator('#new-job').textContent(), 'New job');
+  assert.equal(await page.locator('.topbar-meta [data-locale-select]').isEnabled(), true);
+});
+
+
+test('language changes keep an active terminal connected and preserve server status text', async (t) => {
+  const connections = [];
+  const { page } = await fixture(t, {
+    terminals: [{ id: 'terminal-one', project_id: 'workspace', command_id: 'shell', state: 'running' }],
+    commands: [{ id: 'shell', name: 'Shell' }],
+    websocket: (route) => connections.push(route),
+  });
+  await page.locator('#terminal-status').getByText('Connected · host session', { exact: true }).waitFor();
+  assert.equal(connections.length, 1);
+  await page.locator('.topbar-meta [data-locale-select]').selectOption('ru');
+  await page.locator('#terminal-status').getByText('Подключено · сессия хоста', { exact: true }).waitFor();
+  assert.equal(connections.length, 1, 'Switching locale must not restart the terminal connection');
+  connections[0].send(JSON.stringify({ type: 'status', state: 'running', message: 'Needs review' }));
+  await page.locator('#terminal-status').getByText('Needs review', { exact: true }).waitFor();
+  await page.locator('.topbar-meta [data-locale-select]').selectOption('en');
+  assert.equal(await page.locator('#terminal-status').textContent(), 'Needs review');
+  assert.equal(connections.length, 1);
+});
+
+for (const [locale, browserLocale] of [['de', 'de-CH'], ['es', 'es-MX'], ['fr', 'fr-CA']]) {
+  test(`${locale}: regional browser preference, lazy labels, forms and narrow layouts`, async (t) => {
+    const messages = (await import(`../src/locales/${locale}.js`)).default;
+    const f = await fixture(t, { locale: browserLocale, projectName: 'New job' }), { page } = f;
+    assert.equal(await page.locator('html').getAttribute('lang'), locale);
+    assert.equal(await page.locator('#project-name').textContent(), 'New job');
+    assert.equal(await page.locator('#new-job').textContent(), messages['New job']);
+    assert.equal(await page.locator('#new-plan').textContent(), messages['New plan']);
+    assert.ok(f.requests.some((name) => new RegExp(`/${locale}-[\\w-]+\\.js$`).test(name)));
+    assert.equal(f.requests.some((name) => new RegExp(`/(?:${['ru', 'de', 'es', 'fr'].filter((code) => code !== locale).join('|')})-[\\w-]+\\.js$`).test(name)), false);
+    if (process.env.WORKBENCH_UI_TEST_ARTIFACTS) await page.screenshot({ path: path.join(process.env.WORKBENCH_UI_TEST_ARTIFACTS, `i18n-${locale}-desktop.png`) });
+    await page.locator('#new-job').click();
+    assert.equal(await page.locator('label[for="job-task"]').textContent(), messages.Task);
+    await page.locator('#job-task').fill('Keep {name}, commands, and evidence unchanged.');
+    await page.keyboard.press('Escape');
+    await page.locator('.topbar-meta [data-locale-select]').selectOption('en');
+    await page.waitForFunction(() => document.documentElement.lang === 'en');
+    await page.locator('.topbar-meta [data-locale-select]').selectOption(locale);
+    await page.waitForFunction((expected) => document.documentElement.lang === expected, locale);
+    assert.equal(await page.evaluate(() => localStorage.getItem('harness-workbench.locale')), locale);
+    await page.locator('#new-job').click();
+    assert.equal(await page.locator('#job-task').inputValue(), 'Keep {name}, commands, and evidence unchanged.');
+    await page.keyboard.press('Escape');
+    await page.reload(); await page.waitForSelector('#app:not([hidden])');
+    assert.equal(await page.locator('html').getAttribute('lang'), locale);
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+    for (const button of await page.locator('.workspace-actions button').all()) {
+      const bounds = await button.boundingBox();
+      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390, `${locale}: every action stays in viewport`);
+    }
+    const selector = await page.locator('.topbar-meta [data-locale-select]').boundingBox();
+    assert.ok(selector.x >= 0 && selector.x + selector.width <= 390, `${locale}: language selector stays visible`);
+    if (process.env.WORKBENCH_UI_TEST_ARTIFACTS) await page.screenshot({ path: path.join(process.env.WORKBENCH_UI_TEST_ARTIFACTS, `i18n-${locale}-mobile.png`) });
+    f.state.authenticated = false; await page.locator('#open-access').click();
+    await page.waitForSelector('#login-screen:not([hidden])');
+    assert.equal(await page.locator('label[for="login-token"]').textContent(), messages['Access token']);
+    assert.deepEqual(await page.locator('#login-token-help code').allTextContents(), ['bin/workbench open', 'bin/workbench token', '127.0.0.1']);
+  });
+}

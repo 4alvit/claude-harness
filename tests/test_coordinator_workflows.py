@@ -456,6 +456,11 @@ class CoordinatorWorkflowTests(unittest.TestCase):
 
 
 class WorkflowIntegrationTests(unittest.TestCase):
+    # Four real Git jobs, candidate verification and host checks can exceed 30s
+    # on a busy host. Only result collection gets this allowance; workflow and
+    # per-job execution budgets keep their existing values.
+    COMPLETION_WAIT_SECONDS = 180
+
     def test_real_git_checks_runner_and_reopen_complete_two_rounds(self):
         import test_coordinator_jobs
         from test_coordinator_continuation import FAKE_STAGE_RUNNER
@@ -483,7 +488,7 @@ write('result.json',''').replace("'summary': 'fixture'", "'summary': review_summ
                 "argv": [sys.executable, "-c", "from pathlib import Path; assert Path('app.py').read_text() == 'value = 1\\n'"],
                 "timeout_seconds": 5, "required": True}]}
         identifier = engine.create(spec, "real-workflow")["workflow_id"]
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + self.COMPLETION_WAIT_SECONDS
         while time.monotonic() < deadline:
             # Reopen the workflow layer each transition to exercise durable data.
             engine = workflows.WorkflowStore(fixture.store)
