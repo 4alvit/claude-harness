@@ -1,0 +1,32 @@
+{
+  "date": "2026-10-15",
+  "baseline_revision": "1ce53905e8e0911023401dc7203039b6085c4c31",
+  "candidate": "English/Russian/German/Spanish/French Workbench implementation",
+  "method": "Sum app.js and its static shared imports; gzip level 9, mtime 0, separately for each file. Exclude lazy result/comparison/locale chunks.",
+  "baseline": {
+    "initial_bytes": 338733,
+    "initial_gzip_bytes": 87093
+  },
+  "candidate_measurement": {
+    "initial_bytes": 342328,
+    "initial_gzip_bytes": 89001
+  },
+  "optional_catalogs": {
+    "ru": {
+      "bytes": 53458,
+      "gzip_bytes": 15991
+    },
+    "de": {
+      "bytes": 42246,
+      "gzip_bytes": 14453
+    },
+    "es": {
+      "bytes": 42214,
+      "gzip_bytes": 14085
+    },
+    "fr": {
+      "bytes": 42524,
+      "gzip_bytes": 14131
+    }
+  }
+}
