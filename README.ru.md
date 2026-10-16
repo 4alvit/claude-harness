@@ -18,7 +18,7 @@
 - **Установлен только Claude Code?** Откройте [русское руководство установки](docs/i18n/ru/INSTALLATION.md) и [полный native-справочник](docs/NATIVE_CLAUDE.md).
 - **Устанавливаете FCC или обновляете этот Mac?** Используйте [инструкцию установки и обновления](docs/INSTALLATION.md).
 - **Хотите поручить агентам сопровождение репозитория?** Начните с [кампаний и готовых промптов](docs/REPOSITORY_MAINTENANCE.md).
-- **Нужна общая схема?** Откройте [архитектуру](docs/ARCHITECTURE.md) или [исходники wiki](docs/wiki/Home.md).
+- **Нужна общая схема?** Откройте [архитектуру](docs/ARCHITECTURE.md) или [исходники wiki](docs/wiki/Home-ru.md).
 - **Что-то не работает?** См. [эксплуатацию на русском](docs/i18n/ru/OPERATIONS.md), [диагностику](docs/TROUBLESHOOTING.md) и [полный указатель](docs/INDEX.md).
 
 [Журнал изменений](CHANGELOG.md) описывает доработки. [Журнал проверок](docs/VALIDATION.md)
@@ -275,7 +275,7 @@ git diff --check
 
 ## Карта документации
 
-- [Полный указатель](docs/INDEX.md) · [архитектура](docs/ARCHITECTURE.md) · [исходники wiki](docs/wiki/Home.md)
+- [Полный указатель](docs/INDEX.md) · [архитектура](docs/ARCHITECTURE.md) · [исходники wiki](docs/wiki/Home-ru.md)
 - [Установка native](docs/NATIVE_CLAUDE.md) · [установка FCC](docs/INSTALLATION.md) · [диагностика](docs/TROUBLESHOOTING.md)
 - [Установка на русском](docs/i18n/ru/INSTALLATION.md) · [эксплуатация на русском](docs/i18n/ru/OPERATIONS.md) · [правила перевода](docs/INTERNATIONALIZATION.md)
 - [API координатора](docs/COORDINATOR_API.md) · [работа с кодом](docs/CODE_WORKFLOWS.md) · [кампании сопровождения](docs/REPOSITORY_MAINTENANCE.md)
