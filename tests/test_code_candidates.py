@@ -18,6 +18,11 @@ import code_candidates as candidates
 
 
 class CodeCandidateTests(unittest.TestCase):
+    # Real Git snapshot, materialization and verification subprocesses can exceed
+    # the lightweight runner fixture's 8s wait on a busy host. This bounds only
+    # test collection; execution budgets and deadline assertions remain intact.
+    COMPLETION_WAIT_SECONDS = 60
+
     def setUp(self):
         self.fixture = test_coordinator_jobs.CoordinatorJobsTests()
         self.fixture.setUp()
@@ -34,7 +39,7 @@ class CodeCandidateTests(unittest.TestCase):
                                  idempotency_key=str(self.counter), **kwargs)
 
     def finish(self, value):
-        result = self.fixture.finished(value['job_id'])
+        result = self.fixture.finished(value['job_id'], timeout=self.COMPLETION_WAIT_SECONDS)
         deadline = time.monotonic() + 5
         while jobs._lease_held(self.store._directory(value['job_id']) / 'worker.lock'):
             if time.monotonic() >= deadline:
@@ -170,14 +175,14 @@ class CodeCandidateTests(unittest.TestCase):
         self.fixture.runner.write_text(FAKE_STAGE_RUNNER.replace(
             "finish = time.monotonic()", "pathlib.Path(a.workdir, 'changed.txt').write_text('drift during review')\nfinish = time.monotonic()"))
         read = self.submit(candidate_id=candidate['candidate_id'])
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + self.COMPLETION_WAIT_SECONDS
         while time.monotonic() < deadline:
             self.store.tick()
             result = self.store.result(read['job_id'])
             if result['state'] == 'uncertain':
                 break
             time.sleep(.05)
-        self.assertEqual(result['state'], 'uncertain')
+        self.assertEqual(result['state'], 'uncertain', result)
         self.assertFalse(result['independently_accepted'])
         with self.assertRaisesRegex(ValueError, 'completed, noncancelled'):
             self.store._completed_source(read['job_id'])
@@ -348,15 +353,24 @@ class DeadlineRunnerTests(unittest.TestCase):
         self.root = self.fixture.root
 
     def test_preflight_consumes_deadline_and_expired_worker_never_starts(self):
-        # Delay actual proxy preflight in the copied runner; no live provider.
+        # Advance only the copied runner's wall clock inside real preflight.
+        # Interpreter scheduling cannot expire the deadline before that boundary.
         source = self.fixture.runner.read_text()
         signature = 'def proxy_preflight(port: int, selection=None) -> dict:'
-        self.assertIn(signature, source, 'The fixture must delay the actual preflight')
-        source = source.replace(signature, signature + '\n    time.sleep(.6)', 1)
+        entrypoint = '\nif __name__ == "__main__":\n'
+        self.assertEqual(source.count(signature), 1, 'The fixture must enter the actual preflight')
+        self.assertEqual(source.count(entrypoint), 1, 'The fixture must initialize its clock before main')
+        baseline = time.time()
+        marker = self.root / 'preflight-entered'
+        source = source.replace(signature, signature
+                                + '\n    (ROOT / "preflight-entered").write_text(str(time.time()))'
+                                + f'\n    time.time = lambda: {baseline + 1!r}', 1)
+        source = source.replace(entrypoint, entrypoint + f'    time.time = lambda: {baseline!r}\n', 1)
         self.fixture.runner.write_text(source)
-        process, result = self.fixture.run_task('timeout', '--deadline', str(time.time() + .5))
+        process, result = self.fixture.run_task('timeout', '--deadline', str(baseline + .5))
         self.assertEqual(process.returncode, 2)
-        self.assertIn('expired during runner preflight', result['error'])
+        self.assertEqual(float(marker.read_text()), baseline)
+        self.assertEqual(result['error'], 'absolute deadline expired during runner preflight; no worker was started')
         self.assertFalse((self.root / 'received.json').exists())
 
     def test_runner_enforces_deadline_after_coordinator_worker_is_killed(self):

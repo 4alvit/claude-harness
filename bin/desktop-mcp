@@ -134,15 +134,31 @@ def serve(child, profile):
     pending_calls = {}
     pending_ids = set()
     input_deadline = None
+    drain_remaining = None
     while True:
-        if input_deadline is not None and time.monotonic() >= input_deadline:
-            return
+        if (input_deadline is not None and drain_remaining is None
+                and time.monotonic() >= input_deadline):
+            # The reader may have queued replies while this thread was
+            # descheduled. Drain that finite snapshot, not new notifications
+            # arriving afterward, so native chatter cannot extend EOF grace.
+            drain_remaining = events.qsize()
+        if drain_remaining is not None:
+            if drain_remaining == 0:
+                if pending_ids:
+                    raise TimeoutError('Native replies remain outstanding after client EOF')
+                return
+            drain_remaining -= 1
         try:
-            source, line = events.get(timeout=0.1)
+            source, line = events.get_nowait()
         except queue.Empty:
-            continue
+            try:
+                source, line = events.get(timeout=0.1)
+            except queue.Empty:
+                continue
         if line is None:
             if source == 'native':
+                if pending_ids:
+                    raise BrokenPipeError('Native transport ended before all replies arrived')
                 return
             child.stdin.close()
             input_deadline = time.monotonic() + 3

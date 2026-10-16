@@ -4,8 +4,9 @@ Read this guide only when launching/managing harness runs or changing the harnes
 Delegated workers receive the compact `CLAUDE.md` contract plus trusted
 capability files selected by `lib/worker_instructions.py`; they do not need this
 guide for ordinary app, browser, research, artifact or workspace tasks. Keep all
-project documentation, comments and docstrings in English; preserve exact source
-identifiers and historical evidence.
+canonical technical documentation, comments and docstrings in English. Maintain
+localized entry points under the [translation policy](INTERNATIONALIZATION.md);
+preserve exact source identifiers and historical evidence in every language.
 
 Use the [documentation index](INDEX.md) to find component references.
 [Installation](INSTALLATION.md) covers fresh setup, client environments,
