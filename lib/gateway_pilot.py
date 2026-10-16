@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -51,6 +52,12 @@ RESILIENCE_SETTINGS = {"streamRecovery": {"enabled": False, "continueMidStream":
 
 class PilotError(ValueError):
     """The optional pilot could not be safely managed."""
+
+
+class PilotInterrupted(KeyboardInterrupt):
+    """A termination signal that must unwind owned subprocesses before exit."""
+    def __init__(self, signum):
+        self.signum = signum
 
 
 def state_dir(root=ROOT):
@@ -121,7 +128,7 @@ def direct_environment(directory, inherited=None):
         "npm_config_userconfig": str(directory / "npmrc"),
         "npm_config_globalconfig": str(directory / "npmrc-global"),
         "npm_config_cache": str(directory / "npm-cache"),
-        "npm_config_devdir": str(directory / "node-gyp"),
+        "npm_package_config_node_gyp_devdir": str(directory / "node-gyp"),
         "npm_config_fetch_retries": "0", "npm_config_fetch_timeout": "20000",
         "npm_config_audit": "false", "npm_config_fund": "false",
         "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD": "1", "onnxruntime_node_install": "skip",
@@ -139,31 +146,117 @@ def plan(root=ROOT):
             "automatic_inference": False, "model_acceptance": False}
 
 
+def _stop_command(child):
+    """Reap the command and terminate descendants in its owned process group."""
+    try:
+        os.killpg(child.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        child.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+    finally:
+        # The leader may have exited while a descendant ignored SIGTERM.
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        child.wait()
+
+
 def _run(command, directory, env, log, timeout):
+    if command[0] == "git":
+        env = {**env, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
     with log.open("ab") as output:
         log.chmod(0o600)
-        child = subprocess.Popen(command, cwd=directory, env=env, stdin=subprocess.DEVNULL,
-                                 stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+        output.write((f"\n[{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}] "
+                      f"{shlex.join(command)}\n").encode())
+        output.flush()
+        try:
+            child = subprocess.Popen(command, cwd=directory, env=env, stdin=subprocess.DEVNULL,
+                                     stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+        except OSError as error:
+            raise PilotError(f"Cannot start pilot command ({error.strerror}); inspect {log}") from None
         try:
             code = child.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            os.killpg(child.pid, signal.SIGTERM)
-            try:
-                child.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                os.killpg(child.pid, signal.SIGKILL)
-                child.wait()
-            raise PilotError(f"Pilot command timed out; inspect {log}") from None
+        except BaseException as error:
+            _stop_command(child)
+            if isinstance(error, subprocess.TimeoutExpired):
+                output.write(b"[command timed out; process group stopped]\n")
+                raise PilotError(f"Pilot command timed out; inspect {log}") from None
+            output.write(f"[command interrupted: {type(error).__name__}; process group stopped]\n".encode())
+            raise
+        output.write(f"[command exited {code}]\n".encode())
     if code:
         raise PilotError(f"Pilot command failed ({code}); inspect {log}")
 
 
+def _git_environment():
+    """Keep repository reads independent of a caller's Git repository override."""
+    env = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL") if key in os.environ}
+    env.update({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull})
+    return env
+
+
+def _git_read(source, *arguments):
+    return subprocess.check_output(["git", "-C", str(source), *arguments],
+        env=_git_environment(), stderr=subprocess.DEVNULL, text=True, timeout=30).strip()
+
+
 def _revision(source):
     try:
-        return subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"],
-                                       stderr=subprocess.DEVNULL, text=True).strip()
-    except (OSError, subprocess.CalledProcessError):
+        return _git_read(source, "rev-parse", "--verify", "HEAD^{commit}")
+    except (OSError, subprocess.SubprocessError):
         raise PilotError("Pilot source checkout is invalid") from None
+
+
+def _resume_fetched_checkout(checkout, env, log):
+    """Only adopt the empty, owned init/fetch state left by our old installer."""
+    message = "Refusing to resume an unrecognized pilot checkout; preserve it for inspection"
+    try:
+        # No worktree files, redirects, linked worktrees, foreign ownership, or
+        # alternate object stores may be overwritten/adopted by this recovery.
+        if checkout.is_symlink() or {entry.name for entry in checkout.iterdir()} != {".git"}:
+            raise PilotError(message)
+        git_dir = checkout / ".git"
+        if not git_dir.is_dir():
+            raise PilotError(message)
+        for entry in (checkout, git_dir, *git_dir.rglob("*")):
+            metadata = entry.lstat()
+            if (metadata.st_uid != os.getuid() or stat.S_ISLNK(metadata.st_mode)
+                    or not (stat.S_ISDIR(metadata.st_mode) or stat.S_ISREG(metadata.st_mode))
+                    or (stat.S_ISREG(metadata.st_mode) and metadata.st_nlink != 1)):
+                raise PilotError(message)
+        if any((git_dir / name).exists() for name in (
+                "commondir", "gitdir", "objects/info/alternates", "objects/info/http-alternates", "index")):
+            raise PilotError(message)
+        common_dir = Path(_git_read(checkout, "rev-parse", "--git-common-dir"))
+        if not common_dir.is_absolute():
+            common_dir = checkout / common_dir
+        if common_dir.resolve() != git_dir.resolve():
+            raise PilotError(message)
+        # Reject config capable of redirecting the worktree or running filters.
+        allowed = {"core.repositoryformatversion", "core.filemode", "core.bare",
+                   "core.logallrefupdates", "core.ignorecase", "core.precomposeunicode",
+                   "remote.origin.url", "remote.origin.fetch"}
+        keys = _git_read(checkout, "config", "--local", "--name-only", "--list").splitlines()
+        if set(keys) - allowed or len(keys) != len(set(keys)):
+            raise PilotError(message)
+        if (_git_read(checkout, "config", "--local", "--get", "remote.origin.url") != REPOSITORY
+                or _git_read(checkout, "rev-parse", "--is-bare-repository") != "false"
+                or _git_read(checkout, "rev-parse", "--show-toplevel") != str(checkout.resolve())
+                or _git_read(checkout, "for-each-ref", "--format=%(refname)")
+                or not _git_read(checkout, "symbolic-ref", "HEAD").startswith("refs/heads/")):
+            raise PilotError(message)
+        fetched = (git_dir / "FETCH_HEAD").read_text(encoding="utf-8").splitlines()
+        if (len(fetched) != 1 or fetched[0].split("\t")[0] != REVISION
+                or _git_read(checkout, "rev-parse", "--verify", "FETCH_HEAD^{commit}") != REVISION):
+            raise PilotError(message)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise PilotError(message) from None
+    _run(["git", "-c", "core.hooksPath=" + os.devnull, "checkout", "--detach", REVISION],
+         checkout, env, log, 60)
 
 
 def _validate_node(env):
@@ -198,20 +291,28 @@ def install(root=ROOT, source=None):
         source = Path(source).resolve()
         if _revision(source) != REVISION:
             raise PilotError("Provided source is not the reviewed OmniRoute revision")
-    if not checkout.exists():
-        if source:
-            _run(["git", "clone", "--no-checkout", "--no-hardlinks", str(source), str(checkout)], directory, env, log, 600)
-        else:
-            _run(["git", "init", str(checkout)], directory, env, log, 30)
-            _run(["git", "remote", "add", "origin", REPOSITORY], checkout, env, log, 30)
-            _run(["git", "fetch", "--depth=1", "origin", REVISION], checkout, env, log, 600)
-        _run(["git", "checkout", "--detach", REVISION], checkout, env, log, 60)
-    if checkout.is_symlink() or _revision(checkout) != REVISION:
-        raise PilotError("Refusing to change an unrecognized pilot checkout")
-    _run(["git", "diff", "--exit-code", "HEAD", "--"], checkout, env, log, 30)
     _write(directory / "installation.json", {**plan(root), "status": "building"})
-    stage = "npm_ci"
+    stage = "source_checkout"
     try:
+        if checkout.is_symlink():
+            raise PilotError("Refusing to change an unrecognized pilot checkout")
+        if not checkout.exists():
+            if source:
+                _run(["git", "clone", "--no-checkout", "--no-hardlinks", str(source), str(checkout)], directory, env, log, 600)
+            else:
+                _run(["git", "init", str(checkout)], directory, env, log, 30)
+                _run(["git", "remote", "add", "origin", REPOSITORY], checkout, env, log, 30)
+                _run(["git", "fetch", "--depth=1", "origin", REVISION], checkout, env, log, 600)
+            _run(["git", "-c", "core.hooksPath=" + os.devnull, "checkout", "--detach", REVISION], checkout, env, log, 60)
+        try:
+            revision = _revision(checkout)
+        except PilotError:
+            _resume_fetched_checkout(checkout, env, log)
+            revision = _revision(checkout)
+        if revision != REVISION:
+            raise PilotError("Refusing to change an unrecognized pilot checkout")
+        _run(["git", "diff", "--exit-code", "HEAD", "--"], checkout, env, log, 30)
+        stage = "npm_ci"
         _run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], checkout, env, log, 1200)
         # Only these reviewed native build hooks are enabled. Running the full
         # dependency lifecycle would also install optional browser/ML runtimes.
@@ -227,8 +328,10 @@ def install(root=ROOT, source=None):
         server = checkout / SERVER_PATH
         if not server.is_file():
             raise PilotError("Build did not produce the reviewed standalone server entrypoint")
-    except PilotError:
-        _write(directory / "installation.json", {**plan(root), "status": "failed", "stage": stage, "log": str(log)})
+    except BaseException as error:
+        _write(directory / "installation.json", {**plan(root), "status": "failed", "stage": stage,
+            "error": str(error) if isinstance(error, PilotError) else type(error).__name__,
+            "interrupted": isinstance(error, (KeyboardInterrupt, SystemExit)), "log": str(log)})
         raise
     manifest = {**plan(root), "status": "installed", "server": str(server),
                 "node": shutil.which("node"), "node_version": node_version, "installed_at": time.time(),
@@ -328,15 +431,23 @@ def start(root=ROOT, *, port=PORT, fixture=False):
             cwd=server.parent, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
             start_new_session=True, close_fds=True)
     state = {"pid": child.pid, "server": str(server), "nonce": nonce, "port": port}
-    _write(directory / "server.json", state)
-    for _ in range(60):
-        if child.poll() is not None:
-            raise PilotError("Pilot exited during startup; inspect its private server.log")
-        try:
-            _request(port, "/api/monitoring/health", keys["OMNIROUTE_API_KEY"])
-            return {"status": "running", "pid": child.pid, "base_url": f"http://127.0.0.1:{port}/v1", "model_acceptance": False}
-        except PilotError:
-            time.sleep(0.5)
+    try:
+        _write(directory / "server.json", state)
+    except BaseException:
+        _stop_command(child)
+        raise
+    try:
+        for _ in range(60):
+            if child.poll() is not None:
+                raise PilotError("Pilot exited during startup; inspect its private server.log")
+            try:
+                _request(port, "/api/monitoring/health", keys["OMNIROUTE_API_KEY"])
+                return {"status": "running", "pid": child.pid, "base_url": f"http://127.0.0.1:{port}/v1", "model_acceptance": False}
+            except PilotError:
+                time.sleep(0.5)
+    except BaseException:
+        _stop_command(child)
+        raise
     raise PilotError("Pilot is still starting; inspect status and server.log; no duplicate was started")
 
 
@@ -649,6 +760,12 @@ def main(argv=None):
     parser.add_argument("--source", type=Path, help="Existing checkout at the reviewed revision; copied, never changed")
     parser.add_argument("--upstream-key-file", type=Path, help="Explicit private OpenRouter key file, read only during configure")
     args = parser.parse_args(argv)
+    previous_term = None
+    manage_signals = threading.current_thread() is threading.main_thread()
+    if manage_signals:
+        def interrupt(signum, _frame):
+            raise PilotInterrupted(signum)
+        previous_term = signal.signal(signal.SIGTERM, interrupt)
     try:
         if args.command in {"plan", "status"}:
             result = globals()[args.command]()
@@ -669,6 +786,13 @@ def main(argv=None):
     except PilotError as error:
         print(str(error), file=sys.stderr)
         return 2
+    except KeyboardInterrupt as error:
+        signum = getattr(error, "signum", signal.SIGINT)
+        print(f"Pilot interrupted by {signal.Signals(signum).name}; inspect retained installation and command logs", file=sys.stderr)
+        return 128 + signum
+    finally:
+        if manage_signals:
+            signal.signal(signal.SIGTERM, previous_term)
 
 
 if __name__ == "__main__":

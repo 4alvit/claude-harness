@@ -5,9 +5,9 @@ workdir and reporting instructions. An available tool is not permission for an
 unrequested action. Do not widen access, switch routes, use paid fallbacks or
 substitute shell/UI/installations for an excluded tool.
 
-Keep project documentation, comments and docstrings in English. Use English for
-reports unless the task requests another language; preserve exact identifiers,
-paths and quoted data. Never rewrite historical `.runs` evidence.
+Keep canonical docs, comments and docstrings in English; maintain translations.
+Report in English unless asked otherwise. Preserve exact identifiers, paths and
+quoted data. Never rewrite historical `.runs` evidence.
 
 For harness operation or changes, first locate the harness checkout and read
 its `docs/MAINTENANCE.md`. Do not perform maintenance during

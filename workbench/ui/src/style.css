@@ -308,7 +308,7 @@ select:disabled{opacity:.5}
 .workspace-heading{gap:12px;padding:21px 0 16px;display:block}
 .eyebrow{font-size:8px;letter-spacing:1.5px}
 .workspace-heading h1{font-size:25px;margin:5px 0 7px;line-height:1.25}
-.workspace-actions{margin-top:17px;justify-content:flex-end}
+.workspace-actions{margin-top:17px;justify-content:flex-end;flex-wrap:wrap}
 .workspace-actions .button{font-size:10px;min-height:33px;padding:7px 12px}
 .path-button{max-width:100%;font-size:9px}
 .workspace-description{gap:7px}
@@ -539,3 +539,11 @@ select:disabled{opacity:.5}
 .login-card .remember-browser input{width:18px;height:18px;flex:none}
 .login-submit{font-size:13px;min-height:46px}
 }
+
+/* Locale controls stay reachable at login and in narrow workspaces. */
+.language-choice { display: inline-flex; align-items: center; gap: .45rem; font-size: .75rem; color: var(--muted, #a0aaa6); }
+.language-choice select { width: auto; min-width: 6rem; margin: 0; padding: .35rem .5rem; font: inherit; }
+.login-card > .language-choice { display: flex; justify-content: flex-end; margin-bottom: 1rem; }
+.language-status:empty { display: none; }
+.language-status { position: fixed; z-index: 100; inset: auto 1rem 1rem; padding: .75rem; background: #292f2d; color: #fff; border-radius: .5rem; }
+@media (max-width: 640px) { .topbar-meta { gap: .4rem; } .topbar-meta .language-choice { font-size: 0; gap: 0; } .topbar-meta .language-choice select { font-size: .75rem; } }
