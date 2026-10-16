@@ -9,6 +9,7 @@ only the capabilities your tasks need.
 
 - [Getting started](Getting-started.md): native Claude, FCC and first checks.
 - [Architecture](Architecture.md): control surfaces, execution routes and diagrams.
+- [Process and results](Process-and-results.md): an end-to-end delivery example and measured UI payloads.
 - [Operations and recovery](Operations.md): jobs, upgrades, local models and gateway installation.
 - [Languages](Languages.md): translated entry points and Workbench localization.
 - [Development and delivery](Development.md): tests, reviews, CI, documentation and publication.

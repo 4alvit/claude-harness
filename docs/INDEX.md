@@ -23,6 +23,11 @@ remain the worker's default guidance.
   [Exploitation et dépannage](i18n/fr/OPERATIONS.md).
 - [Architecture](ARCHITECTURE.md): component diagrams, execution and evidence
   boundaries, optional integrations and source ownership.
+- [From a goal to a verified delivery](DELIVERY_WALKTHROUGH.md): a concrete
+  native/FCC task, host checks, independent review, CI, merge and bounded
+  iteration; illustrated process and measured five-language UI results.
+- [UI payload measurements](UI_PERFORMANCE.md): initial JavaScript versus
+  optional language catalogs, reproducible method and interpretation limits.
 - [Wiki source](wiki/Home.md): versioned navigation pages for publishing the
   GitHub wiki without treating a separate copy as the technical source of truth.
 - [Internationalization](INTERNATIONALIZATION.md): Workbench language selection,

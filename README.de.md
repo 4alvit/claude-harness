@@ -39,6 +39,25 @@ Ein Werkzeugprofil ist keine Betriebssystem-Sandbox. Bash und GUI-Werkzeuge
 behalten die Berechtigungen des Host-Kontos. Ein Erfolgsbericht des Modells ist
 keine unabhängige Abnahme. [Funktionen](docs/CAPABILITIES.md) · [Rezepte](docs/TASK_RECIPES.md).
 
+## Vom Ziel zum geprüften Ergebnis
+
+![Begrenzte Aufgabe, unabhängige Prüfungen, Review und freigegebene Veröffentlichung](docs/assets/agent-workflow.svg)
+
+Definieren Sie eine messbare Änderung, geben Sie dem Implementierer eine
+begrenzte Aufgabe und lassen Sie denselben Kandidaten durch Host-Prüfungen und
+einen unabhängigen Reviewer prüfen. Erst nach Korrekturen folgen autorisierter
+Push, CI für die geprüfte Revision und Merge. Das
+[durchgängige Beispiel](docs/DELIVERY_WALKTHROUGH.md) enthält native/FCC-Befehle,
+Prüfnachweise und begrenzte Folgeiterationen.
+
+![Initiales JavaScript und separat geladene Sprachkataloge](docs/assets/language-payloads.svg)
+
+Die Messung für fünf Oberflächensprachen vom 15. Oktober 2026 zeigt **1,06% mehr
+initiales JavaScript / 2,19% mehr mit gzip**; weitere Sprachen laden separat.
+**16 Locale-/Strukturprüfungen und 20 Browsertests bestanden.** Diese Werte
+beschreiben die Implementierung, nicht Modellqualität oder Testabdeckung.
+[Messmethode](docs/UI_PERFORMANCE.md) · [Validierung und Grenzen](docs/VALIDATION.md).
+
 ## Ausführungs-Backends
 
 **`claude-native`** verwendet das installierte, authentifizierte Claude CLI.
