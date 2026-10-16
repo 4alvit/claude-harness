@@ -31,8 +31,10 @@ using plain Homebrew Python and the installed Claude CLI against loopback
 fixtures; two optional installed-REA cases were skipped.
 
 Documentation checks cover five matching root READMEs, translated installation
-and operations guides, local links and anchors, four accessible SVGs and a
-13-page versioned wiki. The exporter was tested for preservation of code
+and operations guides, local links and anchors, six accessible SVGs and a
+14-page versioned wiki. The illustrated [delivery walkthrough](DELIVERY_WALKTHROUGH.md)
+separates a reusable maintenance scenario from recorded UI measurements.
+The exporter was tested for preservation of code
 examples and existing nonempty destinations. The separate GitHub Wiki tab is
 not published: this private repository currently has the Free plan and
 `has_wiki=false`. The in-repository wiki remains available with the source.
@@ -63,6 +65,10 @@ unchanged. The preflight-deadline fixture also gained a clock controlled only
 inside its copied runner: it now proves entry into real preflight before expiry,
 even when interpreter startup is delayed. Both deadline tests passed, including
 a separate delayed-startup check; production clocks were not changed.
+A four-job, two-round workflow fixture reached `ready` with all original
+assertions after 99.681 seconds, beyond its old 30-second observation window.
+Its test-only collection bound was extended to 180 seconds; workflow and
+individual job execution budgets remain unchanged.
 Final immutable-source checks and publication are recorded in
 [PR #31](https://github.com/4alvit/claude-harness/pull/31).
 

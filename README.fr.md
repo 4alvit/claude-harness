@@ -39,6 +39,24 @@ Un profil d'outils n'est pas un bac à sable du système. Bash et les outils vis
 conservent les droits du compte hôte. Un rapport de réussite du modèle ne vaut
 pas validation indépendante. [Capacités](docs/CAPABILITIES.md) · [recettes](docs/TASK_RECIPES.md).
 
+## De l'objectif au résultat vérifié
+
+![Tâche délimitée, contrôles indépendants, revue et publication autorisée](docs/assets/agent-workflow.svg)
+
+Définissez un changement mesurable, confiez une tâche limitée à un agent
+et vérifiez le même candidat avec les tests de l'hôte et une revue indépendante.
+Corrigez les problèmes avant le push autorisé, le CI sur la révision acceptée et
+la fusion. Le [parcours complet](docs/DELIVERY_WALKTHROUGH.md) contient les commandes
+native/FCC, les preuves de revue et les itérations suivantes délimitées.
+
+![JavaScript initial et catalogues de langues chargés séparément](docs/assets/language-payloads.svg)
+
+La mesure des cinq langues du 15 octobre 2026 montre **1,06% de JavaScript initial
+en plus / 2,19% avec gzip** ; les autres langues sont chargées séparément.
+**16 contrôles de localisation/structure et 20 tests navigateur ont réussi.**
+Ces chiffres ne mesurent ni la qualité du modèle ni le taux de couverture.
+[Méthode de mesure](docs/UI_PERFORMANCE.md) · [validation et limites](docs/VALIDATION.md).
+
 ## Backends d'exécution
 
 **`claude-native`** lance le CLI Claude installé et authentifié. Le cœur nécessite
