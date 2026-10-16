@@ -52,7 +52,14 @@ the basis of its report. The maintained German, Spanish and French UI catalogs
 were then written and reviewed by separate agents. The initial exploratory full
 test run overlapped source edits: the coordinator correctly rejected its stale
 loaded fingerprint. That run is not final acceptance and the identity guard was
-not weakened. Final immutable-source checks and publication are recorded in
+not weakened. A subsequent frozen-source run exposed an overly short eight-second
+completion wait in the real-Git candidate fixtures. A diagnostic edit/review/fix
+cycle passed all original assertions with longer collection waits; its review
+stage took 21.776 seconds on the busy Mac. A separate worker profile attributed
+most work to bounded Git subprocesses, not lock waits. Only that fixture class's
+completion collection was extended to 60 seconds, including its uncertain-state
+check; production budgets, integrity checks and explicit deadline tests remain
+unchanged. Final immutable-source checks and publication are recorded in
 [PR #31](https://github.com/4alvit/claude-harness/pull/31).
 
 Source publication is separate from updating the shared running installation.
