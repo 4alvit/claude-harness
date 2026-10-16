@@ -122,16 +122,16 @@ unrelated server.
 
 ```bash
 claude mcp add --scope user --transport stdio fcc-harness -- \
-  /Users/vmedvedev/victron/claude-harness/bin/harness-mcp \
-  --allow-root /Users/vmedvedev/victron
+  "${HOME}/victron/claude-harness/bin/harness-mcp" \
+  --allow-root "${HOME}/victron"
 
 agy mcp add --type stdio fcc-harness -- \
-  /Users/vmedvedev/victron/claude-harness/bin/harness-mcp \
-  --allow-root /Users/vmedvedev/victron
+  "${HOME}/victron/claude-harness/bin/harness-mcp" \
+  --allow-root "${HOME}/victron"
 
 codex mcp add fcc-harness -- \
-  /Users/vmedvedev/victron/claude-harness/bin/harness-mcp \
-  --allow-root /Users/vmedvedev/victron
+  "${HOME}/victron/claude-harness/bin/harness-mcp" \
+  --allow-root "${HOME}/victron"
 ```
 
 For another machine, substitute the actual paths. `agy` flags precede the server
@@ -223,7 +223,7 @@ key when the task itself changes):
 {
   "idempotency_key": "review-runner-report-contract-v1",
   "task": "Read README.md and explain how worker success differs from independent acceptance. Do not modify files. Finish with report_result containing the source path and observations.",
-  "workdir": "/Users/vmedvedev/victron/claude-harness",
+  "workdir": "/absolute/path/to/claude-harness",
   "profile": "workspace",
   "mode": "read",
   "only_tools": ["Read"],
