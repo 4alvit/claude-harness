@@ -67,7 +67,6 @@ jobs:
           npm ci --ignore-scripts
           npm run check
           npm run build
-          npm run test:browser
       - name: Run offline fixtures
         run: |
           FCC_PYTHON="$(command -v python)"
@@ -92,10 +91,24 @@ jobs:
       browser-test-command: node browser/acceptance.cjs
       browser-extended: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
+  workbench-browser:
+    name: Workbench browser acceptance
+    uses: victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@eb1ec3a1b978923955c77b478c9a2530846d6bae
+    permissions:
+      contents: read
+    with:
+      node-version: '24'
+      run-node-ci: false
+      browser-matrix-file: .github/workbench-browser-compatibility.json
+      browser-evidence-prefix: workbench-browser
+      browser-prepare-command: npm ci --ignore-scripts --prefix workbench/ui && npm --prefix workbench/ui run build
+      browser-test-command: node workbench/ui/tests/browser-compatibility.mjs
+      browser-extended: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+
   ci-gate:
     name: CI gate
-    if: always()
-    needs: [native-core, fixtures, browser-compatibility]
+    if: ${{ !cancelled() }}
+    needs: [native-core, fixtures, browser-compatibility, workbench-browser]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -106,6 +119,8 @@ jobs:
           python3 - <<'PYTHON'
           import json, os
           results = json.loads(os.environ['CHECK_RESULTS'])
+          if set(results) != {'native-core', 'fixtures', 'browser-compatibility', 'workbench-browser'}:
+              raise SystemExit('Required check inventory differs')
           failed = {name: job['result'] for name, job in results.items() if job['result'] != 'success'}
           if failed:
               raise SystemExit(f'Required checks did not succeed: {failed}')

@@ -286,5 +286,6 @@ browser, set `CI_PLAYWRIGHT_MODULE` to its absolute `node_modules/playwright` pa
 directory, and `CI_BROWSER_EVIDENCE` to a JSON path inside that directory, then run
 `node browser/acceptance.cjs`. Never point the harness at a personal profile.
 
-The `CI gate` job requires native-core, fixtures and browser acceptance to succeed;
-no failed or skipped browser row is converted into a pass.
+The `CI gate` job requires native-core, fixtures, extension acceptance and
+[Workbench browser acceptance](../docs/BROWSER_COMPATIBILITY.md) to succeed;
+no missing, failed or skipped browser row is converted into a pass.
