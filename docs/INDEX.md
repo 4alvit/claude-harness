@@ -1,9 +1,38 @@
 # Documentation index
 
-All maintained project documentation is in English. Start with the page for
-your task; these manuals are not injected into every worker. The compact
+English is the canonical technical reference. Maintained Russian, German,
+Spanish and French entry points cover installation and operation. Start with the
+page for your task; these manuals are not injected into every worker. The compact
 [worker contract](../CLAUDE.md) and selected [capability instructions](../instructions/)
 remain the worker's default guidance.
+
+## Start here, diagrams and languages
+
+- Project overviews with matching scope: [English](../README.md),
+  [Русский](../README.ru.md), [Deutsch](../README.de.md),
+  [Español](../README.es.md), [Français](../README.fr.md).
+  Each covers native/FCC quick starts, delegation and important limits.
+- [Установка на русском](i18n/ru/INSTALLATION.md) and
+  [эксплуатация и устранение ошибок](i18n/ru/OPERATIONS.md): practical operator
+  guides with exact commands and links to the detailed English references.
+- Deutsch: [Installation](i18n/de/INSTALLATION.md) and
+  [Betrieb und Fehlerbehebung](i18n/de/OPERATIONS.md).
+- Español: [Instalación](i18n/es/INSTALLATION.md) and
+  [Operación y diagnóstico](i18n/es/OPERATIONS.md).
+- Français: [Installation](i18n/fr/INSTALLATION.md) and
+  [Exploitation et dépannage](i18n/fr/OPERATIONS.md).
+- [Architecture](ARCHITECTURE.md): component diagrams, execution and evidence
+  boundaries, optional integrations and source ownership.
+- [From a goal to a verified delivery](DELIVERY_WALKTHROUGH.md): a concrete
+  native/FCC task, host checks, independent review, CI, merge and bounded
+  iteration; illustrated process and measured five-language UI results.
+- [UI payload measurements](UI_PERFORMANCE.md): initial JavaScript versus
+  optional language catalogs, reproducible method and interpretation limits.
+- [Wiki source](wiki/Home.md): versioned navigation pages for publishing the
+  GitHub wiki without treating a separate copy as the technical source of truth.
+- [Internationalization](INTERNATIONALIZATION.md): Workbench language selection,
+  translated and untranslated content, README parity and contributor checks.
+  [Language manifest](i18n/languages.json) lists maintained README/guide paths.
 
 ## Install, operate and publish
 

@@ -34,14 +34,14 @@ for subsequent changes; a Git merge alone does not refresh running processes.
 
 On another Apple Silicon Mac, follow the [complete installation guide](INSTALLATION.md)
 for source revision selection, reviewed FCC/Claude/Python versions, credentials,
-client environments and first acceptance. The [quick start](../README.md#quick-start)
-assumes those prerequisites are already present.
+client environments and first acceptance. The [README installation overview](../README.md)
+links to the prerequisites for each backend.
 `bin/setup` verifies and installs the pinned Peekaboo release and writes MCP
 configuration for that checkout. Accounts and macOS permissions still require
 their normal setup; cloning source does not transfer them.
 
-Only source, synthetic fixtures, task templates, and English documentation are
-versioned. Generated MCP paths, `.runs/`, `.state/`, `runs/`, `.vendor/`, local task
+Only source, synthetic fixtures, task templates, canonical documentation and
+maintained translations are versioned. Generated MCP paths, `.runs/`, `.state/`, `runs/`, `.vendor/`, local task
 files, credentials, environments, and generated artifacts are ignored. The
 historical `../../output/` review archives remain private local evidence and are
 not part of a clone. Published validation documents distinguish those historical
