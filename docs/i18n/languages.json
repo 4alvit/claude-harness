@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "default": "en",
+  "languages": [
+    {
+      "code": "en",
+      "name": "English",
+      "readme": "README.md",
+      "guides": [
+        "docs/NATIVE_CLAUDE.md",
+        "docs/INSTALLATION.md",
+        "docs/OPERATIONS_AND_RUNTIME.md",
+        "docs/TROUBLESHOOTING.md"
+      ]
+    },
+    {
+      "code": "ru",
+      "name": "Русский",
+      "readme": "README.ru.md",
+      "guides": [
+        "docs/i18n/ru/INSTALLATION.md",
+        "docs/i18n/ru/OPERATIONS.md"
+      ]
+    },
+    {
+      "code": "de",
+      "name": "Deutsch",
+      "readme": "README.de.md",
+      "guides": [
+        "docs/i18n/de/INSTALLATION.md",
+        "docs/i18n/de/OPERATIONS.md"
+      ]
+    },
+    {
+      "code": "es",
+      "name": "Español",
+      "readme": "README.es.md",
+      "guides": [
+        "docs/i18n/es/INSTALLATION.md",
+        "docs/i18n/es/OPERATIONS.md"
+      ]
+    },
+    {
+      "code": "fr",
+      "name": "Français",
+      "readme": "README.fr.md",
+      "guides": [
+        "docs/i18n/fr/INSTALLATION.md",
+        "docs/i18n/fr/OPERATIONS.md"
+      ]
+    }
+  ]
+}
