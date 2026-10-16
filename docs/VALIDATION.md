@@ -1927,8 +1927,7 @@ this documentation pass.
 
 PR #4 was merged at 22:30 UTC as
 `4f5c723666d5511740664ab07df5d3753622f487`; its PR and main CI runs passed.
-The primary installation at `/Users/vmedvedev/victron/claude-harness` was then
-updated to that revision on `main`, tracking `origin/main`. The sibling
+The primary installation was then updated to that revision on `main`, tracking `origin/main`. The sibling
 `claude-harness-staged-context` remained a development worktree. The legacy
 `claude_harness` symlink was preserved. This deployment occurred after the
 source-only checks below; their earlier statements about not updating the
@@ -1940,14 +1939,12 @@ primary installation describe those earlier checks.
   dedicated proxy stopped before backup/update. Main-pool jobs were completed;
   no active job lease was reused or reset. Historical stale standalone-run
   evidence was retained without rewriting its outcome or replaying it.
-- The quiescent backup is private at
-  `/Users/vmedvedev/.local/state/claude-harness/backups/20261006T223352Z`.
+- The quiescent backup is retained outside the repository in private local storage.
   It retains Git metadata, coordinator/run state, generated MCP configuration,
   committed source and a manifest. It is local evidence, not a repository asset.
-- The existing pool policy kept root `/Users/vmedvedev/victron`, `max_running: 2`
+- The existing pool policy kept its allowed workspace root, `max_running: 2`
   and runner Python `/opt/homebrew/opt/python@3.14/bin/python3.14`.
-  FCC remained in its existing uv interpreter at
-  `/Users/vmedvedev/.local/share/uv/tools/free-claude-code/bin/python`.
+  FCC remained in its existing uv-managed interpreter.
   The two executable identities were deliberately preserved.
 - `bin/setup` regenerated nine ignored MCP configurations. Peekaboo stayed at
   4.5.0, Claude at 2.1.267 and FCC at 5.15.2. Both FCC compatibility checks passed
