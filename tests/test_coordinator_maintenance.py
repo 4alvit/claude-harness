@@ -1,5 +1,6 @@
 """Offline idle-load, election and late-evidence regression tests."""
 from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -105,7 +106,7 @@ class IdleStoreTests(unittest.TestCase):
             self.store.tick()
             reconcile.assert_called_once()
 
-    def test_nonregular_uncertain_ownership_hint_fails_without_blocking(self):
+    def test_nonregular_uncertain_ownership_hint_is_deferred_without_blocking(self):
         job = self.uncertain()
         path = self.store.state_dir / "jobs" / job["job_id"] / "execution.lock"
         path.unlink()
@@ -118,14 +119,10 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from coordinator_jobs import Store
 store = Store.reopen(Path(sys.argv[2]))
-try:
-    store.tick()
-except ValueError as error:
-    assert 'regular lock' in str(error)
-else:
-    raise AssertionError('FIFO accepted')
+assert store.tick() == {'dispatched': [], 'deferred_jobs': [sys.argv[3]]}
+assert store.result(sys.argv[3])['state'] == 'uncertain'
 """
-        result = subprocess.run([sys.executable, "-c", script, str(ROOT / "lib"), str(self.store.state_dir)],
+        result = subprocess.run([sys.executable, "-c", script, str(ROOT / "lib"), str(self.store.state_dir), job["job_id"]],
                                 capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -183,6 +180,41 @@ class MaintenanceElectionTests(unittest.TestCase):
                 path.touch()
                 with self.assertRaisesRegex(ValueError, "identity changed"):
                     lease.acquire()
+
+    def test_replacement_during_flock_does_not_admit_two_owners(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with MaintenanceLease(temporary) as original:
+                flock = fcntl.flock
+                replacement = None
+
+                def replace_before_lock(fd, operation):
+                    nonlocal replacement
+                    if fd == original.fd and replacement is None:
+                        original.path.rename(Path(temporary) / "old-lock")
+                        replacement = MaintenanceLease(temporary)
+                        self.addCleanup(replacement.close)
+                        self.assertTrue(replacement.acquire())
+                    return flock(fd, operation)
+
+                with mock.patch.object(fcntl, "flock", side_effect=replace_before_lock):
+                    with self.assertRaisesRegex(ValueError, "identity changed"):
+                        original.acquire()
+                self.assertIsNone(original.fd)
+                self.assertFalse(original.owned)
+                self.assertTrue(replacement.acquire())
+                # Rejecting the acquisition also releases the stale inode.
+                with (Path(temporary) / "old-lock").open("rb") as old:
+                    flock(old.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_existing_owner_rejects_added_hardlink(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with MaintenanceLease(temporary) as lease:
+                self.assertTrue(lease.acquire())
+                os.link(lease.path, Path(temporary) / "alias-lock")
+                with self.assertRaisesRegex(ValueError, "identity changed"):
+                    lease.acquire()
+                self.assertIsNone(lease.fd)
+                self.assertFalse(lease.owned)
 
     def test_real_mcp_clients_share_one_owner_and_fail_over_on_eof_and_signal(self):
         # Real stdio loops/election threads, a synthetic store. Only the elected

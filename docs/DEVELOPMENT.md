@@ -83,6 +83,20 @@ tests are skipped there and remain a separate local loopback check. Workbench
 native tests run in the full fixture lane with its normal HTTP dependencies.
 This supplements, rather than replaces, FCC regression coverage below.
 
+`bin/mcp_client.py` is a sequential POSIX diagnostic client used by `doctor`
+and protocol fixtures. It limits inbound JSON lines to 1 MiB and the pending
+queue to 64 objects. Malformed/nonobject input, a queue overflow or input exceeding
+the interpreter's JSON nesting limit makes that transport unusable. An observed
+protocol error takes precedence over responses still queued, while ordinary EOF preserves complete queued
+responses. The request deadline includes nonblocking stdin transmission and the
+response wait. A send timeout closes stdin so a partial JSON frame cannot be
+combined with the next request. The initialized notification has its own bounded
+send. Shutdown reaps the direct server process and stops the reader even when a
+different process retains the stdout pipe; it does not kill unrelated children.
+Use the context manager or call `close()` after failures. These limits belong to
+this diagnostic helper, not to every external parent MCP client. Its regression
+tests also run in the native lane without FCC installed.
+
 For code changes, run the relevant fixture tests first, then the required suite:
 
 ```bash
