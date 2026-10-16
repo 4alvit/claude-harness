@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -302,6 +303,41 @@ class RuntimeIdentityTests(unittest.TestCase):
         missing = self.root / "absent" / "jobs.sqlite3"
         self.assertIsNone(runtime.pool_version(missing))
         self.assertFalse(missing.parent.exists())
+
+    def test_pool_diagnostic_rejects_nonregular_files_before_sqlite(self):
+        fifo = self.root / "fifo"
+        os.mkfifo(fifo)
+        directory = self.root / "directory"
+        directory.mkdir()
+        link = self.root / "link"
+        link.symlink_to(self.code)
+        dangling = self.root / "dangling"
+        dangling.symlink_to(self.root / "missing")
+        for path in (fifo, directory, link, dangling):
+            with self.subTest(path=path.name), mock.patch.object(runtime.sqlite3, "connect") as connect:
+                with self.assertRaises(runtime.RuntimeMismatchError):
+                    runtime.pool_version(path)
+                connect.assert_not_called()
+
+    def test_fifo_pool_diagnostic_returns_without_waiting_for_a_writer(self):
+        fifo = self.root / "jobs.sqlite3"
+        os.mkfifo(fifo)
+        # A subprocess bounds the regression: SQLite's timeout only covers
+        # database contention, not a blocking open of a special file.
+        script = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import runtime_identity
+try:
+    runtime_identity.pool_version(sys.argv[2])
+except runtime_identity.RuntimeMismatchError:
+    pass
+else:
+    raise AssertionError('FIFO accepted')
+"""
+        result = subprocess.run([sys.executable, "-B", "-c", script, str(Path(runtime.__file__).parent), str(fifo)],
+                                capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

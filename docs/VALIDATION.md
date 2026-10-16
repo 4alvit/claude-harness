@@ -1,5 +1,61 @@
 # Validation on this Mac
 
+## 2026-10-16 — independent review of failure isolation and diagnostic transport
+
+Three agents reviewed the idle-coordinator changes again from `d300e9a`, with
+independent checks of each other's findings. Regressions reproduce replacement
+of a maintenance lock between identity inspection and acquisition, a blocking
+FIFO database probe, and one unreadable job ownership hint preventing unrelated
+job/deadline progress. The fixes recheck acquired ownership, reject nonregular
+database paths before SQLite, and isolate per-job inspection errors without
+releasing uncertain reservations or weakening runtime-mismatch fencing.
+
+Review also reproduced an evidence-parser `RecursionError` on Python 3.11 using
+only 4 KiB of deeply nested JSON. It now follows the existing invalid-evidence
+path. The real nested-data fixture, portable exception-normalization fixture
+and runtime-mismatch propagation regression passed on both Python 3.11 and
+3.14; this is not a claim of full native-worker support on macOS Python 3.11.
+
+Diagnostic MCP fixtures exercise silent servers, malformed/nonobject input,
+queue/message limits, normal EOF, protocol-error precedence, partial UTF-8
+writes, blocked stdin, bounded initialized notification, broken pipes and a
+stdout writer that outlives the direct server. Independent review exposed the
+blocked-send defect after the initial receive-side fix; the final transport
+uses binary pipes and a shared send/response deadline. All **14 diagnostic
+tests passed on Python 3.11**; the combined diagnostic/protocol set passed
+**24 tests on Python 3.14**. These are synthetic local processes and pipes,
+not a reconnection to the disabled production MCP server.
+
+The first 1,554-test full run exposed two existing service-command failures:
+nonblocking stdin could raise `EAGAIN` after a writable notification. The shared
+service helper and GitHub/GitLab CLI transport now retry only the unfinished
+local pipe operation under the original deadline. The latter also distinguishes
+transient read errors from EOF. Focused service tests passed **18/18** and Git
+host tests **16/16**, including exact-byte checks through partial writes,
+`EAGAIN`/`EINTR`, both output streams and persistent backpressure timeouts.
+The three new Git host regressions also passed on Python 3.11. These fixes do
+not retry an API request or start another process.
+
+The final frozen-source full suite completed **1,559 tests in 374.967 seconds,
+24 skipped, no failures**, using the installed FCC Python 3.14.7 on this
+Apple Silicon Mac. Optional installed-integration flags were not enabled;
+the skipped headless/REA/office cases still require the separately configured
+CI lane. This is local source validation, not passing Linux CI.
+
+The native-only lane completed **273 tests in 55.578 seconds, 4 skipped, no
+failures**, in a fresh Python 3.14.7 virtual environment with FCC absent and
+user-site imports disabled. Documentation validation checked **117 Markdown
+files with zero issues**, and actionlint passed. No browser JavaScript,
+mandatory dependency or worker startup instruction was added.
+
+The companion private-runner review adds complete executable Pod/hook checks
+before bootstrap, an independently supplied image digest, and validation of
+retained/restored repository registration. Deployment remains separate from
+source validation: the runner is not installed, MP capacity admission remains
+unresolved, and `syn` is excluded. The maintained harness installation stays
+stopped and unchanged. These fixtures did not install or start production
+services, call a live model or create cluster workloads.
+
 ## 2026-10-16 — shared maintenance and inexpensive idle operation
 
 Developed from `4b5e20acd3811503fb572cd19305b19d30c32e3a` in a separate
