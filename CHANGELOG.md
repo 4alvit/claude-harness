@@ -8,6 +8,10 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 
 ## Unreleased — inexpensive idle coordinator
 
+- Route private CI to the configured self-hosted k3s runner with no hosted
+  fallback. Restrict admission to same-repository PRs and default-branch runs,
+  exclude `syn` from infrastructure placement, and isolate each job's Python
+  packages in a fresh temporary environment.
 - Share background queue maintenance across stdio clients using one permanent
   kernel lock per pool, with owner handoff on disconnect or process exit.
 - Avoid writer transactions and runtime content scans when no work is
