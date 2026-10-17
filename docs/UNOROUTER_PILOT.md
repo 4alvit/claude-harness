@@ -70,6 +70,10 @@ invalid, nonzero or unsupported metadata blocks evaluation before inference.
 Every evaluation fetches fresh public metadata; a previous catalog result is
 not a permanent authorization.
 
+JSON numbers that would round a nonzero value down to floating-point zero are
+rejected before credential loading. For example, `1e-999` is not a free price;
+genuine zero values such as `0.0` and `0e-999` remain valid numeric zero.
+
 Preflight requires an online, non-tiered `:free` route with OpenAI chat/text
 support and tools. The selected group must appear in both the enabled-group
 list and its price map. The minimum advertised limits are a 4,096-token context
