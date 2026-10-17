@@ -12,6 +12,11 @@ to use its own authentication and models; it does not inherit this gateway's URL
 or credentials. See [the model policy](MODELS.md),
 [native Claude](NATIVE_CLAUDE.md), and [local models](LOCAL_MODELS.md).
 
+The separate [UnoRouter synthetic pilot](UNOROUTER_PILOT.md) inspects its own
+catalog and tests built-in fixtures against one explicitly selected free model
+and provider group. It is not a `gateway:*` alias or an FCC worker backend.
+Changing this gateway's base URL is not a supported way to select UnoRouter.
+
 ## Inspect recent evidence without sending a request
 
 ```bash
