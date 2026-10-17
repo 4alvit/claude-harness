@@ -1,5 +1,44 @@
 # Validation on this Mac
 
+## 2026-10-16 — final UnoRouter price review
+
+Three agents rechecked the pilot, PR readiness and CI capacity from signed head
+`ca23d7c`. Review found that JSON such as `1e-999` becomes floating-point zero
+before price validation. The parser now rejects nonzero numbers that underflow,
+including excessive decimal exponents, while retaining genuine decimal zero.
+The failure occurs before reading an API key or attempting inference.
+
+All **43 focused pilot tests passed on Python 3.11 and 3.14**, including the
+installed FCC interpreter. The new transport regression checks 12 combinations
+of numeric literals and catalog fields through `evaluate`, with only one public
+GET, zero inference attempts and no key load. Another regression preserves
+genuine zero literals. A different agent independently reviewed the fix and
+tested underflow, overflow, subnormal values and signed zero. No live inference
+was performed; the user's no-key scope is unchanged.
+
+The frozen-source full local suite completed **1,602 tests in 542.363 seconds,
+24 optional cases skipped, no failures**, with FCC Python 3.14.7 on this Apple
+Silicon Mac. Optional installed integration flags were not enabled, so these
+results do not replace the separately configured Linux CI lane.
+
+The native-only lane completed **316 tests in 54.544 seconds, 4 skipped, no
+failures**, in the isolated Python 3.14.7 virtual environment with FCC absent
+and user-site imports disabled. Documentation validation checked **118 Markdown
+files with zero issues**. No browser JavaScript, mandatory dependency or worker
+startup instruction changed in this follow-up.
+
+CI capacity was inspected again, without deploying a runner. The physical Mac
+Pro had about 11.57 GiB free; its separately installed portable-CI guard uses
+12/13 GiB stop/rearm thresholds and reported an unconfirmed stop. That guard
+does not protect the proposed dedicated harness runner. The 16-vCPU guest had
+load around 65 and CPU pressure around 81%. h7 is only a prospective ARM64
+alternative, requiring a separate image, resource/storage profile and actual
+fixture qualification. The repository had zero registered runners, so queued
+Linux jobs remain unverified. The dated measurements and guard limitations
+are in the [companion infrastructure admission record](https://github.com/4alvit/k3s-self-healing/pull/237).
+`syn` remains excluded. The primary harness installation remains stopped and
+unchanged.
+
 ## 2026-10-16 — optional UnoRouter synthetic pilot
 
 Three agents split implementation, independent regression review and documentation

@@ -14,6 +14,9 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 - Require current free-route checks and explicit data-use acknowledgement before
   a probe. Send at most one inference request per invocation, with no automatic
   retries or paid fallback; never execute returned code or tool calls.
+- Reject catalog numbers that underflow to floating-point zero, so an extremely
+  small nonzero price cannot qualify as a free route. Reject them before reading
+  credentials or attempting inference, while preserving genuine decimal zero.
 - Check synthetic responses against local expectations and distinguish those
   results from provider identity, live availability and full task acceptance.
   Document setup, limits, failure handling and localized entry points.
