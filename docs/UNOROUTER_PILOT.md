@@ -12,6 +12,40 @@ and [local models](LOCAL_MODELS.md). It adds no default route, worker prompt,
 Workbench bundle, persistent service or Cline dependency. Passing a probe does
 not qualify a model for autonomous coding or install it into FCC.
 
+## Where UnoRouter fits alongside FCC
+
+FCC supplies the local provider connection used by our Claude CLI backend;
+the harness adds bounded workers, coordination, tool restrictions and independent
+acceptance. UnoRouter is another cloud model supplier. Its practical advantage
+is access to multiple providers through one inference key and compatible API,
+with explicit provider-group selection. It does not replace the harness's
+execution or verification machinery. See the official
+[quickstart](https://unorouter.com/en/docs/platform/quickstart) and
+[group-pinning guide](https://unorouter.com/en/docs/platform/group-pinning).
+
+The free tier's one-request-per-minute, per-model, per-user limit makes it a
+candidate for occasional small experiments, not an established replacement for
+multi-turn coding workers. The quality, latency and tool use of a selected route
+still need measurement. The current pilot has not been qualified for real
+repository work; automatic fallback is intentionally disabled here.
+
+## Create the right key
+
+These account steps were checked against the official documentation on
+2026-10-17:
+
+1. Sign in to UnoRouter and open [Tokens / API Keys](https://unorouter.com/en/token).
+2. Create a dedicated inference key, for example `claude-harness-pilot`. Save the
+   displayed value privately. This is an `sk-...` API key; the separate
+   **Settings > API access** token manages the account and cannot send inference.
+3. Restrict the key to the selected free model and provider group, disable
+   cross-group fallback where offered, and set an expiry. Check the current
+   catalog before choosing the route; free-model availability can change.
+4. Review and complete the selected model's account consent before evaluating
+   it. The requirements below still apply.
+5. Store the key using the private-file procedure below. Share only its path
+   with an operator, never the value in chat, a task or a command argument.
+
 ## Account and data requirements
 
 Review the selected group's data handling before creating a dedicated inference
