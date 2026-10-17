@@ -168,15 +168,18 @@ class RuntimeIdentityTests(unittest.TestCase):
         original_read = runtime._read_source
 
         def delayed_read(path, signature):
-            if not entered.is_set():
+            raw = original_read(path, signature)
+            if path == self.code and not entered.is_set():
+                # Capture the changed bytes before restoring the source, even
+                # when successive writes share filesystem timestamps.
                 entered.set()
                 if not release.wait(5):
                     raise AssertionError("Test did not release source reader")
-            return original_read(path, signature)
+            return raw
 
         with mock.patch.object(runtime, "_read_source", side_effect=delayed_read):
             with ThreadPoolExecutor(max_workers=2) as executor:
-                first = executor.submit(identity.status)
+                first = executor.submit(identity.status, strict=True)
                 try:
                     self.assertTrue(entered.wait(5))
                     self.code.write_text("VALUE = 1\n")
