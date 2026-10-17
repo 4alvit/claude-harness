@@ -206,13 +206,15 @@ def _finite_float(value):
     number = float(value)
     if not math.isfinite(number):
         raise ValueError("non-finite JSON number")
+    if number == 0 and Decimal(value) != 0:
+        raise ValueError("nonzero JSON number underflows float")
     return number
 
 
 def _json(raw):
     try:
         return json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant, parse_float=_finite_float)
-    except (ValueError, UnicodeError, RecursionError, OverflowError):
+    except (ValueError, UnicodeError, RecursionError, OverflowError, InvalidOperation):
         raise PilotError("invalid_json", "Response is not bounded unambiguous JSON") from None
 
 

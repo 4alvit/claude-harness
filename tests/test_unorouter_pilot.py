@@ -391,6 +391,33 @@ class TransportTests(unittest.TestCase):
         self.assertNotIn("Authorization", request[3])
         self.assertNotIn(SECRET, repr(request))
 
+    def test_catalog_underflow_cannot_turn_a_nonzero_price_into_a_free_route(self):
+        for field in ("input_price", "model_ratio", "group_ratio"):
+            for number in ("1e-999", "-1e-999", "1E-999", "1e-999999999999999999999"):
+                value = detail()
+                value[field] = {GROUP: "UNDERFLOW_SENTINEL"} if field == "group_ratio" else "UNDERFLOW_SENTINEL"
+                raw = json.dumps(value).replace('"UNDERFLOW_SENTINEL"', number).encode()
+                connection = FakeConnection(FakeResponse(raw=raw))
+                with self.subTest(field=field, number=number), \
+                        patch.object(pilot.http.client, "HTTPSConnection", return_value=connection) as factory, \
+                        patch.object(pilot, "load_api_key") as key:
+                    result = pilot.evaluate(MODEL, GROUP, "structured", consent=True)
+                self.assertEqual(result["status"], "blocked")
+                self.assertEqual(result["error"]["code"], "invalid_json")
+                self.assertEqual(result["inference_attempts"], 0)
+                self.assertEqual([request[0] for request in connection.requests], ["GET"])
+                factory.assert_called_once()
+                key.assert_not_called()
+
+    def test_catalog_exact_decimal_zero_remains_a_free_price(self):
+        for number in ("0.0", "-0.0", "0e-999", "0E+999"):
+            value = detail()
+            value["input_price"] = "ZERO_SENTINEL"
+            raw = json.dumps(value).replace('"ZERO_SENTINEL"', number).encode()
+            with self.subTest(number=number):
+                result, _ = self.send(FakeResponse(raw=raw))
+                self.assertEqual(pilot.validate_route(result[0], MODEL, GROUP, "structured")["input_price"], "0")
+
     def test_inference_has_exact_group_and_fixed_body(self):
         _, connection = self.send(FakeResponse(response()), method="POST")
         method, path, body, headers = connection.requests[0]
