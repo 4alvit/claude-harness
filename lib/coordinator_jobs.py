@@ -62,12 +62,30 @@ def _json(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
-def _read_json(path, limit=262144):
-    path = Path(path)
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > limit:
-        raise ValueError("Expected a bounded regular JSON evidence file")
+def _read_evidence_bytes(path, limit):
+    # Validate and read one descriptor: a path-level stat followed by a second
+    # open can race a growing file or a FIFO/symlink replacement. The byte cap
+    # remains effective even when a producer changes the file after fstat.
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    fd = os.open(path, flags)
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or before.st_size > limit:
+            raise ValueError("Expected a bounded regular evidence file")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            raw = stream.read(limit + 1)
+        after = os.fstat(fd)
+        if (len(raw) > limit or (before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+                != (after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
+            raise ValueError("Evidence file changed while being read")
+    finally:
+        os.close(fd)
+    return raw
+
+
+def _read_json(path, limit=262144):
+    try:
+        value = json.loads(_read_evidence_bytes(path, limit).decode("utf-8"))
     except RecursionError as error:
         raise ValueError("Evidence JSON nesting exceeds the parser limit") from error
     if not isinstance(value, dict):
@@ -866,9 +884,8 @@ class Store:
             raise ValueError("Runner evidence appeared before this job was claimed")
         expected_task = self._task_text(request)
         task_path = directory / "task.md"
-        if (task_path.is_symlink() or not task_path.is_file()
-                or task_path.stat().st_size > MAX_TASK_BYTES + MAX_CRITERIA_BYTES + stage_handoff.MAX_TEXT_BYTES + 512
-                or task_path.read_bytes() != expected_task.encode("utf-8")):
+        if (_read_evidence_bytes(task_path, MAX_TASK_BYTES + MAX_CRITERIA_BYTES + stage_handoff.MAX_TEXT_BYTES + 512)
+                != expected_task.encode("utf-8")):
             raise ValueError("Runner task evidence does not match the submitted task")
         continuation = request.get("browser_continuation")
         if status.get("continued_browser_from") != (continuation["run_id"] if continuation else None):

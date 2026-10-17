@@ -333,6 +333,14 @@ does not launch another worker or repeat a service API request.
 Requests are capped at 300 KiB and worker output at 2 MiB; adapters impose smaller
 operation-specific limits. Raw CLI errors and token-bearing URLs are suppressed.
 
+The shared HTTP adapter verifies declared response lengths, including when a
+truncated prefix happens to be valid JSON. It checks its 30-second operation
+budget between incremental body reads and retains the socket timeout for
+`Connection: close` responses. This is not a hard deadline for DNS, TLS or header
+processing; the outer service worker has a separate 55-second request bound.
+Incomplete responses are failures, with `retrySafe:false` for writes, and all
+owned response resources are closed.
+
 No adapter retries writes automatically. A network timeout or unusable receipt
 can follow an accepted write. Preserve the failure and inspect the exact target
 before deciding whether to retry. `retrySafe:false` forbids treating a missing

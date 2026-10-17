@@ -276,6 +276,13 @@ action occurred. Ambiguous execution is retained as uncertain, never silently
 replayed. Inspect the job/run evidence and actual target before submitting a
 new corrective task. A cancellation request has the same limitation.
 
+JSON and task evidence are read from a single nonblocking regular-file
+descriptor with an enforced byte limit. Symlink/FIFO substitutions, growth
+beyond the limit and in-place changes during a read are rejected. Invalid or
+unreadable evidence cannot establish success or release uncertain ownership;
+inspect the retained run before recovery. The capability summary reports this
+store's queue and runtime status directly, without a second runtime scan.
+
 Separate execution ownership now survives runner failure through the reviewed
 FCC-to-Claude launcher chain. The process-local adapter uses an exec handoff
 when lifetime descriptors are present, preserving the owned PID/process group

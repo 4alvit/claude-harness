@@ -1,15 +1,17 @@
 """Free routing requires current capabilities and every advertised price to be zero."""
 from copy import deepcopy
 import datetime as dt
+import http.client
 import json
 import io
+import os
 from pathlib import Path
 import sys
 import subprocess
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import urllib.error
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
@@ -18,6 +20,19 @@ import model_policy as policy
 
 def snapshot():
     return {"schema_version": 1, "source": policy.CATALOG_URL, "fetched_at": policy.utc_now(), "data": [{"id": entry["id"], "context_length": 256000, "top_provider": {"context_length": 256000, "max_completion_tokens": 64000}, "architecture": {"input_modalities": ["text"] + (["image"] if entry["image"] else []), "output_modalities": ["text"]}, "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": ["tools", "tool_choice"]} for entry in policy.REGISTRY.values()]}
+
+
+def http_response(body, *, extra_bytes=0, missing_chunk_terminator=False):
+    if missing_chunk_terminator:
+        wire = b"Transfer-Encoding: chunked\r\n\r\n" + f"{len(body):x}\r\n".encode() + body + b"\r\n"
+    else:
+        wire = f"Content-Length: {len(body) + extra_bytes}\r\n\r\n".encode() + body
+    peer = Mock()
+    peer.makefile.return_value = io.BytesIO(b"HTTP/1.1 200 OK\r\n" + wire)
+    response = http.client.HTTPResponse(peer)
+    response.begin()
+    response.geturl = lambda: policy.CATALOG_URL
+    return response
 
 
 class ModelPolicyTests(unittest.TestCase):
@@ -100,6 +115,123 @@ class ModelPolicyTests(unittest.TestCase):
                 with self.assertRaises(policy.ModelPolicyError):
                     policy.select_model("qwen", cache_path=path)
 
+    def test_ambiguous_underflowed_or_nonfinite_catalogs_never_allow_inference(self):
+        malformed = [
+            '"prompt": 1e-999', '"prompt": -1e-999', '"prompt": 1E-999',
+            '"prompt": 1e-999999999999999999999',
+            '"prompt": "0.1", "prompt": "0"',
+            '"prompt": NaN', '"prompt": Infinity', '"prompt": 1e999',
+        ]
+
+        class Response(io.BytesIO):
+            def geturl(self):
+                return policy.CATALOG_URL
+
+        for source in ("cache", "network"):
+            for pricing in malformed:
+                data = snapshot()
+                raw = json.dumps(data if source == "cache" else {"data": data["data"]})
+                raw = raw.replace('"prompt": "0"', pricing, 1).encode()
+                with self.subTest(source=source, pricing=pricing), tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory) / "catalog.json"
+                    if source == "cache":
+                        path.write_bytes(raw)
+                    with patch.object(policy.urllib.request, "urlopen") as fetch:
+                        if source == "cache":
+                            fetch.side_effect = OSError("unavailable")
+                        else:
+                            fetch.return_value = Response(raw)
+                        with self.assertRaises(policy.ModelPolicyError):
+                            policy.select_model("qwen", cache_path=path)
+                        self.assertEqual(fetch.call_count, 1)
+                    if source == "network":
+                        self.assertFalse(path.exists(), "Invalid network data must not enter the cache")
+
+    def test_true_exponential_zeros_remain_valid_catalog_prices(self):
+        for price in ("0e-999", "-0.0", "0e999"):
+            raw = json.dumps(snapshot()).replace('"prompt": "0"', '"prompt": ' + price, 1)
+            with self.subTest(price=price), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "catalog.json"
+                path.write_text(raw)
+                with patch.object(policy.urllib.request, "urlopen", side_effect=AssertionError("network")):
+                    self.assertTrue(policy.select_model("qwen", cache_path=path)["inference_allowed"])
+
+    def test_truncated_catalog_never_enters_cache_or_authorizes_inference(self):
+        raw = json.dumps({"data": snapshot()["data"]}).encode()
+        for framing in ({"extra_bytes": 99}, {"missing_chunk_terminator": True}):
+            with self.subTest(framing=framing), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "catalog.json"
+                with patch.object(policy.urllib.request, "urlopen", return_value=http_response(raw, **framing)) as fetch:
+                    with self.assertRaises(policy.ModelPolicyError):
+                        policy.select_model("qwen", cache_path=path)
+                self.assertEqual(fetch.call_count, 1)
+                self.assertFalse(path.exists())
+
+    def test_complete_catalog_is_reused_without_a_second_fetch(self):
+        raw = json.dumps({"data": snapshot()["data"]}).encode()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "catalog.json"
+            with patch.object(policy.urllib.request, "urlopen", return_value=http_response(raw)) as fetch:
+                for _ in range(2):
+                    self.assertTrue(policy.select_model("qwen", cache_path=path)["inference_allowed"])
+            self.assertEqual(fetch.call_count, 1)
+
+    def test_invalid_and_oversized_caches_refresh_once(self):
+        for kind in ("deep", "oversized"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "catalog.json"
+                path.write_bytes(b"[" * 2000 if kind == "deep" else b" " * 8193)
+                with patch.object(policy, "MAX_CATALOG_BYTES", 8192), \
+                        patch.object(policy.urllib.request, "urlopen", side_effect=OSError("unavailable")) as fetch:
+                    with self.assertRaises(policy.ModelPolicyError):
+                        policy.select_model("qwen", cache_path=path)
+                    self.assertEqual(fetch.call_count, 1)
+
+    def test_fifo_cache_refreshes_once_without_hanging(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "catalog.json"
+            os.mkfifo(path, 0o600)
+            root = Path(__file__).resolve().parents[1]
+            code = (
+                "import sys\nfrom pathlib import Path\nfrom unittest.mock import patch\n"
+                f"sys.path.insert(0, {str(root / 'lib')!r})\nimport model_policy as policy\n"
+                "with patch.object(policy.urllib.request, 'urlopen', side_effect=OSError('unavailable')) as fetch:\n"
+                "    try:\n"
+                f"        policy.select_model('qwen', cache_path=Path({str(path)!r}))\n"
+                "    except policy.ModelPolicyError:\n"
+                "        pass\n"
+                "    else:\n"
+                "        raise AssertionError('FIFO cache must not authorize inference')\n"
+                "    assert fetch.call_count == 1\n"
+            )
+            result = subprocess.run([sys.executable, "-I", "-c", code],
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_directory_cache_descriptor_is_closed_after_rejection(self):
+        opened = []
+        real_open = os.open
+
+        def track_open(*args, **kwargs):
+            fd = real_open(*args, **kwargs)
+            opened.append(fd)
+            return fd
+
+        with tempfile.TemporaryDirectory() as directory:
+            try:
+                with patch.object(policy.os, "open", side_effect=track_open), \
+                        self.assertRaises(policy.ModelPolicyError):
+                    policy._cached_catalog(Path(directory))
+                self.assertEqual(len(opened), 1)
+                with self.assertRaises(OSError):
+                    os.fstat(opened[0])
+            finally:
+                for fd in opened:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+
     def test_offline_never_fetches_or_claims_verification(self):
         with patch.object(policy, "load_catalog", side_effect=AssertionError("network")):
             chosen = policy.select_model("qwen", offline=True)
@@ -141,6 +273,82 @@ class ModelPolicyTests(unittest.TestCase):
 
 
 class ProbeTests(unittest.TestCase):
+    def test_truncated_probe_bodies_never_pass_or_replay(self):
+        first = b'{"content":[{"type":"tool_use","id":"a","name":"read_probe","input":{}}]}'
+        second = json.dumps({"content": [{"type": "text", "text": '{"nonce":"fixture-nonce"}'}]}).encode()
+        selected = policy.select_model("north", "workspace", snapshot=snapshot())
+        for failing_request in (1, 2):
+            for framing in ({"extra_bytes": 99}, {"missing_chunk_terminator": True}):
+                responses = [http_response(raw, **(framing if index == failing_request else {}))
+                             for index, raw in enumerate((first, second), 1)]
+                for response in responses:
+                    self.addCleanup(response.close)
+                opener = Mock()
+                opener.open.side_effect = responses
+                with self.subTest(failing_request=failing_request, framing=framing), tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory) / "health.jsonl"
+                    with patch.object(policy, "select_model", return_value=selected), \
+                            patch.object(policy, "proxy_auth_headers", return_value={}), \
+                            patch.object(policy.urllib.request, "build_opener", return_value=opener), \
+                            patch.object(policy.secrets, "token_hex", side_effect=["fixture-run", "fixture-nonce"]):
+                        result = policy.probe_model("north", health_path=path)
+                    self.assertEqual(result["status"], "failed")
+                    self.assertFalse(result["tool_roundtrip"])
+                    self.assertEqual(opener.open.call_count, failing_request)
+                    self.assertEqual(json.loads(path.read_text())["status"], "failed")
+
+    def test_truncated_local_proxy_status_blocks_before_inference(self):
+        selected = policy.select_model("north", "workspace", snapshot=snapshot())
+        selected["local_config_sha256"] = "fixture-config"
+        raw = json.dumps({"local_only": True, "local_model_protocol": 1,
+                          "local_config_sha256": "fixture-config", "local_model": selected["fcc_model"],
+                          "configured_fallbacks": []}).encode()
+        opener = Mock()
+        opener.open.return_value = http_response(raw, extra_bytes=99)
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(policy, "select_model", return_value=selected), \
+                patch.object(policy.urllib.request, "build_opener", return_value=opener):
+            result = policy.probe_model("local", health_path=Path(directory) / "health.jsonl")
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["error_type"], "ModelPolicyError")
+        self.assertEqual(opener.open.call_count, 1)
+        self.assertIsNone(opener.open.call_args.args[0].data)
+
+    def test_duplicate_and_deep_probe_json_is_failed_without_replay(self):
+        first = b'{"content":[{"type":"tool_use","id":"a","name":"read_probe","input":{}}]}'
+        cases = [
+            ([first.replace(b'"input":{}', b'"input":{"unexpected":true},"input":{}')], 1),
+            ([b"[" * 2000], 1),
+            ([first, json.dumps({"content": [{"type": "text", "text":
+                '{"nonce":"wrong","nonce":"fixture-nonce"}'}]}).encode()], 2),
+        ]
+        selected = policy.select_model("north", "workspace", snapshot=snapshot())
+
+        class Response(io.BytesIO):
+            status = 200
+
+        for responses, expected_calls in cases:
+            class Opener:
+                count = 0
+
+                def open(self, request, timeout):
+                    self.count += 1
+                    return Response(responses[self.count - 1])
+
+            opener = Opener()
+            with self.subTest(responses=responses), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "health.jsonl"
+                with patch.object(policy, "select_model", return_value=selected), \
+                        patch.object(policy, "proxy_auth_headers", return_value={}), \
+                        patch.object(policy.urllib.request, "build_opener", return_value=opener), \
+                        patch.object(policy.secrets, "token_hex", side_effect=["fixture-run", "fixture-nonce"]):
+                    result = policy.probe_model("north", health_path=path)
+                self.assertEqual(result["status"], "failed")
+                self.assertEqual(result["error_type"], "ModelPolicyError")
+                self.assertFalse(result["tool_roundtrip"])
+                self.assertEqual(opener.count, expected_calls)
+                self.assertEqual(json.loads(path.read_text())["status"], "failed")
+
     def test_probe_uses_two_auxiliary_aliases_one_fixed_route_and_records_no_secrets(self):
         requests = []
 
