@@ -6,6 +6,22 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — catalog, evidence and transport audit
+
+- Reject ambiguous or numerically lossy OpenRouter catalog JSON before checking
+  free pricing; bound cached input and reject nonregular cache files. Apply
+  strict JSON checks to synthetic probes, reject incomplete catalog/status/probe
+  HTTP bodies, and reject nonfinite JSON/SSE values.
+- Read coordinator JSON and task evidence through a single nonblocking regular
+  file descriptor with byte limits and change detection. Preserve uncertainty
+  when evidence cannot be verified. Reuse the authoritative capability summary
+  instead of rescanning runtime state and replacing its queue description.
+- Reject truncated service response bodies, recheck the body budget between
+  incremental reads, and close response resources on failures. Never replay an
+  API write to recover a missing response.
+- Keep Workbench health and connection diagnostics usable with malformed or
+  deeply nested JSON, without exposing response content or rewriting config.
+
 ## Unreleased — optional UnoRouter evaluation
 
 - Add a separate, dependency-free UnoRouter pilot for fixed synthetic tasks,

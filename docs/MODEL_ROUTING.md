@@ -64,7 +64,8 @@ still running.
 An HTTP `200` only establishes the response status. A terminal response requires
 the bounded observer to recognize a complete JSON message or a valid Anthropic
 SSE termination sequence. Truncation, a later error event, interruption,
-disconnect, invalid framing, and observer limits remain visible. A complete
+disconnect, invalid framing, nonfinite JSON numbers (including exponent
+overflow such as `1e999`), and observer limits remain visible. A complete
 response does not establish correct tool arguments, useful code, test coverage,
 or successful application effects.
 
