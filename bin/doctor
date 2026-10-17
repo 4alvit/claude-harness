@@ -69,6 +69,8 @@ def profile_readiness(checks):
         'reverse_ready': base and bool(checks.get('rea_available')) and bool(valid.get('reverse')),
         'reverse-extended_ready': base and bool(checks.get('rea_extended_available')) and bool(valid.get('reverse-extended')),
         'headless_ready': headless and bool(valid.get('headless')),
+        'mobile_ready': base and bool(checks.get('artemis_available')) and bool(valid.get('mobile')),
+        'mobile-observe_ready': base and bool(checks.get('artemis_available')) and bool(valid.get('mobile-observe')),
         'full_ready': desktop and browser and research and artifacts and services and semantic and headless and evidence and bool(valid.get('full')),
     }
     for key in ready:
@@ -124,6 +126,7 @@ def selected_readiness(checks, profile, selected):
                  'services': checks.get('services_available'), 'semantic': checks.get('semantic_available'),
                  'evidence': checks.get('evidence_available'), 'rea': checks.get('rea_available'),
                  'rea_extended': checks.get('rea_extended_available'),
+                 'artemis': checks.get('artemis_available'),
                  'headless': checks.get('headless_available') and checks.get('headless_scope_valid')}
     ready = ready and all(available.get(server, False) for server in required['mcp_servers'])
     if 'peekaboo' in required['mcp_servers']:
@@ -232,7 +235,7 @@ def native_doctor(args, settings, parser):
                 continue
             server = config['mcpServers'][name]
             try:
-                if name in ('semantic', 'evidence', 'rea', 'rea_extended', 'headless', 'artifacts'):
+                if name in ('semantic', 'evidence', 'rea', 'rea_extended', 'headless', 'artifacts', 'artemis'):
                     proc = probe_optional_backend(['--check' if name == 'headless' else 'check'], config, name)
                     details = json.loads(proc.stdout)
                     checks[name + '_adapter'] = details
@@ -268,6 +271,8 @@ def native_doctor(args, settings, parser):
     report.update(profile_readiness(checks))
     report['profile_ready'] = bool(checks['git_available'] and checks['python_supported']
                                    and selected_readiness(checks, args.profile, selected))
+    if 'artemis' in requirements['mcp_servers']:
+        report['mobile_access'] = 'Local adapter readiness only; run bin/setup-artemis probe to verify the configured device and helper explicitly. No device action was performed.'
     (ROOT / '.state').mkdir(mode=0o700, exist_ok=True)
     (ROOT / '.state/doctor.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report, indent=2))
@@ -456,6 +461,7 @@ def main():
         'rea': [os.environ.get('FCC_PYTHON', sys.executable), str(ROOT / 'reverse/reverse_mcp.py'), 'check'],
         'rea_extended': [os.environ.get('FCC_PYTHON', sys.executable), str(ROOT / 'reverse/extended_mcp.py'), 'check'],
         'headless': [shutil.which('node') or 'node', str(ROOT / 'headless/headless-mcp.mjs'), '--check'],
+        'artemis': [str(ROOT / 'bin/artemis-mcp'), 'check'],
     }.items():
         # Optional backends are never launched by diagnostics for another subset.
         if name not in requirements['mcp_servers']:
@@ -492,6 +498,8 @@ def main():
     report['live_model_test'] = ('not performed by doctor; use the bounded text/tool fixture in docs/LOCAL_MODELS.md'
                                  if local else 'not performed by doctor; use bin/harness run --task-file tasks/observe.md')
     report['service_access'] = 'Adapter readiness only; doctor does not verify authentication, target access, or write authorization. Use bin/services status SERVICE --probe for an explicit identity check.'
+    if 'artemis' in requirements['mcp_servers']:
+        report['mobile_access'] = 'Local adapter readiness only; run bin/setup-artemis probe to verify the configured device and helper explicitly. No device action was performed.'
     (ROOT / '.state').mkdir(mode=0o700, exist_ok=True)
     (ROOT / '.state/doctor.json').write_text(json.dumps(report, indent=2, ensure_ascii=False) + '\n')
     print(json.dumps(report, indent=2, ensure_ascii=False))

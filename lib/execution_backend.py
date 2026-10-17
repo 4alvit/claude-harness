@@ -17,7 +17,7 @@ BACKENDS = ("fcc", "claude-native")
 AUTH_MODES = ("subscription", "api")
 NATIVE_MODELS = ("sonnet", "opus", "haiku")
 NATIVE_PROFILES = ("workspace", "observe", "desktop", "browser", "semantic", "reverse", "reverse-extended", "evidence",
-                   "headless", "artifacts", "services", "services-write")
+                   "headless", "artifacts", "services", "services-write", "mobile", "mobile-observe")
 NATIVE_INPUT_LIMIT = 64 * 1024
 
 # Keep these explicit guards independent of the optional FCC Python package.
