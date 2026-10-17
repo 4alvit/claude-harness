@@ -24,6 +24,8 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 
 ## Unreleased — optional UnoRouter evaluation
 
+- Explain where UnoRouter complements FCC and document the dedicated inference
+  key creation path, account consent and private storage procedure.
 - Add a separate, dependency-free UnoRouter pilot for fixed synthetic tasks,
   with public catalog inspection and an explicit model/provider-group choice.
   Keep FCC worker routing, installed services and startup instructions unchanged.
