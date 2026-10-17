@@ -30,7 +30,8 @@ class WorkerInstructionTests(unittest.TestCase):
                     "research": ["research"], "artifacts": ["artifacts"],
                     "services": ["services"], "services-write": ["services"],
                     "semantic": ["semantic"], "headless": ["headless"], "evidence": ["evidence"],
-                    "reverse": ["reverse"], "full": list(instructions.SECTION_ORDER)}
+                    "reverse": ["reverse"], "mobile": ["mobile"], "mobile-observe": ["mobile"],
+                    "full": list(instructions.SECTION_ORDER)}
         for profile, sections in expected.items():
             with self.subTest(profile=profile):
                 text, metadata = instructions.load(self.root, profile, runner["permitted_tools"](profile))
@@ -45,6 +46,7 @@ class WorkerInstructionTests(unittest.TestCase):
         for marker in ("retry_safe:false", "NO_NAVIGABLE_HISTORY", "do not detach/daemonize",
                        "cached", "destination", "cite them"):
             self.assertIn(marker, text)
+        self.assertNotIn("Android through ARTEMIS", text)
 
     def test_narrow_full_retains_only_selected_capabilities_and_core(self):
         text, metadata = instructions.load(self.root, "full", ("Read", "mcp__chrome__browser_status"))

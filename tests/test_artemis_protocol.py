@@ -1,0 +1,264 @@
+"""A loopback-only fake ADB/helper exercises the real isolated mobile worker."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shlex
+import socketserver
+import struct
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+import zlib
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mobile"))
+import artemis_mcp as mobile
+
+TOKEN = "a" * 64
+PACKAGE = "org.example.fixture"
+ANDROID_ID = "0123456789abcdef"
+HIERARCHY = ('<?xml version="1.0"?><hierarchy rotation="0"><node package="' + PACKAGE +
+             '" bounds="[0,0][2,2]" window-type="application" window-active="true" '
+             'window-focused="true"><node package="' + PACKAGE +
+             '" class="android.widget.EditText" focused="true" focusable="true" '
+             'editable="true" enabled="true" visible-to-user="true" text="fixture" '
+             'bounds="[0,0][2,2]" /></node></hierarchy>')
+
+
+def png():
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xffffffff)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress((b"\0" + b"\xff\0\0" * 2) * 2)) + chunk(b"IEND", b""))
+
+
+class FakeAdb(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), Handler)
+        self.commands = []
+        self.actions = []
+        self.http_requests = []
+        self.errors = []
+        self.android_id = ANDROID_ID
+        self.authenticated = True
+        self.duplicate_serial = False
+        self.truncated_ping = False
+        self.hierarchy = HIERARCHY
+
+
+class Handler(socketserver.BaseRequestHandler):
+    def read(self, count):
+        output = bytearray()
+        while len(output) < count:
+            data = self.request.recv(count - len(output))
+            if not data:
+                raise EOFError("test peer closed")
+            output.extend(data)
+        return bytes(output)
+
+    def command(self):
+        length = int(self.read(4), 16)
+        value = self.read(length).decode()
+        self.server.commands.append(value)
+        return value
+
+    def handle(self):
+        self.request.settimeout(5)
+        try:
+            command = self.command()
+            if command == "host:devices-l":
+                body = b"fixture-device\tdevice product:fixture model:Fixture transport_id:17\n"
+                if self.server.duplicate_serial:
+                    body += body.replace(b"transport_id:17", b"transport_id:18")
+                self.request.sendall(b"OKAY" + f"{len(body):04x}".encode() + body)
+                return
+            if command != "host:transport-id:17":
+                raise AssertionError("worker used an unbound or unexpected transport")
+            self.request.sendall(b"OKAY")
+            command = self.command()
+            self.request.sendall(b"OKAY")
+            if command.startswith("shell,v2:"):
+                self.shell(shlex.split(command.partition(":")[2]))
+            elif command == "tcp:18888":
+                self.helper()
+            elif command == "exec:screencap -p":
+                self.request.sendall(png())
+            else:
+                raise AssertionError("unexpected ADB service: " + command)
+        except (EOFError, BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as exc:
+            self.server.errors.append(repr(exc))
+
+    def shell(self, args):
+        if args == ["getprop", "ro.product.model"]:
+            output = "Fixture\n"
+        elif args == ["getprop", "ro.build.version.sdk"]:
+            output = "35\n"
+        elif args == ["settings", "get", "secure", "android_id"]:
+            output = self.server.android_id + "\n"
+        elif args == ["wm", "size"]:
+            output = "Physical size: 2x2\n"
+        elif args == ["dumpsys", "input"]:
+            output = "mCurrentFocus=Window{123 u0 " + PACKAGE + "/.Main}\n"
+        else:
+            raise AssertionError("unexpected shell command: " + repr(args))
+        body = output.encode()
+        self.request.sendall(b"\x01" + struct.pack("<I", len(body)) + body + b"\x03\x01\0\0\0\0")
+
+    def helper(self):
+        headers = bytearray()
+        while not headers.endswith(b"\r\n\r\n"):
+            headers.extend(self.read(1))
+            if len(headers) > 16384:
+                raise AssertionError("unbounded test HTTP headers")
+        lines = headers.decode("iso-8859-1").split("\r\n")
+        method, path, _ = lines[0].split()
+        values = dict(line.split(":", 1) for line in lines[1:] if ":" in line)
+        values = {key.lower(): value.strip() for key, value in values.items()}
+        if values.get("x-artemis-token") != TOKEN:
+            raise AssertionError("missing exact helper token header")
+        payload = self.read(int(values.get("content-length", "0")))
+        self.server.http_requests.append((method, path))
+        if path == "/ping":
+            body = json.dumps({"success": True, "service": "ArtemisAccessibilityService",
+                "protocol_version": 2, "version_code": 6, "version_name": "1.2.0",
+                "authenticated": self.server.authenticated, "auth_required": True,
+                "token_set": True, "package": PACKAGE, "activity": PACKAGE + ".Main"}).encode()
+        elif path == "/dump_xml":
+            body = self.server.hierarchy.encode()
+        elif path == "/dump?fields=xml":
+            body = json.dumps({"success": True, "truncated": False, "width": 2, "height": 2,
+                               "rotation": 0, "xml": self.server.hierarchy, "package": PACKAGE,
+                               "window_count": 1, "node_count": 2, "skipped_invisible": 0}).encode()
+        elif path == "/action":
+            if method != "POST":
+                raise AssertionError("helper action must use POST")
+            self.server.actions.append(json.loads(payload))
+            body = b'{"success":true}'
+        else:
+            raise AssertionError("unexpected helper endpoint: " + path)
+        declared = len(body) + (19 if path == "/ping" and self.server.truncated_ping else 0)
+        self.request.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
+                            str(declared).encode() + b"\r\n\r\n" + body)
+
+
+class ArtemisProtocolTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.environment = patch.dict(os.environ, HOME=str(self.root))
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        self.server = FakeAdb()
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.stop_server)
+        token = self.root / "token"
+        token.write_text(TOKEN)
+        token.chmod(0o600)
+        self.config = self.root / "target.json"
+        self.config.write_text(json.dumps({"schema_version": 1,
+            "adb": {"host": "127.0.0.1", "port": self.server.server_address[1]},
+            "target": {"serial": "fixture-device", "model": "Fixture", "android_id": ANDROID_ID, "min_api": 24},
+            "packages": [PACKAGE], "origins": [], "credential_file": str(token)}))
+        self.config.chmod(0o600)
+        self.session = mobile.Session(self.config)
+        self.addCleanup(self.session.close)
+
+    def stop_server(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+        self.assertFalse(self.thread.is_alive())
+        self.assertEqual(self.server.errors, [])
+
+    def test_real_child_reads_authenticated_helper_and_uses_exact_transport(self):
+        result = self.session.call("get_ui_hierarchy", {})
+        self.assertFalse(result["isError"], result)
+        content = json.loads(result["content"][0]["text"])
+        self.assertIn(PACKAGE, content["xml"])
+        self.assertTrue(content["untrusted_content"])
+        self.assertIn("host:transport-id:17", self.server.commands)
+        self.assertEqual(self.server.actions, [])
+
+    def test_real_child_action_fields_match_pinned_helper_protocol(self):
+        cases = [
+            ("long_press_on", {"coordinates": [1, 1], "duration": 900},
+             [{"cmd": "long_press", "x": 1, "y": 1, "duration": 900}]),
+            ("swipe", {"coordinates": [0, 0, 1, 1], "duration": 350},
+             [{"cmd": "swipe", "x1": 0, "y1": 0, "x2": 1, "y2": 1, "duration": 350}]),
+            ("focus_and_input_text", {"coordinates": [1, 1], "text": "Привет", "clear_before_input": False},
+             [{"cmd": "tap", "x": 1, "y": 1}, {"cmd": "type", "text": "Привет", "append": True}]),
+            ("focus_and_input_text", {"coordinates": [1, 1], "text": "replace", "clear_before_input": True},
+             [{"cmd": "tap", "x": 1, "y": 1}, {"cmd": "type", "text": "replace", "append": False}]),
+            ("focus_and_clear_text", {"coordinates": [1, 1]},
+             [{"cmd": "tap", "x": 1, "y": 1}, {"cmd": "clear"}]),
+        ]
+        for name, args, expected in cases:
+            with self.subTest(tool=name, args=args):
+                self.server.actions.clear()
+                result = self.session.call(name, args)
+                self.assertFalse(result["isError"], result)
+                self.assertEqual(self.server.actions, expected)
+
+    def test_identity_mismatch_refuses_before_helper_action(self):
+        self.server.android_id = "fedcba9876543210"
+        result = self.session.call("tap", {"coordinates": [1, 1]})
+        self.assertTrue(result["isError"])
+        self.assertEqual(self.server.actions, [])
+        self.assertEqual(self.server.http_requests, [])
+
+    def test_ambiguous_serial_refuses_before_transport_or_action(self):
+        self.server.duplicate_serial = True
+        result = self.session.call("tap", {"coordinates": [1, 1]})
+        self.assertTrue(result["isError"])
+        self.assertEqual(self.server.commands, ["host:devices-l"])
+        self.assertEqual(self.server.actions, [])
+
+    def test_missing_authentication_refuses_before_action(self):
+        self.server.authenticated = False
+        result = self.session.call("tap", {"coordinates": [1, 1]})
+        self.assertTrue(result["isError"])
+        self.assertEqual(self.server.actions, [])
+        self.assertEqual(self.server.http_requests, [("GET", "/ping")])
+
+    def test_truncated_json_prefix_is_not_accepted_as_complete_helper_reply(self):
+        self.server.truncated_ping = True
+        result = self.session.call("tap", {"coordinates": [1, 1]})
+        self.assertTrue(result["isError"])
+        self.assertEqual(self.server.actions, [])
+
+    def test_text_does_not_fall_back_to_unfocused_editable_field(self):
+        self.server.hierarchy = HIERARCHY.replace('focused="true" focusable', 'focused="false" focusable')
+        result = self.session.call("focus_and_input_text", {"coordinates": [1, 1], "text": "private text"})
+        self.assertTrue(result["isError"])
+        self.assertEqual(self.server.actions, [{"cmd": "tap", "x": 1, "y": 1}])
+        receipt = json.loads(result["content"][0]["text"])
+        self.assertEqual(receipt["dispatch_state"], "unknown")
+
+    def test_other_application_window_blocks_before_action_despite_cached_ping(self):
+        self.server.hierarchy = HIERARCHY.replace(PACKAGE, "org.example.other")
+        result = self.session.call("tap", {"coordinates": [1, 1]})
+        self.assertTrue(result["isError"])
+        self.assertEqual(self.server.actions, [])
+
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "optional Pillow is not installed")
+    def test_real_child_returns_real_png_from_bound_adb_transport(self):
+        import base64
+        result = self.session.call("take_screenshot", {})
+        self.assertFalse(result["isError"], result)
+        images = [item for item in result["content"] if item["type"] == "image"]
+        self.assertEqual(len(images), 1)
+        self.assertEqual(base64.b64decode(images[0]["data"]), png())
+        self.assertIn("exec:screencap -p", self.server.commands)
+
+
+if __name__ == "__main__":
+    unittest.main()
