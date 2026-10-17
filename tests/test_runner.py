@@ -581,6 +581,9 @@ class RunnerTests(unittest.TestCase):
                 self.assertFalse((self.root / "received.json").exists())
 
     def test_success_uses_exact_model_isolation_and_private_artifacts(self):
+        runs = self.root / ".runs"
+        runs.mkdir()
+        runs.chmod(0o2700)
         process, result = self.run_task("task with unicode: настройки IGW")
         self.assertEqual(process.returncode, 0)
         self.assertEqual(result["status"], "completed")
@@ -604,6 +607,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--mcp-config") + 1], str(Path(result["artifacts"]) / "mcp.run.json"))
         directory = Path(result["artifacts"])
         self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((directory / "artifacts").stat().st_mode), 0o700)
         for name in ("status.json", "result.json", "stdout.jsonl", "stderr.log", "task.md", "command.json"):
             self.assertEqual(stat.S_IMODE((directory / name).stat().st_mode), 0o600)
         native = json.loads((directory / "result.json").read_text())["claude_result"]

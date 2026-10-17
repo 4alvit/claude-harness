@@ -1,4 +1,50 @@
-# Validation on this Mac
+# Validation records
+
+## 2026-10-17 — first NUC runner qualification
+
+A repository-scoped Linux/amd64 runner was built and registered on NUC during an
+explicitly approved temporary capacity window. The image and infrastructure
+record live in [infrastructure PR #237](https://github.com/4alvit/k3s-self-healing/pull/237).
+No runner or build was scheduled on the excluded `syn` node. The bootstrap Secret
+was removed once registration succeeded; permanent operator credentials were not
+copied into the runner.
+
+The first real [fixture run](https://github.com/4alvit/claude-harness/actions/runs/39043923840)
+at `8adfd790c418342761cbb9ccd6c4b320b9eb853b` completed 1,625 tests in 520.100 seconds:
+three failures, one error and 18 optional skips. Documentation, dependency
+installation, UI build and browser checks passed before the fixture step.
+This failed run is retained as evidence, not reported as acceptance.
+
+The failures exposed three different conditions:
+
+- Kubernetes fsGroup volumes inherited `setgid`: two directory assertions saw
+  `02700` instead of `0700`. Run and artifact directories now receive an explicit
+  `chmod(0700)`; a regression starts with a setgid parent.
+- The gateway signal test timed out on SIGINT. Read-only process inspection
+  confirmed that the background listener passed an ignored SIGINT to jobs.
+  The gateway CLI now installs and restores both cancellation handlers; the
+  infrastructure launcher separately resets inherited ignored signals before
+  executing its entrypoint. The original failure was reproduced locally with
+  an ignored SIGINT before applying the fix.
+- Concurrent source diagnostics could restore the test file before the first
+  reader captured the changed bytes. The regression now uses a strict read and
+  an explicit barrier after reading; the production stale-runtime latch is
+  unchanged. A separate run with identical file signatures also passes.
+
+The gateway module passed 32 tests on Python 3.14.7. Its real-process cancellation
+case passed all four normal/ignored × SIGINT/SIGTERM variants on Python 3.11.16
+and 3.14.7, checking exit status, child cleanup, retained receipt, lock release and
+handler restoration. The runtime-identity module passed 19 tests, and both private
+directory scenarios passed locally. Local macOS Python 3.11 lacks `os.waitid` in
+this installation and therefore cannot qualify the runner lane; the Linux matrix
+remains authoritative. Fixture PID publication was also made atomic to remove a
+separate demonstrated readiness race; that race was not the recorded CI error.
+
+The follow-up Linux run must succeed on the new source head before acceptance.
+Its final status is visible in [harness PR #33](https://github.com/4alvit/claude-harness/pull/33);
+the infrastructure record separately tracks token-free restart and restoration
+of the temporary NUC capacity window. These source changes do not update an
+already running local harness installation.
 
 ## 2026-10-17 — independent catalog, evidence and transport audit
 

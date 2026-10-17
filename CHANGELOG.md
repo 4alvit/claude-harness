@@ -6,6 +6,16 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — Linux runner qualification
+
+- Explicitly apply private `0700` permissions to run and artifact directories,
+  including on Kubernetes volumes whose parent directories carry `setgid`.
+- Handle both SIGINT and SIGTERM in the optional gateway CLI, even when a
+  background launcher passed down ignored signals. Stop owned commands, retain
+  the interrupted installation receipt and restore the caller's signal handlers.
+- Make cancellation-fixture PID publication atomic and make the concurrent
+  stale-runtime test independent of filesystem timestamp granularity.
+
 ## Unreleased — catalog, evidence and transport audit
 
 - Reject ambiguous or numerically lossy OpenRouter catalog JSON before checking
