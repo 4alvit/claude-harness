@@ -737,8 +737,11 @@ def run_task(args: argparse.Namespace) -> int:
     directory = ROOT / ".runs" / run_id
     directory.mkdir(parents=True, mode=0o700)
     directory.parent.chmod(0o700)
+    # Linux may inherit setgid from a shared volume despite mkdir(mode=0o700).
+    directory.chmod(0o700)
     artifact_directory = directory / "artifacts"
     artifact_directory.mkdir(mode=0o700)
+    artifact_directory.chmod(0o700)
     (directory / "task.md").write_text(task, encoding="utf-8")
     if args.context_from or loaded_skills:
         (directory / "input.md").write_text(input_text, encoding="utf-8")
