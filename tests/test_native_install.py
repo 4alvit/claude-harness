@@ -201,6 +201,68 @@ else:
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertTrue(json.loads(result.stdout)['profile_ready'])
 
+    def test_mobile_setup_is_explicit_and_does_not_install_or_contact_device(self):
+        self.setup_native()
+        self.assertFalse((self.root / 'mcp.mobile.json').exists())
+        self.setup_native('--profile', 'mobile-observe')
+        config = json.loads((self.root / 'mcp.mobile-observe.json').read_text())
+        self.assertEqual(set(config['mcpServers']), {'artemis'})
+        self.assertIn('--observe', config['mcpServers']['artemis']['args'])
+        self.assertEqual(config['mcpServers']['artemis']['args'][-1], 'mcp')
+        self.assertFalse((self.root / '.state/artemis').exists())
+        self.assertFalse((self.root / '.state/artemis-target.json').exists())
+        result = self.run_command('doctor', '--profile', 'mobile-observe')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertFalse(json.loads(result.stdout)['profile_ready'])
+        result = self.run_command('doctor', '--profile', 'workspace')
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+    def test_native_mobile_ready_uses_only_offline_check_and_preserves_default(self):
+        self.setup_native()
+        workspace_before = (self.root / 'mcp.workspace.json').read_bytes()
+        self.env['FCC_PYTHON'] = '/forbidden/fcc-python'
+        self.setup_native('--profile', 'mobile', '--profile', 'mobile-observe')
+        self.assertEqual((self.root / 'mcp.workspace.json').read_bytes(), workspace_before)
+        adapter_log = self.root / 'mobile-checks.jsonl'
+        self.env['NATIVE_MOBILE_LOG'] = str(adapter_log)
+        adapter = self.root / 'bin/artemis-mcp'
+        adapter.write_text(f'#!{sys.executable}\n' + '''import json, os, sys
+arguments = sys.argv[1:]
+assert arguments[0] == '--config' and arguments[-1] == 'check'
+assert arguments[2:-1] in ([], ['--observe'])
+assert 'probe' not in arguments and 'mcp' not in arguments
+with open(os.environ['NATIVE_MOBILE_LOG'], 'a') as output:
+    output.write(json.dumps(arguments) + '\\n')
+print(json.dumps({'compatible': True, 'device_verified': False, 'config_valid': True}))
+''')
+        adapter.chmod(0o700)
+        for profile in ('mobile', 'mobile-observe'):
+            result = self.run_command('doctor', '--profile', profile,
+                                      '--only-tools', 'mcp__artemis__get_ui_hierarchy')
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            report = json.loads(result.stdout)
+            self.assertTrue(report['profile_ready'])
+            self.assertTrue(report['checks']['artemis_available'])
+            self.assertFalse(report['checks']['artemis_adapter']['device_verified'])
+            self.assertFalse(report['selected_requirements']['requires_image'])
+            self.assertEqual(report['selected_requirements']['mcp_servers'], ['artemis'])
+            self.assertNotIn('fcc_launcher', report['checks'])
+            self.assertNotIn('model_catalog_error', report['checks'])
+        # Setup canonicalizes its checkout; macOS temporary roots may use /var
+        # while the same location resolves to /private/var in generated config.
+        target = str(self.root.resolve() / '.state/artemis-target.json')
+        self.assertEqual([json.loads(line) for line in adapter_log.read_text().splitlines()],
+                         [['--config', target, 'check'], ['--config', target, '--observe', 'check']])
+        before = adapter_log.read_bytes()
+        result = self.run_command('doctor')
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(json.loads(result.stdout)['profile'], 'workspace')
+        self.assertEqual(adapter_log.read_bytes(), before)
+        self.assertFalse((self.root / '.state/artemis').exists())
+        self.assertFalse((self.root / '.state/artemis-target.json').exists())
+        self.assertFalse((self.binaries / 'node').exists())
+        self.assertFalse((self.binaries / 'fcc-claude').exists())
+
     def test_fcc_only_profiles_and_explicit_desktop_on_linux_fail_before_install(self):
         for profile in ('research', 'full', 'desktop'):
             with self.subTest(profile=profile):
@@ -265,7 +327,8 @@ else:
         with mock.patch.object(sys, 'path', [str(ROOT / 'bin'), *sys.path]):
             doctor = runpy.run_path(str(ROOT / 'bin/doctor'))
         profiles = ('observe', 'desktop', 'workspace', 'browser', 'research', 'artifacts',
-                    'services', 'services-write', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'headless', 'full')
+                    'services', 'services-write', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'headless', 'full',
+                    'mobile', 'mobile-observe')
         checks = {'backend': 'claude-native', 'native_runtime': {'compatible': True},
                   'claude_cli': {'compatible': True}, 'native_auth': {'ready': True},
                   'reporting_available': True, 'mcp': {},
@@ -275,7 +338,7 @@ else:
                   'chrome_connected': True, 'chrome_runtime': {'compatible': True},
                   'web_available': True, 'artifacts_available': True, 'office_converter_available': True,
                   'services_available': True, 'semantic_available': True, 'evidence_available': True,
-                  'rea_available': True, 'rea_extended_available': True,
+                  'rea_available': True, 'rea_extended_available': True, 'artemis_available': True,
                   'headless_available': True, 'headless_scope_valid': True}
         selected = ['mcp__artifacts__artifact_sheet_read']
         self.assertTrue(all(doctor['profile_readiness'](checks).values()))

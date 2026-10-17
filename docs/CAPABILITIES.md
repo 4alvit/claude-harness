@@ -56,6 +56,15 @@ profile is absent from `full`, has no native Bash tool and is not a sandbox.
 
 ## Read, edit and act
 
+The optional [ARTEMIS profiles](ARTEMIS.md) add two device observation tools in
+`mobile-observe` and thirteen atomic tools in `mobile`. Both are available to
+native and FCC workers, and excluded from default setup and `full`.
+`mcp__artemis__get_ui_hierarchy` is text-only; `mcp__artemis__take_screenshot`
+requires an image-capable route. Both can be selected in `read` mode. Device
+actions require `act`; a separate device-session lock serializes cooperating
+workers without reserving the Mac desktop. Offline discovery does not contact
+the device. Local readiness and explicit target probing remain separate checks.
+
 Profile discovery returns each tool's `coordinator_modes`, `read_only`,
 `requires_image` and server, alongside the exact names. These describe admission,
 not an assertion that a specific task succeeded.

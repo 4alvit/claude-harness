@@ -36,6 +36,13 @@ class BrowserReadinessTests(unittest.TestCase):
 
 
 class OptionalProbeEnvironmentTests(unittest.TestCase):
+    def test_mobile_probe_preserves_target_and_observe_scope(self):
+        configuration = {'mcpServers': {'artemis': {'command': '/harness/bin/artemis-mcp',
+            'args': ['--config', '/private/target.json', '--observe', 'mcp']}}}
+        with mock.patch.object(DOCTOR['subprocess'], 'run') as launch:
+            DOCTOR['probe_optional_backend'](['/unused', 'check'], configuration, 'artemis')
+        self.assertEqual(launch.call_args.args[0], ['/harness/bin/artemis-mcp', '--config',
+                                                 '/private/target.json', '--observe', 'check'])
     def test_probe_uses_configured_interpreter_and_script(self):
         with tempfile.TemporaryDirectory() as directory:
             script = Path(directory) / 'configured evidence.py'

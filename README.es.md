@@ -11,6 +11,8 @@ Basta con **Claude Code nativo** en macOS o Linux. El backend **FCC** permite ru
 gratuitas de nube elegidas explícitamente y un modelo local opcional en Apple Silicon.
 El modo nativo no necesita FCC, OpenCode, agy ni una pasarela.
 
+La [integración opcional de ARTEMIS para Android](docs/ARTEMIS.md) añade `mobile-observe` y `mobile` para un dispositivo configurado explícitamente. Requiere instalación y configuración independientes; no amplía los perfiles ni el contexto inicial predeterminados.
+
 ## Por dónde empezar
 
 - [Instalación en español](docs/i18n/es/INSTALLATION.md) y [operación y diagnóstico](docs/i18n/es/OPERATIONS.md).

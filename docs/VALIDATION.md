@@ -1,5 +1,62 @@
 # Validation records
 
+## 2026-10-17 — optional ARTEMIS mobile integration
+
+Three agents implemented and independently reviewed the optional lifecycle,
+ADB/helper protocol and core profile integration. `mobile-observe` and `mobile`
+remain outside default/full setup; native-only use needs neither FCC nor another
+provider CLI. The integration pins Google ARTEMIS to
+`351ca8422f7b5b54e80a9c1ce03a222e02415b6b`. Private pilot identifiers, credentials,
+screenshots and raw device logs are excluded from the repository.
+
+The real optional installer completed installation, uninstallation and a second
+installation in the separate development worktree on Apple Silicon. Actual
+stdio MCP discovery succeeded without a target configuration: two observation
+tools and thirteen full-profile tools. Uninstall was refused while a real MCP
+session held the installation lease, then succeeded after the session closed.
+No helper, target configuration, global MCP connection or primary installed
+harness was changed. No Android device was contacted by this qualification.
+
+The final 53 ARTEMIS tests passed on Python 3.14. Tests exercise a loopback fake
+ADB/helper through the real isolated worker, bound transport identity, duplicate
+serial rejection, authentication and complete HTTP framing, allowed UI windows,
+real PNG bounds, cancellation, locking and installation ownership. Python 3.11
+passed 51 cases and skipped two image cases because Pillow was absent. Independent
+review reproduced the cross-transport lock defect before changing the lock key
+to Android identity; USB and TCP aliases now contend for the same session lock.
+
+The final isolated native-only suite completed **371 tests in 49.020 seconds
+with six skips and no failures**, including the positive offline-mobile readiness
+fixture. The 18-test native-install module also passed under both system Python
+and FCC's Python. An initial full run completed 1,682 tests in 343.399
+seconds with one failed assertion and 24 skips: the new fixture expected the
+macOS `/var` alias rather than the configured canonical `/private/var` path.
+The assertion now uses the resolved path while retaining exact argument checks.
+The final whole-suite run completed **1,682 tests in 352.765 seconds,
+24 optional skips, no failures**, using FCC Python 3.14.7 on Apple Silicon.
+Optional installed headless/REA/LibreOffice flags were not enabled locally; this
+result does not replace the separate Linux integration lane.
+
+Both manual helper-provisioning Python examples passed syntax checks. Offline
+mocks verified that a missing, mismatched or public token file prevents
+provisioning and token delivery. These are documentation checks, not evidence of
+successful helper installation on a device. The generated SVG was rendered and
+visually inspected, and all 119 Markdown files passed the documentation checker.
+
+Measured with the final real MCP wrapper, compact UTF-8 tool catalogs occupy
+681 bytes (observe) and 5,074 bytes (full mobile). Shared plus selected mobile
+instructions occupy 4,301 bytes. Workspace (4,627 bytes) and full (12,873 bytes)
+instructions remain byte-for-byte unchanged from the pre-integration revision.
+These counts exclude Claude's own prompt, task and observations and are not token
+estimates. No JavaScript or browser asset code was added.
+
+Real-device acceptance of this new adapter is still pending. The earlier private
+Android 9 pilot used a different wrapper and does not qualify this implementation.
+The successful NUC Linux CI below predates ARTEMIS and is not claimed as its CI.
+Screenshots cover the full display, not an isolated application surface; UI
+checks cannot make an Android interaction atomic. These limits are documented
+in [the ARTEMIS operator guide](ARTEMIS.md).
+
 ## 2026-10-17 — first NUC runner qualification
 
 A repository-scoped Linux/amd64 runner was built and registered on NUC during an
@@ -40,10 +97,19 @@ this installation and therefore cannot qualify the runner lane; the Linux matrix
 remains authoritative. Fixture PID publication was also made atomic to remove a
 separate demonstrated readiness race; that race was not the recorded CI error.
 
-The follow-up Linux run must succeed on the new source head before acceptance.
-Its final status is visible in [harness PR #33](https://github.com/4alvit/claude-harness/pull/33);
-the infrastructure record separately tracks token-free restart and restoration
-of the temporary NUC capacity window. These source changes do not update an
+The follow-up [Linux run 39046196422](https://github.com/4alvit/claude-harness/actions/runs/39046196422)
+succeeded on `bb5ae78f6a9aeecaa182d1cc9d917972879947a4`: fixtures completed
+1,625 tests in 508.187 seconds with 18 skips; native Python 3.11 and 3.14.7 each
+completed 316 tests with four skips. All three jobs passed. The fixture lane
+enabled the installed headless, REA and LibreOffice checks; installed-Claude
+and optional Serena checks accounted for its skips. This source predates ARTEMIS.
+
+Token-free restart preserved runner ID 21. After the runner became idle it stopped
+normally in 3.989 seconds. At 15:58 UTC, the original SpeedDial and Home Voice
+Ollama deployments were restored to 1/1 with unchanged UIDs/templates; SpeedDial
+was online and Ollama's version endpoint responded. The harness listener remains
+stopped with registration retained. The infrastructure record contains full
+qualification and restoration details. Source publication does not update an
 already running local harness installation.
 
 ## 2026-10-17 — independent catalog, evidence and transport audit
