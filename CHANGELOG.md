@@ -6,6 +6,18 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — optional UnoRouter evaluation
+
+- Add a separate, dependency-free UnoRouter pilot for fixed synthetic tasks,
+  with public catalog inspection and an explicit model/provider-group choice.
+  Keep FCC worker routing, installed services and startup instructions unchanged.
+- Require current free-route checks and explicit data-use acknowledgement before
+  a probe. Send at most one inference request per invocation, with no automatic
+  retries or paid fallback; never execute returned code or tool calls.
+- Check synthetic responses against local expectations and distinguish those
+  results from provider identity, live availability and full task acceptance.
+  Document setup, limits, failure handling and localized entry points.
+
 ## Unreleased — inexpensive idle coordinator
 
 - Revalidate maintenance lock identity after acquisition, reject nonregular

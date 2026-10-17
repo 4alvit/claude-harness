@@ -1,5 +1,49 @@
 # Validation on this Mac
 
+## 2026-10-16 — optional UnoRouter synthetic pilot
+
+Three agents split implementation, independent regression review and documentation
+in the development checkout based on `0e66dd4`. The host reviewed the transport
+and reporting boundaries again. This adds a standalone experiment, not a new FCC
+worker route, a Cline installation or a change to the maintained installation.
+
+The final **41 focused fixtures passed on Python 3.11 and 3.14**, including the
+installed FCC interpreter. They reject paid or unprovable group pricing, missing
+capabilities, wrong model/result/tool envelopes, duplicated or deeply nested JSON,
+unpaired Unicode surrogates, redirected requests and truncated HTTP bodies even
+when the received prefix is valid JSON. They check credential separation, fixed
+synthetic requests, consent and rate-limit failures, no retries, and uncertainty
+after transport or server failures. `inference_attempts` is a local attempt count,
+not proof that a provider received or executed a request.
+
+The frozen-source full local suite completed **1,600 tests in 352.923 seconds,
+24 optional cases skipped, no failures**, with FCC Python 3.14.7. The new pilot
+fixtures are also included in the native-only test lane. Optional installed
+integration flags were not enabled in this full run; these results do not
+replace the separately configured Linux CI lane.
+
+The native-only lane completed **314 tests in 49.612 seconds, 4 skipped, no
+failures**, in a fresh Python 3.14.7 virtual environment with FCC absent and
+user-site imports disabled. The repository still had no registered self-hosted
+runners when checked; these local results are not successful remote Linux CI.
+
+The real CLI's offline `plan`, public `catalog`, and public model-detail lookup
+were exercised. Public metadata also passed both fixture preflights for one
+explicit model/group at the time of inspection. These read-only requests sent no
+inference key or task content. Catalog advertising and a zero-price preflight
+do not prove model identity, account eligibility or inference quality.
+
+**No live inference was performed:** the user chose to prepare the experiment
+without a key. There is no live model acceptance or full coding-task acceptance
+claim. HTTP operations have socket and body-read budgets; OS DNS resolution and
+some blocking phases are not a strict whole-command wall-clock deadline, as
+documented in the [pilot guide](UNOROUTER_PILOT.md).
+
+Documentation validation checked **118 Markdown files with zero issues**. The
+five README entry points, routing reference and versioned wiki link to the new
+English guide. No browser JavaScript, mandatory package, worker startup context,
+production service or cluster workload was added.
+
 ## 2026-10-16 — independent review of failure isolation and diagnostic transport
 
 Three agents reviewed the idle-coordinator changes again from `d300e9a`, with

@@ -188,6 +188,10 @@ Modellantworten, Aufgaben und API-Kennungen werden nicht automatisch übersetzt.
   `install`/`start`/`stop`/`uninstall` und ausdrücklich FCC `--model local`.
 - [Routen und OmniRoute-Pilot](docs/MODEL_ROUTING.md): begrenzte Transportnachweise,
   gewünschte und vom Gateway gemeldete Modellidentität, explizite `gateway:*`-Routen.
+- [Synthetischer UnoRouter-Pilot](docs/UNOROUTER_PILOT.md) (englische Anleitung):
+  optionale Prüfungen mit festem Modell und fester Anbietergruppe, Nullpreisprüfung
+  und ohne automatische Wiederholung. Nur eingebaute synthetische Daten werden
+  gesendet; weder Cline noch eine Änderung der Standardroute ist erforderlich.
 - [Chrome](browser/README.md), [Headless-Browser](docs/HEADLESS_BROWSER.md) und
   [Desktop](docs/NATIVE_ACCESS.md) mit jeweils eigenen Berechtigungen.
 - [Artefakte](artifacts/README.md), [Office](docs/OFFICE_DELIVERY.md),

@@ -204,6 +204,9 @@ CLI/API names, evidence and commands keep their original meaning in every locale
   requested versus gateway-reported model identity, explicit `gateway:*` routes
   and an isolated experimental gateway. It is not a default dependency or a
   substitute for independent task acceptance.
+- [UnoRouter synthetic pilot](docs/UNOROUTER_PILOT.md): optional, fixed-model and
+  fixed-group probes with zero-price checks and no automatic retries. It sends
+  only built-in synthetic fixtures; no Cline installation or default-route change.
 - [Chrome bridge](browser/README.md), [headless browser](docs/HEADLESS_BROWSER.md)
   and [native desktop access](docs/NATIVE_ACCESS.md): distinct permission and
   ownership models, with capability-specific platform support.
