@@ -390,7 +390,9 @@ current job state.
 - `resolved_uncertain`: a trusted host operator recorded inspection and released
   the slot. The outcome remains uncertain and unverified; this is terminal.
 
-Connected, initialized MCP servers reconcile and dispatch on a two-second tick.
+One elected, initialized MCP server per pool reconciles and dispatches on a
+two-second tick. Other clients retain their protocol connections without
+duplicating background maintenance; another client takes over when the owner exits.
 Detached workers can outlive a parent client. If every client disconnects, queued
 dispatch requires one to reconnect; this is not an always-running daemon.
 The pool reserves only one job with selected Chrome/Peekaboo tools (or `full`

@@ -75,6 +75,109 @@ if 'late-exit' in task:
 '''
 
 
+class EvidenceReadTests(unittest.TestCase):
+    def test_reader_enforces_utf8_byte_limit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "evidence.json"
+            raw = '{"text":"é"}'.encode("utf-8")
+            path.write_bytes(raw)
+            self.assertEqual(jobs._read_json(path, len(raw)), {"text": "é"})
+            with self.assertRaisesRegex(ValueError, "bounded regular evidence"):
+                jobs._read_json(path, len(raw) - 1)
+
+    def test_reader_rejects_growth_after_descriptor_validation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "evidence.json"
+            path.write_text("{}")
+            original_fstat = os.fstat
+            changed = False
+
+            def grow_after_stat(fd):
+                nonlocal changed
+                value = original_fstat(fd)
+                if not changed:
+                    changed = True
+                    path.write_text(json.dumps({"text": "x" * 4096}))
+                return value
+
+            with mock.patch.object(os, "fstat", side_effect=grow_after_stat):
+                with self.assertRaisesRegex(ValueError, "Evidence file changed"):
+                    jobs._read_json(path, 20)
+            self.assertTrue(changed)
+
+    def test_reader_rejects_same_size_rewrite_after_descriptor_validation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "evidence.json"
+            path.write_text('{"n":1}')
+            original_fstat = os.fstat
+            changed = False
+
+            def rewrite_after_stat(fd):
+                nonlocal changed
+                value = original_fstat(fd)
+                if not changed:
+                    changed = True
+                    path.write_text('{"n":2}')
+                    os.utime(path, ns=(value.st_atime_ns, value.st_mtime_ns + 1_000_000_000))
+                return value
+
+            with mock.patch.object(os, "fstat", side_effect=rewrite_after_stat):
+                with self.assertRaisesRegex(ValueError, "Evidence file changed"):
+                    jobs._read_json(path)
+            self.assertTrue(changed)
+
+    def test_replacement_at_open_cannot_follow_link_wait_for_fifo_or_leak_descriptor(self):
+        # Bound this in a separate process: an ordinary blocking open of the
+        # replacement FIFO would otherwise hang the complete regression suite.
+        script = r'''
+import os, sys
+from pathlib import Path
+from unittest import mock
+sys.path.insert(0, sys.argv[1])
+import coordinator_jobs as jobs
+root = Path(sys.argv[2])
+path = root / "evidence.json"
+target = root / "target.json"
+target.write_text('{"private":"must-not-be-followed"}')
+original_open = os.open
+for kind in ("fifo", "symlink", "directory"):
+    path.write_text("{}")
+    opened = []
+    def replace_before_open(name, *args, **kwargs):
+        if Path(name) == path:
+            path.unlink()
+            if kind == "fifo":
+                os.mkfifo(path)
+            elif kind == "directory":
+                path.mkdir()
+            else:
+                path.symlink_to(target)
+        fd = original_open(name, *args, **kwargs)
+        opened.append(fd)
+        return fd
+    with mock.patch.object(os, "open", side_effect=replace_before_open):
+        try:
+            jobs._read_json(path)
+        except (OSError, ValueError):
+            pass
+        else:
+            raise AssertionError("Replacement evidence must be rejected")
+    for fd in opened:
+        try:
+            os.fstat(fd)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("Rejected evidence descriptor must be closed")
+    path.rmdir() if kind == "directory" else path.unlink()
+'''
+        with tempfile.TemporaryDirectory() as temporary:
+            result = subprocess.run([sys.executable, "-c", script,
+                                     str(Path(jobs.__file__).parent), temporary],
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+
 class CoordinatorJobsTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

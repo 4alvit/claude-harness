@@ -58,7 +58,7 @@ def diagnose(state, port=18787, *, root=None, config=None):
         value = read_config(config_path)
         validate_installation(value, root)
         report["config_valid"] = True
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         report["errors"].append("Configuration is missing, invalid, or incompatible with the installed backend. Inspect config.json or initialize a separate --state-dir with bin/workbench init.")
     report["ui_built"] = _ui_assets_ready(root / "workbench/ui/dist")
     if not report["ui_built"]:

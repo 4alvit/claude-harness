@@ -1,5 +1,63 @@
 # Validation on this Mac
 
+## 2026-10-17 — independent catalog, evidence and transport audit
+
+Three agents reviewed coordinator lifecycle, provider policy and local/service
+transports from signed head `a450d22`. The host separately reviewed Workbench
+diagnostics and the evidence-reader change. Agents then reviewed one another's
+fixes, using synthetic input and local byte streams without provider accounts.
+
+The audit reproduced these failures before fixing them:
+
+- A cached or fetched OpenRouter price such as `1e-999`, or duplicate price
+  fields, could pass as zero. Strict parsing now precedes price admission;
+  invalid cached metadata still requires a fresh usable catalog.
+- Coordinator evidence could exceed a 20-byte limit when changed after its
+  path inspection. Descriptor-bound reads reject growth, in-place changes and
+  FIFO/symlink/directory substitutions. The FIFO regression runs in a bounded
+  child process, so a broken reader cannot hang the entire test suite.
+- A service HTTP body declaring more bytes than delivered could pass when the
+  prefix was valid JSON. A slowly delivered body could also keep a filling read
+  past its budget. Real `HTTPResponse` and local socket-pair fixtures verify
+  framing, incremental reads, retained socket timeouts and resource cleanup.
+- Independent cross-review found the same truncated-body false acceptance in
+  model probes. The original reproduction now fails after one request, before
+  a second probe or a positive protocol result.
+- Python 3.11 Workbench diagnostics could raise `RecursionError` on a 3,001-byte
+  nested JSON response or configuration. Health checks now report unavailable,
+  configuration diagnostics report invalid, and connection errors omit raw
+  response content. The input configuration is preserved.
+
+Final review also caught a raw descriptor left open when the catalog cache path
+was a directory. The reader now validates before wrapping the descriptor and
+closes it on every path; a regression checks closure after rejection. The first
+full run was deliberately interrupted for this fix and is not a validation
+result.
+
+Focused checks passed on Python 3.11 and 3.14: **24 model-policy tests**, **six
+service-transport tests**, **four evidence-reader tests**, and **17 Workbench
+operation tests**. The observer regressions also reject exponent overflow in
+both JSON and SSE. A separate capabilities regression verifies that summary
+discovery preserves the store's queue/runtime description without a second
+runtime inspection. These checks exercise implementation behavior, not live
+model quality or remote Linux CI.
+
+The final frozen-source full suite completed **1,625 tests in 341.247 seconds,
+24 optional cases skipped, no failures**, on Apple Silicon with FCC Python
+3.14.7. A comparison confirmed the runtime diff was unchanged throughout this
+completed run. Optional installed integration flags were not enabled; the
+skipped checks are not accepted as passing integration coverage.
+
+The native-only lane completed **316 tests in 41.222 seconds, 4 skipped, no
+failures**, in a newly created Python 3.14.7 virtual environment with FCC absent
+and user-site imports disabled. Documentation checks covered **118 Markdown
+files with zero issues**. The repository still had no registered self-hosted
+runner when inspected; these results do not claim successful Linux CI.
+
+No production service, local model or cluster workload was started. No mandatory
+dependency, browser JavaScript or worker startup context was added. The user
+chose no live UnoRouter trial without a key; this audit preserves that scope.
+
 ## 2026-10-16 — final UnoRouter price review
 
 Three agents rechecked the pilot, PR readiness and CI capacity from signed head

@@ -31,6 +31,10 @@ class ProtocolTests(unittest.TestCase):
         self.store.runtime_status.return_value = {"instance_id": "instance", "pid": 1, "started_at": "now",
                                                  "source_matches_loaded": True, "mutation_allowed": True,
                                                  "pool_compatible": True}
+        self.store.capabilities.return_value.update(
+            runtime=self.store.runtime_status.return_value,
+            queue_progress="One elected coordinator maintains queued jobs and crash recovery",
+            max_wait_seconds=30)
         self.server = mcp.Server(self.store)
 
     def request(self, method, params=None, identity=1):
@@ -48,6 +52,10 @@ class ProtocolTests(unittest.TestCase):
         value = json.loads(result["result"]["content"][0]["text"])
         self.assertEqual(value["protocol_version"], 1)
         self.assertEqual(value["max_wait_seconds"], 20)
+        self.assertEqual(value["runtime"], self.store.capabilities.return_value["runtime"])
+        self.assertEqual(value["queue_progress"], self.store.capabilities.return_value["queue_progress"])
+        self.store.capabilities.assert_called_once_with()
+        self.store.runtime_status.assert_not_called()
 
     def test_unknown_and_oversized_inputs_do_not_dispatch(self):
         self.request("initialize")

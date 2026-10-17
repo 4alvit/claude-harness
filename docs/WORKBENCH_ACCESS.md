@@ -191,6 +191,11 @@ repair state, or probe provider accounts and quota. `--json` includes structured
 details and the responding PID. Use the matching `--state-dir`, `--config` and
 `--port` when diagnosing a custom local instance.
 
+Malformed or excessively nested JSON in configuration or health responses is
+reported as invalid/unavailable rather than escaping as a parser error. The
+original configuration is left intact. A malformed connection-ticket response
+produces a bounded diagnostic without copying the response body into the error.
+
 `lan-status` always prints JSON with enabled configuration, origin, allowed
 subnet, certificate dates and SHA-256 fingerprints for the leaf and CA. It
 reports unsafe files, invalid certificates and upcoming expiry without printing
