@@ -1,0 +1,62 @@
+{
+  "csrf_token": "demo-only-not-a-credential",
+  "projects": [
+    {
+      "id": "demo-app",
+      "name": "Example application",
+      "path": "/demo/example-app",
+      "isolation": "host"
+    },
+    {
+      "id": "demo-docs",
+      "name": "Documentation",
+      "path": "/demo/documentation",
+      "isolation": "host"
+    }
+  ],
+  "providers": [
+    {
+      "id": "claude-native",
+      "name": "Claude (demo)",
+      "available": true,
+      "cost_class": "fixture"
+    }
+  ],
+  "jobs": [
+    {
+      "id": "demo-docs",
+      "project_id": "demo-app",
+      "provider_id": "claude-native",
+      "task": "Review the setup guide and document the first-run flow",
+      "status": "completed",
+      "output": "Demo fixture only: guide and example checked.",
+      "created_at": "2026-10-17T12:00:00Z",
+      "exit_code": 0,
+      "observation": {
+        "output_bytes": 54,
+        "elapsed_seconds": 42
+      }
+    },
+    {
+      "id": "demo-tests",
+      "project_id": "demo-app",
+      "provider_id": "claude-native",
+      "task": "Check the navigation tests in the sample application",
+      "status": "accepted",
+      "output": "Demo fixture only: tests checked.",
+      "created_at": "2026-10-17T11:00:00Z",
+      "exit_code": 0,
+      "observation": {
+        "output_bytes": 32,
+        "elapsed_seconds": 58
+      }
+    }
+  ],
+  "terminals": [],
+  "commands": [],
+  "plans": [],
+  "environments": [],
+  "environment_capability": {
+    "available": false
+  }
+}

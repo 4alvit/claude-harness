@@ -9,6 +9,10 @@ loopback service behind an SSH tunnel.
 cover the lazy report/artifact viewer, shared read-only HTTP/CLI schemas,
 evidence checks, preview bounds and troubleshooting.
 
+[View the task form](screenshots/workbench-hero.png) or read the
+[repeatable screenshot recipe](screenshots/README.md). The image uses actual
+Workbench code with fictional data; no job was submitted.
+
 ## What works
 
 - [Compare results](WORKBENCH_COMPARISONS.md) from matching completed tasks as
