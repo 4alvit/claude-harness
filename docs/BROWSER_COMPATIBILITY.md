@@ -5,6 +5,47 @@ Both use the pinned shared pipeline and its isolated Playwright toolchains. The
 `CI gate` requires both jobs, native-core tests and offline fixtures to succeed;
 a missing, failed, skipped or cancelled dependency cannot pass the gate.
 
+## Runner selection and reproducible workflow sources
+
+The browser jobs call local copies of the shared TypeScript workflow and its
+change-scope dependency. The authoritative source remains toolkit commit
+`eb1ec3a1b978923955c77b478c9a2530846d6bae`; the original references and generated
+SHA-256 hashes are recorded in
+[the workflow lock](../.github/ci-toolkit-workflows.lock.json). This keeps jobs
+under the caller's owner when selecting private runners. Never edit the generated
+`toolkit-*.yml` files directly.
+
+The copies were generated with the toolkit's existing `scripts/vendor_workflows.py`
+from commit `c23be3eddf8b8a21f94fa2dc8b4ac9e9670d43cd`, using its hash-locked
+`.github/requirements-generator.txt`. To regenerate or verify them, run that
+generator against this checkout with `--toolkit-repository /path/to/toolkit`;
+add `--check` for a read-only drift check. The toolkit checkout must contain the
+exact source commit. See the toolkit's
+[workflow distribution guide](https://github.com/victron-venus/venus-os-ci-toolkit/blob/c23be3eddf8b8a21f94fa2dc8b4ac9e9670d43cd/docs/WORKFLOW_DISTRIBUTION.md).
+
+Linux browser jobs retain the shared workflow's explicit `CI_RUNNER_MODE` and
+`CI_RUNNER_LABELS` selection. The final `CI gate` uses
+`CI_RUNNER_AUTOMATION_LABELS` for trusted private jobs, and GitHub-hosted Linux
+otherwise. A missing private label produces an unschedulable job, never an
+implicit paid fallback. Windows and macOS targets retain their own hosted
+operating systems; a Linux ARC pool cannot qualify them. Provisioning and live
+runner admission are separate from these source changes; see [RUNNERS.md](../RUNNERS.md).
+
+### Verification on 18 October 2026
+
+The failed Windows/macOS jobs in
+[run 38846729454](https://github.com/4alvit/claude-harness/actions/runs/38846729454)
+never started: GitHub recorded account payment/spending-limit errors, with no
+runner, executed steps or application logs. The macOS job also recorded a
+capacity advisory. These are outstanding execution blockers, not successful
+application checks, and the required matrix remains intact.
+
+After integrating main commit `961bba6`, local Apple Silicon testing passed all
+10 extension scenarios in Chromium `156.0.8078.4` and all 20 Workbench scenarios
+in WebKit `27.2`, both from Playwright `1.64.0`. The machine used macOS `26.7.1`
+and Node `26.8.2`; this does not replace the hosted `macos-15`/Node 24 job or
+Windows qualification. Browser transport and API fixtures remained synthetic.
+
 ## Workbench
 
 The existing 20 browser scenarios in
