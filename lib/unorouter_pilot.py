@@ -351,7 +351,7 @@ def request_json(path, *, method="GET", payload=None, api_key=None, group=None, 
         if length is not None and (not re.fullmatch(r"[0-9]{1,10}", length) or int(length) > MAX_BODY_BYTES):
             raise PilotError("response_too_large", "Response exceeds its size limit")
         chunks, size = [], 0
-        while True:
+        while not response.isclosed():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError()
