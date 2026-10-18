@@ -273,10 +273,15 @@ fixture. It uses no existing browser profile, signed-in account or real website.
 Unexpected external requests fail acceptance; traces and failures are retained.
 Native protocol unit tests remain separate and mandatory.
 
-The shared CI pipeline runs current Chromium on Linux, Windows and macOS for
-PRs and pushes. Scheduled and manual runs cover three pinned browser generations
-on all three operating systems (nine targets). Firefox/WebKit and branded Chrome
-are excluded because this harness tests Chromium extension side-loading; it does
+The shared CI inventory contains current Chromium on Linux, Windows and macOS,
+plus three pinned browser generations per system for full acceptance (nine
+targets). Eligible private PRs and default-branch pushes select the single current
+Linux target; scheduled and default-branch manual runs select all three Linux
+generations. A manual run on a non-default branch selects all nine targets and
+is required for this PR's platform acceptance before it is ready to merge. See
+[scope and acceptance rules](../docs/BROWSER_COMPATIBILITY.md#selected-targets-and-full-platform-acceptance).
+Firefox/WebKit and branded Chrome are excluded because this harness tests
+Chromium extension side-loading; it does
 not claim those engines support this extension. Isolated Playwright locks under
 `tools/browser-compatibility/` preserve the historical browser generations.
 
