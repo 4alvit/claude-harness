@@ -2,6 +2,10 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
+![Форма задания Workbench в перспективе с вымышленными рабочими областями.](docs/screenshots/workbench-hero.png)
+
+Настоящий интерфейс Workbench · демонстрационные данные · [Исходный кадр](docs/screenshots/workbench-task.jpg) · [Как повторить съёмку](docs/screenshots/README.md)
+
 Запускайте Claude с ограничениями по времени, инструментам и задаче,
 координируйте исполнителей из удобного CLI и проверяйте результат по сохранённым
 свидетельствам. Harness работает на вашей машине и добавляет к Claude Code
@@ -302,3 +306,7 @@ git diff --check
 Исходный репозиторий — [4alvit/claude-harness](https://github.com/4alvit/claude-harness).
 Локальные пути из журнала проверок обозначают исторические приватные артефакты,
 а не файлы, забытые при обычном клонировании.
+
+## Выбор runner для CI
+
+См. [RUNNERS.md](RUNNERS.md): переключение между GitHub-hosted и временными self-hosted runner, проверка и вывод старых runner из эксплуатации.

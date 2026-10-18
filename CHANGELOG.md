@@ -8,6 +8,9 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 
 ## Unreleased — installation recovery, languages and documentation
 
+- Add a real Workbench task-form screenshot and perspective hero to the five
+  README languages, with a read-only synthetic preview and a capture recipe.
+
 - Recover the narrowly recognized empty Git init/fetch state left by an
   interrupted gateway checkout. Preserve unknown repositories and local files;
   record the failing installation stage and command boundaries for diagnosis.
