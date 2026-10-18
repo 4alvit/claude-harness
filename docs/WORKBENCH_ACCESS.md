@@ -4,9 +4,8 @@ Workbench controls terminals and agents under your user account. Its access
 token belongs only to this installation; it is not a Claude, OpenCode or agy
 credential. Normal local use no longer needs copying this token into a browser.
 
-Run commands from your Workbench checkout. On the maintained Mac this is
-`/Users/vmedvedev/victron/claude-harness-workbench`; on another installation use
-its actual checkout and pass `--state-dir /absolute/path` if using custom state.
+Run commands from your actual Workbench checkout. Pass
+`--state-dir /absolute/path` if the installation uses a custom state directory.
 
 ## 1. Open locally without copying a token
 
