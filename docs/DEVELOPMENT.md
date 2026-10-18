@@ -137,34 +137,31 @@ scoped fixture/task, separate evidence and independent inspection. For model
 admission changes, test both initial and continued requests and the actual FCC
 projection; byte heuristics must never be described as exact token counts.
 
-The current [CI workflow](../.github/workflows/tests.yml) admits jobs only for
-the private `4alvit/claude-harness` repository: a PR must have its head in that
-same repository, and push/manual-dispatch jobs must target its default branch.
-The push trigger is currently `main`; update that trigger explicitly if the
-default branch changes. Fork PRs and manual dispatch on other branches do not
-receive these runners. Documentation-only PR updates still trigger the workflow.
-No package-publish or release workflow is installed.
+The current [CI workflow](../.github/workflows/tests.yml) runs for pull requests,
+pushes to `main`, and manual dispatch. Documentation-only PR updates still run
+its checks. Private self-hosted routing requires a same-repository PR head;
+fork pull requests use GitHub-hosted isolation. No package-publish or release
+workflow is installed.
 
 ### Private CI runner contract
 
-CI is assigned to the approved self-hosted k3s pool and must **never run on
-`syn`**. Configure repository Actions variables before expecting admission:
+[RUNNERS.md](../RUNNERS.md) is the active runner contract. Repository Actions
+variables select an existing, approved pool; CI must **never run on `syn`**:
 
-- `CI_RUNNER_MODE` must be `self-hosted` or `k3s`.
-- `CI_RUNNER_LABELS` must be a nonempty JSON array containing the exact selector
-  supported by the approved registered pool. Do not invent label names from
-  this guide. ARC configurations can require a scale-set selector instead of
-  generic `self-hosted`, `linux` and architecture labels.
+- `CI_RUNNER_MODE=self-hosted` (or the compatibility alias `k3s`) selects the
+  private one-job ARC scale set for eligible private-repository events.
+- `CI_RUNNER_LABELS` must be a nonempty JSON array containing its exact selector.
+  ARC scale-set names are not interchangeable with generic `self-hosted`,
+  `linux` and architecture labels. Missing labels fail scheduling.
+- `CI_RUNNER_MODE=github`, or the unset/default route, selects GitHub-hosted
+  runners. This is an operator configuration choice, not an automatic retry
+  after a private runner or billing failure.
 
-The jobs parse that array through `fromJSON`. An absent or unsupported mode,
-missing/empty labels, or malformed JSON does not select a GitHub-hosted runner.
-There is **no hosted fallback**, including when the approved pool is offline.
-The workflow follows the variable convention described in the pinned
-[shared toolkit runner guide](https://github.com/victron-venus/venus-os-ci-toolkit/blob/9fe14e681dc359385ddebe00b2952609a74775bc/docs/RUNNERS.md),
-but deliberately does not adopt that toolkit's default hosted routing or its
-`CI_RUNNER_MODE=github` rollback. This personal-account repository needs its own
-applicable variables and runner access; another organization's registration
-does not make its runners available here.
+The October 18 main-branch runner migration supersedes this PR's earlier static
+NUC listener plan. Static deployments and registration PVCs must not be restored
+as a workaround for an absent ARC pool. Variables alone do not create a scale
+set; the infrastructure owner must make the selected pool available. The earlier
+NUC qualification remains historical evidence, not current capacity.
 
 Labels select a runner; they are not proof of node placement or isolation.
 Infrastructure admission must establish the approved node, exclude `syn`, and
@@ -177,7 +174,9 @@ running checks does not authorize enabling its parent connections or services.
 
 The runner image must preinstall Poppler, DejaVu, tmux, LibreOffice and the
 system libraries required by the pinned Chromium version. Jobs verify these
-prerequisites and do not use sudo or install OS packages. The runner also needs
+prerequisites without sudo or OS-package installation on self-hosted workers.
+GitHub-hosted workers install the same dependencies and Chromium system packages
+in their disposable machine. The runner also needs
 Python 3.11 and 3.14.7 through `setup-python`, Node 24, Git, pinned Actions and
 a writable toolcache. The fixture job installs isolated Python requirements
 and the pinned headless Chromium binary, then builds/tests the UI. npm uses

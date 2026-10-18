@@ -2,6 +2,10 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
+![Workbench-Aufgabenformular in perspektivischer Ansicht mit Beispieldaten.](docs/screenshots/workbench-hero.png)
+
+Echte Workbench-Oberfläche · synthetische Beispieldaten · [Originalaufnahme](docs/screenshots/workbench-task.jpg) · [Aufnahmeverfahren](docs/screenshots/README.md)
+
 Claude-Aufgaben mit begrenzter Laufzeit und gezielt ausgewählten Werkzeugen ausführen,
 über ein CLI koordinieren und anhand gespeicherter Nachweise prüfen. Der Harness
 läuft auf Ihrem Rechner und ergänzt Claude Code um dauerhafte Aufträge,
@@ -268,3 +272,7 @@ und autorisiertes Merge ersetzen die anschließende Installation nicht.
 Quelle: [4alvit/claude-harness](https://github.com/4alvit/claude-harness).
 Lokale Nachweispfade in historischen Berichten sind private Artefakte und keine
 im Clone fehlenden Installationsdateien.
+
+## CI-Runner auswählen
+
+Siehe [RUNNERS.md](RUNNERS.md) für den Wechsel zwischen GitHub-hosted und kurzlebigen self-hosted Runnern, die Prüfung und die Stilllegung alter Runner.

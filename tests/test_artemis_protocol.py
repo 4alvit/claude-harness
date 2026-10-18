@@ -1,5 +1,6 @@
 """A loopback-only fake ADB/helper exercises the real isolated mobile worker."""
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -214,6 +215,42 @@ class ArtemisProtocolTests(unittest.TestCase):
         self.assertTrue(result["isError"])
         self.assertEqual(self.server.actions, [])
         self.assertEqual(self.server.http_requests, [])
+
+    def test_config_replacement_after_lock_refuses_before_any_device_io(self):
+        original = mobile.load_config(self.config)
+        other_token = self.root / "other-token"
+        other_token.write_text(TOKEN)
+        other_token.chmod(0o600)
+        replacements = (
+            {**original, "target": {**original["target"], "android_id": "fedcba9876543210"}},
+            {**original, "credential_file": str(other_token)},
+        )
+        real_load = mobile.load_config
+        for replacement in replacements:
+            with self.subTest(changed_target=replacement["target"] != original["target"]):
+                self.config.write_text(json.dumps(original))
+                self.server.android_id = replacement["target"]["android_id"]
+                session = mobile.Session(self.config)
+                try:
+                    def replace_after_parent_read(path):
+                        snapshot = real_load(path)
+                        candidate = self.root / "replacement.json"
+                        candidate.write_text(json.dumps(replacement))
+                        candidate.chmod(0o600)
+                        candidate.replace(self.config)
+                        return snapshot
+
+                    with patch.object(mobile, "load_config", side_effect=replace_after_parent_read):
+                        result = session.call("tap", {"coordinates": [1, 1]})
+                    self.assertTrue(result["isError"], result)
+                    self.assertTrue(session.closed)
+                    self.assertEqual(session.config_digest, hashlib.sha256(
+                        json.dumps(original, sort_keys=True).encode()).hexdigest())
+                    self.assertEqual(self.server.commands, [])
+                    self.assertEqual(self.server.actions, [])
+                    self.assertNotIn(TOKEN, str(result))
+                finally:
+                    session.close()
 
     def test_ambiguous_serial_refuses_before_transport_or_action(self):
         self.server.duplicate_serial = True
