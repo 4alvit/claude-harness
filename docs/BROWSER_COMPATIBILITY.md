@@ -9,7 +9,7 @@ a missing, failed, skipped or cancelled dependency cannot pass the gate.
 
 The browser jobs call local copies of the shared TypeScript workflow and its
 change-scope dependency. The authoritative source remains toolkit commit
-`eb1ec3a1b978923955c77b478c9a2530846d6bae`; the original references and generated
+`c5fd0e2863e0535f4816de159b326b41387d4f02`; the original references and generated
 SHA-256 hashes are recorded in
 [the workflow lock](../.github/ci-toolkit-workflows.lock.json). This keeps jobs
 under the caller's owner when selecting private runners. Never edit the generated
@@ -31,6 +31,31 @@ implicit paid fallback. Windows and macOS targets retain their own hosted
 operating systems; a Linux ARC pool cannot qualify them. Provisioning and live
 runner admission are separate from these source changes; see [RUNNERS.md](../RUNNERS.md).
 
+### Selected targets and full platform acceptance
+
+The caller in [tests.yml](../.github/workflows/tests.yml) selects a platform
+scope before the shared workflow filters the target inventory:
+
+- With `CI_RUNNER_MODE=self-hosted` or `k3s`, same-repository PRs and default-branch
+  pushes in this private repository select Linux only: **one extension target
+  and three Workbench targets** are required.
+- Scheduled runs and manual runs on the default branch use the same private
+  Linux scope, with extended generations enabled: **three extension targets and
+  13 Workbench targets**.
+- Other events use all configured operating systems. Without extended
+  generations, this selects **three extension targets and five Workbench
+  targets**. A manual run on a non-default branch enables the full inventory:
+  **nine extension targets and 35 Workbench targets**.
+
+The final `CI gate` verifies the jobs selected for that event. A green Linux-only
+run does not certify Windows or macOS. Before marking the browser acceptance PR
+ready or merging it, separately dispatch `tests.yml` on its non-default head
+branch and require successful full 9/35-target acceptance on the same commit.
+Check both emitted target inventories, actual OS/browser versions and retained
+application evidence; a queued or rejected job is not a pass. Repeat acceptance
+if the reviewed source changes. This is a merge-readiness requirement, not an
+additional automatic condition currently enforced by `CI gate`.
+
 ### Verification on 18 October 2026
 
 The failed Windows/macOS jobs in
@@ -38,7 +63,9 @@ The failed Windows/macOS jobs in
 never started: GitHub recorded account payment/spending-limit errors, with no
 runner, executed steps or application logs. The macOS job also recorded a
 capacity advisory. These are outstanding execution blockers, not successful
-application checks, and the required matrix remains intact.
+application checks. The complete target inventory remains configured; event
+selection follows the scope rules above, and full platform acceptance remains
+required before this PR is ready.
 
 After integrating main commit `961bba6`, local Apple Silicon testing passed all
 10 extension scenarios in Chromium `156.0.8078.4` and all 20 Workbench scenarios
@@ -57,10 +84,11 @@ comparisons, background deliveries, retry identity, UTF-8 limits, five languages
 mobile layouts and a terminal connection surviving language changes. The 16
 unit/i18n checks remain in the offline fixtures job.
 
-PRs and pushes require five targets: current Chromium, Firefox and WebKit on
-Linux, Chromium on Windows, and WebKit on macOS. Scheduled and manual runs require
-all 35 targets, including three pinned browser generations and available branded
-Chrome/Edge channels. The matrix is
+The five required targets in the full inventory are current Chromium, Firefox
+and WebKit on Linux, Chromium on Windows, and WebKit on macOS. Private Linux
+scope selects the three Linux targets, or 13 Linux targets with extended
+generations. Full extended acceptance selects all 35 targets, including three
+pinned browser generations and available branded Chrome/Edge channels. The matrix is
 [`.github/workbench-browser-compatibility.json`](../.github/workbench-browser-compatibility.json).
 These are configured checks, not a claim that every target has already passed.
 
@@ -89,8 +117,9 @@ for local development with the headless fixture runtime.
 ## Extension
 
 The [extension acceptance guide](../browser/README.md#browser-acceptance) describes
-its ten scenarios and synthetic native messaging transport. PRs and pushes run
-current bundled Chromium on all three operating systems. Scheduled and manual
-runs use three pinned Chromium generations on those systems, nine targets total.
+its ten scenarios and synthetic native messaging transport. The full inventory
+requires current bundled Chromium on all three operating systems, or three
+pinned Chromium generations per system for extended acceptance: nine targets.
+Private Linux scope selects one current target, or three extended targets.
 This matrix intentionally makes no Firefox, WebKit or branded Chrome extension
 side-loading claim. It does not replace a live native-host integration check.
