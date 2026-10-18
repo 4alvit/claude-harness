@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   native-core:
-    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
     timeout-minutes: 10
     strategy:
       matrix:
@@ -34,7 +34,7 @@ jobs:
           python -c 'import importlib.util; assert importlib.util.find_spec("free_claude_code") is None'
           HARNESS_PYTHON="$(command -v python)" bash scripts/test-native.sh -v
   fixtures:
-    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -90,7 +90,7 @@ jobs:
 
   browser-compatibility:
     name: Extension browser acceptance
-    uses: ./.github/workflows/toolkit-typescript-ci-c5fd0e2863e0535f4816de159b326b41387d4f02.yml
+    uses: ./.github/workflows/toolkit-typescript-ci-06413bf2659cde1e66582b1de2e168054dd4f54c.yml
     permissions:
       contents: read
     with:
@@ -100,11 +100,10 @@ jobs:
       browser-prepare-command: node --check browser/acceptance.cjs
       browser-test-command: node browser/acceptance.cjs
       browser-extended: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
-      browser-platform-scope: ${{ github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) && 'linux' || 'all' }}
 
   workbench-browser:
     name: Workbench browser acceptance
-    uses: ./.github/workflows/toolkit-typescript-ci-c5fd0e2863e0535f4816de159b326b41387d4f02.yml
+    uses: ./.github/workflows/toolkit-typescript-ci-06413bf2659cde1e66582b1de2e168054dd4f54c.yml
     permissions:
       contents: read
     with:
@@ -115,25 +114,50 @@ jobs:
       browser-prepare-command: npm ci --ignore-scripts --prefix workbench/ui && npm --prefix workbench/ui run build
       browser-test-command: node workbench/ui/tests/browser-compatibility.mjs
       browser-extended: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
-      browser-platform-scope: ${{ github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) && 'linux' || 'all' }}
 
   ci-gate:
     name: CI gate
     if: ${{ !cancelled() }}
     needs: [native-core, fixtures, browser-compatibility, workbench-browser]
-    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_AUTOMATION_LABELS || '[]') || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_AUTOMATION_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
     timeout-minutes: 5
     steps:
       - name: Require every check
         env:
           CHECK_RESULTS: ${{ toJSON(needs) }}
+          CI_HOSTED_RUNNERS_ENABLED: ${{ vars.CI_HOSTED_RUNNERS_ENABLED }}
         run: |
           python3 - <<'PYTHON'
           import json, os
+          from pathlib import Path
           results = json.loads(os.environ['CHECK_RESULTS'])
           if set(results) != {'native-core', 'fixtures', 'browser-compatibility', 'workbench-browser'}:
               raise SystemExit('Required check inventory differs')
           failed = {name: job['result'] for name, job in results.items() if job['result'] != 'success'}
           if failed:
               raise SystemExit(f'Required checks did not succeed: {failed}')
+          summary = ['## Selected browser acceptance', '']
+          for name in ('browser-compatibility', 'workbench-browser'):
+              raw = results[name].get('outputs', {}).get('browser-coverage', '')
+              try:
+                  coverage = json.loads(raw)
+              except (TypeError, ValueError):
+                  raise SystemExit(f'{name}: missing browser coverage receipt') from None
+              documentation_only = {'schema': 1, 'status': 'documentation-only', 'selectedTargetIds': [], 'skippedTargets': []}
+              if coverage == documentation_only:
+                  summary.extend([f'{name}: documentation-only; browser scenarios were not exercised.', ''])
+                  continue
+              if not isinstance(coverage, dict) or coverage.get('schema') != 1 or coverage.get('status') != 'selected-targets-passed' or not coverage.get('selectedTargetIds') or not isinstance(coverage.get('skippedTargets'), list):
+                  raise SystemExit(f'{name}: incomplete browser coverage receipt')
+              if os.environ.get('CI_HOSTED_RUNNERS_ENABLED') == 'false' and (coverage.get('hostedRunnersEnabled') is not False or coverage.get('platformScope') != 'linux'):
+                  raise SystemExit(f'{name}: hosted budget policy was not applied')
+              summary.append(f"{name}: {len(coverage['selectedTargetIds'])} selected targets passed.")
+              for target in coverage['skippedTargets']:
+                  summary.append(f"- Skipped: {target['id']} ({target['os']}; {target['reason']}).")
+              summary.append('')
+          text = '\n'.join(summary) + '\n'
+          print(text)
+          if os.environ.get('GITHUB_STEP_SUMMARY'):
+              with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as output:
+                  output.write(text)
           PYTHON

@@ -275,11 +275,12 @@ Native protocol unit tests remain separate and mandatory.
 
 The shared CI inventory contains current Chromium on Linux, Windows and macOS,
 plus three pinned browser generations per system for full acceptance (nine
-targets). Eligible private PRs and default-branch pushes select the single current
-Linux target; scheduled and default-branch manual runs select all three Linux
-generations. A manual run on a non-default branch selects all nine targets and
-is required for this PR's platform acceptance before it is ready to merge. See
-[scope and acceptance rules](../docs/BROWSER_COMPATIBILITY.md#selected-targets-and-full-platform-acceptance).
+targets). With `CI_HOSTED_RUNNERS_ENABLED=false`, PRs and pushes select the single
+current Linux target; scheduled and manual runs select all three Linux generations.
+Windows/macOS are explicitly omitted while hosted minutes are unavailable. With
+hosted runners enabled, ordinary runs select three OS targets and extended runs
+select all nine. The required gate certifies only the selected scope. See
+[scope and acceptance rules](../docs/BROWSER_COMPATIBILITY.md#hosted-budget-and-selected-acceptance).
 Firefox/WebKit and branded Chrome are excluded because this harness tests
 Chromium extension side-loading; it does
 not claim those engines support this extension. Isolated Playwright locks under
