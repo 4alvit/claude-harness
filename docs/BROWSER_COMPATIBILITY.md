@@ -9,52 +9,54 @@ a missing, failed, skipped or cancelled dependency cannot pass the gate.
 
 The browser jobs call local copies of the shared TypeScript workflow and its
 change-scope dependency. The authoritative source remains toolkit commit
-`c5fd0e2863e0535f4816de159b326b41387d4f02`; the original references and generated
+`06413bf2659cde1e66582b1de2e168054dd4f54c`; the original references and generated
 SHA-256 hashes are recorded in
 [the workflow lock](../.github/ci-toolkit-workflows.lock.json). This keeps jobs
 under the caller's owner when selecting private runners. Never edit the generated
 `toolkit-*.yml` files directly.
 
-The copies were generated with the toolkit's existing `scripts/vendor_workflows.py`
-from commit `c23be3eddf8b8a21f94fa2dc8b4ac9e9670d43cd`, using its hash-locked
-`.github/requirements-generator.txt`. To regenerate or verify them, run that
-generator against this checkout with `--toolkit-repository /path/to/toolkit`;
-add `--check` for a read-only drift check. The toolkit checkout must contain the
-exact source commit. See the toolkit's
-[workflow distribution guide](https://github.com/victron-venus/venus-os-ci-toolkit/blob/c23be3eddf8b8a21f94fa2dc8b4ac9e9670d43cd/docs/WORKFLOW_DISTRIBUTION.md).
+Regenerate or verify the copies with the toolkit's existing
+`scripts/vendor_workflows.py`, its hash-locked generator dependencies, and
+`--toolkit-repository /path/to/toolkit`; add `--check` for read-only verification.
+The toolkit checkout must contain the source commit recorded in the lock.
 
-Linux browser jobs retain the shared workflow's explicit `CI_RUNNER_MODE` and
-`CI_RUNNER_LABELS` selection. The final `CI gate` uses
-`CI_RUNNER_AUTOMATION_LABELS` for trusted private jobs, and GitHub-hosted Linux
-otherwise. A missing private label produces an unschedulable job, never an
-implicit paid fallback. Windows and macOS targets retain their own hosted
-operating systems; a Linux ARC pool cannot qualify them. Provisioning and live
-runner admission are separate from these source changes; see [RUNNERS.md](../RUNNERS.md).
+Linux browser jobs use the existing `CI_RUNNER_MODE` and `CI_RUNNER_LABELS`.
+The final `CI gate` uses `CI_RUNNER_AUTOMATION_LABELS` for trusted private jobs.
+Provisioning and runtime admission remain separate; see [RUNNERS.md](../RUNNERS.md).
 
-### Selected targets and full platform acceptance
+### Hosted budget and selected acceptance
 
-The caller in [tests.yml](../.github/workflows/tests.yml) selects a platform
-scope before the shared workflow filters the target inventory:
+`CI_HOSTED_RUNNERS_ENABLED=false` is the explicit policy for exhausted hosted
+minutes. It requires the configured self-hosted/k3s CI reserve and disables hosted
+fallback for the planner and all local required jobs. Missing reserve labels fail
+configuration instead of silently passing or consuming hosted minutes. Private
+manual branch dispatches use that same reserve; this grants no reserve access to
+fork PRs or untrusted public branches.
 
-- With `CI_RUNNER_MODE=self-hosted` or `k3s`, same-repository PRs and default-branch
-  pushes in this private repository select Linux only: **one extension target
-  and three Workbench targets** are required.
-- Scheduled runs and manual runs on the default branch use the same private
-  Linux scope, with extended generations enabled: **three extension targets and
-  13 Workbench targets**.
-- Other events use all configured operating systems. Without extended
-  generations, this selects **three extension targets and five Workbench
-  targets**. A manual run on a non-default branch enables the full inventory:
-  **nine extension targets and 35 Workbench targets**.
+- With hosted runners disabled, ordinary PRs and pushes select **one Linux
+  extension target and three Linux Workbench targets**.
+- Scheduled/manual runs include extended generations: **three Linux extension
+  targets and 13 Linux Workbench targets**. This also applies to a manual dispatch
+  on the PR branch, so no hosted planner is needed.
+- With the variable unset or `true`, ordinary scope selects **three extension
+  targets and five Workbench targets** across real operating systems. Extended
+  scope selects all **nine extension and 35 Workbench targets**. Existing Linux
+  routing settings remain independent of the hosted budget setting.
 
-The final `CI gate` verifies the jobs selected for that event. A green Linux-only
-run does not certify Windows or macOS. Before marking the browser acceptance PR
-ready or merging it, separately dispatch `tests.yml` on its non-default head
-branch and require successful full 9/35-target acceptance on the same commit.
-Check both emitted target inventories, actual OS/browser versions and retained
-application evidence; a queued or rejected job is not a pass. Repeat acceptance
-if the reviewed source changes. This is a merge-readiness requirement, not an
-additional automatic condition currently enforced by `CI gate`.
+Both reusable browser calls require every selected target to pass. The final
+`CI gate` requires their verified `browser-coverage` outputs, checks that the
+budget policy was applied, and lists every omitted target with its actual OS.
+A missing, failed, skipped or cancelled selected job blocks acceptance. Skipped
+Windows/macOS rows have no fabricated platform result and are not described as
+qualified. The inventories and browser/version pins remain intact.
+An explicit documentation-only receipt can pass without browser scenarios, and
+the gate reports that they were not exercised. This requires successful reusable
+checks and an exact empty-scope receipt, not a missing or skipped required job.
+
+The owner explicitly permits reduced Linux acceptance while hosted minutes are
+unavailable. A green current-source Linux run can therefore make this PR ready;
+full Windows/macOS acceptance is deferred until hosted runners are re-enabled.
+Changing the variable is sufficient after this one-time shared-source update.
 
 ### Verification on 18 October 2026
 
@@ -62,10 +64,9 @@ The failed Windows/macOS jobs in
 [run 38846729454](https://github.com/4alvit/claude-harness/actions/runs/38846729454)
 never started: GitHub recorded account payment/spending-limit errors, with no
 runner, executed steps or application logs. The macOS job also recorded a
-capacity advisory. These are outstanding execution blockers, not successful
-application checks. The complete target inventory remains configured; event
-selection follows the scope rules above, and full platform acceptance remains
-required before this PR is ready.
+capacity advisory. These were hosted execution blockers, not successful
+application checks. The complete target inventory remains configured; current
+acceptance follows the explicit hosted-budget policy above.
 
 After integrating main commit `961bba6`, local Apple Silicon testing passed all
 10 extension scenarios in Chromium `156.0.8078.4` and all 20 Workbench scenarios
