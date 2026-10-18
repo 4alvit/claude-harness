@@ -454,7 +454,15 @@ def execute(config, name, args, expected=None, target_factory=Target):
                     elif name == "long_press_on":
                         target.action({"cmd": "long_press", "x": x, "y": y, "duration": args.get("duration", 1000)})
                     else:
-                        target.action({"cmd": "tap", "x": x, "y": y})
+                        focused = [node for node in document.iter("node") if node.get("focused") == "true"]
+                        already_focused = (len(focused) == 1 and focused[0].get("package") in config["packages"]
+                                           and focused[0].get("editable") == "true"
+                                           and focused[0].get("enabled") == "true"
+                                           and focused[0].get("visible-to-user") == "true"
+                                           and Target.contains(focused[0], (x, y)))
+                        if not already_focused:
+                            target.action({"cmd": "tap", "x": x, "y": y})
+                        # action() re-observes and validates the field before sending text.
                         target.action({"cmd": "clear"} if name == "focus_and_clear_text" else
                                       {"cmd": "type", "text": args["text"], "append": not args.get("clear_before_input", False)},
                                       input_coordinates=args["coordinates"])

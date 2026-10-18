@@ -422,6 +422,12 @@ truncated source snapshot instead of claiming a complete observation. A fresh
 snapshot must identify an allowed active window before a scoped action; text
 entry additionally requires a unique focused, editable field at the requested
 coordinates. It does not deliberately fall back to the first editable field.
+An already focused field is not tapped again before typing or clearing: an
+extra tap can change application state. The adapter still obtains another
+hierarchy and validates the field immediately before sending text. Focus on a
+second node, including a noneditable keyboard container, remains ambiguous and
+is rejected: the pinned helper selects the first focused node without checking
+that it is editable. Allowlisting a keyboard does not make that selection safe.
 Hierarchy can still contain private text. Retained run evidence follows the
 ordinary harness privacy and retention rules; do not publish raw device output.
 
@@ -437,6 +443,11 @@ independent OS/server counters; requesting screenshots can perturb the test.
 An absent accessibility element does not prove an absent control. WebViews may
 expose only a shell, so image coordinates may be needed. Use the returned
 dimensions and do not assume a previous screenshot still matches the screen.
+On one Android 9 WebView, the inner hierarchy retained channel-list nodes while
+the screenshot showed a changed menu. A newly requested hierarchy therefore
+does not guarantee that the application refreshed every accessibility node.
+Compare screenshots and field state before accepting an interaction; do not
+use stale semantics as proof of the application's current state.
 
 ## Troubleshooting
 
@@ -467,6 +478,11 @@ dimensions and do not assume a previous screenshot still matches the screen.
   the next operation fail closed, including text entry and observation. Check
   keyboard-hidden and keyboard-visible states during real-device acceptance;
   do not automatically broaden package permissions or replay the input.
+  When the operator authorizes that keyboard, add only its verified package
+  to the target configuration and start a new adapter session. The keyboard's
+  presence does not relax foreground, field-identity or coordinate checks.
+  Even an allowlisted keyboard can introduce a second focused node. Do not
+  bypass that ambiguity or silently replace helper input with an ADB command.
 
 ## Validation and limitations
 
@@ -477,6 +493,16 @@ pilot verified individual operations and a sleep/wake scenario on one Android 9
 device; that pilot used a different local wrapper and does not qualify this
 new adapter. Its identifiers, camera screenshots and raw logs are not public
 fixtures. No device or global MCP configuration is changed by adding this source.
+
+On October 18, the actual adapter passed bounded identity, authentication,
+screenshot, hierarchy, navigation and cross-application rejection checks on one
+Android 9 device. It also rejected operations with an unapproved visible keyboard.
+This is **partial device qualification**: the existing helper could not confirm
+text input into the application's WebView with the keyboard visible or hidden,
+and clearing nonempty text was not qualified. The final adapter retains strict
+focus checks and has no alternative text-input fallback. See the detailed
+[validation record](VALIDATION.md#2026-10-18--bounded-artemis-device-checks-and-remaining-text-input-gap)
+before selecting tools for a real mobile task.
 
 For publishing and installing a new source version, follow the existing
 [development](DEVELOPMENT.md) and [upgrade](INSTALLATION.md#upgrade-an-existing-installation)

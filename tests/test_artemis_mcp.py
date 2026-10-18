@@ -403,6 +403,24 @@ class ArtemisTests(unittest.TestCase):
         with patch.object(target, "helper", return_value=snapshot), self.assertRaises(ValueError):
             target.ensure_foreground()
 
+    def test_text_focus_rejects_additional_ime_focus_even_when_noneditable(self):
+        target = mobile.Target({**self.config, "packages": [*self.config["packages"], "com.example.ime"]})
+        ime = ('<node package="com.example.ime" window-type="input_method" bounds="[0,800][720,1280]">'
+               '<node package="com.example.ime" focused="true" class="android.widget.FrameLayout"/>'
+               '</node>')
+        document = XML.replace("</hierarchy>", ime + "</hierarchy>")
+        snapshot = {"success": True, "truncated": False, "xml": document, "width": 720, "height": 1280}
+        duplicate = document.replace('focused="true" class="android.widget.FrameLayout"',
+                                     'focused="true" editable="true" class="android.widget.EditText"')
+        for config, xml in ((target.config, document), (target.config, duplicate), (self.config, document)):
+            with self.subTest(allowed_ime="com.example.ime" in config["packages"], duplicate=xml == duplicate):
+                guarded = mobile.Target(config)
+                with patch.object(guarded, "helper", return_value={**snapshot, "xml": xml}) as helper:
+                    with self.assertRaises(ValueError):
+                        guarded.action({"cmd": "type", "text": "fixture"}, input_coordinates=[1, 2])
+                    self.assertFalse(guarded.dispatched)
+                    helper.assert_called_once_with("/dump?fields=xml")
+
     def test_text_focus_and_gesture_window_guards_before_dispatch(self):
         target = mobile.Target(self.config)
         for xml, coords in ((XML.replace('focused="true" enabled=', 'focused="false" enabled='), [1, 2]),

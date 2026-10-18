@@ -50,6 +50,9 @@ class FakeAdb(socketserver.ThreadingTCPServer):
         self.duplicate_serial = False
         self.truncated_ping = False
         self.hierarchy = HIERARCHY
+        self.blur_on_tap = False
+        self.blur_after_first_dump = False
+        self.dump_count = 0
 
 
 class Handler(socketserver.BaseRequestHandler):
@@ -134,6 +137,9 @@ class Handler(socketserver.BaseRequestHandler):
         elif path == "/dump_xml":
             body = self.server.hierarchy.encode()
         elif path == "/dump?fields=xml":
+            self.server.dump_count += 1
+            if self.server.blur_after_first_dump and self.server.dump_count > 1:
+                self.server.hierarchy = self.server.hierarchy.replace('focused="true" focusable', 'focused="false" focusable')
             body = json.dumps({"success": True, "truncated": False, "width": 2, "height": 2,
                                "rotation": 0, "xml": self.server.hierarchy, "package": PACKAGE,
                                "window_count": 1, "node_count": 2, "skipped_invisible": 0}).encode()
@@ -141,6 +147,8 @@ class Handler(socketserver.BaseRequestHandler):
             if method != "POST":
                 raise AssertionError("helper action must use POST")
             self.server.actions.append(json.loads(payload))
+            if self.server.blur_on_tap and self.server.actions[-1]["cmd"] == "tap":
+                self.server.hierarchy = self.server.hierarchy.replace('focused="true" focusable', 'focused="false" focusable')
             body = b'{"success":true}'
         else:
             raise AssertionError("unexpected helper endpoint: " + path)
@@ -196,11 +204,11 @@ class ArtemisProtocolTests(unittest.TestCase):
             ("swipe", {"coordinates": [0, 0, 1, 1], "duration": 350},
              [{"cmd": "swipe", "x1": 0, "y1": 0, "x2": 1, "y2": 1, "duration": 350}]),
             ("focus_and_input_text", {"coordinates": [1, 1], "text": "Привет", "clear_before_input": False},
-             [{"cmd": "tap", "x": 1, "y": 1}, {"cmd": "type", "text": "Привет", "append": True}]),
+             [{"cmd": "type", "text": "Привет", "append": True}]),
             ("focus_and_input_text", {"coordinates": [1, 1], "text": "replace", "clear_before_input": True},
-             [{"cmd": "tap", "x": 1, "y": 1}, {"cmd": "type", "text": "replace", "append": False}]),
+             [{"cmd": "type", "text": "replace", "append": False}]),
             ("focus_and_clear_text", {"coordinates": [1, 1]},
-             [{"cmd": "tap", "x": 1, "y": 1}, {"cmd": "clear"}]),
+             [{"cmd": "clear"}]),
         ]
         for name, args, expected in cases:
             with self.subTest(tool=name, args=args):
@@ -279,6 +287,34 @@ class ArtemisProtocolTests(unittest.TestCase):
         self.assertEqual(self.server.actions, [{"cmd": "tap", "x": 1, "y": 1}])
         receipt = json.loads(result["content"][0]["text"])
         self.assertEqual(receipt["dispatch_state"], "unknown")
+
+    def test_focused_field_is_not_retapped_before_typing_or_clearing(self):
+        self.server.blur_on_tap = True
+        for tool, args, action in (
+            ("focus_and_input_text", {"coordinates": [1, 1], "text": "fixture"},
+             {"cmd": "type", "text": "fixture", "append": True}),
+            ("focus_and_clear_text", {"coordinates": [1, 1]}, {"cmd": "clear"}),
+        ):
+            with self.subTest(tool=tool):
+                self.server.actions.clear()
+                result = self.session.call(tool, args)
+                self.assertFalse(result["isError"], result)
+                self.assertEqual(self.server.actions, [action])
+
+    def test_already_focused_field_is_revalidated_immediately_before_input(self):
+        self.server.blur_after_first_dump = True
+        result = self.session.call("focus_and_input_text", {"coordinates": [1, 1], "text": "fixture"})
+        self.assertTrue(result["isError"])
+        self.assertEqual(self.server.actions, [])
+        self.assertEqual(json.loads(result["content"][0]["text"])["dispatch_state"], "not_dispatched")
+
+    def test_other_focused_field_is_retapped_but_never_used_as_fallback(self):
+        self.server.hierarchy = HIERARCHY.replace('bounds="[0,0][2,2]" /></node>',
+                                                  'bounds="[0,0][1,1]" /></node>')
+        result = self.session.call("focus_and_input_text", {"coordinates": [1, 1], "text": "fixture"})
+        self.assertTrue(result["isError"])
+        self.assertEqual(self.server.actions, [{"cmd": "tap", "x": 1, "y": 1}])
+        self.assertEqual(json.loads(result["content"][0]["text"])["dispatch_state"], "unknown")
 
     def test_other_application_window_blocks_before_action_despite_cached_ping(self):
         self.server.hierarchy = HIERARCHY.replace(PACKAGE, "org.example.other")

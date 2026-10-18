@@ -1,5 +1,50 @@
 # Validation records
 
+## 2026-10-18 — bounded ARTEMIS device checks and remaining text-input gap
+
+The integration candidate, including coordinator revision `2558ca1`, was
+exercised through its actual thirteen-tool stdio MCP adapter on one authorized
+Android 9/API 28 device. The existing helper was version 1.2.0, protocol 2. Its
+existing private credential was restored explicitly after a helper restart;
+the worker did not install, repair or reconfigure the helper. The temporary
+dedicated ADB transport remained private and bound to the verified device.
+
+Identity and authentication checks, 1280×800 PNG screenshots, scoped hierarchy,
+menu gestures and directional navigation worked. The original selected row was
+restored. An operator fixture opened Android Settings without changing settings;
+both hierarchy and tap requests then failed before dispatch, and allowed
+observations resumed after restoring the application. An unapproved visible
+keyboard likewise blocked hierarchy and text requests before dispatch.
+
+Temporarily authorizing the existing keyboard exposed an additional focused,
+noneditable keyboard node. The pinned helper's `findInputNode` selects the first
+focused node without requiring editability. A proposed relaxation to count only
+editable nodes was therefore rejected; the final adapter retains the strict
+unique-focused-node requirement. The temporary keyboard authorization was removed.
+
+Repeatedly tapping an already focused field was unnecessary and was followed by
+an unintended screen transition during testing. The retained change skips this
+tap only when the current unique focused node is an allowed, enabled, visible
+editable field containing the requested coordinates. A separate fresh hierarchy
+is still required immediately before typing or clearing. Regression tests cover
+focus changing between these checks and refusal to use another field as fallback.
+
+**Text input is not qualified on this device.** The helper did not confirm text
+entry with either the keyboard visible or hidden. Follow-up screenshots and
+field observations showed an empty search field, but the operation receipts
+correctly retained an unknown outcome; no automatic replay or ADB text fallback
+was used. Clearing nonempty text could not be qualified. The Android WebView also
+occasionally retained inner accessibility nodes from an earlier screen, so a
+fresh dump alone does not establish current application semantics.
+
+All **65 ARTEMIS and service-transport tests** passed locally on Python 3.14.7
+after the retained fixes. These combine synthetic protocol/lifecycle regression
+coverage with the separately limited device observations above, not full mobile
+acceptance or Linux CI. The search was cancelled, the original application screen
+and package scope were restored, and the temporary ADB containers, loopback
+bridges and optional runtime were removed. Private identities, screenshots and
+credentials are excluded from this repository.
+
 ## 2026-10-18 — ARTEMIS configuration and device-lock race
 
 Independent review reproduced a target substitution between the parent's
