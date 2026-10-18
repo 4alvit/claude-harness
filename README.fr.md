@@ -190,6 +190,10 @@ traduits. [Politique linguistique](docs/INTERNATIONALIZATION.md).
   Metal, `install`/`start`/`stop`/`uninstall` et sélection explicite FCC `--model local`.
 - [Routage et pilote OmniRoute](docs/MODEL_ROUTING.md) : preuves de transport,
   identité demandée ou déclarée par la passerelle et routes `gateway:*` explicites.
+- [Pilote synthétique UnoRouter](docs/UNOROUTER_PILOT.md) (guide en anglais) : essais
+  facultatifs avec modèle et groupe fournisseur fixes, vérification du prix nul
+  et sans nouvelle tentative automatique. Seules les données synthétiques intégrées
+  sont envoyées ; aucune installation de Cline ni modification du routage par défaut.
 - [Chrome](browser/README.md), [navigateur headless](docs/HEADLESS_BROWSER.md) et
   [bureau](docs/NATIVE_ACCESS.md), chacun avec ses propres autorisations.
 - [Artefacts](artifacts/README.md), [Office](docs/OFFICE_DELIVERY.md),
