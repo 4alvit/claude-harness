@@ -135,6 +135,11 @@ def load_config(path):
     return config
 
 
+def config_digest(config):
+    """Bind a worker to every validated field, including credential location."""
+    return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+
+
 def schema(properties=None, required=()):
     return {"type": "object", "properties": properties or {}, "required": list(required), "additionalProperties": False}
 
@@ -490,7 +495,7 @@ class Session:
         self.closed = False
 
     def acquire(self, config):
-        digest = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+        digest = config_digest(config)
         require(self.config_digest is None or digest == self.config_digest, "Target configuration changed; start a new session.")
         if self.lock_fd is not None:
             return
@@ -538,7 +543,8 @@ class Session:
             config = load_config(self.path)
             self.acquire(config)
             command = [sys.executable, "-I", str(Path(__file__).resolve()), "--config", self.path, "_call"]
-            request = json.dumps({"name": name, "arguments": args, "expected": self.transport_id})
+            request = json.dumps({"name": name, "arguments": args, "expected": self.transport_id,
+                                  "config_digest": self.config_digest})
             installation_fd = runtime_lease_fd()
             inherited = (self.lock_fd,) if installation_fd is None else (self.lock_fd, installation_fd)
             if threading.current_thread() is threading.main_thread():
@@ -639,6 +645,10 @@ def main():
             signal.signal(signal.SIGALRM, deadline)
             signal.setitimer(signal.ITIMER_REAL, CALL_TIMEOUT - 1)
             request = strict_json(sys.stdin.read(REQUEST_LIMIT + 1))
+            # configure atomically replaces this path. Never use another target's
+            # configuration while holding the parent's original device lock.
+            require(request.get("config_digest") == config_digest(config),
+                    "Target configuration changed; start a new session.")
             print(json.dumps(execute(config, request["name"], request["arguments"], request.get("expected"))))
             return 0
         session = Session(args.config)

@@ -2,6 +2,10 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
+![Formulaire de tâche Workbench en perspective avec des données fictives.](docs/screenshots/workbench-hero.png)
+
+Interface réelle de Workbench · données de démonstration · [Capture originale](docs/screenshots/workbench-task.jpg) · [Procédure de capture](docs/screenshots/README.md)
+
 Exécutez des tâches Claude délimitées, coordonnez les agents depuis votre CLI
 et vérifiez leurs résultats à partir des preuves conservées. Le harness tourne
 sur votre machine et ajoute des tâches persistantes, des revues de code et
@@ -268,3 +272,7 @@ CI réussi et fusion autorisée ne remplacent pas l'installation ultérieure.
 Source : [4alvit/claude-harness](https://github.com/4alvit/claude-harness).
 Les chemins locaux cités par les rapports historiques désignent des artefacts
 privés, pas des fichiers oubliés dans un clone normal.
+
+## Choix du runner CI
+
+Voir [RUNNERS.md](RUNNERS.md) pour basculer entre GitHub-hosted et les runners self-hosted éphémères, vérifier le résultat et retirer les anciens runners.
