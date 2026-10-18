@@ -299,3 +299,7 @@ installation step; pushing does not update a running harness.
 The source repository is [4alvit/claude-harness](https://github.com/4alvit/claude-harness).
 Local evidence paths referenced by validation reports are historical private
 artifacts, not files omitted from a normal clone.
+
+## CI runner selection
+
+See [RUNNERS.md](RUNNERS.md) for GitHub-hosted / ephemeral self-hosted switching, smoke verification and legacy runner retirement.

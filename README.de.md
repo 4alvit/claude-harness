@@ -266,3 +266,7 @@ und autorisiertes Merge ersetzen die anschließende Installation nicht.
 Quelle: [4alvit/claude-harness](https://github.com/4alvit/claude-harness).
 Lokale Nachweispfade in historischen Berichten sind private Artefakte und keine
 im Clone fehlenden Installationsdateien.
+
+## CI-Runner auswählen
+
+Siehe [RUNNERS.md](RUNNERS.md) für den Wechsel zwischen GitHub-hosted und kurzlebigen self-hosted Runnern, die Prüfung und die Stilllegung alter Runner.

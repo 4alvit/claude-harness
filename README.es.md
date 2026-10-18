@@ -264,3 +264,7 @@ CI correcto y merge autorizado no sustituyen la instalación posterior.
 Fuente: [4alvit/claude-harness](https://github.com/4alvit/claude-harness).
 Las rutas locales de evidencias históricas son artefactos privados, no archivos
 que falten en una clonación normal.
+
+## Selección del runner de CI
+
+Consulta [RUNNERS.md](RUNNERS.md) para cambiar entre GitHub-hosted y runners self-hosted efímeros, verificar el cambio y retirar los runners anteriores.
