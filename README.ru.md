@@ -306,3 +306,7 @@ git diff --check
 Исходный репозиторий — [4alvit/claude-harness](https://github.com/4alvit/claude-harness).
 Локальные пути из журнала проверок обозначают исторические приватные артефакты,
 а не файлы, забытые при обычном клонировании.
+
+## Выбор runner для CI
+
+См. [RUNNERS.md](RUNNERS.md): переключение между GitHub-hosted и временными self-hosted runner, проверка и вывод старых runner из эксплуатации.
