@@ -1,5 +1,29 @@
 # Validation records
 
+## 2026-10-18 — synthetic UnoRouter requests remain unqualified
+
+Two separately authorized built-in synthetic requests were sent using the pilot
+module from revision `52a717e`. Each requested `gpt-oss-20b:free` with the pinned
+group `gq1-gpt-oss-20b-free`, made one inference attempt and used no automatic
+retry or fallback. No repository content was included.
+
+- The structured-output case started at 17:16:17 UTC, took 1.286 seconds and
+  reported 260 tokens. Its assistant message, exact result, finish reason and
+  single-choice checks passed; the requested-model identity check failed.
+- The tool-call case started at 17:17:35 UTC, took 1.244 seconds and reported
+  313 tokens. The same content checks passed and model identity failed. A
+  temporary diagnostic wrapper retained the returned identifier
+  `openai/gpt-oss-20b` without changing the request or acceptance check. The
+  first case did not retain its returned identifier; this alias must not be
+  inferred for that case.
+
+Both receipts therefore retain `probe_failed`, `full_task_acceptance: false`
+and unverified provider identity. These observations show authenticated
+synthetic responses, not accepted model identity, a reliable multi-turn tool
+loop or a production backend. The strict identity policy and production
+routing are unchanged. Earlier dated no-key records describe the initial
+delivery, before these requests.
+
 ## 2026-10-18 — reconcile active ephemeral runner routing
 
 The coordinator branch was merged with main revision `961bba6`, preserving its
