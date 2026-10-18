@@ -2,6 +2,10 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
+![Formulario de tareas de Workbench en perspectiva con datos ficticios.](docs/screenshots/workbench-hero.png)
+
+Interfaz real de Workbench · datos de demostración · [Captura original](docs/screenshots/workbench-task.jpg) · [Cómo reproducirla](docs/screenshots/README.md)
+
 Ejecuta tareas de Claude con límites, coordina trabajadores desde tu CLI y
 comprueba los resultados mediante evidencias guardadas. El harness funciona
 en tu máquina y añade trabajos persistentes, revisión de código y una Workbench

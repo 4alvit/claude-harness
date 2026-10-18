@@ -2,6 +2,10 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
+![Форма задания Workbench в перспективе с вымышленными рабочими областями.](docs/screenshots/workbench-hero.png)
+
+Настоящий интерфейс Workbench · демонстрационные данные · [Исходный кадр](docs/screenshots/workbench-task.jpg) · [Как повторить съёмку](docs/screenshots/README.md)
+
 Запускайте Claude с ограничениями по времени, инструментам и задаче,
 координируйте исполнителей из удобного CLI и проверяйте результат по сохранённым
 свидетельствам. Harness работает на вашей машине и добавляет к Claude Code

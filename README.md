@@ -2,6 +2,10 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
+![Workbench task form in perspective, with fictional workspaces and provider state.](docs/screenshots/workbench-hero.png)
+
+Actual Workbench UI · synthetic demo state · [Flat screenshot](docs/screenshots/workbench-task.jpg) · [Capture recipe](docs/screenshots/README.md)
+
 Run bounded Claude workers, coordinate them from your preferred CLI, and check
 their results against retained evidence. The harness runs on your machine; it
 adds task limits, selected tools, durable jobs, review workflows and an optional

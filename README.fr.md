@@ -2,6 +2,10 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
+![Formulaire de tâche Workbench en perspective avec des données fictives.](docs/screenshots/workbench-hero.png)
+
+Interface réelle de Workbench · données de démonstration · [Capture originale](docs/screenshots/workbench-task.jpg) · [Procédure de capture](docs/screenshots/README.md)
+
 Exécutez des tâches Claude délimitées, coordonnez les agents depuis votre CLI
 et vérifiez leurs résultats à partir des preuves conservées. Le harness tourne
 sur votre machine et ajoute des tâches persistantes, des revues de code et
