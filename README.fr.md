@@ -266,3 +266,7 @@ CI réussi et fusion autorisée ne remplacent pas l'installation ultérieure.
 Source : [4alvit/claude-harness](https://github.com/4alvit/claude-harness).
 Les chemins locaux cités par les rapports historiques désignent des artefacts
 privés, pas des fichiers oubliés dans un clone normal.
+
+## Choix du runner CI
+
+Voir [RUNNERS.md](RUNNERS.md) pour basculer entre GitHub-hosted et les runners self-hosted éphémères, vérifier le résultat et retirer les anciens runners.

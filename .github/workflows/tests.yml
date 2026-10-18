@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   native-core:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || '["ubuntu-latest"]') }}
     timeout-minutes: 10
     strategy:
       matrix:
@@ -32,7 +32,7 @@ jobs:
           python -c 'import importlib.util; assert importlib.util.find_spec("free_claude_code") is None'
           HARNESS_PYTHON="$(command -v python)" bash scripts/test-native.sh -v
   fixtures:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || '["ubuntu-latest"]') }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -48,14 +48,24 @@ jobs:
         run: python scripts/docs.py check
       - name: Install fixture dependencies
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends poppler-utils fonts-dejavu-core tmux libreoffice-writer libreoffice-calc libreoffice-impress
+          if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends poppler-utils fonts-dejavu-core tmux libreoffice-writer libreoffice-calc libreoffice-impress
+          else
+            for tool in pdftotext tmux soffice; do
+              command -v "$tool" >/dev/null || { echo "ARC image lacks required fixture tool: $tool" >&2; exit 1; }
+            done
+          fi
           SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0 python -m pip install -r requirements-test.txt
       - name: Install the pinned headless fixture runtime
         working-directory: headless
         run: |
           npm ci --ignore-scripts
-          npx --no-install playwright install --with-deps chromium --only-shell
+          if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
+            npx --no-install playwright install --with-deps chromium --only-shell
+          else
+            npx --no-install playwright install chromium --only-shell
+          fi
       - name: Install pinned static REA runtime
         working-directory: reverse
         run: npm ci --ignore-scripts --no-audit --no-fund
