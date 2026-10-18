@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -333,13 +334,20 @@ class FakeResponse(io.BytesIO):
         self.status = status
         self.headers = list(headers)
         self.bytes_requested = []
+        self.finished = False
 
     def getheaders(self):
         return self.headers
 
     def read1(self, size=-1):
         self.bytes_requested.append(size)
-        return self.read(size)
+        chunk = self.read(size)
+        length = dict(self.headers).get("Content-Length")
+        self.finished = not chunk or (length is not None and self.tell() == int(length))
+        return chunk
+
+    def isclosed(self):
+        return self.closed or self.finished
 
 
 class FakeSocket:
@@ -365,6 +373,36 @@ class FakeConnection:
 
     def close(self):
         self.closed = True
+
+
+class WireResponseConnection(FakeConnection):
+    """Real HTTPResponse framing on local sockets, without DNS or TLS traffic."""
+    def __init__(self, raw, *, close_response, declared_length=None):
+        super().__init__(None)
+        self.client, self.peer = socket.socketpair()
+        self.sock = self.client
+        length = len(raw) if declared_length is None else declared_length
+        connection = b"close" if close_response else b"keep-alive"
+        self.peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: " + str(length).encode()
+                          + b"\r\nConnection: " + connection + b"\r\n\r\n" + raw)
+        self.peer.shutdown(socket.SHUT_WR)
+
+    def getresponse(self):
+        self.response = pilot.http.client.HTTPResponse(self.sock)
+        self.response.begin()
+        if self.response.will_close:
+            # HTTPConnection detaches a closing socket while its response file
+            # keeps the descriptor alive until the final framed body read.
+            self.sock.close()
+            self.sock = None
+        return self.response
+
+    def close(self):
+        if self.response is not None:
+            self.response.close()
+        self.client.close()
+        self.peer.close()
+        super().close()
 
 
 class TransportTests(unittest.TestCase):
@@ -484,6 +522,41 @@ class TransportTests(unittest.TestCase):
         result, connection = self.send(FakeResponse(raw=raw, headers=[("Content-Length", str(len(raw)))]), method="POST")
         self.assertEqual(result[0], response())
         self.assertEqual(len(connection.requests), 1)
+
+    def test_real_http_response_accepts_final_body_with_detached_socket(self):
+        for method in ("GET", "POST"):
+            for close_response in (False, True):
+                value = {"models": []} if method == "GET" else response()
+                connection = WireResponseConnection(json.dumps(value).encode(), close_response=close_response)
+                self.addCleanup(connection.close)
+                kwargs = {} if method == "GET" else {
+                    "payload": pilot.build_request(MODEL, "structured"), "api_key": SECRET, "group": GROUP}
+                path = pilot.CATALOG_PATH if method == "GET" else pilot.CHAT_PATH
+                with self.subTest(method=method, close_response=close_response), \
+                        patch.object(pilot.http.client, "HTTPSConnection", return_value=connection) as factory:
+                    self.assertEqual(pilot.request_json(path, method=method, **kwargs), (value, {}))
+                    factory.assert_called_once()
+                    self.assertEqual(len(connection.requests), 1)
+                    self.assertTrue(connection.response.isclosed())
+                    self.assertTrue(connection.closed)
+
+    def test_real_closed_response_still_rejects_truncated_body_without_retry(self):
+        raw = json.dumps(response()).encode()
+        for method in ("GET", "POST"):
+            connection = WireResponseConnection(raw, close_response=True, declared_length=len(raw) + 1)
+            self.addCleanup(connection.close)
+            kwargs = {} if method == "GET" else {
+                "payload": pilot.build_request(MODEL, "structured"), "api_key": SECRET, "group": GROUP}
+            path = pilot.CATALOG_PATH if method == "GET" else pilot.CHAT_PATH
+            with self.subTest(method=method), \
+                    patch.object(pilot.http.client, "HTTPSConnection", return_value=connection) as factory, \
+                    self.assertRaises(pilot.PilotError) as caught:
+                pilot.request_json(path, method=method, **kwargs)
+            self.assertEqual(caught.exception.code, "invalid_response")
+            self.assertNotIn(SECRET, str(caught.exception))
+            factory.assert_called_once()
+            self.assertEqual(len(connection.requests), 1)
+            self.assertTrue(connection.closed)
 
     def test_error_body_and_headers_cannot_leak_provider_text(self):
         fixtures = [(429, "rate_limit_exceeded"), (403, "free_consent_required"), (200, "free_consent_required")]
