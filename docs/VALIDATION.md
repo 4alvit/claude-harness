@@ -1,5 +1,27 @@
 # Validation records
 
+## 2026-10-18 — reconcile active ephemeral runner routing
+
+The coordinator branch was merged with main revision `961bba6`, preserving its
+explicit hosted/private ARC selection together with per-job isolated Python
+environments, native no-FCC checks, direct npm transport and all existing test
+lanes. Hosted workers install OS/browser dependencies; restricted self-hosted
+workers verify the preinstalled dependencies and do not invoke sudo.
+
+An independent reviewer checked unchanged Python versions and timeouts, parsed
+all shell bodies, and executed hosted/self-hosted installation paths with inert
+command doubles. The 14 runner-smoke regression tests and five documentation
+tooling tests passed; actionlint and 120-file documentation validation passed.
+These checks validate configuration and local behavior, not real runner capacity.
+
+At inspection, the configured private ARC scale-set name had no matching
+AutoscalingRunnerSet or registered runner and the main workflow remained queued
+without executing steps. The retired static NUC listener is not a fallback.
+Windows/macOS failures in the separate browser-acceptance PR were pre-execution
+billing/capacity failures; their required matrix is preserved. New Linux CI and
+platform acceptance must complete before those revisions can be accepted or
+released. No infrastructure or installed harness was changed by this merge.
+
 ## 2026-10-17 — first NUC runner qualification
 
 A repository-scoped Linux/amd64 runner was built and registered on NUC during an
