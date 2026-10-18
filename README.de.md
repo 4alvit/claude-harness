@@ -2,6 +2,10 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
+![Workbench-Aufgabenformular in perspektivischer Ansicht mit Beispieldaten.](docs/screenshots/workbench-hero.png)
+
+Echte Workbench-Oberfläche · synthetische Beispieldaten · [Originalaufnahme](docs/screenshots/workbench-task.jpg) · [Aufnahmeverfahren](docs/screenshots/README.md)
+
 Claude-Aufgaben mit begrenzter Laufzeit und gezielt ausgewählten Werkzeugen ausführen,
 über ein CLI koordinieren und anhand gespeicherter Nachweise prüfen. Der Harness
 läuft auf Ihrem Rechner und ergänzt Claude Code um dauerhafte Aufträge,
