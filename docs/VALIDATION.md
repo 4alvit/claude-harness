@@ -1,5 +1,47 @@
 # Validation records
 
+## 2026-10-18 — ARTEMIS configuration and device-lock race
+
+Independent review reproduced a target substitution between the parent's
+configuration read and its isolated worker's read of the same path. The worker
+could dispatch to the replacement target while the parent retained the original
+device's lock. The same race accepted a replacement credential-file path.
+
+Each worker now compares the canonical digest of every validated configuration
+field with the digest used to acquire the session lock before opening an ADB
+connection. A mismatch closes the session without a device request. Credential
+contents are neither added to the digest nor sent through the worker request.
+
+The new regression uses the real isolated worker and loopback-only fake ADB,
+atomically replacing the configuration after the parent read. Both target and
+credential-path variants reproduced successful dispatch before the fix; both
+now fail with zero ADB commands and a closed session. All **54 ARTEMIS tests**
+passed locally before and after integrating coordinator revision `52a717e`.
+The merged tree's documentation checker found no issues in 121 Markdown files.
+This is local regression evidence, not Linux CI or real-device acceptance.
+
+## 2026-10-18 — reconcile active ephemeral runner routing
+
+The coordinator branch was merged with main revision `961bba6`, preserving its
+explicit hosted/private ARC selection together with per-job isolated Python
+environments, native no-FCC checks, direct npm transport and all existing test
+lanes. Hosted workers install OS/browser dependencies; restricted self-hosted
+workers verify the preinstalled dependencies and do not invoke sudo.
+
+An independent reviewer checked unchanged Python versions and timeouts, parsed
+all shell bodies, and executed hosted/self-hosted installation paths with inert
+command doubles. The 14 runner-smoke regression tests and five documentation
+tooling tests passed; actionlint and 120-file documentation validation passed.
+These checks validate configuration and local behavior, not real runner capacity.
+
+At inspection, the configured private ARC scale-set name had no matching
+AutoscalingRunnerSet or registered runner and the main workflow remained queued
+without executing steps. The retired static NUC listener is not a fallback.
+Windows/macOS failures in the separate browser-acceptance PR were pre-execution
+billing/capacity failures; their required matrix is preserved. New Linux CI and
+platform acceptance must complete before those revisions can be accepted or
+released. No infrastructure or installed harness was changed by this merge.
+
 ## 2026-10-17 — optional ARTEMIS mobile integration
 
 Three agents implemented and independently reviewed the optional lifecycle,

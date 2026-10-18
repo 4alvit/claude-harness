@@ -395,6 +395,12 @@ The lock uses Android identity across checkouts, endpoints and USB/TCP serial
 aliases. Devices with a cloned Android ID serialize conservatively rather than
 risk simultaneous control. Serial, model and transport verification still
 apply independently; the lock is not proof of identity or an OS sandbox.
+Each isolated worker also checks a digest of every validated configuration
+field against the configuration used to acquire that lock. If configuration
+is replaced between the parent read and worker startup, the worker refuses
+before any device connection and the session closes. This comparison includes
+the credential file path, never the credential contents. Start a new session
+after changing target configuration.
 
 An input command returning successfully establishes dispatch, not the intended
 screen outcome. Verify with a fresh observation. If a deadline expires after
@@ -456,6 +462,11 @@ dimensions and do not assume a previous screenshot still matches the screen.
   fresh screenshot and the application's visible menu control, within scope.
 - **Application/origin rejected:** adjust operator configuration only when the
   requested task actually needs that application or exact HTTPS origin.
+- **Typing stops after focusing a field:** the on-screen keyboard can introduce
+  a separate input-method (IME) window. An unapproved keyboard package makes
+  the next operation fail closed, including text entry and observation. Check
+  keyboard-hidden and keyboard-visible states during real-device acceptance;
+  do not automatically broaden package permissions or replay the input.
 
 ## Validation and limitations
 
