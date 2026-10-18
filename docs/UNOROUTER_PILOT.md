@@ -250,6 +250,12 @@ a claim that an account has been configured or that a live model has passed.
 At initial delivery on 2026-10-16, no inference key was available: live inference
 was not performed, rather than tested and failed.
 
+Two separately authorized synthetic probes on 2026-10-18 returned the expected
+content, but both ended as `probe_failed`: their returned model identity did not
+match the requested identifier. The exact-model check remains enforced; these
+results do not qualify a production route or a complete worker backend. See the
+dated [validation record](VALIDATION.md) for the observed limits.
+
 ## Troubleshooting
 
 - **Missing key or rejected file permissions:** supply the inference key through
