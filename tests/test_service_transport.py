@@ -84,6 +84,23 @@ class ServiceTransportTests(unittest.TestCase):
         active_socket.settimeout.assert_called()
         self.assertTrue(response.isclosed())
 
+    def test_socket_timeouts_preserve_timeout_classification_and_retry_safety(self):
+        for method in ('GET', 'POST', 'PUT'):
+            for phase in ('request', 'getresponse', 'read1'):
+                with self.subTest(method=method, phase=phase):
+                    self.connection.reset_mock(side_effect=True)
+                    response = self.response(b'Content-Length: 11\r\n', b'{"ok":true}')
+                    target = response if phase == 'read1' else self.connection
+                    with mock.patch.object(target, phase, side_effect=TimeoutError('private peer detail')):
+                        with self.assertRaises(common.IntegrationError) as caught:
+                            common.request_json(self.cfg, method=method, path='/status')
+                    self.assertEqual(caught.exception.code, 'NETWORK_TIMEOUT')
+                    self.assertEqual(caught.exception.details['retrySafe'], method == 'GET')
+                    self.assertNotIn('private peer detail', str(caught.exception))
+                    self.connection.close.assert_called_once()
+                    if phase == 'read1':
+                        self.assertTrue(response.isclosed())
+
     def test_dribbling_body_cannot_hold_one_bulk_read_past_the_body_deadline(self):
         reader, writer = socket.socketpair()
         self.addCleanup(reader.close)
