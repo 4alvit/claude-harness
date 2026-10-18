@@ -9,7 +9,7 @@ a missing, failed, skipped or cancelled dependency cannot pass the gate.
 
 The browser jobs call local copies of the shared TypeScript workflow and its
 change-scope dependency. The authoritative source remains toolkit commit
-`06413bf2659cde1e66582b1de2e168054dd4f54c`; the original references and generated
+`872b9d2e96f30473e88d378cd1b457e15e11a0d5`; the original references and generated
 SHA-256 hashes are recorded in
 [the workflow lock](../.github/ci-toolkit-workflows.lock.json). This keeps jobs
 under the caller's owner when selecting private runners. Never edit the generated
