@@ -190,6 +190,10 @@ ni identificadores API. [Política de idiomas](docs/INTERNATIONALIZATION.md).
   Metal, `install`/`start`/`stop`/`uninstall` y selección explícita FCC `--model local`.
 - [Rutas y piloto OmniRoute](docs/MODEL_ROUTING.md): evidencias de transporte,
   identidad solicitada frente a declarada por la pasarela y rutas `gateway:*`.
+- [Piloto sintético de UnoRouter](docs/UNOROUTER_PILOT.md) (guía en inglés): pruebas
+  opcionales con modelo y grupo de proveedor fijos, verificación de precio cero
+  y sin reintentos automáticos. Solo envía datos sintéticos incorporados; no
+  requiere Cline ni cambiar la ruta predeterminada.
 - [Chrome](browser/README.md), [navegador headless](docs/HEADLESS_BROWSER.md) y
   [escritorio](docs/NATIVE_ACCESS.md), cada uno con sus permisos.
 - [Artefactos](artifacts/README.md), [Office](docs/OFFICE_DELIVERY.md),

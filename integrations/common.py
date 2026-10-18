@@ -58,6 +58,10 @@ def bounded_command(argv, *, input_data=None, timeout=15, limit=MAX_SECRET, env=
                         try:
                             written = os.write(key.fileobj.fileno(), pending[:4096])
                             pending = pending[written:]
+                        except (BlockingIOError, InterruptedError):
+                            # Readiness is advisory. Retain the exact suffix
+                            # and retry within the original command deadline.
+                            continue
                         except BrokenPipeError:
                             pending = pending[len(pending):]
                         if not pending:
@@ -288,7 +292,7 @@ def request_json(cfg, *, method='GET', path, params=None, body=None):
         if len(payload)>256*1024 or method=='GET':
             fail('INVALID_ARGUMENTS','Request body is too large or is invalid for GET.')
         headers['Content-Type']='application/json; charset=utf-8'
-    connection = None
+    connection = response = None
     try:
         addresses = [item[4][0] for item in socket.getaddrinfo(parts.hostname,443,type=socket.SOCK_STREAM)]
         if not addresses or (not cfg.get('allow_private_network',False) and any(not ipaddress.ip_address(a).is_global for a in addresses)):
@@ -296,6 +300,7 @@ def request_json(cfg, *, method='GET', path, params=None, body=None):
         connection = PinnedHTTPSConnection(parts.hostname,addresses[0],15)
         deadline = time.monotonic()+30
         connection.request(method,target,body=payload,headers=headers)
+        active_socket = connection.sock
         response = connection.getresponse()
         status = response.status
         if status in (401,403):
@@ -309,19 +314,28 @@ def request_json(cfg, *, method='GET', path, params=None, body=None):
             fail('HTTP_ERROR','Service API returned an unsuccessful response.',{'http_status':status,'retrySafe':method=='GET'})
         if response.getheader('Content-Encoding','identity').lower() not in ('','identity'):
             fail('RESPONSE_ENCODING','Compressed API responses are not accepted.')
+        expected_length = response.length
+        if expected_length is not None and expected_length > MAX_RESPONSE:
+            fail('RESPONSE_TOO_LARGE','Service response exceeded 2 MiB; request a smaller page.')
         data=bytearray()
-        while True:
+        while not response.isclosed():
             remaining=deadline-time.monotonic()
             if remaining<=0:
                 fail('NETWORK_TIMEOUT','Service response exceeded its time limit.',{'retrySafe':method=='GET'})
-            if connection.sock:
-                connection.sock.settimeout(min(remaining,15))
-            block=response.read(min(65536,MAX_RESPONSE+1-len(data)))
+            # getresponse() detaches connection-close sockets; the response
+            # still owns that same socket until its body has been consumed.
+            if active_socket:
+                active_socket.settimeout(min(remaining,15))
+            # A filling read can wait indefinitely while a peer dribbles bytes
+            # within each socket timeout. Recheck the budget after each read.
+            block=response.read1(min(65536,MAX_RESPONSE+1-len(data)))
             if not block:
                 break
             data.extend(block)
             if len(data)>MAX_RESPONSE:
                 fail('RESPONSE_TOO_LARGE','Service response exceeded 2 MiB; request a smaller page.')
+        if expected_length is not None and len(data) != expected_length:
+            fail('INVALID_RESPONSE','Service response ended before its declared length.',{'retrySafe':method=='GET'})
         try:
             parsed=json.loads(data)
         except (ValueError,UnicodeError):
@@ -329,8 +343,14 @@ def request_json(cfg, *, method='GET', path, params=None, body=None):
         return safe_result(parsed,sensitive)
     except IntegrationError:
         raise
+    except TimeoutError:
+        # A socket can exhaust the remaining body budget inside read1(),
+        # before the loop gets another chance to check the deadline.
+        fail('NETWORK_TIMEOUT','Service request exceeded its time limit.',{'retrySafe':method=='GET'})
     except (OSError,http.client.HTTPException,ValueError):
         fail('NETWORK_ERROR','Service request failed; no automatic retry was performed.',{'retrySafe':method=='GET'})
     finally:
+        if response:
+            response.close()
         if connection:
             connection.close()
