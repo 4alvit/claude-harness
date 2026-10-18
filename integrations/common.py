@@ -343,6 +343,10 @@ def request_json(cfg, *, method='GET', path, params=None, body=None):
         return safe_result(parsed,sensitive)
     except IntegrationError:
         raise
+    except TimeoutError:
+        # A socket can exhaust the remaining body budget inside read1(),
+        # before the loop gets another chance to check the deadline.
+        fail('NETWORK_TIMEOUT','Service request exceeded its time limit.',{'retrySafe':method=='GET'})
     except (OSError,http.client.HTTPException,ValueError):
         fail('NETWORK_ERROR','Service request failed; no automatic retry was performed.',{'retrySafe':method=='GET'})
     finally:
