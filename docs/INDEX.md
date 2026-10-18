@@ -8,6 +8,9 @@ remain the worker's default guidance.
 
 ## Start here, diagrams and languages
 
+- [Workbench screenshots](screenshots/README.md): real UI, synthetic data, flat
+  originals and a repeatable perspective rendering procedure.
+
 - Project overviews with matching scope: [English](../README.md),
   [Русский](../README.ru.md), [Deutsch](../README.de.md),
   [Español](../README.es.md), [Français](../README.fr.md).
