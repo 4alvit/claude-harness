@@ -76,11 +76,26 @@ tests plus a bundle-size comparison; operator docs must not enter worker context
 Native-only core changes must also pass `bash scripts/test-native.sh -v` in a
 plain Python environment with no FCC package installed (3.13+ on macOS or
 3.11+ on Linux, with the required `waitid` process controls). Set
-`HARNESS_PYTHON` to that interpreter. CI runs this lane on Python 3.11 and
-3.14.7 without installing provider packages; optional installed-Claude catalog
+`HARNESS_PYTHON` to that interpreter. CI selects Python 3.11 and 3.14.7 for this
+lane, with a fresh per-job virtual environment and no provider packages;
+optional installed-Claude catalog
 tests are skipped there and remain a separate local loopback check. Workbench
 native tests run in the full fixture lane with its normal HTTP dependencies.
 This supplements, rather than replaces, FCC regression coverage below.
+
+`bin/mcp_client.py` is a sequential POSIX diagnostic client used by `doctor`
+and protocol fixtures. It limits inbound JSON lines to 1 MiB and the pending
+queue to 64 objects. Malformed/nonobject input, a queue overflow or input exceeding
+the interpreter's JSON nesting limit makes that transport unusable. An observed
+protocol error takes precedence over responses still queued, while ordinary EOF preserves complete queued
+responses. The request deadline includes nonblocking stdin transmission and the
+response wait. A send timeout closes stdin so a partial JSON frame cannot be
+combined with the next request. The initialized notification has its own bounded
+send. Shutdown reaps the direct server process and stops the reader even when a
+different process retains the stdout pipe; it does not kill unrelated children.
+Use the context manager or call `close()` after failures. These limits belong to
+this diagnostic helper, not to every external parent MCP client. Its regression
+tests also run in the native lane without FCC installed.
 
 For code changes, run the relevant fixture tests first, then the required suite:
 
@@ -122,12 +137,63 @@ scoped fixture/task, separate evidence and independent inspection. For model
 admission changes, test both initial and continued requests and the actual FCC
 projection; byte heuristics must never be described as exact token counts.
 
-The current [CI workflow](../.github/workflows/tests.yml) runs on PRs, pushes to
-`main` and manual dispatch. It uses Ubuntu, Python 3.14.7, Node 24, pinned Actions
-commits, Poppler/DejaVu and the pinned requirements. Its fixture job has a
-25-minute limit, including pinned headless Chromium and LibreOffice fixture installation. It does not install the proprietary Claude CLI, run macOS GUI
-tasks or validate provider/account readiness. Documentation-only PR updates
-still trigger this workflow. No package-publish or release workflow is installed.
+The current [CI workflow](../.github/workflows/tests.yml) runs for pull requests,
+pushes to `main`, and manual dispatch. Documentation-only PR updates still run
+its checks. Private self-hosted routing requires a same-repository PR head;
+fork pull requests use GitHub-hosted isolation. No package-publish or release
+workflow is installed.
+
+### Private CI runner contract
+
+[RUNNERS.md](../RUNNERS.md) is the active runner contract. Repository Actions
+variables select an existing, approved pool; CI must **never run on `syn`**:
+
+- `CI_RUNNER_MODE=self-hosted` (or the compatibility alias `k3s`) selects the
+  private one-job ARC scale set for eligible private-repository events.
+- `CI_RUNNER_LABELS` must be a nonempty JSON array containing its exact selector.
+  ARC scale-set names are not interchangeable with generic `self-hosted`,
+  `linux` and architecture labels. Missing labels fail scheduling.
+- `CI_RUNNER_MODE=github`, or the unset/default route, selects GitHub-hosted
+  runners. This is an operator configuration choice, not an automatic retry
+  after a private runner or billing failure.
+
+The October 18 main-branch runner migration supersedes this PR's earlier static
+NUC listener plan. Static deployments and registration PVCs must not be restored
+as a workaround for an absent ARC pool. Variables alone do not create a scale
+set; the infrastructure owner must make the selected pool available. The earlier
+NUC qualification remains historical evidence, not current capacity.
+
+Labels select a runner; they are not proof of node placement or isolation.
+Infrastructure admission must establish the approved node, exclude `syn`, and
+provide an isolated job workspace without production state, signing keys or
+host control sockets. Record the real runner/node identity and completion of a
+job on the exact PR revision before claiming the migration works. Committed
+workflow configuration alone does not establish registration, live execution
+or cleanup. Keep the installed local harness stopped during this CI migration;
+running checks does not authorize enabling its parent connections or services.
+
+The runner image must preinstall Poppler, DejaVu, tmux, LibreOffice and the
+system libraries required by the pinned Chromium version. Jobs verify these
+prerequisites without sudo or OS-package installation on self-hosted workers.
+GitHub-hosted workers install the same dependencies and Chromium system packages
+in their disposable machine. The runner also needs
+Python 3.11 and 3.14.7 through `setup-python`, Node 24, Git, pinned Actions and
+a writable toolcache. The fixture job installs isolated Python requirements
+and the pinned headless Chromium binary, then builds/tests the UI. npm uses
+the official registry directly, with inherited proxy settings cleared.
+The native job has a 10-minute limit; the fixture job has a 25-minute limit,
+including setup. Toolchain downloads still need network access even though
+the tests use synthetic providers.
+
+Every job creates a new `harness-python.*` virtual environment under
+`RUNNER_TEMP`, uses `PYTHONNOUSERSITE=1`, and clears inherited `PYTHONPATH` and
+`PYTHONHOME` for subsequent steps. Native jobs verify that `free_claude_code`
+cannot be imported; FCC and artifact packages are installed only in the
+separate fixture job's environment. The `always()` cleanup step removes the
+recorded job environment. This package separation is not an OS sandbox or a
+guarantee of cleanup after a runner crash; lifecycle and workspace isolation
+remain infrastructure responsibilities. CI does not install the proprietary
+Claude CLI, run macOS GUI tasks or validate provider/account readiness.
 
 ## Create and verify a signed commit
 

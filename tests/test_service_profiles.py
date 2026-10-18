@@ -1,4 +1,6 @@
 """Service profile contracts and real local subprocess checks without network."""
+import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -190,6 +192,43 @@ class ServiceProfileTests(unittest.TestCase):
         self.assertTrue(result.endswith(b'120000\n'))
         with self.assertRaises(common.IntegrationError):
             common.bounded_command([sys.executable, '-c', "print('x'*4096)"], timeout=3, limit=1024)
+
+    def test_bounded_command_retries_stale_writability_without_losing_bytes(self):
+        payload = bytes(range(251)) * 97
+        write = os.write
+        attempts = 0
+
+        def partial_write_with_retries(descriptor, data):
+            nonlocal attempts
+            attempts += 1
+            if attempts in (1, 4):
+                raise BlockingIOError(errno.EAGAIN, 'synthetic readiness race')
+            if attempts == 11:
+                raise InterruptedError(errno.EINTR, 'synthetic interruption')
+            return write(descriptor, data[:113])
+
+        program = 'import hashlib,sys; sys.stdout.buffer.write(hashlib.sha256(sys.stdin.buffer.read()).digest())'
+        with mock.patch.object(common.os, 'write', new=partial_write_with_retries):
+            result = common.bounded_command([sys.executable, '-c', program], input_data=payload, timeout=3)
+        self.assertGreater(attempts, 11)
+        self.assertEqual(result, hashlib.sha256(payload).digest())
+
+    def test_bounded_command_repeated_eagain_keeps_original_deadline(self):
+        attempts = 0
+
+        def temporarily_unwritable(*_):
+            nonlocal attempts
+            attempts += 1
+            raise BlockingIOError(errno.EAGAIN, 'synthetic readiness race')
+
+        started = time.monotonic()
+        with mock.patch.object(common.os, 'write', new=temporarily_unwritable):
+            with self.assertRaises(common.IntegrationError) as caught:
+                common.bounded_command([sys.executable, '-c', 'import sys; sys.stdin.buffer.read()'],
+                                       input_data=b'fixture', timeout=.05)
+        self.assertEqual(caught.exception.code, 'CREDENTIAL_TIMEOUT')
+        self.assertGreater(attempts, 1)
+        self.assertLess(time.monotonic() - started, 3)
 
 
 if __name__ == '__main__':

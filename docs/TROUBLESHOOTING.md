@@ -37,6 +37,40 @@ and [coordinator setup](COORDINATOR.md#install-for-a-coordinator). The
 execution contract, see [maintenance](MAINTENANCE.md),
 [result semantics](RESULTS.md) and [known capability gaps](CONTROL_GAPS.md).
 
+## Private CI is queued, rejected or using the wrong Python environment
+
+The [runner contract](DEVELOPMENT.md#private-ci-runner-contract) admits only
+same-repository PRs and default-branch push/manual-dispatch jobs for private
+`4alvit/claude-harness`. Skipped jobs on a fork PR or a manual dispatch from a
+different branch do not establish that the tests passed.
+
+For a runner-selection error, inspect repository Actions variables:
+`CI_RUNNER_MODE` must be `self-hosted` or `k3s`, and `CI_RUNNER_LABELS` must be a
+nonempty valid JSON array matching the approved pool's registered selector.
+For a queued job, confirm that the selected runner is online, available to this
+repository, and has capacity. An organization's variables or runners do not
+automatically cover a personal-account repository. Confirm actual k3s node
+placement with the infrastructure owner: **`syn` is not permitted**. Labels
+alone cannot establish that exclusion or job isolation.
+
+Do not repair queuing by adding `ubuntu-latest`, selecting an unapproved
+machine, changing to `CI_RUNNER_MODE=github`, or widening runner visibility.
+This workflow intentionally has no hosted fallback. After correcting approved
+configuration or capacity, start a fresh eligible run and inspect its runner
+identity and exact source revision. Missing preinstalled system packages,
+Python/Node setup access, Chromium dependencies or fixture packages are
+runner-readiness failures; repair the image instead of adding sudo. Do not
+count skipped or unexecuted fixtures as acceptance.
+
+If the native job fails its `free_claude_code` absence assertion, inspect the
+selected interpreter and temporary environment. The job must use its fresh
+`RUNNER_TEMP/harness-python.*` virtual environment, with user-site imports
+disabled and inherited `PYTHONPATH`/`PYTHONHOME` cleared. Recreate the isolated
+job environment rather than uninstalling packages from a shared interpreter.
+The FCC fixture lane needs its own environment and must not populate the
+native one. Failed or interrupted cleanup also needs runner-side inspection;
+an `always()` workflow step does not guarantee execution after a host crash.
+
 ## Worker MCP configuration is rejected
 
 For a `Worker MCP configuration` or `Worker MCP server` validation error, inspect
@@ -375,6 +409,19 @@ workers can survive all clients closing, but the remaining queue requires a
 coordinator to reconnect with the **same** state directory/policy. There is no
 standalone scheduler daemon or cross-machine queue. An individual
 `harness_wait` call only observes events; it is not a forced dispatch command.
+
+One initialized client holds the pool's `maintenance.lock`; the other clients
+wait without polling SQLite. Never delete that file to force a new owner:
+ownership belongs to its kernel lock, not its existence or a recorded PID.
+For high CPU or battery use while no jobs are active, follow
+[idle coordinator diagnosis](COORDINATOR_PERFORMANCE.md#stop-an-unused-installation).
+
+`Coordinator job reconciliation deferred; inspect local job evidence.` means that
+maintenance could not safely inspect one or more retained jobs. Those jobs keep
+their reservations while unrelated work continues; repeated warnings are
+limited to once per minute. Inspect the original job's evidence directory and
+ownership files. Do not delete locks or replay an uncertain job to clear the
+warning. See [ownership and progress](COORDINATOR_PERFORMANCE.md#ownership-and-progress).
 
 The pool serializes `observe`, `desktop`, `browser` and `full` jobs. The runner
 also uses `~/.local/state/claude-harness/desktop.lock`, so direct runs outside

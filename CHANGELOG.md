@@ -6,6 +6,74 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — Linux runner qualification
+
+- Explicitly apply private `0700` permissions to run and artifact directories,
+  including on Kubernetes volumes whose parent directories carry `setgid`.
+- Handle both SIGINT and SIGTERM in the optional gateway CLI, even when a
+  background launcher passed down ignored signals. Stop owned commands, retain
+  the interrupted installation receipt and restore the caller's signal handlers.
+- Make cancellation-fixture PID publication atomic and make the concurrent
+  stale-runtime test independent of filesystem timestamp granularity.
+
+## Unreleased — catalog, evidence and transport audit
+
+- Reject ambiguous or numerically lossy OpenRouter catalog JSON before checking
+  free pricing; bound cached input and reject nonregular cache files. Apply
+  strict JSON checks to synthetic probes, reject incomplete catalog/status/probe
+  HTTP bodies, and reject nonfinite JSON/SSE values.
+- Read coordinator JSON and task evidence through a single nonblocking regular
+  file descriptor with byte limits and change detection. Preserve uncertainty
+  when evidence cannot be verified. Reuse the authoritative capability summary
+  instead of rescanning runtime state and replacing its queue description.
+- Reject truncated service response bodies, recheck the body budget between
+  incremental reads, and close response resources on failures. Never replay an
+  API write to recover a missing response.
+- Keep Workbench health and connection diagnostics usable with malformed or
+  deeply nested JSON, without exposing response content or rewriting config.
+
+## Unreleased — optional UnoRouter evaluation
+
+- Explain where UnoRouter complements FCC and document the dedicated inference
+  key creation path, account consent and private storage procedure.
+- Add a separate, dependency-free UnoRouter pilot for fixed synthetic tasks,
+  with public catalog inspection and an explicit model/provider-group choice.
+  Keep FCC worker routing, installed services and startup instructions unchanged.
+- Require current free-route checks and explicit data-use acknowledgement before
+  a probe. Send at most one inference request per invocation, with no automatic
+  retries or paid fallback; never execute returned code or tool calls.
+- Reject catalog numbers that underflow to floating-point zero, so an extremely
+  small nonzero price cannot qualify as a free route. Reject them before reading
+  credentials or attempting inference, while preserving genuine decimal zero.
+- Check synthetic responses against local expectations and distinguish those
+  results from provider identity, live availability and full task acceptance.
+  Document setup, limits, failure handling and localized entry points.
+
+## Unreleased — inexpensive idle coordinator
+
+- Revalidate maintenance lock identity after acquisition, reject nonregular
+  pool database paths before SQLite opens them, and keep a malformed job's
+  ownership hints from blocking maintenance of unrelated jobs. Unreadable
+  ownership retains its reservation; runtime mismatches still stop mutations.
+- Bound diagnostic MCP message size, pending messages, request transport waits
+  and shutdown. Reject malformed output without copying that output into
+  errors, and report elapsed request deadlines as `TimeoutError`.
+- Handle temporary pipe backpressure in local service commands without losing
+  pending input, restarting the worker or extending its deadline.
+- Route private CI to the configured self-hosted k3s runner with no hosted
+  fallback. Restrict admission to same-repository PRs and default-branch runs,
+  exclude `syn` from infrastructure placement, and isolate each job's Python
+  packages in a fresh temporary environment.
+- Share background queue maintenance across stdio clients using one permanent
+  kernel lock per pool, with owner handoff on disconnect or process exit.
+- Avoid writer transactions and runtime content scans when no work is
+  actionable. Preserve uncertain reservations, inspect evidence/ownership
+  changes and periodically audit unchanged uncertain work without replay.
+- Cache source digests for read-only diagnostics while retaining complete
+  content verification before mutations and the permanent stale-runtime latch.
+- Add an isolated multi-client CPU benchmark and document safe stopping,
+  resumption, ownership and measurement limits.
+
 ## Unreleased — installation recovery, languages and documentation
 
 - Add a real Workbench task-form screenshot and perspective hero to the five
