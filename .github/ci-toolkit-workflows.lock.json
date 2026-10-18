@@ -1,20 +1,20 @@
 {
   "calls": {
     ".github/workflows/tests.yml": {
-      "browser-compatibility": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@eb1ec3a1b978923955c77b478c9a2530846d6bae",
-      "workbench-browser": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@eb1ec3a1b978923955c77b478c9a2530846d6bae"
+      "browser-compatibility": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@c5fd0e2863e0535f4816de159b326b41387d4f02",
+      "workbench-browser": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@c5fd0e2863e0535f4816de159b326b41387d4f02"
     }
   },
   "files": {
-    ".github/workflows/toolkit-change-scope-eb1ec3a1b978923955c77b478c9a2530846d6bae.yml": {
-      "sha256": "5d62dfee21bb137577fcb5f1d49b0406527346a8c503f63a1749fd53a0ba4bb4",
+    ".github/workflows/toolkit-change-scope-c5fd0e2863e0535f4816de159b326b41387d4f02.yml": {
+      "sha256": "6a648925e0234bd81775cd171455ac248985246d952bd172379b35de49497d91",
       "source_path": ".github/workflows/change-scope.yml",
-      "source_sha": "eb1ec3a1b978923955c77b478c9a2530846d6bae"
+      "source_sha": "c5fd0e2863e0535f4816de159b326b41387d4f02"
     },
-    ".github/workflows/toolkit-typescript-ci-eb1ec3a1b978923955c77b478c9a2530846d6bae.yml": {
-      "sha256": "baaab8e820427f467fa100acb05e8995a958d3dafe2db3abfb4c35fd75a74535",
+    ".github/workflows/toolkit-typescript-ci-c5fd0e2863e0535f4816de159b326b41387d4f02.yml": {
+      "sha256": "b932b5e01996feefe96be8c180a49322feb0f80a83a98770b381530cb6aabbc0",
       "source_path": ".github/workflows/typescript-ci.yml",
-      "source_sha": "eb1ec3a1b978923955c77b478c9a2530846d6bae"
+      "source_sha": "c5fd0e2863e0535f4816de159b326b41387d4f02"
     }
   },
   "schema": 1,
