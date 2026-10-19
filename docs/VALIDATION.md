@@ -1,5 +1,50 @@
 # Validation records
 
+## 2026-10-18 — opt-in targeted input protocol and portable helper regressions
+
+The [targeted-input package](../mobile/helper-patches/targeted-input/README.md)
+adds an explicit helper capability, a short-lived prepared-field ticket and a
+single commit operation. Application and IME allowlists remain separate. The
+helper checks the complete returned window/node census, refreshes the intended
+field and rechecks its identity, focus, text and authorization generation before
+one possible text action. Expiry, changed scope or focus, duplicate/replayed
+tickets and malformed requests fail closed. A false or uncertain action result
+is never retried. These checks are not atomic with Android application changes.
+
+All **84 local Python tests** passed: the previous 65 ARTEMIS/transport checks,
+15 new targeted-input unit tests and 4 new isolated-child protocol tests using a
+loopback-only synthetic ADB/helper. Tests include capability refusal before any
+tap, separate IME scope, target and reply drift, preparation expiry/truncation,
+configuration-digest changes, and conservative dispatch classification. The
+original helper transport, legacy action guards and default runtime pin remain
+unchanged. The new mode requires explicit private configuration and a compatible
+operator-provisioned helper; it is not automatically installed or enabled.
+
+The full optional helper compiled with JDK 17.0.20.1, Android platform 36 and
+build-tools 36.0.0, targeting SDK 35. Signature and alignment checks passed. Its
+recorded APK SHA256 is
+`c97042404a1b0e5c0c90c00ddf4b874f9890d947de0555399e50e1866c7bdcc0`.
+The portable suite passed **124 synthetic Java cases**, compiling the actual
+patched `TargetedInput`, `TokenStore` and `CommandServer` against Android doubles
+and vendored test-only AOSP JSON sources. It exercises one-use/expiry/auth races,
+full focus census, changed field contents, Unicode scalar limits, HTTP framing,
+strict JSON and failure classification without network or device access.
+
+The distributed full-upstream patch SHA256 is
+`8188039a0e73470fd366455291a83808560a5383b2ae46304e09d84ea781999a`.
+Only blank-context serialization differs from the original build patch;
+applying it to the pinned upstream produces the exact recorded Java source
+hashes. The package retains Apache licensing/modification notices and includes
+source-hash verification, a clean-checkout build recipe and portable test
+instructions. No APK, signing key or private device evidence is committed.
+
+**Physical text entry and clearing nonempty text with this protocol are not
+qualified.** The intended device was unavailable; this iteration made no device
+changes. The earlier refreshed-focus refusal remains enforced, and the prior
+device records below are historical evidence, not acceptance of the new
+protocol. No Gradle build, byte-for-byte binary reproducibility or required Linux
+CI result is inferred from these local checks.
+
 ## 2026-10-18 — optional helper patch and physical input diagnosis
 
 The optional [input-focus source patch](../mobile/helper-patches/input-focus/README.md)
