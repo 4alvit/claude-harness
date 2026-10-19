@@ -498,10 +498,13 @@ entry additionally requires a unique focused, editable field at the requested
 coordinates. It does not deliberately fall back to the first editable field.
 An already focused field is not tapped again before typing or clearing: an
 extra tap can change application state. The adapter still obtains another
-hierarchy and validates the field immediately before sending text. Focus on a
-second node, including a noneditable keyboard container, remains ambiguous and
-is rejected: the pinned helper selects the first focused node without checking
-that it is editable. Allowlisting a keyboard does not make that selection safe.
+hierarchy and validates the field immediately before sending text. In legacy
+mode, focus on a second node, including a noneditable keyboard container, remains
+ambiguous and is rejected: the pinned helper selects the first focused node
+without checking that it is editable. Allowlisting a keyboard does not make that
+legacy selection safe. [Explicit targeted input](#explicit-targeted-input-mode)
+instead permits one noneditable focused node in a verified, separately approved
+IME window while binding the operation to the exact application field.
 Hierarchy can still contain private text. Retained run evidence follows the
 ordinary harness privacy and retention rules; do not publish raw device output.
 
@@ -572,11 +575,13 @@ use stale semantics as proof of the application's current state.
   the next operation fail closed, including text entry and observation. Check
   keyboard-hidden and keyboard-visible states during real-device acceptance;
   do not automatically broaden package permissions or replay the input.
-  When the operator authorizes that keyboard, add only its verified package
-  to the target configuration and start a new adapter session. The keyboard's
-  presence does not relax foreground, field-identity or coordinate checks.
-  Even an allowlisted keyboard can introduce a second focused node. Do not
-  bypass that ambiguity or silently replace helper input with an ADB command.
+  For a helper supporting [explicit targeted input](#explicit-targeted-input-mode),
+  add an operator-approved keyboard's verified package only to
+  `targeted_input.ime_packages`, separately from application `packages`, and
+  start a new adapter session. This mode permits one noneditable focused node
+  in that verified IME window; foreground, field identity and coordinates still
+  require validation. Legacy mode rejects a second focused node. Do not bypass
+  either mode's checks or silently replace helper input with an ADB command.
 
 ## Validation and limitations
 

@@ -173,8 +173,15 @@ python3 scripts/test-artemis-helper.py
 
 To avoid the upstream download, add `--upstream-repository /path/to/artemis` for
 an existing Git clone containing the pinned commit. Only a new temporary checkout
-is modified. Preparation has a four-minute command budget with bounded process-group
-cleanup; its owned checkout is removed on success, failure or handled termination.
+is modified. Preparation has a four-minute command budget. If waiting for a
+running command fails, including timeout or handled termination, it attempts to
+stop the owned process group and allows up to five seconds to reap the direct
+child. A child already reaped is never signalled, including after nonzero exit
+or an interruption immediately after reaping. If group signalling is denied, it
+attempts a direct-child kill and reports that descendant termination is unconfirmed. It
+closes captured pipes without waiting for surviving descendants to release them;
+an unconfirmed cleanup is a failure. Its temporary checkout is removed on
+success, failure or handled termination.
 No Android SDK, APK build or device is used.
 
 With Python 3.9+ and JDK 17+ (`JAVA_HOME` or `java`/`javac` on PATH), run:
