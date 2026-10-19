@@ -1,5 +1,31 @@
 # Validation records
 
+## 2026-10-19 — bounded optional helper fixture cleanup
+
+The Java fixture preparation launcher now owns subprocess cleanup explicitly.
+If waiting for a running command is interrupted or fails, a denied process-group
+signal falls back to a direct-child kill with a bounded five-second reap, and
+reports descendant termination as unconfirmed. A reap
+timeout also fails explicitly. Captured pipes are closed in all completed paths;
+there is no subprocess context-manager exit that can wait without a timeout.
+Children already reaped are never signalled, including when interrupted just
+after reaping. The native suite includes thirteen regressions covering successful
+and failed child
+completion, exhausted budget, group-signal denial, missing groups, cleanup
+timeout, direct-signal denial, handled termination and a real timed-out child.
+Two CLI-path regressions exercise the previously unbounded context exit after
+denied group signalling and cleanup timeout.
+These checks exercise host-side fixture preparation only, not Android input.
+
+All **97 focused Python tests** passed on Python 3.14.7, including the thirteen
+new launcher cases. The actual native test entry point also selected and passed
+those thirteen cases on Python 3.11. The two CLI-path regressions failed against
+the previous launcher at `288ae87`, reaching the context-exit trap under both
+faults without starting real processes. The updated Java fixture entry point
+fetched and verified the pinned upstream and passed **124 synthetic Java cases**
+with JDK 17.0.20.1. Documentation validation passed for 123 Markdown files.
+Required remote CI and physical text input/clear qualification remain pending.
+
 ## 2026-10-18 — required Java helper regressions in CI
 
 The existing `fixtures` job now requires the optional helper's 124-case Java suite
