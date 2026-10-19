@@ -1,0 +1,1 @@
+package com.artemis.helper; public class ArtemisAccessibilityService extends android.accessibilityservice.AccessibilityService {public static final int PROTOCOL_VERSION=2;public int getVersionCode(){return 6;}public String getVersionName(){return "0.6";}public String getCurrentPackageName(){return "com.example.app";}public String getCurrentActivityName(){return "Main";}}
