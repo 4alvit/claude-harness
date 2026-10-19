@@ -23,6 +23,56 @@ def verify(path, expected):
         raise RuntimeError("Source integrity check failed: " + path.name)
 
 
+def run_command(argv, *, env, deadline, limit=30, capture=False):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Helper fixture preparation exceeded four minutes")
+    # Popen's context manager waits without a timeout on exit, including after a
+    # failed kill or reap. Keep process and pipe ownership explicit instead.
+    process = subprocess.Popen(argv, env=env, start_new_session=True,
+                               stdout=subprocess.PIPE if capture else None, text=True)
+    try:
+        try:
+            stdout, _ = process.communicate(timeout=min(limit, remaining))
+        except BaseException:
+            # An asynchronous interruption can arrive after communicate reaped
+            # the child. Its numeric PID may then be reused: do not signal it.
+            if process.returncode is not None:
+                raise
+            group_failure = None
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except OSError as exc:
+                group_failure = exc
+                # Some hosts deny group signalling even for an owned child.
+                # Still stop and reap that child, without claiming its whole
+                # descendant tree was stopped.
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                except OSError:
+                    pass
+            try:
+                # Do not drain inherited pipes: surviving descendants could
+                # keep them open after the direct child has exited.
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError("Helper fixture child cleanup exceeded five seconds; termination is unconfirmed") from exc
+            if group_failure is not None:
+                raise RuntimeError("Helper fixture child was reaped, but process-group termination is unconfirmed") from group_failure
+            raise
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, argv)
+        return stdout
+    finally:
+        for stream in (process.stdin, process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream-repository", type=Path,
@@ -42,25 +92,7 @@ def main():
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
 
     def run(argv, *, limit=30, capture=False):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError("Helper fixture preparation exceeded four minutes")
-        with subprocess.Popen(argv, env=env, start_new_session=True,
-                              stdout=subprocess.PIPE if capture else None, text=True) as process:
-            try:
-                stdout, _ = process.communicate(timeout=min(limit, remaining))
-            except BaseException:
-                # The portable runner spawns javac/java: terminate its whole owned
-                # process group before removing the checkout, not only Python.
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                process.communicate(timeout=5)
-                raise
-            if process.returncode:
-                raise subprocess.CalledProcessError(process.returncode, argv)
-            return stdout
+        return run_command(argv, env=env, deadline=deadline, limit=limit, capture=capture)
 
     with tempfile.TemporaryDirectory(prefix="harness-artemis-java-", dir=os.environ.get("RUNNER_TEMP")) as work:
         source = Path(work) / "source"
