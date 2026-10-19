@@ -1,5 +1,71 @@
 # Validation records
 
+## 2026-10-18 — optional helper patch and physical input diagnosis
+
+The optional [input-focus source patch](../mobile/helper-patches/input-focus/README.md)
+removes the upstream first-editable fallback, requires a unique safe focused
+node with `ACTION_SET_TEXT`, and reselects the same node before changing text.
+The package preserves the upstream Apache-2.0 license and adds modification
+notices. The adapter guards, default runtime pin, protocol and permissions are
+unchanged; the patch is not installed automatically.
+
+The full helper built with JDK 17.0.20.1, Android SDK platform 36 and build-tools
+36.0.0, targeting SDK 35. Signature, alignment and ZIP integrity passed. The
+candidate APK SHA256 is
+`fc4b4ef6b89211ca07d108e0c9cae67ac3b5469ec20f2f52ab619a8e6abf352f`;
+its installed bytes were read back and verified. Package version 1.2.0/code 6
+and protocol 2 are unchanged, so a version or ping alone does not identify it.
+
+All **65 local adapter/transport tests** passed: 58 ARTEMIS lifecycle, MCP and
+protocol tests plus 7 service-transport tests. Separately, the full-source helper
+build passed **23 synthetic Java cases**. Neither count is physical acceptance.
+The patch application/build instructions, documentation and whitespace checks
+also passed. No Gradle build or byte-for-byte reproducibility is claimed.
+
+On the authorized Android 9/API 28 device, the helper initially became
+unavailable. After a controlled restart it answered ping, then system-server
+`DSEventThread` explicitly force-stopped it while DuraSpeed was enabled. The
+operator temporarily disabled DuraSpeed through its UI, enabled only the helper
+accessibility service and restored the existing private credential. Authenticated
+observations and actual stdio MCP navigation then worked. These combined changes
+do not establish a single recovery cause or reliable operation with default
+background-management settings. No new credential or declared APK permission was added.
+
+With the candidate installed, an unapproved visible keyboard caused text input
+to fail before dispatch. After the operator hid the keyboard, the actual adapter
+attempted synthetic text in the observed empty search field and returned an
+unknown outcome. A correlated helper log showed first-selector rejection before
+`performAction`; subsequent field observations and screenshots remained empty.
+There was no automatic replay or ADB text injection.
+
+A separate temporary diagnostic APK, SHA256
+`555583602bf4096e4a46fa037a6f62d81ceabd4f729d42ab52205a296c6d7c53`,
+added scalar logs to an authenticated read-only dump probe. Independent review
+verified its source delta, signature and unchanged permissions; its 32 synthetic
+cases comprise the previous 23 plus 9 diagnostic cases. The installed bytes were
+verified. One root returned a non-null `findFocus` node; `refresh()` succeeded,
+but the refreshed node reported `focused=false` and was rejected. Later
+capability predicates were not reached. The nearby XML snapshot reported one
+focused editable field, but these observations are not atomic or bound to the
+same node identity. They identify a failed guard, not a proven platform bug.
+The diagnostic probe did not dispatch input and is not included in the patch.
+
+The operator restored the verified original APK in place, the original empty
+accessibility-service list and disabled flag, and the unchanged default keyboard.
+DuraSpeed was restored to ON; no individual application switches were changed.
+Its refreshed list then displayed the helper with its own switch OFF, so the
+initially absent row does not prove that a per-app exception is unavailable.
+The original application screen and selected row were visually restored.
+All temporary ADB containers and local proxy processes created for this resumed
+test were removed; final absence was verified after one removal-command timeout.
+No application data was cleared. Private device details, credentials and screen
+captures remain outside this repository.
+
+**Successful physical text entry and clearing nonempty text remain unqualified.**
+The earlier partial-acceptance record below is retained. CI must still pass before
+this stacked draft PR can merge; local tests and device observations do not
+replace required Linux CI.
+
 ## 2026-10-18 — bounded ARTEMIS device checks and remaining text-input gap
 
 The integration candidate, including coordinator revision `2558ca1`, was
