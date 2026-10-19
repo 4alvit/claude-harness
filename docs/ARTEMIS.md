@@ -13,6 +13,13 @@ key is needed by this adapter; the selected Claude/FCC route still needs its
 own authentication and availability. Upstream benchmark results do not prove
 reliability on your device or application.
 
+An optional [helper input-focus patch](../mobile/helper-patches/input-focus/README.md)
+has separate source provenance and build instructions. Its offline build and
+synthetic regressions passed; text input remains unqualified on the tested
+Android 9 WebView. It is not included by `setup-artemis install`, does not alter the adapter's focus guards,
+and must not be confused with the original bundled APK because both retain the
+same package version.
+
 ## Scope and architecture
 
 ![Optional ARTEMIS workflow and its evidence boundaries](assets/mobile-artemis.svg)
@@ -464,6 +471,26 @@ use stale semantics as proof of the application's current state.
 - **Helper missing, disabled or token rejected:** reconcile installation,
   accessibility consent and the private token explicitly. Observation performs
   no automatic reinstallation, token push or accessibility rebind.
+- **Accessibility enabled but helper unavailable:** an enabled-services setting
+  does not prove that Android bound the helper service or that it is healthy.
+  Preserve the original accessibility settings and installed APK identity;
+  retain a verified APK backup before changing installation. Check the actual
+  bound-service state and the helper's `/ping` response through the same verified
+  device transport, including authentication separately. Neither a setting nor
+  a skipped broadcast identifies the cause. If ordinary operator recovery still
+  leaves it unbound, reboot only with authorization for that test device and
+  after preserving its state. Recheck binding and `/ping` afterwards, and restore
+  the recorded settings when testing ends. Workers never perform this repair.
+- **Vendor background manager stops the helper:** on the tested Android 9 device,
+  a system-server `DSEventThread` force-stopped the helper while DuraSpeed was on.
+  Temporary operator-controlled DuraSpeed disablement, service enablement and
+  restoration of the existing credential allowed authenticated observations.
+  This does not isolate which change restored service or qualify the default
+  configuration. Prefer a supported per-app background exception when available;
+  recheck the current list after package replacement (the helper appeared in
+  the refreshed list in this test), and restore any temporary test settings.
+  Never change device-wide
+  policy automatically from a worker.
 - **Device busy:** finish or cancel the owning task. Do not unlink its lock;
   doing so can allow simultaneous control of the same device.
 - **Hierarchy or screenshot timeout:** treat the observation as unavailable.
@@ -499,8 +526,14 @@ screenshot, hierarchy, navigation and cross-application rejection checks on one
 Android 9 device. It also rejected operations with an unapproved visible keyboard.
 This is **partial device qualification**: the existing helper could not confirm
 text input into the application's WebView with the keyboard visible or hidden,
-and clearing nonempty text was not qualified. The final adapter retains strict
-focus checks and has no alternative text-input fallback. See the detailed
+and clearing nonempty text was not qualified. Retesting the optional helper
+patch did not qualify text input either. A separate read-only diagnostic build
+found that `findFocus` returned a node and `refresh()` succeeded, but the refreshed
+node reported `focused=false`; the strict selector refused it. A nearby XML
+snapshot still reported one focused editable field. These observations identify
+the failed guard, not the underlying platform or application cause, and are not
+an atomic comparison of node identity. The final adapter retains strict focus
+checks and has no alternative text-input fallback. See the detailed
 [validation record](VALIDATION.md#2026-10-18--bounded-artemis-device-checks-and-remaining-text-input-gap)
 before selecting tools for a real mobile task.
 
