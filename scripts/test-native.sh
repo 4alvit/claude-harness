@@ -13,4 +13,4 @@ exec "$task_python" -m unittest "$@" \
   test_local_model_policy test_local_model_runtime test_local_model_lifecycle test_local_fcc_registration \
   test_unorouter_pilot \
   test_rea_extended_integration test_rea_extended test_rea_transport \
-  test_artemis_mcp test_artemis_lifecycle test_artemis_protocol
+  test_artemis_mcp test_artemis_lifecycle test_artemis_protocol test_artemis_targeted
