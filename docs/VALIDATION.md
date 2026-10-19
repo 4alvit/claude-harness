@@ -1,5 +1,16 @@
 # Validation records
 
+## 2026-10-18 — required Java helper regressions in CI
+
+The existing `fixtures` job now requires the optional helper's 124-case Java suite
+on its selected hosted or self-hosted runner, using JDK 17 and a temporary checkout
+of the exact public upstream commit. Source and patch hashes are checked before
+the unchanged portable runner executes. This step precedes the heavier fixture
+installs and does not build an APK, use an Android SDK or access a device.
+The native Python job now also selects all 15 targeted-input tests on both Python
+versions; the actual native script selected and passed those 15 tests on Python
+3.11 locally. Remote CI success and physical input qualification remain pending.
+
 ## 2026-10-18 — opt-in targeted input protocol and portable helper regressions
 
 The [targeted-input package](../mobile/helper-patches/targeted-input/README.md)

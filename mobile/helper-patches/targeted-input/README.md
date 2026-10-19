@@ -157,6 +157,26 @@ change its bytes, so no byte-for-byte binary reproducibility is claimed.
 
 ## Offline regressions
 
+The existing `fixtures` CI job requires this suite on its selected GitHub-hosted
+or self-hosted runner, before installing the heavier fixture dependencies. It uses
+JDK 17, fetches the exact public upstream commit into a temporary checkout, verifies
+the original sources and patch, and invokes the unchanged portable runner. A
+failed check fails `fixtures`; this integration does not claim a successful remote
+run or physical input qualification. The native Python suite stays independent of
+Java and includes the targeted-input adapter tests on both supported versions.
+
+Run the same preparation locally with JDK 17 installed:
+
+```sh
+python3 scripts/test-artemis-helper.py
+```
+
+To avoid the upstream download, add `--upstream-repository /path/to/artemis` for
+an existing Git clone containing the pinned commit. Only a new temporary checkout
+is modified. Preparation has a four-minute command budget with bounded process-group
+cleanup; its owned checkout is removed on success, failure or handled termination.
+No Android SDK, APK build or device is used.
+
 With Python 3.9+ and JDK 17+ (`JAVA_HOME` or `java`/`javac` on PATH), run:
 
 ```sh
