@@ -346,6 +346,73 @@ A small retained lock directory prevents concurrent lifecycle operations from
 silently acquiring different lock files. Remove unused profile configuration
 separately if desired; uninstall does not rewrite other MCP entries.
 
+### Explicit targeted input mode
+
+The optional `targeted_input_v1` protocol binds text input to a helper-selected
+field before attempting a change. The [targeted-input source package](../mobile/helper-patches/targeted-input/README.md)
+provides the optional helper patch, pinned build recipe and portable regressions.
+It requires a separately reviewed helper that advertises this capability in its authenticated `/ping` response. The
+original bundled APK and the optional legacy input-focus patch do **not**
+provide it. `setup-artemis install` does not provision such a helper. Physical
+typing and clearing with this new protocol still require device qualification;
+synthetic protocol tests are not application acceptance.
+
+To opt in, add this object to the private target configuration, then start a new
+adapter session. Use the exact package of the operator-approved keyboard:
+
+```json
+{
+  "targeted_input": {
+    "protocol": 1,
+    "ime_packages": ["org.example.keyboard"]
+  }
+}
+```
+
+This is an addition to the existing configuration, not a complete configuration
+file. The IME list may be empty and is separate from `packages`: keyboard names
+must not appear in both lists. Without this object, the existing strict legacy
+behavior is unchanged. Missing or incompatible helper capabilities cause a
+refusal before any preparatory tap; there is no fallback to legacy text input.
+
+The separate IME list permits observation of a current `input_method` window
+alongside the allowed application. It does not authorize launching the keyboard,
+typing into it, or targeting it with gestures. Hierarchy results filter out its
+nodes; full-display screenshots can still contain the keyboard and suggestions.
+Ordinary tap, key, navigation and application controls retain their existing
+window rules.
+
+For `focus_and_input_text` and `focus_and_clear_text`, a visible keyboard requires
+the intended application field to be already focused. The adapter will not hide
+the keyboard or tap another field as a repair. When no keyboard is visible, the
+existing strict-scope initial tap remains available. The subsequent input flow
+is:
+
+1. Check a fresh hierarchy for one requested, enabled, visible, non-password
+   application field and exact window, bounds and coordinates.
+2. Prepare a short-lived, one-use ticket in the helper. The helper must verify
+   the complete live window scope and a refreshed focused editable node with
+   `ACTION_SET_TEXT` support. Only an explicitly allowed, noneditable focus in
+   an actual input-method window may accompany it.
+3. Commit once using that ticket and the same helper instance and authorization
+   generation. The helper revalidates the retained node, window, focus and field
+   contents before one text action. A changed, expired or ambiguous target is
+   rejected without substituting another field.
+4. Obtain a fresh hierarchy or screenshot to verify the application result.
+
+Tickets and field contents are not exposed in worker receipts. Tickets expire
+after five seconds and cannot be replayed. A confirmed refusal before text
+dispatch is distinguished from an unknown outcome after a possible action; an
+earlier preparatory tap still counts as a dispatched operation. Neither outcome
+triggers an automatic retry. A successful commit confirms dispatch only.
+
+The helper still requires `refresh()` to succeed and the refreshed node to remain
+focused. This mode does not bypass the previously observed Android 9 focus
+inconsistency. The initial scope is one visible application field with bounded,
+unchanged geometry; split-screen, overlays and ambiguous windows are refused.
+Repeated node and focus checks are not atomic with Android application changes
+and do not create an Android security sandbox.
+
 ## Select the profile
 
 After installing the optional runtime and configuring its explicit target,

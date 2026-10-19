@@ -53,6 +53,11 @@ class FakeAdb(socketserver.ThreadingTCPServer):
         self.blur_on_tap = False
         self.blur_after_first_dump = False
         self.dump_count = 0
+        self.targeted_capability = None
+        self.targeted_requests = []
+        self.pending_ticket = None
+        self.reject_targeted_commit = False
+        self.truncated_prepare = False
 
 
 class Handler(socketserver.BaseRequestHandler):
@@ -130,10 +135,13 @@ class Handler(socketserver.BaseRequestHandler):
         payload = self.read(int(values.get("content-length", "0")))
         self.server.http_requests.append((method, path))
         if path == "/ping":
-            body = json.dumps({"success": True, "service": "ArtemisAccessibilityService",
+            ping = {"success": True, "service": "ArtemisAccessibilityService",
                 "protocol_version": 2, "version_code": 6, "version_name": "1.2.0",
                 "authenticated": self.server.authenticated, "auth_required": True,
-                "token_set": True, "package": PACKAGE, "activity": PACKAGE + ".Main"}).encode()
+                "token_set": True, "package": PACKAGE, "activity": PACKAGE + ".Main"}
+            if self.server.targeted_capability is not None:
+                ping["targeted_input_v1"] = self.server.targeted_capability
+            body = json.dumps(ping).encode()
         elif path == "/dump_xml":
             body = self.server.hierarchy.encode()
         elif path == "/dump?fields=xml":
@@ -150,9 +158,38 @@ class Handler(socketserver.BaseRequestHandler):
             if self.server.blur_on_tap and self.server.actions[-1]["cmd"] == "tap":
                 self.server.hierarchy = self.server.hierarchy.replace('focused="true" focusable', 'focused="false" focusable')
             body = b'{"success":true}'
+        elif path in ("/input/prepare", "/input/commit"):
+            if method != "POST":
+                raise AssertionError("targeted input must use POST")
+            request = json.loads(payload)
+            cap = self.server.targeted_capability
+            if cap is None or any(request[key] != value for key, value in
+                                  {"protocol": 1, "instance": cap["instance"], "generation": cap["generation"]}.items()):
+                raise AssertionError("targeted request lost negotiated binding")
+            self.server.targeted_requests.append((path, request))
+            binding = {key: request[key] for key in ("protocol", "instance", "generation")}
+            if path == "/input/prepare":
+                if set(request) != set(binding) | {"target", "ime_packages"} or self.server.pending_ticket is not None:
+                    raise AssertionError("invalid or repeated preparation")
+                expected = {"package": PACKAGE, "window_id": 9, "class": "android.widget.EditText",
+                            "resource_id": "", "bounds": [0, 0, 2, 2], "coordinates": [1, 1]}
+                if request["target"] != expected or request["ime_packages"] != []:
+                    raise AssertionError("targeted request changed intended field")
+                self.server.pending_ticket = "d" * 64
+                response = {**binding, "success": True, "ticket": self.server.pending_ticket, "ttl_ms": 5000,
+                            "target": request["target"], "dispatch_state": "not_dispatched"}
+            else:
+                if set(request) != set(binding) | {"ticket", "operation", "text"} or request["ticket"] != self.server.pending_ticket:
+                    raise AssertionError("invalid or replayed commit")
+                self.server.pending_ticket = None
+                rejected = self.server.reject_targeted_commit
+                response = {**binding, "success": not rejected, "dispatch_state": "not_dispatched" if rejected else "dispatched",
+                            "code": "focus_rejected" if rejected else "applied"}
+            body = json.dumps(response).encode()
         else:
             raise AssertionError("unexpected helper endpoint: " + path)
-        declared = len(body) + (19 if path == "/ping" and self.server.truncated_ping else 0)
+        truncated = (path == "/ping" and self.server.truncated_ping) or (path == "/input/prepare" and self.server.truncated_prepare)
+        declared = len(body) + (19 if truncated else 0)
         self.request.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
                             str(declared).encode() + b"\r\n\r\n" + body)
 
@@ -217,6 +254,53 @@ class ArtemisProtocolTests(unittest.TestCase):
                 self.assertFalse(result["isError"], result)
                 self.assertEqual(self.server.actions, expected)
 
+    def configure_targeted(self):
+        config = json.loads(self.config.read_text())
+        config["targeted_input"] = {"protocol": 1, "ime_packages": []}
+        self.config.write_text(json.dumps(config))
+        self.server.targeted_capability = {"version": 1, "instance": "c" * 32, "generation": 7, "ttl_ms": 5000}
+        self.server.hierarchy = HIERARCHY.replace('window-type="application"', 'window-type="application" window-id="9"').replace(
+            'editable="true"', 'editable="true" password="false"')
+
+    def test_real_child_targeted_request_uses_bound_transport_and_one_commit(self):
+        self.configure_targeted()
+        result = self.session.call("focus_and_input_text", {"coordinates": [1, 1], "text": "🟢", "clear_before_input": True})
+        self.assertFalse(result["isError"], result)
+        self.assertEqual([path for path, _ in self.server.targeted_requests], ["/input/prepare", "/input/commit"])
+        commit = self.server.targeted_requests[-1][1]
+        self.assertEqual((commit["operation"], commit["text"]), ("replace", "🟢"))
+        self.assertIsNone(self.server.pending_ticket)
+        self.assertEqual(self.server.actions, [])
+        self.assertNotIn("d" * 64, str(result))
+        self.assertNotIn(TOKEN, str(result))
+        self.assertIn("host:transport-id:17", self.server.commands)
+
+    def test_real_child_targeted_refusal_is_not_retried_or_sent_to_legacy(self):
+        self.configure_targeted()
+        self.server.reject_targeted_commit = True
+        result = self.session.call("focus_and_clear_text", {"coordinates": [1, 1]})
+        self.assertTrue(result["isError"], result)
+        self.assertEqual(json.loads(result["content"][0]["text"])["dispatch_state"], "not_dispatched")
+        self.assertEqual(len(self.server.targeted_requests), 2)
+        self.assertEqual(self.server.actions, [])
+
+    def test_real_child_incomplete_preparation_does_not_commit(self):
+        self.configure_targeted()
+        self.server.truncated_prepare = True
+        result = self.session.call("focus_and_clear_text", {"coordinates": [1, 1]})
+        self.assertTrue(result["isError"], result)
+        self.assertEqual(json.loads(result["content"][0]["text"])["dispatch_state"], "not_dispatched")
+        self.assertEqual([path for path, _ in self.server.targeted_requests], ["/input/prepare"])
+        self.assertEqual(self.server.actions, [])
+
+    def test_real_child_missing_targeted_capability_stops_at_authenticated_ping(self):
+        self.configure_targeted()
+        self.server.targeted_capability = None
+        result = self.session.call("focus_and_clear_text", {"coordinates": [1, 1]})
+        self.assertTrue(result["isError"], result)
+        self.assertEqual(self.server.http_requests, [("GET", "/ping")])
+        self.assertEqual(self.server.actions, [])
+
     def test_identity_mismatch_refuses_before_helper_action(self):
         self.server.android_id = "fedcba9876543210"
         result = self.session.call("tap", {"coordinates": [1, 1]})
@@ -232,6 +316,7 @@ class ArtemisProtocolTests(unittest.TestCase):
         replacements = (
             {**original, "target": {**original["target"], "android_id": "fedcba9876543210"}},
             {**original, "credential_file": str(other_token)},
+            {**original, "targeted_input": {"protocol": 1, "ime_packages": ["org.example.keyboard"]}},
         )
         real_load = mobile.load_config
         for replacement in replacements:

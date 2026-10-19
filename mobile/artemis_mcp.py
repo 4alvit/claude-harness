@@ -105,7 +105,7 @@ def load_config(path):
     """Validate private configuration and credential locally; never contact a target."""
     config = strict_json(private_read(path, REQUEST_LIMIT))
     required = {"schema_version", "adb", "target", "packages", "origins", "credential_file"}
-    require(isinstance(config, dict) and required <= config.keys() and config.keys() <= required | {"allowed_keycodes"},
+    require(isinstance(config, dict) and required <= config.keys() and config.keys() <= required | {"allowed_keycodes", "targeted_input"},
             "Invalid target configuration fields.")
     require(type(config["schema_version"]) is int and config["schema_version"] == 1, "Unsupported configuration version.")
     adb = config["adb"]
@@ -124,6 +124,15 @@ def load_config(path):
     packages = config["packages"]
     require(isinstance(packages, list) and 0 < len(packages) <= 64 and all(isinstance(p, str) and PACKAGE.fullmatch(p) for p in packages)
             and len(set(packages)) == len(packages), "Explicit, unique allowed package names are required.")
+    if "targeted_input" in config:
+        mode = config["targeted_input"]
+        require(isinstance(mode, dict) and set(mode) == {"protocol", "ime_packages"}
+                and type(mode["protocol"]) is int and mode["protocol"] == 1, "Invalid targeted input configuration.")
+        imes = mode["ime_packages"]
+        require(isinstance(imes, list) and len(imes) <= 8
+                and all(isinstance(p, str) and PACKAGE.fullmatch(p) for p in imes)
+                and len(set(imes)) == len(imes) and not set(imes).intersection(packages),
+                "IME packages must be unique and separate from application packages.")
     origins = config["origins"]
     require(isinstance(origins, list) and len(origins) <= 64, "Invalid allowed origins.")
     require(all(isinstance(o, str) and origin(o) == o and not urlsplit(o).path for o in origins)
@@ -138,6 +147,17 @@ def load_config(path):
 def config_digest(config):
     """Bind a worker to every validated field, including credential location."""
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+
+
+def targeted_capability(ping):
+    capability = ping.get("targeted_input_v1")
+    require(isinstance(capability, dict) and set(capability) == {"version", "instance", "generation", "ttl_ms"}
+            and type(capability["version"]) is int and capability["version"] == 1
+            and isinstance(capability["instance"], str) and re.fullmatch(r"[0-9a-f]{32}", capability["instance"])
+            and type(capability["generation"]) is int and 0 < capability["generation"] <= 9007199254740991
+            and type(capability["ttl_ms"]) is int and capability["ttl_ms"] == 5000,
+            "The explicitly selected targeted input protocol is unavailable; no fallback was attempted.")
+    return capability
 
 
 def schema(properties=None, required=()):
@@ -328,7 +348,7 @@ class Target:
         x1, y1, x2, y2 = map(int, bounds.groups())
         return x1 <= point[0] < x2 and y1 <= point[1] < y2
 
-    def ensure_foreground(self):
+    def ensure_foreground(self, allow_input_method=False):
         snapshot = self.helper("/dump?fields=xml")
         require(snapshot.get("success") is True and snapshot.get("truncated") is False,
                 "A complete current hierarchy is required before this operation.")
@@ -343,17 +363,100 @@ class Target:
         document.set("display-width", str(width))
         document.set("display-height", str(height))
         active = False
+        ime_count = 0
         for root in document:
             require(root.tag == "node", "Unknown helper window structure.")
             foreground = root.get("window-active") == "true" or root.get("window-focused") == "true"
             allowed = root.get("package") in self.config["packages"]
             # Only identifiable, non-focused SystemUI bars may accompany an allowed app.
             system_bar = root.get("window-type") == "system" and root.get("package") == "com.android.systemui" and not foreground
-            require(allowed or system_bar, "Unapproved or ambiguous visible window; explicitly scope its package first.")
-            require(not foreground or allowed, "Focused window is outside the configured package allowlist.")
+            ime = (allow_input_method and root.get("window-type") == "input_method"
+                   and root.get("package") in self.config.get("targeted_input", {}).get("ime_packages", []))
+            ime_count += int(ime)
+            require(allowed or system_bar or ime, "Unapproved or ambiguous visible window; explicitly scope its package first.")
+            require(not foreground or allowed or ime, "Focused window is outside the configured package allowlist.")
             active |= foreground and allowed
+        require(ime_count <= 1, "Multiple input-method windows are ambiguous.")
         require(active, "No current allowed foreground window could be verified.")
         return document
+
+    def input_intent(self, document, coordinates):
+        """Bind XML intent; only the helper can bind it to a live Android node."""
+        applications = [root for root in document if root.get("package") in self.config["packages"]]
+        require(len(applications) == 1 and applications[0].get("window-type") == "application",
+                "Targeted input requires exactly one application window.")
+        application = applications[0]
+        require(application.get("window-active") == "true" or application.get("window-focused") == "true",
+                "Targeted input requires the application foreground.")
+        for root in document:
+            if root is application:
+                continue
+            require(not self.contains(root, coordinates), "Another window covers the requested input point.")
+            focused = [node for node in root.iter("node") if node.get("focused") == "true"]
+            ime = root.get("window-type") == "input_method"
+            require(not focused or (ime and len(focused) == 1
+                    and focused[0].get("package") == root.get("package") and focused[0].get("editable") != "true"),
+                    "Another window has ambiguous input focus.")
+        focused = [node for node in application.iter("node") if node.get("focused") == "true"]
+        require(len(focused) == 1, "Targeted input requires one focused application field.")
+        node = focused[0]
+        require(node.get("package") == application.get("package") and node.get("editable") == "true"
+                and node.get("enabled") == "true" and node.get("visible-to-user") == "true"
+                and node.get("password") == "false" and self.contains(node, coordinates),
+                "Targeted input requires the requested visible, enabled, non-password field.")
+        window_id = application.get("window-id", "")
+        class_name, resource_id = node.get("class", ""), node.get("resource-id", "")
+        require(re.fullmatch(r"[0-9]{1,10}", window_id) and int(window_id) <= 2147483647
+                and 0 < len(class_name) <= 512 and len(resource_id) <= 512
+                and not any(ord(c) < 32 for c in class_name + resource_id), "Input target metadata is unavailable.")
+        bounds = list(map(int, re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds")).groups()))
+        require(0 <= bounds[0] < bounds[2] <= int(document.get("display-width"))
+                and 0 <= bounds[1] < bounds[3] <= int(document.get("display-height"))
+                and self.contains(application, bounds[:2])
+                and self.contains(application, (bounds[2] - 1, bounds[3] - 1)), "Invalid input target bounds.")
+        return {"package": node.get("package"), "window_id": int(window_id), "class": class_name,
+                "resource_id": resource_id, "bounds": bounds, "coordinates": coordinates}
+
+    def targeted_input(self, name, args, capability):
+        operation = "clear" if name == "focus_and_clear_text" else "replace" if args.get("clear_before_input", False) else "append"
+        text = "" if operation == "clear" else args["text"]
+        require(not any(0xD800 <= ord(c) <= 0xDFFF for c in text), "Invalid input text encoding.")
+        document = self.ensure_foreground(allow_input_method=True)
+        coordinates = args["coordinates"]
+        focused = [node for root in document if root.get("package") in self.config["packages"]
+                   for node in root.iter("node") if node.get("focused") == "true"]
+        if not (len(focused) == 1 and self.contains(focused[0], coordinates)):
+            require(not any(root.get("window-type") == "input_method" for root in document),
+                    "Focus the intended field before targeted input; no keyboard repair was attempted.")
+            # This remains the ordinary strict-scope tap, never an IME-authorized gesture.
+            self.action({"cmd": "tap", "x": coordinates[0], "y": coordinates[1]})
+            document = self.ensure_foreground(allow_input_method=True)
+        intent = self.input_intent(document, coordinates)
+        binding = {"protocol": 1, "instance": capability["instance"], "generation": capability["generation"]}
+        deadline = time.monotonic() + capability["ttl_ms"] / 1000
+        prepared = self.helper("/input/prepare", {**binding, "target": intent,
+                               "ime_packages": self.config["targeted_input"]["ime_packages"]})
+        require(set(prepared) == {"success", "protocol", "instance", "generation", "ticket", "ttl_ms", "target", "dispatch_state"}
+                and prepared.get("success") is True and prepared.get("dispatch_state") == "not_dispatched"
+                and all(type(prepared.get(k)) is type(v) and prepared.get(k) == v for k, v in binding.items())
+                and type(prepared.get("ttl_ms")) is int and prepared["ttl_ms"] == capability["ttl_ms"]
+                and isinstance(prepared.get("ticket"), str) and re.fullmatch(r"[0-9a-f]{64}", prepared["ticket"])
+                and json.dumps(prepared.get("target"), sort_keys=True) == json.dumps(intent, sort_keys=True),
+                "Helper did not prepare the requested input target; no text was sent.")
+        require(time.monotonic() < deadline, "Input preparation expired; no text was sent.")
+        prior_dispatch = self.dispatched
+        self.dispatched = True
+        result = self.helper("/input/commit", {**binding, "ticket": prepared["ticket"], "operation": operation, "text": text})
+        require(set(result) == {"success", "protocol", "instance", "generation", "dispatch_state", "code"}
+                and all(type(result.get(k)) is type(v) and result.get(k) == v for k, v in binding.items()),
+                "Input completion is unconfirmed; inspect the application before any further action.")
+        refusals = {"invalid_request", "capability_mismatch", "busy", "expired", "invalid_ticket", "auth_changed",
+                    "scope_rejected", "focus_rejected", "target_changed", "unsupported_action"}
+        if result.get("success") is False and result.get("dispatch_state") == "not_dispatched" and result.get("code") in refusals:
+            self.dispatched = prior_dispatch
+            raise MobileError("Helper rejected the prepared input target before text dispatch.")
+        require(result.get("success") is True and result.get("dispatch_state") == "dispatched" and result.get("code") == "applied",
+                "Input completion is unconfirmed; inspect the application before any further action.")
 
     def scoped_hierarchy(self, document):
         removed = 0
@@ -422,11 +525,16 @@ def execute(config, name, args, expected=None, target_factory=Target):
     try:
         if name != "_probe":
             arguments_valid(name, args)
-        target.verify(expected)
+        ping = target.verify(expected)
+        capability = targeted_capability(ping) if "targeted_input" in config else None
         if name == "_probe":
             result = text_result({"compatible": True, "device_verified": True, "actions_dispatched": False})
         else:
-            document = target.ensure_foreground() if name not in ("launch_app", "stop_app") else None
+            targeted = capability is not None and name in ("focus_and_input_text", "focus_and_clear_text")
+            if capability is not None and (targeted or name in OBSERVE):
+                document = target.ensure_foreground(allow_input_method=True)
+            else:
+                document = target.ensure_foreground() if name not in ("launch_app", "stop_app") else None
             package = next((node.get("package") for node in document if node.get("window-focused") == "true"), None) if document is not None else None
             if package is None and document is not None:
                 package = next((node.get("package") for node in document if node.get("window-active") == "true"), None)
@@ -453,6 +561,8 @@ def execute(config, name, args, expected=None, target_factory=Target):
                             target.action({"cmd": "tap", "x": x, "y": y})
                     elif name == "long_press_on":
                         target.action({"cmd": "long_press", "x": x, "y": y, "duration": args.get("duration", 1000)})
+                    elif targeted:
+                        target.targeted_input(name, args, capability)
                     else:
                         focused = [node for node in document.iter("node") if node.get("focused") == "true"]
                         already_focused = (len(focused) == 1 and focused[0].get("package") in config["packages"]
