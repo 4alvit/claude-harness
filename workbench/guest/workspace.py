@@ -2,6 +2,7 @@
 """Guest-side bounded snapshot import and result retrieval; no host filesystem."""
 from __future__ import annotations
 
+import errno
 import io
 import os
 from pathlib import Path, PurePosixPath
@@ -13,6 +14,43 @@ import tarfile
 ROOT = Path('/home/workbench/workspace')
 MAX_SNAPSHOT = 20 * 1024 * 1024
 MAX_FILES = 10000
+
+
+# This helper is deployed as one standalone file; keep the checked copy in
+# sync with lib/nofollow.py (the source parity test enforces this).
+def open_directory_component(path, *, dir_fd=None):
+    """Open one directory and verify its nonfollowing path/descriptor identity.
+
+    Callers still walk untrusted paths one component at a time. This adds an
+    independent check to O_NOFOLLOW; it does not certify a filesystem backend
+    or defend against a privileged actor controlling every observed result.
+    """
+    def inspect():
+        try:
+            return os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
+        except (NotImplementedError, TypeError) as exc:
+            raise OSError(errno.ENOTSUP, "Nonfollowing directory stat is required") from exc
+
+    def identity(info):
+        # Directory link counts change when unrelated children are added.
+        return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid)
+
+    before = inspect()
+    if not stat.S_ISDIR(before.st_mode):
+        raise OSError(errno.ENOTDIR, "Path component is not a real directory")
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                         dir_fd=dir_fd)
+    try:
+        opened = os.fstat(descriptor)
+        after = inspect()
+        if (not stat.S_ISDIR(opened.st_mode) or not stat.S_ISDIR(after.st_mode)
+                or identity(before) != identity(opened)
+                or identity(opened) != identity(after)):
+            raise OSError(errno.ESTALE, "Directory changed while opening")
+        return descriptor
+    except BaseException:
+        os.close(descriptor)
+        raise
 
 
 def import_snapshot(stream):
@@ -46,11 +84,10 @@ def read_file(name, limit):
         raise ValueError('Result path must be relative to the guest workspace')
     # Walk open directory descriptors instead of resolving and reopening a path;
     # a concurrently replaced parent cannot redirect the read outside workspace.
-    descriptor = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    descriptor = open_directory_component(ROOT)
     try:
         for component in path.parts[:-1]:
-            child = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                            dir_fd=descriptor)
+            child = open_directory_component(component, dir_fd=descriptor)
             os.close(descriptor)
             descriptor = child
         target = os.open(path.parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,

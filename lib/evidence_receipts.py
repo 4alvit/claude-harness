@@ -15,6 +15,11 @@ import re
 import secrets
 import stat
 
+try:
+    from .nofollow import open_directory_component
+except ImportError:  # Direct entrypoints also put lib itself on sys.path.
+    from nofollow import open_directory_component
+
 RECEIPT_DIRECTORY = ".evidence-receipts"
 MAX_SESSIONS = 32
 MAX_CALLS = 256
@@ -48,10 +53,10 @@ def _open_root(path):
     path = Path(path)
     if not path.is_absolute() or path != path.resolve(strict=True):
         reject()
-    fd = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    fd = open_directory_component(path.anchor)
     try:
         for part in path.parts[1:]:
-            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            child = open_directory_component(part, dir_fd=fd)
             os.close(fd)
             fd = child
         return fd
@@ -66,7 +71,7 @@ def _private_directory(parent, name, *, create=False):
             os.mkdir(name, 0o700, dir_fd=parent)
         except FileExistsError:
             pass
-    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    fd = open_directory_component(name, dir_fd=parent)
     info = os.fstat(fd)
     if info.st_uid != os.getuid() or info.st_mode & 0o077:
         os.close(fd)
