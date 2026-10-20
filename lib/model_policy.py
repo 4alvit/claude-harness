@@ -187,6 +187,10 @@ def _select_temporary(model_name, profile, *, offline, needs_image):
                 "verified": not offline, "inference_allowed": not offline, "input_modalities": inputs,
                 "supported_parameters": parameters, "pricing": pricing, "catalog": catalog,
                 "temporary_runtime": temporary.binding(lease), "runtime_scope": "temporary_cloud_offer",
+                **({"reasoning_policy": {"version": 1, "requested_effort": "low",
+                                         "thinking_disabled": False, "provider_compliance_verified": False,
+                                         "source": temporary.OLLAMA_REASONING_SOURCE}}
+                   if temporary.requested_reasoning_effort(lease) is not None else {}),
                 "context_limits": {"context_length": lease["context_length"],
                                    "max_completion_tokens": lease["max_completion_tokens"],
                                    "capacity_provenance": "Conservative host ceilings; not a measured model maximum"}}
@@ -388,7 +392,8 @@ def record_health(event: dict, *, path: Path | None = None) -> None:
                     "gateway_metadata_status", "gateway_metadata_provenance", "request_observation_id",
                     "gateway_retry_after_observed_at", "gateway_route_metadata", "gateway_retry_blocked", "gateway_transport_status"})
     allowed.update({"temporary_attempt_count", "temporary_dispatch_observed", "temporary_http_status",
-                    "temporary_transport_status", "temporary_lease_id"})
+                    "temporary_transport_status", "temporary_lease_id", "temporary_reasoning_policy_version",
+                    "temporary_requested_reasoning_effort", "temporary_wire_reasoning_effort"})
     safe = {key: value for key, value in event.items() if key in allowed and (value is None or isinstance(value, (str, int, float, bool)))}
     safe = {key: value[:256] if isinstance(value, str) else value for key, value in safe.items()}
     safe["recorded_at"] = utc_now()

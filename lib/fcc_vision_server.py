@@ -133,7 +133,7 @@ def preview_fcc_request(payload, *, local=False, temporary_selection=None):
     """
     try:
         from free_claude_code.core.anthropic.models import MessagesRequest
-        from free_claude_code.core.reasoning import ReasoningPolicy
+        from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
         from free_claude_code.providers.openai_chat.request_policy import build_openai_chat_request_body
         if temporary_selection is not None:
             payload = {**payload, "model": temporary_selection["temporary_runtime"]["model_id"]}
@@ -144,11 +144,20 @@ def preview_fcc_request(payload, *, local=False, temporary_selection=None):
             from free_claude_code.providers.open_router.client import _PROFILE
             profile = _PROFILE
         install()
+        reasoning = ReasoningPolicy.off() if local else ReasoningPolicy.provider_default()
+        if temporary_selection is not None:
+            from temporary_model_runtime import enforce_reasoning_policy
+            from temporary_model_policy import requested_reasoning_effort
+            effort = requested_reasoning_effort(temporary_selection["temporary_runtime"])
+            if effort is not None:
+                reasoning = ReasoningPolicy.on(effort=ReasoningEffort(effort))
         projection = build_openai_chat_request_body(
-            MessagesRequest.model_validate(payload), reasoning=ReasoningPolicy.off() if local else ReasoningPolicy.provider_default(),
+            MessagesRequest.model_validate(payload), reasoning=reasoning,
             policy=profile.request_policy, postprocessors=profile.request_postprocessors,
             structured_reasoning_details=profile.structured_reasoning_details,
         )
+        if temporary_selection is not None:
+            projection = enforce_reasoning_policy(projection, temporary_selection["temporary_runtime"])
         if temporary_selection is not None and temporary_selection["temporary_runtime"]["provider"] == "open_router":
             from temporary_model_runtime import OPENROUTER_ROUTING
             projection["provider"] = OPENROUTER_ROUTING

@@ -24,6 +24,11 @@ def request_scope(selection):
         "temporary_attempt_count": 0, "temporary_dispatch_observed": False,
         "temporary_http_status": None, "temporary_transport_status": "not_dispatched",
         "temporary_lease_id": selection["temporary_runtime"]["lease_id"]}}
+    effort = policy.requested_reasoning_effort(current["binding"])
+    if effort is not None:
+        current["metrics"].update(temporary_reasoning_policy_version=1,
+                                  temporary_requested_reasoning_effort=effort,
+                                  temporary_wire_reasoning_effort=None)
     token = _CURRENT.set(current)
     try:
         yield current["metrics"]
@@ -52,6 +57,16 @@ def _failure():
     # temporary offer after its deadline or an ambiguous provider failure.
     return httpx2.Response(400, json={"error": {"type": "invalid_request_error",
                                               "message": "Temporary model request stopped; inspect retained route evidence before retrying"}})
+
+
+def enforce_reasoning_policy(value, route):
+    """Use one unambiguous wire control; never alter conversation history."""
+    effort = policy.requested_reasoning_effort(route)
+    if effort is None:
+        return value
+    if any(key in value for key in ("reasoning", "thinking", "think")):
+        raise policy.TemporaryModelError("Ambiguous temporary-model reasoning controls")
+    return {**value, "reasoning_effort": effort}
 
 
 class _ExpiringStream(httpx2.AsyncByteStream):
@@ -113,6 +128,9 @@ class TemporaryTransport(httpx2.AsyncBaseTransport):
             output = value.get("max_tokens", value.get("max_completion_tokens"))
             if type(output) is not int or not 1 <= output <= lease["max_completion_tokens"]:
                 raise policy.TemporaryModelError("Temporary-model output exceeds its configured ceiling")
+            if policy.requested_reasoning_effort(lease) is not None:
+                value = enforce_reasoning_policy(value, lease)
+                raw = json.dumps(value, separators=(",", ":"), allow_nan=False).encode()
             if lease["provider"] == "open_router":
                 await asyncio.to_thread(policy.openrouter_row, lease["model_id"])
                 value["provider"] = OPENROUTER_ROUTING
@@ -128,6 +146,8 @@ class TemporaryTransport(httpx2.AsyncBaseTransport):
                    if key.lower() not in {"content-length", "transfer-encoding", "cookie"}]
         request = httpx2.Request(request.method, request.url, headers=headers, content=bytes(raw), extensions=request.extensions)
         metrics.update(temporary_attempt_count=1, temporary_dispatch_observed=True, temporary_transport_status="dispatched")
+        if policy.requested_reasoning_effort(lease) is not None:
+            metrics["temporary_wire_reasoning_effort"] = value["reasoning_effort"]
         try:
             async with asyncio.timeout(min(30, remaining)):
                 response = await self.transport.handle_async_request(request)
@@ -155,6 +175,7 @@ def runtime_factory(settings, registry, *, leases=None):
     from free_claude_code.providers.openai_chat import OpenAIChatProvider, OPENAI_CHAT_PROFILES
     from free_claude_code.providers.endpoint_types import HttpEndpoint
     from free_claude_code.providers.model_listing import model_infos_from_ids
+    from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
     from dataclasses import replace
     leases = {"custom_" + item["lease_id"]: item for item in (policy.load()["leases"] if leases is None else leases)}
 
@@ -166,6 +187,8 @@ def runtime_factory(settings, registry, *, leases=None):
             self._temporary_endpoint = HttpEndpoint(config.base_url, {}, config.api_key)
             self._temporary_transport = endpoint_transport
             self._temporary_model = lease["model_id"]
+            effort = policy.requested_reasoning_effort(lease)
+            self._temporary_reasoning = ReasoningPolicy.on(effort=ReasoningEffort(effort)) if effort else None
 
         async def endpoint(self, *, force_refresh=False):
             return self._temporary_endpoint
@@ -174,9 +197,13 @@ def runtime_factory(settings, registry, *, leases=None):
             return model_infos_from_ids([self._temporary_model])
 
         def stream_messages(self, request, input_tokens=0, **options):
+            if self._temporary_reasoning is not None:
+                options["reasoning"] = self._temporary_reasoning
             return super().stream_messages(request, input_tokens, **{**options, "endpoint_context": self})
 
         def stream_responses(self, request, input_tokens=0, **options):
+            if self._temporary_reasoning is not None:
+                options["reasoning"] = self._temporary_reasoning
             return super().stream_responses(request, input_tokens, **{**options, "endpoint_context": self})
 
         async def cleanup(self):

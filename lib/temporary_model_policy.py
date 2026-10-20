@@ -28,6 +28,7 @@ OLLAMA_MODEL = "minimax-m3.1-flash"
 OLLAMA_SOURCE = "https://ollama.com/library/minimax-m3.1-flash:cloud"
 OLLAMA_EXPIRES = "2026-10-22T23:59:00Z"
 OLLAMA_CATALOG = "https://ollama.com/api/tags"
+OLLAMA_REASONING_SOURCE = "https://platform.minimax.io/docs/api-reference/text-openai-api"
 OPENROUTER_SOURCE = "https://openrouter.ai/api/v1/models"
 CUTOFF_MARGIN_SECONDS = 60
 MAX_CONFIG_BYTES = 128 * 1024
@@ -38,6 +39,11 @@ LEASE_FIELDS = {"lease_id", "registration_nonce", "provider", "model_id", "creat
 
 class TemporaryModelError(ValueError):
     pass
+
+
+def requested_reasoning_effort(route):
+    """The reviewed MiniMax offer requires thinking; request its lowest effort."""
+    return "low" if route.get("provider") == "ollama_cloud" and route.get("model_id") == OLLAMA_MODEL else None
 
 
 def _json(value):
