@@ -5,6 +5,11 @@ model instead of a cloud model. This is an explicit FCC route, selected with
 `--backend fcc --model local`. It is optional: installing the harness does not
 download model weights or start a model server.
 
+Ollama's `:cloud` models are a different route and require internet access.
+They do not replace these local weights or work offline. See
+[temporary cloud-model offers](TEMPORARY_MODEL_ROUTES.md) for the evaluation
+and expiry procedure.
+
 This guide describes the reviewed **Ollama 0.40.3** runtime and one pinned model.
 The local route remains **experimental**. It does not promise that a local
 model matches Claude on arbitrary tasks.

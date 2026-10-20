@@ -5,6 +5,11 @@ must exist in a recent public catalog, advertise the required capabilities, and
 have exactly zero for **every** advertised price. No configured FCC fallback is
 retained. A failure never causes the harness to switch models or replay the task.
 
+For an offer that is free only until a particular date, see
+[temporary model routes](TEMPORARY_MODEL_ROUTES.md). A promotion needs separate
+price, expiry and compatibility review; refreshing the catalog does not
+automatically add a new ID or install an expiring preference.
+
 An explicit `--backend fcc --model local` instead uses the optional pinned
 Qwen3-Coder model through a separate Ollama-backed proxy on port 18083.
 It validates local model metadata without fetching the OpenRouter catalog.

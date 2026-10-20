@@ -6,6 +6,37 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — temporary model routes
+
+- Add finite, profile-scoped FCC route preferences for the reviewed Ollama
+  MiniMax M3.1 Flash promotion and explicitly selected zero-price OpenRouter
+  models. Normal aliases, explicit model selections, direct native Claude and
+  local inference keep their existing routing contracts.
+- Bind each temporary selector to its model, expiry and other immutable lease
+  fields. Recheck the lease before dispatch and while reading responses;
+  expired or disabled pinned requests stop without a silent provider switch.
+- Recheck OpenRouter catalog prices at each temporary dispatch and send
+  explicit zero-price provider constraints with provider fallback disabled.
+  Leave persistent FCC defaults and credentials unchanged.
+- Request low reasoning effort for the exact temporary Ollama MiniMax M3.1
+  Flash route in conversion, admission preview and final transport, retaining
+  thinking and tool history within the existing context/output limits.
+  Record requested and outgoing effort separately from provider compliance.
+  Correct the earlier documentation claim that this always-thinking model
+  could be made non-thinking through Claude CLI settings.
+- Add the opt-in experimental Ollama `reasoning` capacity preset: 131,072
+  context tokens, 8,192 output tokens and a 90-second response-header
+  deadline. Keep the conservative default, existing lease identities,
+  OpenRouter limits, run deadlines and expiry policy unchanged. Two bounded
+  repository triages completed under the larger preset; independent review
+  still rejected or deferred three of four proposals. This is not a proven
+  fix for earlier incomplete runs or qualification for complete audits.
+- Document registration, private state, proxy readiness, workflow selection,
+  expiry, data handling and troubleshooting, with an accessible SVG and links
+  from all five README languages. Direct synthetic API smoke results are
+  recorded separately from independently checked bounded editing and the
+  shell-enabled trial that failed task acceptance.
+
 ## 0.1.0-beta.3 — source preview (2026-10-20)
 
 - Combine the reviewed coordinator, browser, optional Android, bounded-reader
