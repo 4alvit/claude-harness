@@ -3,7 +3,10 @@ import importlib.util
 import hashlib
 from pathlib import Path
 import tempfile
+import sys
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 spec = importlib.util.spec_from_file_location("harness_skills", Path(__file__).resolve().parents[1] / "lib/skills.py")
 skills = importlib.util.module_from_spec(spec)

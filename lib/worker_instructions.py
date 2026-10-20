@@ -6,6 +6,11 @@ import os
 from pathlib import Path
 import stat
 
+try:
+    from .nofollow import open_directory_component
+except ImportError:  # Direct entrypoints also put lib itself on sys.path.
+    from nofollow import open_directory_component
+
 
 PROFILES = frozenset({"observe", "desktop", "workspace", "browser", "research",
                       "artifacts", "services", "services-write", "semantic", "headless", "evidence", "reverse", "reverse-extended", "full", "mobile", "mobile-observe"})
@@ -49,7 +54,7 @@ def _read_source(root: Path, root_fd: int, relative: str) -> tuple[str, dict]:
     try:
         parts = Path(relative).parts
         for part in parts[:-1]:
-            child_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+            child_fd = open_directory_component(part, dir_fd=parent_fd)
             os.close(parent_fd)
             parent_fd = child_fd
         fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
@@ -79,7 +84,7 @@ def load(root: Path, profile: str, selected: tuple[str, ...], *, continued_brows
     sections = required_sections(profile, selected, continued_browser=continued_browser)
     sources = ["CLAUDE.md", *(f"instructions/{name}.md" for name in sections)]
     contents, metadata = [], []
-    root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    root_fd = open_directory_component(root)
     try:
         for source in sources:
             content, record = _read_source(root, root_fd, source)
