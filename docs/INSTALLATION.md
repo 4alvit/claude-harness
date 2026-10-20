@@ -837,6 +837,8 @@ requirement, run tests with a read-only catalog, or accept its own findings.
 See [focused delivery recipes](TASK_RECIPES.md#focused-evidence-review-and-document-recipes)
 for complete submission examples and smaller tool subsets.
 
+The [ARTEMIS Android adapter](ARTEMIS.md) is separately installed and configured for one explicit target. It is excluded from default setup and `full`; choose `--profile mobile-observe` or `--profile mobile` only when needed. Its lifecycle never changes global MCP registrations or automatically provisions an Android device.
+
 Install only the optional runtimes you intend to use:
 
 - [Serena and language servers](SEMANTIC.md#install): set `SERENA_EXECUTABLE`

@@ -1,0 +1,52 @@
+[
+  {
+    "path": "org/json/JSON.java",
+    "url": "https://android.googlesource.com/platform/libcore/+/android-15.0.0_r1/json/src/main/java/org/json/JSON.java?format=TEXT",
+    "sha256": "a2cc5e4bf64bfe3edd73c6a14409f3200640454051d9947ee79f16a2396a19b1"
+  },
+  {
+    "path": "org/json/JSONArray.java",
+    "url": "https://android.googlesource.com/platform/libcore/+/android-15.0.0_r1/json/src/main/java/org/json/JSONArray.java?format=TEXT",
+    "sha256": "24f10dbe57a9228b8aec8a891355c26285e7fc4e070a2f826a080300e3ca4180"
+  },
+  {
+    "path": "org/json/JSONException.java",
+    "url": "https://android.googlesource.com/platform/libcore/+/android-15.0.0_r1/json/src/main/java/org/json/JSONException.java?format=TEXT",
+    "sha256": "26e10aae9c209dabbc8f15b4156fe9fdc87f5d9d2cb2d2f078b475a61ba0df7d"
+  },
+  {
+    "path": "org/json/JSONObject.java",
+    "url": "https://android.googlesource.com/platform/libcore/+/android-15.0.0_r1/json/src/main/java/org/json/JSONObject.java?format=TEXT",
+    "sha256": "b7770e43fdad8415e8f5c37a7dc06a7c1ffb3a16c557887ded1479f3116c868f"
+  },
+  {
+    "path": "org/json/JSONStringer.java",
+    "url": "https://android.googlesource.com/platform/libcore/+/android-15.0.0_r1/json/src/main/java/org/json/JSONStringer.java?format=TEXT",
+    "sha256": "8772ac80610cd62e906330152b09864c471a0921f199f4b9d670d98050e3d86c"
+  },
+  {
+    "path": "org/json/JSONTokener.java",
+    "url": "https://android.googlesource.com/platform/libcore/+/android-15.0.0_r1/json/src/main/java/org/json/JSONTokener.java?format=TEXT",
+    "sha256": "744c9ffb50c2472d7269c8d64a7d8331ea1a1691fb6536619ac9590e9ebbbd4b"
+  },
+  {
+    "path": "android/util/JsonReader.java",
+    "url": "https://android.googlesource.com/platform/frameworks/base/+/android-15.0.0_r1/core/java/android/util/JsonReader.java?format=TEXT",
+    "sha256": "d0ece396e5ade0d90e513e02b6ab154c8af98e36bf51784d3f5d8b3c2dce6418"
+  },
+  {
+    "path": "android/util/JsonScope.java",
+    "url": "https://android.googlesource.com/platform/frameworks/base/+/android-15.0.0_r1/core/java/android/util/JsonScope.java?format=TEXT",
+    "sha256": "39125e4a72edbdb184f811ea98259625a869e969d9c7fce47f9a6441c927e80e"
+  },
+  {
+    "path": "android/util/JsonToken.java",
+    "url": "https://android.googlesource.com/platform/frameworks/base/+/android-15.0.0_r1/core/java/android/util/JsonToken.java?format=TEXT",
+    "sha256": "05c100694db201b65d3daef4458a940fe47d6a89df86e4d45a739b37cf553cbf"
+  },
+  {
+    "path": "android/util/MalformedJsonException.java",
+    "url": "https://android.googlesource.com/platform/frameworks/base/+/android-15.0.0_r1/core/java/android/util/MalformedJsonException.java?format=TEXT",
+    "sha256": "254e6a66527fbe4e8ab92dbcce72544b1f5e4a1d46d686ade77cc38458b7c876"
+  }
+]

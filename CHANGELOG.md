@@ -6,6 +6,21 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — optional ARTEMIS Android tools
+
+- Add `mobile-observe` and `mobile` for native Claude and FCC workers, with exact
+  tool selection, conditional image routing and compact on-demand instructions.
+  Default profiles, `full`, parent MCP tools and browser JavaScript are unchanged.
+- Add an explicitly installed, pinned ARTEMIS environment and private target
+  configuration. Installation, local checks, target probes and removal are
+  separate operations; existing global MCP entries and device services remain
+  operator-managed.
+- Bind helper requests and screenshots to a verified Android transport, keep a
+  device-session lock, validate current window/focus scope, bound outputs and
+  preserve uncertain action outcomes without retries or automatic repair.
+- Document lifecycle, native/FCC examples, helper requirements, diagrams,
+  troubleshooting and validation limits, with all five README entry points.
+
 ## Unreleased — Linux runner qualification
 
 - Explicitly apply private `0700` permissions to run and artifact directories,
