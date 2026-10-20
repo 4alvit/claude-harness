@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from artifacts.diagram_layouts import render_diagram, DiagramValidationError
 from artifacts.presentation import create_presentation, validate_presentation, PresentationError
 from artifacts.chart_workbooks import chart_workbooks
+from lib.nofollow import open_directory_component
 
 MODULES = ("docx", "openpyxl", "pptx", "reportlab", "pypdf", "PIL")
 # Resolve identically in the server and its worker, which has a sanitized PATH.
@@ -107,10 +108,10 @@ def roots():
 
 def open_directory(path):
     """Pin a resolved absolute directory without following replaceable symlinks."""
-    descriptor = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    descriptor = open_directory_component("/")
     try:
         for part in path.parts[1:]:
-            following = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
+            following = open_directory_component(part, dir_fd=descriptor)
             os.close(descriptor)
             descriptor = following
         return descriptor
@@ -140,7 +141,7 @@ def read_input(value, allowed=None):
         directory_fd = open_directory(root)
         parts = path.relative_to(root).parts
         for part in parts[:-1]:
-            following = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory_fd)
+            following = open_directory_component(part, dir_fd=directory_fd)
             os.close(directory_fd)
             directory_fd = following
         descriptor = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
