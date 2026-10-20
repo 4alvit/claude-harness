@@ -1,5 +1,83 @@
 # Validation records
 
+## 2026-10-20 — consolidated source-preview validation
+
+The integration candidate combines the exact heads of PRs #30, #33, #34, #38,
+#39 and #40. It preserves the separate partial-write, interrupted-write and
+concurrent-output transport regressions while removing the duplicate persistent
+backpressure test. The guest's standalone bounded-reader implementation remains
+intentional; its equivalence checks are retained.
+
+The tested source tree is `04a1f4224ef41b970e323179d0321c6f061242ce`,
+published in signed commit `1d9b1020ea2b6e5c4ae11828901b6dcfea153318`. The
+archive was built before author-email normalization; its original commit
+`5c4e1b47f67543578dcdb2212bf061b0bd1b39ad` has the identical tree.
+The source archive contains **575 regular files**; the packager verified paths, modes, contents, manifest and
+checksums before extraction. Validation runs from that extracted archive,
+without a `.git` directory. The final preview may add this documentation record;
+its own exact source commit and tree are recorded in its release manifest.
+
+The platform is Apple Silicon macOS, Python 3.14.7. FCC checks use a separate
+test environment with FCC **6.16.0** and an isolated
+**aiohttp 3.14.4** overlay. Native checks use the plain Homebrew Python interpreter
+without FCC. Dependencies for the optional browser tests were installed with
+proxy variables removed, `NO_PROXY=*` and npm's requested direct settings.
+The installation and its live processes are not modified by these checks.
+GitHub lists aiohttp 3.14.4 as the fixed version for all three open dependency
+alerts on the default branch (two high severity and one low severity). The
+candidate contains that fix; the default-branch alerts remain open until merge.
+
+The full extracted-source lane (`bash scripts/test.sh -v`, with the reviewed
+FCC/artifact interpreter and `HARNESS_TEST_CLAUDE_CLI` set) completed successfully:
+**1,813 tests, 1,806 passed and 7 skipped**, in 624.991 seconds. The installed
+Claude CLI **2.1.267** ran against the synthetic loopback provider; this does not
+claim a live model response. The seven skips are three optional LibreOffice
+conversion fixtures, three installed-REA fixtures and one live Serena fixture.
+Their external runtimes were not enabled for this artifact-validation run.
+
+The plain-Python lane (`HARNESS_PYTHON` set to the FCC-free interpreter,
+`bash scripts/test-native.sh -v`) also completed successfully: **492 tests,
+486 passed and 6 skipped**, in 69.976 seconds. Its skips are two installed-Claude
+catalog checks, two installed-REA checks and two image fixtures requiring
+optional Pillow. The latter image fixtures passed in the full environment.
+The two native catalog checks were then run separately with Claude CLI 2.1.267
+on the same FCC-free Python and both passed (1.283 seconds), using only the
+synthetic loopback provider.
+
+Completed focused and extracted-source checks:
+
+- Android installer lifecycle: **23 tests passed**, including interruption during
+  process creation, repeated termination, bounded cleanup and unsupported Python
+  rejection before installation writes.
+- Browser extension: **2 test files passed**, including fourteen label-layout
+  cases and rejection of stale actions after a label changes. The production
+  label fix adds **245 UTF-8 bytes** of source JavaScript and no dependency.
+- Workbench: **16 locale tests and 20 browser tests passed**; the extracted UI
+  built successfully. English, Russian, German, Spanish and French remain
+  covered. The UI source and dependency pins match the final candidate.
+- Optional Android helper: **124 synthetic Java cases passed** with Temurin
+  JDK 17.0.20.1 and the source-verified upstream commit
+  `351ca8422f7b5b54e80a9c1ce03a222e02415b6b`. No APK build or physical-device
+  qualification is inferred.
+- Documentation tooling: **10 focused tests passed**, including archive use
+  without Git, nested parent checkouts, excluded dependency/runtime/link paths
+  and explicit failures for broken real checkouts. The checkout documentation
+  check covered **127 Markdown files with zero issues**.
+
+The first large Git batch exposed a real stdin/stdout pipe deadlock on this host.
+The packager now supplies private file-backed stdin and bounds each Git command
+at 60 seconds. The 1,025-file regression retains its large request/output, uses
+an isolated synthetic Git tree and a bounded 90-second supervisor. An earlier
+30-second test deadline expired under concurrent host load; this was recorded as
+a failure, not a pass. The same final regression subsequently passed in 2.894
+seconds. Replacement refs, implicit partial-clone fetches and interactive Git
+prompts/transports remain disabled by the packager.
+
+GitHub still reports **zero registered repository runners**. Required remote
+checks have not passed, so this is a source-preview validation record, not merge,
+Linux, live-MCP, provider-quality or installed-runtime acceptance. The installed
+source and coordinator state are preserved; `syn` is not used for CI.
+
 ## 2026-10-19 — bounded optional helper fixture cleanup
 
 The Java fixture preparation launcher now owns subprocess cleanup explicitly.
