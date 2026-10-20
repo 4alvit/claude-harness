@@ -20,6 +20,8 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   builds without implicit network access or local replacement-ref substitution.
 - Preserve browser label word boundaries around line breaks and block content;
   changed labels still invalidate stale action targets.
+- Validate documentation directly from a source archive without Git, excluding
+  dependencies and runtime directories; preserve genuine checkout errors.
 - Update the Workbench HTTP dependency to aiohttp 3.14.4.
 
 ## Unreleased — evidence efficiency and portable evaluation
