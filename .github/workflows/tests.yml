@@ -80,6 +80,15 @@ jobs:
           node-version: '24'
       - name: Validate documentation and language entry points
         run: python scripts/docs.py check
+      - name: Set up Java for optional helper regressions
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        timeout-minutes: 5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify the optional helper patch and Java regressions
+        timeout-minutes: 5
+        run: python scripts/test-artemis-helper.py
       - name: Install isolated fixture dependencies
         run: |
           if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then

@@ -1,0 +1,921 @@
+--- a/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/CommandServer.java
++++ b/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/CommandServer.java
+@@ -1,6 +1,14 @@
++// Modified by the Claude Harness project on 2026-10-18.
++// Changes: authenticated opt-in intended-node input endpoints and capability.
+ package com.artemis.helper;
+
+ import android.util.Log;
++import android.util.JsonReader;
++import android.util.JsonToken;
++import org.json.JSONArray;
++import java.io.StringReader;
++import java.nio.ByteBuffer;
++import java.nio.charset.CodingErrorAction;
+ import org.json.JSONObject;
+
+ import java.io.BufferedInputStream;
+@@ -45,6 +53,7 @@
+
+     private final ArtemisAccessibilityService service;
+     private final int port;
++    private final TargetedInput targetedInput;
+     private volatile boolean isRunning = true;
+     private ServerSocket serverSocket;
+     private final ExecutorService clientExecutor = Executors.newCachedThreadPool();
+@@ -53,6 +62,7 @@
+         super("ArtemisCommandServer");
+         this.service = service;
+         this.port = port;
++        this.targetedInput = new TargetedInput(service);
+     }
+
+     @Override
+@@ -82,6 +92,7 @@
+         } catch (Exception e) {
+             Log.e(TAG, "Server error", e);
+         } finally {
++            targetedInput.close();
+             closeQuietly(serverSocket);
+         }
+     }
+@@ -111,6 +122,30 @@
+         return line.toByteArray();
+     }
+
++    private static byte[] readFirstLine(InputStream in) throws Exception {
++        ByteArrayOutputStream line = new ByteArrayOutputStream(256);
++        int c;
++        while ((c = in.read()) >= 0 && c != '\n') {
++            line.write(c);
++            if (line.size() > MAX_HEADER_LINE) throw new IllegalStateException("Header line too long");
++        }
++        return c < 0 && line.size() == 0 ? null : line.toByteArray();
++    }
++    private static byte[] readTargetedHeader(InputStream in) throws Exception {
++        ByteArrayOutputStream line = new ByteArrayOutputStream(256);
++        int c;
++        while ((c = in.read()) >= 0) {
++            if (c == '\r') {
++                if (in.read() != '\n') throw new IllegalArgumentException();
++                return line.toByteArray();
++            }
++            if (c == '\n' || c == 0) throw new IllegalArgumentException();
++            line.write(c);
++            if (line.size() > MAX_HEADER_LINE) throw new IllegalArgumentException();
++        }
++        throw new IllegalArgumentException();
++    }
++
+     private static byte[] readExactly(InputStream in, int length) throws Exception {
+         byte[] buf = new byte[length];
+         int total = 0;
+@@ -133,14 +168,23 @@
+             InputStream in = new BufferedInputStream(socket.getInputStream());
+             OutputStream output = socket.getOutputStream();
+
+-            byte[] firstLine = readLineBytes(in);
++            byte[] firstLine = readFirstLine(in);
+             if (firstLine == null) return;
+-            String ascii = new String(firstLine, StandardCharsets.ISO_8859_1).trim();
++            String rawLine = new String(firstLine, StandardCharsets.ISO_8859_1);
++            String ascii = rawLine.replace("\r", "").trim();
+
+             if (ascii.startsWith("GET ") || ascii.startsWith("POST ")) {
+-                handleHttp(ascii, in, output);
++                if (ascii.contains("/input/prepare") || ascii.contains("/input/commit")) {
++                    if (!rawLine.endsWith("\r")) {
++                        sendJson(output, 400, targetedInput.refusal("invalid_request").toString());
++                        return;
++                    }
++                    handleHttp(rawLine.substring(0, rawLine.length() - 1), in, output);
++                } else {
++                    handleHttp(ascii, in, output);
++                }
+             } else if (ascii.startsWith("{")) {
+-                handleJsonRpc(new String(firstLine, StandardCharsets.UTF_8).trim(), output);
++                handleJsonRpc(new String(firstLine, StandardCharsets.UTF_8).replace("\r", "").trim(), output);
+             } else {
+                 JSONObject err = new JSONObject();
+                 err.put("success", false);
+@@ -174,6 +218,7 @@
+     }
+
+     private void handleHttp(String requestLine, InputStream in, OutputStream output) {
++        boolean targeted = false;
+         try {
+             String[] parts = requestLine.split(" ");
+             String target = parts.length > 1 ? parts[1] : "/";
+@@ -187,39 +232,83 @@
+                 query = new HashMap<>();
+             }
+
++            targeted = path.equals("/input/prepare") || path.equals("/input/commit");
++            if (targeted && (!requestLine.matches("POST /input/(prepare|commit) HTTP/1\\.[01]") || !target.equals(path))) {
++                sendJson(output, 400, targetedInput.refusal("invalid_request").toString());
++                return;
++            }
+             int contentLength = 0;
++            int contentLengthHeaders = 0, tokenHeaders = 0, headerCount = 0, headerBytes = 0;
+             String headerToken = null;
+             byte[] lineBytes;
+-            while ((lineBytes = readLineBytes(in)) != null) {
++            while ((lineBytes = targeted ? readTargetedHeader(in) : readLineBytes(in)) != null) {
+                 if (lineBytes.length == 0) break;
++                if (targeted && (++headerCount > 64 || (headerBytes += lineBytes.length + 2) > 65536))
++                    throw new IllegalArgumentException();
+                 String line = new String(lineBytes, StandardCharsets.ISO_8859_1);
+                 int colon = line.indexOf(':');
+-                if (colon < 0) continue;
++                if (colon < 0) {
++                    if (targeted) throw new IllegalArgumentException();
++                    continue;
++                }
++                if (targeted && !line.substring(0, colon).matches("[!#$%&'*+.^_`|~0-9A-Za-z-]+"))
++                    throw new IllegalArgumentException();
+                 String name = line.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+                 String value = line.substring(colon + 1).trim();
++                if (targeted && name.equals("transfer-encoding")) throw new IllegalArgumentException();
+                 if (name.equals("content-length")) {
++                    if (targeted && (++contentLengthHeaders != 1 || !value.matches("[0-9]{1,5}")))
++                        throw new IllegalArgumentException();
+                     try {
+                         contentLength = Integer.parseInt(value);
+                     } catch (Exception ignored) {}
+                 } else if (name.equals(TOKEN_HEADER)) {
++                    if (targeted && ++tokenHeaders != 1) throw new IllegalArgumentException();
+                     headerToken = value;
+                 }
+             }
++            if (targeted && (contentLengthHeaders != 1 || contentLength <= 0 || contentLength > 65536))
++                throw new IllegalArgumentException();
+             if (contentLength < 0 || contentLength > MAX_BODY) {
+                 sendJson(output, 413, errorJson("Body too large").toString());
+                 return;
+             }
+
++            String token = headerToken != null ? headerToken : query.get("token");
++            long authGeneration = targeted ? TokenStore.authenticate(token) : -1;
++            boolean authed = authGeneration >= 1;
++            // New endpoints authenticate before reading or parsing action data.
++            if (targeted && !authed) {
++                sendJson(output, 401, unauthorizedJson().toString());
++                return;
++            }
++            if (targeted && (!parts[0].equals("POST") || contentLength <= 0 || contentLength > 65536)) {
++                sendJson(output, 400, targetedInput.refusal("invalid_request").toString());
++                return;
++            }
+             String body = "";
+             if (contentLength > 0) {
+-                body = new String(readExactly(in, contentLength), StandardCharsets.UTF_8);
+-            }
+-
+-            String token = headerToken != null ? headerToken : query.get("token");
+-            boolean authed = TokenStore.matches(token);
++                byte[] payload = readExactly(in, contentLength);
++                if (targeted && payload.length != contentLength) throw new IllegalArgumentException();
++                body = targeted ? StandardCharsets.UTF_8.newDecoder()
++                        .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
++                        .decode(ByteBuffer.wrap(payload)).toString() : new String(payload, StandardCharsets.UTF_8);
++            }
++            if (!targeted) {
++                // Preserve legacy authorization timing: after its body has been read.
++                authGeneration = TokenStore.authenticate(token);
++                authed = authGeneration >= 1;
++            }
++            if (targeted) {
++                JSONObject request = parseTargetedRequest(body);
++                JSONObject response = path.equals("/input/prepare")
++                        ? targetedInput.prepare(request, authGeneration) : targetedInput.commit(request, authGeneration);
++                sendJson(output, 200, response.toString());
++                return;
++            }
+
+             if (path.equals("/ping") || path.equals("/")) {
+-                sendJson(output, 200, buildPing(authed).toString());
++                sendJson(output, 200, buildPing(authed, authGeneration).toString());
+                 return;
+             }
+             if (!authed) {
+@@ -248,6 +337,10 @@
+             }
+
+         } catch (Exception e) {
++            if (targeted) {
++                sendJson(output, 400, targetedInput.refusal("invalid_request").toString());
++                return; // Never log or echo targeted input payloads or parser messages.
++            }
+             Log.e(TAG, "HTTP error", e);
+             try {
+                 sendJson(output, 500, errorJson("Internal error: " + e.getMessage()).toString());
+@@ -255,6 +348,79 @@
+         }
+     }
+
++    // Strict JSON for the new protocol: no duplicate keys, trailing values, permissive
++    // JSONObject coercion, comments, NaN, decimal integers, or deeply nested payloads.
++    static JSONObject parseTargetedRequest(String body) throws Exception {
++        validateStringEscapes(body);
++        JsonReader reader = new JsonReader(new StringReader(body));
++        reader.setLenient(false);
++        try {
++            Object value = readTargetedJson(reader, 0);
++            if (!(value instanceof JSONObject) || reader.peek() != JsonToken.END_DOCUMENT)
++                throw new IllegalArgumentException();
++            return (JSONObject) value;
++        } finally { reader.close(); }
++    }
++    private static void validateStringEscapes(String body) {
++        // Android JsonReader accepts unknown escapes even with lenient=false.
++        // Reject these before decoding so malformed input cannot change its text.
++        boolean quoted = false;
++        for (int i = 0; i < body.length(); i++) {
++            char c = body.charAt(i);
++            if (c == '"') { quoted = !quoted; continue; }
++            if (!quoted) {
++                if (c < 32 && c != ' ' && c != '\t' && c != '\r' && c != '\n') throw new IllegalArgumentException();
++                continue;
++            }
++            if (c < 32) throw new IllegalArgumentException();
++            if (c != '\\') continue;
++            if (++i >= body.length()) throw new IllegalArgumentException();
++            char escaped = body.charAt(i);
++            if (escaped == 'u') {
++                if (i + 4 >= body.length()) throw new IllegalArgumentException();
++                for (int j = 0; j < 4; j++) {
++                    char hex = body.charAt(++i);
++                    if (!((hex >= '0' && hex <= '9') || (hex >= 'a' && hex <= 'f') || (hex >= 'A' && hex <= 'F')))
++                        throw new IllegalArgumentException();
++                }
++            } else if (escaped != '"' && escaped != '\\' && escaped != '/' && escaped != 'b'
++                    && escaped != 'f' && escaped != 'n' && escaped != 'r' && escaped != 't') {
++                throw new IllegalArgumentException();
++            }
++        }
++        if (quoted) throw new IllegalArgumentException();
++    }
++    private static Object readTargetedJson(JsonReader reader, int depth) throws Exception {
++        if (depth > 4) throw new IllegalArgumentException();
++        switch (reader.peek()) {
++            case BEGIN_OBJECT:
++                JSONObject object = new JSONObject();
++                reader.beginObject();
++                while (reader.hasNext()) {
++                    String name = reader.nextName();
++                    if (object.has(name) || object.length() >= 16) throw new IllegalArgumentException();
++                    object.put(name, readTargetedJson(reader, depth + 1));
++                }
++                reader.endObject(); return object;
++            case BEGIN_ARRAY:
++                JSONArray array = new JSONArray();
++                reader.beginArray();
++                while (reader.hasNext()) {
++                    if (array.length() >= 32) throw new IllegalArgumentException();
++                    array.put(readTargetedJson(reader, depth + 1));
++                }
++                reader.endArray(); return array;
++            case STRING: return reader.nextString();
++            case NUMBER:
++                String number = reader.nextString();
++                if (!number.matches("-?(0|[1-9][0-9]*)")) throw new IllegalArgumentException();
++                return Long.valueOf(number);
++            case BOOLEAN: return reader.nextBoolean();
++            case NULL: reader.nextNull(); return JSONObject.NULL;
++            default: throw new IllegalArgumentException();
++        }
++    }
++
+     // ------------------------------------------------------------------ //
+     // Raw JSON-RPC
+     // ------------------------------------------------------------------ //
+@@ -263,10 +429,11 @@
+         try {
+             JSONObject json = new JSONObject(line);
+             String cmd = json.optString("cmd", "");
+-            boolean authed = TokenStore.matches(json.optString("token", null));
++            long authGeneration = TokenStore.authenticate(json.optString("token", null));
++            boolean authed = authGeneration >= 1;
+             JSONObject resp;
+             if (cmd.equalsIgnoreCase("ping")) {
+-                resp = buildPing(authed);
++                resp = buildPing(authed, authGeneration);
+             } else if (!authed) {
+                 resp = unauthorizedJson();
+             } else {
+@@ -295,7 +462,7 @@
+         try {
+             switch (cmd.toLowerCase(Locale.ROOT)) {
+                 case "ping":
+-                    return buildPing(true);
++                    return buildPing(true, TokenStore.generation());
+                 case "dump":
+                 case "dump_ui":
+                     return HierarchyDumper.dump(service, HierarchyDumper.DumpOptions.forDump());
+@@ -381,7 +548,7 @@
+      * to upgrade, and token_set to decide whether to push its token. The
+      * foreground package and activity are only disclosed to an authenticated caller.
+      */
+-    private JSONObject buildPing(boolean authed) throws Exception {
++    private JSONObject buildPing(boolean authed, long authGeneration) throws Exception {
+         JSONObject r = new JSONObject();
+         r.put("success", true);
+         r.put("service", "ArtemisAccessibilityService");
+@@ -395,6 +562,8 @@
+         if (authed) {
+             r.put("package", service.getCurrentPackageName());
+             r.put("activity", service.getCurrentActivityName());
++            JSONObject capability = targetedInput.capability(authGeneration);
++            if (capability != null) r.put("targeted_input_v1", capability);
+         }
+         return r;
+     }
+@@ -450,6 +619,7 @@
+     }
+
+     public void shutdown() {
++        targetedInput.close();
+         isRunning = false;
+         closeQuietly(serverSocket);
+         clientExecutor.shutdownNow();
+--- a/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/GestureController.java
++++ b/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/GestureController.java
+@@ -1,3 +1,5 @@
++// Modified by the Claude Harness project on 2026-10-18.
++// Changes: strict input-focus selection and revalidation before text actions.
+ package com.artemis.helper;
+
+ import android.accessibilityservice.AccessibilityService;
+@@ -72,7 +74,7 @@
+     }
+
+     /**
+-     * Sets (or, with {@code append}, extends) the text of the focused / first editable field.
++     * Sets (or, with {@code append}, extends) a unique safe focused input field.
+      * ACTION_SET_TEXT replaces the whole content; appending mirrors what typing through an
+      * IME does, which is the contract the host's send_text has always had.
+      */
+@@ -98,7 +100,15 @@
+             }
+             Bundle args = new Bundle();
+             args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
+-            return inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
++            // Re-evaluate all input focuses after constructing the value. A changed
++            // focus must refuse the action, never redirect it to a different field.
++            AccessibilityNodeInfo current = HierarchyDumper.findInputNode(service);
++            try {
++                if (current == null || !inputNode.equals(current)) return false;
++                return current.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
++            } finally {
++                if (current != null && current != inputNode) HierarchyDumper.safeRecycle(current);
++            }
+         } catch (Throwable t) {
+             Log.w(TAG, "performAction ACTION_SET_TEXT failed", t);
+             return false;
+--- a/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/HierarchyDumper.java
++++ b/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/HierarchyDumper.java
+@@ -1,3 +1,5 @@
++// Modified by the Claude Harness project on 2026-10-18.
++// Changes: strict input-focus selection and revalidation before text actions.
+ package com.artemis.helper;
+
+ import android.accessibilityservice.AccessibilityService;
+@@ -20,6 +22,7 @@
+ import java.util.Collections;
+ import java.util.Comparator;
+ import java.util.HashSet;
++import java.util.IdentityHashMap;
+ import java.util.List;
+ import java.util.Map;
+ import java.util.Set;
+@@ -778,55 +781,48 @@
+     }
+
+     /**
+-     * Finds the currently focused or editable input node for text entry.
+-     * Window roots are enumerated once and recycled; only the returned node stays alive.
++     * Returns a unique safe input focus, never a first-editable fallback.
++     * An additional focused node (including an IME root) is ambiguous even if
++     * it is not editable. Callers must still bind the intended package/window.
+      */
+     public static AccessibilityNodeInfo findInputNode(AccessibilityService service) {
+         List<RawRootEntry> roots = getActiveRawRoots(service);
+-        AccessibilityNodeInfo found = null;
++        Set<AccessibilityNodeInfo> owned = Collections.newSetFromMap(new IdentityHashMap<>());
++        for (RawRootEntry entry : roots) owned.add(entry.root);
++        AccessibilityNodeInfo candidate = null;
++        AccessibilityNodeInfo returned = null;
+         try {
+             for (RawRootEntry entry : roots) {
+-                try {
+-                    AccessibilityNodeInfo focused = entry.root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+-                    if (focused != null) {
+-                        found = focused;
+-                        return found;
+-                    }
+-                } catch (Throwable ignored) {}
+-            }
+-            for (RawRootEntry entry : roots) {
+-                AccessibilityNodeInfo editable = findFirstEditable(entry.root, 0);
+-                if (editable != null) {
+-                    found = editable;
+-                    return found;
+-                }
+-            }
++                AccessibilityNodeInfo focused = entry.root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
++                if (focused == null) continue;
++                owned.add(focused);
++                if (candidate != null) return null;
++                candidate = focused;
++            }
++            if (candidate == null || !candidate.refresh() || !isSafeTextInput(candidate)) {
++                return null;
++            }
++            returned = candidate;
++            return returned;
++        } catch (RuntimeException unavailable) {
+             return null;
+         } finally {
+-            for (RawRootEntry entry : roots) {
+-                if (entry.root != found) {
+-                    safeRecycle(entry.root);
+-                }
+-            }
+-        }
+-    }
+-
+-    private static AccessibilityNodeInfo findFirstEditable(AccessibilityNodeInfo node, int depth) {
+-        if (node == null || depth > MAX_DEPTH) return null;
+-        try {
+-            if (node.isEditable() && node.isFocusable() && node.isEnabled() && node.isVisibleToUser()) {
+-                return node;
+-            }
+-            int count = node.getChildCount();
+-            for (int i = 0; i < count; i++) {
+-                AccessibilityNodeInfo child = childOf(node, i);
+-                if (child != null) {
+-                    AccessibilityNodeInfo res = findFirstEditable(child, depth + 1);
+-                    if (res != null) return res;
+-                    safeRecycle(child);
+-                }
+-            }
+-        } catch (Throwable ignored) {}
+-        return null;
++            for (AccessibilityNodeInfo node : owned) {
++                if (node != returned) safeRecycle(node);
++            }
++        }
++    }
++
++    static boolean isSafeTextInput(AccessibilityNodeInfo node) {
++        if (node == null || !node.isFocused() || !node.isEditable()
++                || !node.isEnabled() || !node.isVisibleToUser()) {
++            return false;
++        }
++        for (AccessibilityNodeInfo.AccessibilityAction action : node.getActionList()) {
++            if (action != null && action.getId() == AccessibilityNodeInfo.ACTION_SET_TEXT) {
++                return true;
++            }
++        }
++        return false;
+     }
+ }
+--- /dev/null
++++ b/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/TargetedInput.java
+@@ -0,0 +1,394 @@
++// Copyright 2026 The Claude Harness Authors
++// Licensed under the Apache License, Version 2.0 (see repository LICENSE).
++// Added 2026-10-18: opt-in, single-use, intended-node-bound input protocol.
++package com.artemis.helper;
++
++import android.accessibilityservice.AccessibilityService;
++import android.content.Context;
++import android.graphics.Point;
++import android.graphics.Rect;
++import android.os.Bundle;
++import android.os.SystemClock;
++import android.view.WindowManager;
++import android.view.accessibility.AccessibilityNodeInfo;
++import android.view.accessibility.AccessibilityWindowInfo;
++import org.json.JSONArray;
++import org.json.JSONObject;
++
++import java.security.SecureRandom;
++import java.util.Arrays;
++import java.util.HashSet;
++import java.util.Iterator;
++import java.util.List;
++import java.util.Set;
++import java.util.concurrent.ScheduledThreadPoolExecutor;
++import java.util.concurrent.ScheduledFuture;
++import java.util.concurrent.TimeUnit;
++
++/** No legacy fallback. Android can still change after the final check: this is not atomic UI input. */
++final class TargetedInput implements TokenStore.Listener {
++    static final long TTL_MS = 5000;
++    private static final long MAX_SAFE = 9007199254740991L;
++    interface Clock { long now(); }
++    interface Cancellation { void cancel(); }
++    interface Scheduler { Cancellation after(Runnable action, long delay); void close(); }
++    private static final class RealScheduler implements Scheduler {
++        private final ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1);
++        RealScheduler() { executor.setRemoveOnCancelPolicy(true); }
++        public Cancellation after(Runnable action, long delay) {
++            final ScheduledFuture<?> task = executor.schedule(action, delay, TimeUnit.MILLISECONDS);
++            return () -> task.cancel(false);
++        }
++        public void close() { executor.shutdownNow(); }
++    }
++    private final AccessibilityService service;
++    private final Clock clock;
++    private final Scheduler scheduler;
++    private final SecureRandom random = new SecureRandom();
++    private final String instance;
++    private Pending pending;
++    private boolean closed;
++
++    private static final class Refusal extends Exception {
++        final String code;
++        Refusal(String code) { this.code = code; }
++    }
++    private static final class Target {
++        final String pkg, cls, resource;
++        final int window, x, y;
++        final Rect bounds;
++        final JSONObject json;
++        Target(JSONObject obj) throws Exception {
++            keys(obj, "package", "window_id", "class", "resource_id", "bounds", "coordinates");
++            pkg = string(obj, "package", 1, 255);
++            if (!packageName(pkg) || pkg.equals("com.android.systemui")) throw new Refusal("invalid_request");
++            cls = string(obj, "class", 1, 512);
++            resource = string(obj, "resource_id", 0, 512);
++            window = (int) integer(obj.get("window_id"), 0, Integer.MAX_VALUE);
++            JSONArray b = array(obj.get("bounds"), 4);
++            bounds = new Rect(coord(b.get(0)), coord(b.get(1)), coord(b.get(2)), coord(b.get(3)));
++            JSONArray c = array(obj.get("coordinates"), 2);
++            x = coord(c.get(0)); y = coord(c.get(1));
++            if (bounds.isEmpty() || !bounds.contains(x, y)) throw new Refusal("invalid_request");
++            // Rebuild, rather than retain mutable input objects supplied by an internal caller.
++            json = new JSONObject().put("package", pkg).put("window_id", window).put("class", cls)
++                    .put("resource_id", resource).put("bounds", new JSONArray(Arrays.asList(bounds.left, bounds.top, bounds.right, bounds.bottom)))
++                    .put("coordinates", new JSONArray(Arrays.asList(x, y)));
++        }
++    }
++    private static final class Pending {
++        final String ticket;
++        final Target target;
++        final Set<String> imes;
++        final long generation, expires;
++        final AccessibilityNodeInfo node;
++        final String originalText;
++        Cancellation expiry;
++        Pending(String ticket, Target target, Set<String> imes, long generation, long expires, AccessibilityNodeInfo node, String originalText) {
++            this.ticket = ticket; this.target = target; this.imes = imes; this.generation = generation;
++            this.expires = expires; this.node = node; this.originalText = originalText;
++        }
++    }
++    TargetedInput(AccessibilityService service) { this(service, SystemClock::elapsedRealtime, new RealScheduler()); }
++    TargetedInput(AccessibilityService service, Clock clock, Scheduler scheduler) {
++        this.service = service; this.clock = clock; this.scheduler = scheduler; this.instance = nonce(16);
++        TokenStore.addListener(this);
++    }
++    private String nonce(int size) {
++        byte[] bytes = new byte[size]; random.nextBytes(bytes);
++        StringBuilder out = new StringBuilder(size * 2);
++        for (byte value : bytes) out.append(String.format(java.util.Locale.ROOT, "%02x", value & 255));
++        return out.toString();
++    }
++    JSONObject capability(long authenticatedGeneration) throws Exception {
++        synchronized (TokenStore.class) {
++            synchronized (this) {
++                if (closed || authenticatedGeneration < 1 || authenticatedGeneration != TokenStore.generation()
++                        || authenticatedGeneration > MAX_SAFE || !TokenStore.isSet()) return null;
++                return new JSONObject().put("version", 1).put("instance", instance)
++                        .put("generation", authenticatedGeneration).put("ttl_ms", TTL_MS);
++            }
++        }
++    }
++    JSONObject refusal(String code) { return result(false, "not_dispatched", code); }
++    private JSONObject result(boolean success, String state, String code) {
++        try {
++            return new JSONObject().put("success", success).put("protocol", 1).put("instance", instance)
++                    .put("generation", TokenStore.generation()).put("dispatch_state", state).put("code", code);
++        } catch (Exception impossible) { throw new IllegalStateException("result encoding failed"); }
++    }
++    private void authorize(JSONObject request, long authenticatedGeneration) throws Exception {
++        if (closed || authenticatedGeneration < 1 || authenticatedGeneration != TokenStore.generation()
++                || !TokenStore.isSet()) throw new Refusal("auth_changed");
++        if (integer(request.get("protocol"), 1, 1) != 1
++                || !instance.equals(string(request, "instance", 32, 32))) throw new Refusal("capability_mismatch");
++        if (integer(request.get("generation"), 1, MAX_SAFE) != authenticatedGeneration) throw new Refusal("auth_changed");
++    }
++    JSONObject prepare(JSONObject request, long authenticatedGeneration) {
++        final long deadline = clock.now() + TTL_MS;
++        synchronized (TokenStore.class) {
++            synchronized (this) {
++                AccessibilityNodeInfo selected = null;
++                boolean installed = false;
++                try {
++                    keys(request, "protocol", "instance", "generation", "target", "ime_packages");
++                    authorize(request, authenticatedGeneration);
++                    expireIfDue();
++                    if (pending != null) throw new Refusal("busy");
++                    if (!(request.get("target") instanceof JSONObject)) throw new Refusal("invalid_request");
++                    Target target = new Target((JSONObject) request.get("target"));
++                    Object rawImes = request.get("ime_packages");
++                    if (!(rawImes instanceof JSONArray)) throw new Refusal("invalid_request");
++                    JSONArray values = (JSONArray) rawImes;
++                    if (values.length() > 8) throw new Refusal("invalid_request");
++                    Set<String> imes = new HashSet<>();
++                    for (int i = 0; i < values.length(); i++) {
++                        Object value = values.get(i);
++                        if (!(value instanceof String) || !packageName((String) value)
++                                || value.equals(target.pkg) || !imes.add((String) value)) throw new Refusal("invalid_request");
++                    }
++                    selected = select(target, imes, deadline);
++                    String originalText = chars(selected.getText());
++                    checkText(originalText);
++                    validateNode(selected, target);
++                    Pending created = new Pending(nonce(32), target, imes, authenticatedGeneration,
++                            deadline, selected, originalText);
++                    pending = created; selected = null; installed = true;
++                    checkDeadline(deadline);
++                    created.expiry = scheduler.after(() -> expire(created), Math.max(0, deadline - clock.now()));
++                    return new JSONObject().put("success", true).put("protocol", 1).put("instance", instance)
++                            .put("generation", authenticatedGeneration).put("ticket", created.ticket)
++                            .put("ttl_ms", TTL_MS).put("target", target.json).put("dispatch_state", "not_dispatched");
++                } catch (Refusal e) {
++                    if (installed) clearPending();
++                    return refusal(e.code);
++                } catch (Exception e) {
++                    // Any partially installed ticket must be dropped if response/scheduling failed.
++                    if (installed) clearPending();
++                    return refusal("invalid_request");
++                } finally { recycle(selected); }
++            }
++        }
++    }
++    JSONObject commit(JSONObject request, long authenticatedGeneration) {
++        synchronized (TokenStore.class) {
++            synchronized (this) {
++                Pending owned = null;
++                AccessibilityNodeInfo current = null;
++                boolean attempted = false;
++                try {
++                    keys(request, "protocol", "instance", "generation", "ticket", "operation", "text");
++                    authorize(request, authenticatedGeneration);
++                    String ticket = string(request, "ticket", 64, 64);
++                    if (!ticket.matches("[0-9a-f]{64}")) throw new Refusal("invalid_request");
++                    if (pending == null || !pending.ticket.equals(ticket)) throw new Refusal("invalid_ticket");
++                    // Consume matching ticket before interpreting operation or making a possible action.
++                    owned = pending; pending = null;
++                    if (owned.expiry != null) owned.expiry.cancel();
++                    if (clock.now() >= owned.expires) throw new Refusal("expired");
++                    if (owned.generation != authenticatedGeneration) throw new Refusal("auth_changed");
++                    String operation = string(request, "operation", 1, 16);
++                    String text = string(request, "text", 0, 8192);
++                    checkText(text);
++                    if (!operation.equals("replace") && !operation.equals("append") && !operation.equals("clear"))
++                        throw new Refusal("invalid_request");
++                    if (operation.equals("clear") && !text.isEmpty()) throw new Refusal("invalid_request");
++                    current = select(owned.target, owned.imes, owned.expires);
++                    if (!owned.node.equals(current)) throw new Refusal("target_changed");
++                    validateNode(owned.node, owned.target);
++                    if (!owned.originalText.equals(chars(owned.node.getText()))) throw new Refusal("target_changed");
++                    if (operation.equals("append")) {
++                        text = owned.originalText + text; checkText(text);
++                    }
++                    // Revalidate after reading old text, immediately before this one possible action.
++                    validateNode(owned.node, owned.target);
++                    if (!owned.originalText.equals(chars(owned.node.getText()))) throw new Refusal("target_changed");
++                    if (clock.now() >= owned.expires) throw new Refusal("expired");
++                    Bundle args = new Bundle();
++                    args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
++                    attempted = true;
++                    boolean applied = owned.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
++                    return applied ? result(true, "dispatched", "applied") : result(false, "unknown", "action_unconfirmed");
++                } catch (Refusal e) { return refusal(e.code);
++                } catch (Exception e) { return attempted ? result(false, "unknown", "action_unconfirmed") : refusal("invalid_request");
++                } finally {
++                    recycle(current);
++                    if (owned != null) recycle(owned.node);
++                }
++            }
++        }
++    }
++    /** Every returned window and root is required; no active-root fallback or swallowed discovery error. */
++    private AccessibilityNodeInfo select(Target target, Set<String> imes, long deadline) throws Exception {
++        checkDeadline(deadline);
++        List<AccessibilityWindowInfo> windows = service.getWindows();
++        AccessibilityNodeInfo selected = null;
++        boolean accepted = false;
++        try {
++            if (windows == null || windows.isEmpty() || windows.size() > 32) throw new Refusal("scope_rejected");
++            Set<Integer> ids = new HashSet<>();
++            int apps = 0, keyboards = 0;
++            for (AccessibilityWindowInfo window : windows) {
++                checkDeadline(deadline);
++                if (window == null || window.getId() < 0 || !ids.add(window.getId())) throw new Refusal("scope_rejected");
++                AccessibilityNodeInfo root = null, focus = null;
++                try {
++                    root = window.getRoot();
++                    if (root == null || !root.refresh() || root.getWindowId() != window.getId()) throw new Refusal("scope_rejected");
++                    focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
++                    verifyFocusCensus(root, focus, window.getId(), deadline);
++                    String pkg = chars(root.getPackageName());
++                    Rect observedBounds = new Rect(); window.getBoundsInScreen(observedBounds);
++                    if (observedBounds.isEmpty()) throw new Refusal("scope_rejected");
++                    if (window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION && observedBounds.contains(target.x, target.y))
++                        throw new Refusal("target_changed");
++                    if (window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
++                        if (++apps != 1 || window.getId() != target.window || !pkg.equals(target.pkg)
++                                || !(window.isActive() || window.isFocused())) throw new Refusal("scope_rejected");
++                        Rect winBounds = new Rect(); window.getBoundsInScreen(winBounds);
++                        if (winBounds.isEmpty() || !winBounds.contains(target.bounds)) throw new Refusal("target_changed");
++                        Point display = new Point();
++                        WindowManager manager = (WindowManager) service.getSystemService(Context.WINDOW_SERVICE);
++                        if (manager == null || manager.getDefaultDisplay() == null) throw new Refusal("scope_rejected");
++                        manager.getDefaultDisplay().getRealSize(display);
++                        if (display.x <= 0 || display.y <= 0 || target.bounds.right > display.x || target.bounds.bottom > display.y)
++                            throw new Refusal("target_changed");
++                        validateNode(focus, target);
++                        selected = AccessibilityNodeInfo.obtain(focus);
++                    } else if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
++                        if (++keyboards > 1 || !imes.contains(pkg)) throw new Refusal("scope_rejected");
++                        if (focus != null && (!focus.refresh() || !focus.isFocused() || focus.getWindowId() != window.getId()
++                                || !chars(focus.getPackageName()).equals(pkg) || focus.isEditable())) throw new Refusal("focus_rejected");
++                    } else if (window.getType() == AccessibilityWindowInfo.TYPE_SYSTEM) {
++                        if (!pkg.equals("com.android.systemui") || window.isActive() || window.isFocused() || focus != null)
++                            throw new Refusal("scope_rejected");
++                    } else { throw new Refusal("scope_rejected"); }
++                } finally { recycle(focus); if (root != focus) recycle(root); }
++            }
++            if (apps != 1 || selected == null) throw new Refusal("focus_rejected");
++            checkDeadline(deadline);
++            accepted = true; return selected;
++        } finally {
++            if (!accepted) recycle(selected);
++            if (windows != null) {
++                Set<AccessibilityWindowInfo> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<AccessibilityWindowInfo, Boolean>());
++                for (AccessibilityWindowInfo window : windows) if (window != null && seen.add(window)) window.recycle();
++            }
++        }
++    }
++    private void checkDeadline(long deadline) throws Refusal {
++        if (clock.now() >= deadline) throw new Refusal("expired");
++    }
++    /** Enumerate every node; findFocus is only a cross-check, never a uniqueness proof. */
++    private void verifyFocusCensus(AccessibilityNodeInfo root, AccessibilityNodeInfo focus,
++            int windowId, long deadline) throws Exception {
++        java.util.ArrayList<AccessibilityNodeInfo> nodes = new java.util.ArrayList<>();
++        java.util.ArrayList<Integer> depths = new java.util.ArrayList<>();
++        Set<AccessibilityNodeInfo> seen = new HashSet<>();
++        nodes.add(root); depths.add(0);
++        int focused = 0;
++        try {
++            for (int index = 0; index < nodes.size(); index++) {
++                checkDeadline(deadline);
++                AccessibilityNodeInfo node = nodes.get(index);
++                int depth = depths.get(index);
++                if (!seen.add(node) || !node.refresh() || node.getWindowId() != windowId)
++                    throw new Refusal("scope_rejected");
++                if (node.isFocused()) {
++                    if (++focused > 1 || focus == null || !node.equals(focus)) throw new Refusal("focus_rejected");
++                }
++                int count = node.getChildCount();
++                if (count < 0 || count > 2048 || nodes.size() + count > 2048 || (count > 0 && depth >= 64))
++                    throw new Refusal("scope_rejected");
++                for (int childIndex = 0; childIndex < count; childIndex++) {
++                    checkDeadline(deadline);
++                    AccessibilityNodeInfo child = node.getChild(childIndex);
++                    if (child == null) throw new Refusal("scope_rejected");
++                    nodes.add(child); depths.add(depth + 1);
++                }
++            }
++            if ((focus == null ? 0 : 1) != focused) throw new Refusal("focus_rejected");
++            checkDeadline(deadline);
++        } finally {
++            Set<AccessibilityNodeInfo> recycled = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>());
++            recycled.add(root); recycled.add(focus);
++            for (AccessibilityNodeInfo node : nodes) if (recycled.add(node)) recycle(node);
++        }
++    }
++    private static void validateNode(AccessibilityNodeInfo node, Target target) throws Exception {
++        if (node == null || !node.refresh() || !node.isFocused() || !node.isEditable()
++                || !node.isEnabled() || !node.isVisibleToUser() || node.isPassword()) throw new Refusal("focus_rejected");
++        if (node.getWindowId() != target.window || !chars(node.getPackageName()).equals(target.pkg)
++                || !chars(node.getClassName()).equals(target.cls) || !chars(node.getViewIdResourceName()).equals(target.resource))
++            throw new Refusal("target_changed");
++        Rect bounds = new Rect(); node.getBoundsInScreen(bounds);
++        if (!bounds.equals(target.bounds) || !bounds.contains(target.x, target.y)) throw new Refusal("target_changed");
++        List<AccessibilityNodeInfo.AccessibilityAction> actions = node.getActionList();
++        if (actions == null || !actions.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT))
++            throw new Refusal("unsupported_action");
++    }
++    private static String chars(CharSequence text) { return text == null ? "" : text.toString(); }
++    private static boolean packageName(String value) {
++        return value.length() <= 255 && value.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+");
++    }
++    private static int coord(Object value) throws Refusal { return (int) integer(value, 0, 32768); }
++    private static long integer(Object value, long min, long max) throws Refusal {
++        if (!(value instanceof Integer) && !(value instanceof Long)) throw new Refusal("invalid_request");
++        long number = ((Number) value).longValue();
++        if (number < min || number > max) throw new Refusal("invalid_request");
++        return number;
++    }
++    private static JSONArray array(Object value, int size) throws Refusal {
++        if (!(value instanceof JSONArray) || ((JSONArray) value).length() != size) throw new Refusal("invalid_request");
++        return (JSONArray) value;
++    }
++    private static String string(JSONObject object, String name, int min, int max) throws Exception {
++        Object value = object.get(name);
++        if (!(value instanceof String) || ((String) value).length() < min || ((String) value).length() > max)
++            throw new Refusal("invalid_request");
++        return (String) value;
++    }
++    private static void keys(JSONObject object, String... expected) throws Refusal {
++        if (object == null || object.length() != expected.length) throw new Refusal("invalid_request");
++        Set<String> allowed = new HashSet<>(Arrays.asList(expected));
++        Iterator<String> it = object.keys();
++        while (it.hasNext()) if (!allowed.remove(it.next())) throw new Refusal("invalid_request");
++        if (!allowed.isEmpty()) throw new Refusal("invalid_request");
++    }
++    private static void checkText(String text) throws Refusal {
++        int count = 0;
++        for (int i = 0; i < text.length(); i++, count++) {
++            char c = text.charAt(i);
++            if (Character.isHighSurrogate(c)) {
++                if (++i >= text.length() || !Character.isLowSurrogate(text.charAt(i))) throw new Refusal("invalid_request");
++            } else if (Character.isLowSurrogate(c)) throw new Refusal("invalid_request");
++        }
++        if (count > 4096) throw new Refusal("invalid_request");
++    }
++    private static void recycle(AccessibilityNodeInfo node) {
++        // Cleanup must never turn an already attempted action into a pre-dispatch refusal.
++        if (node != null) try { node.recycle(); } catch (RuntimeException ignored) { }
++    }
++    private void clearPending() {
++        Pending previous = pending; pending = null;
++        if (previous != null) {
++            if (previous.expiry != null) previous.expiry.cancel();
++            recycle(previous.node);
++        }
++    }
++    private void expireIfDue() { if (pending != null && clock.now() >= pending.expires) clearPending(); }
++    private void expire(Pending expected) {
++        synchronized (TokenStore.class) { synchronized (this) {
++            if (pending != expected) return;
++            long remaining = expected.expires - clock.now();
++            if (remaining > 0) expected.expiry = scheduler.after(() -> expire(expected), remaining);
++            else clearPending();
++        } }
++    }
++    @Override public void authChanged() { synchronized (this) { clearPending(); } }
++    void close() {
++        synchronized (TokenStore.class) { synchronized (this) {
++            closed = true; clearPending(); TokenStore.removeListener(this); scheduler.close();
++        } }
++    }
++}
+--- a/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/TokenStore.java
++++ b/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/TokenStore.java
+@@ -1,3 +1,5 @@
++// Modified by the Claude Harness project on 2026-10-18.
++// Changes: monotonic authentication generation and in-memory ticket invalidation.
+ package com.artemis.helper;
+
+ import java.nio.charset.StandardCharsets;
+@@ -14,19 +16,29 @@
+ public final class TokenStore {
+
+     private static volatile String token;
++    private static long generation = 1;
++    interface Listener { void authChanged(); }
++    private static final java.util.Set<Listener> listeners = new java.util.HashSet<>();
++    static synchronized void addListener(Listener listener) { listeners.add(listener); }
++    static synchronized void removeListener(Listener listener) { listeners.remove(listener); }
++    static synchronized long generation() { return generation; }
++    static synchronized long authenticate(String candidate) { return matches(candidate) ? generation : -1; }
+
+     private TokenStore() {}
+
+-    public static void set(String value) {
+-        token = (value == null || value.isEmpty()) ? null : value;
++    public static synchronized void set(String value) {
++        // No ABA reuse, even when a caller installs the same token. Exhaustion fails closed.
++        if (generation < Long.MAX_VALUE) generation++;
++        token = generation > 9007199254740991L || value == null || value.isEmpty() ? null : value;
++        for (Listener listener : listeners) listener.authChanged();
+     }
+
+-    public static boolean isSet() {
++    public static synchronized boolean isSet() {
+         return token != null;
+     }
+
+     /** Constant-time comparison so a local app cannot guess the token byte by byte. */
+-    public static boolean matches(String candidate) {
++    public static synchronized boolean matches(String candidate) {
+         String current = token;
+         if (current == null || candidate == null) {
+             return false;

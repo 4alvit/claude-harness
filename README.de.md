@@ -15,6 +15,8 @@ Code-Reviews und eine optionale Workbench im Browser.
 ausdrücklich gewählte kostenlose Cloud-Routen und ein optionales lokales Modell
 auf Apple Silicon. Der native Betrieb benötigt weder FCC noch OpenCode, agy oder Gateway.
 
+Die optionale [ARTEMIS-Integration für Android](docs/ARTEMIS.md) ergänzt `mobile-observe` und `mobile` für ein ausdrücklich konfiguriertes Gerät. Installation und Zielkonfiguration erfolgen separat; Standardprofile und Anfangskontext bleiben unverändert.
+
 ## Einstieg
 
 - [Installation auf Deutsch](docs/i18n/de/INSTALLATION.md) und [Betrieb und Fehlerbehebung](docs/i18n/de/OPERATIONS.md).

@@ -57,6 +57,8 @@ SEMANTIC_TOOLS = ("semantic_outline", "semantic_definition", "semantic_reference
 REA_TOOLS = ("rea_analyze", "rea_read_result", "rea_trace", "rea_compare")
 REA_EXTENDED_TOOLS = ("rea_catalog", "rea_execute", "rea_result")
 EVIDENCE_TOOLS = ("evidence_index", "evidence_search", "evidence_read")
+MOBILE_OBSERVE_TOOLS = ("take_screenshot", "get_ui_hierarchy")
+MOBILE_TOOLS = MOBILE_OBSERVE_TOOLS + ("tap", "long_press_on", "swipe", "back", "launch_app", "stop_app", "open_link", "focus_and_input_text", "focus_and_clear_text", "erase_one_char", "press_key")
 HEADLESS_TOOLS = ("headless_open", "headless_snapshot", "headless_act", "headless_upload", "headless_close", "headless_screenshot")
 RUN_ID_PATTERN = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
 ACTIVE_STATUSES = {"starting", "running"}
@@ -70,6 +72,8 @@ PROFILES = {
     "reverse": {"config": "mcp.reverse.json", "native": (), "mcp": {"rea": REA_TOOLS}},
     "reverse-extended": {"config": "mcp.reverse-extended.json", "native": (), "mcp": {"rea_extended": REA_EXTENDED_TOOLS}},
     "evidence": {"config": "mcp.evidence.json", "native": (), "mcp": {"evidence": EVIDENCE_TOOLS}},
+    "mobile-observe": {"config": "mcp.mobile-observe.json", "native": (), "mcp": {"artemis": MOBILE_OBSERVE_TOOLS}},
+    "mobile": {"config": "mcp.mobile.json", "native": (), "mcp": {"artemis": MOBILE_TOOLS}},
     "headless": {"config": "mcp.headless.json", "native": (), "mcp": {"headless": HEADLESS_TOOLS}},
     "research": {"config": "mcp.research.json", "native": (), "mcp": {"web": WEB_TOOLS}},
     "artifacts": {"config": "mcp.artifacts.json", "native": (), "mcp": {"artifacts": ARTIFACT_TOOLS}},
