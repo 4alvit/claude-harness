@@ -120,6 +120,7 @@ cd "$release_extract/claude-harness-$release_version"
 
 python3 bin/harness --help
 python3 bin/coordinator-config --help
+python3 scripts/docs.py check
 python3 -m unittest discover -s tests -p test_release_source.py -v
 ```
 
