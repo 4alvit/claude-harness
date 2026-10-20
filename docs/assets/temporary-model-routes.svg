@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 525" role="img" aria-labelledby="title description">
+  <title id="title">Temporary model preference and expiry</title>
+  <desc id="description">New FCC jobs that omit their model normally use the reviewed baseline route. A verified enabled lease temporarily gives a reviewed model priority. After expiry or disable, default selection returns to the baseline if no other active lease applies. Explicitly selected models are unchanged. A run already pinned to the promotional route does not switch providers: every new provider request must pass the lease check, and expired requests stop without automatic replay.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#52647c"/></marker>
+  </defs>
+  <style>
+    text{font-family:Arial,Helvetica,sans-serif;fill:#172b45}
+    .title{font-size:30px;font-weight:700}.heading{font-size:21px;font-weight:700}
+    .body{font-size:17px;fill:#40546c}.small{font-size:15px;fill:#52647c}
+    .flow{fill:none;stroke:#52647c;stroke-width:2;marker-end:url(#arrow)}
+  </style>
+  <rect width="1200" height="525" rx="18" fill="#f8faff"/>
+  <rect width="1200" height="7" fill="#087f75"/>
+  <text x="40" y="54" class="title">Temporary preference; stable run identity</text>
+  <text x="40" y="88" class="body">Expiry affects new route selection and continued requests differently.</text>
+  <text x="40" y="126" class="small">NEW FCC JOBS THAT OMIT THE MODEL</text>
+  <rect x="40" y="148" width="300" height="112" rx="12" fill="#e9f0ff" stroke="#b7caee"/>
+  <text x="60" y="183" class="heading">Normal route</text>
+  <text x="60" y="213" class="body">Keep its identity and settings.</text>
+  <text x="60" y="240" class="small">Check normal eligibility.</text>
+  <path d="M340 208H436" class="flow"/>
+  <text x="393" y="164" class="small" text-anchor="middle">Verified</text>
+  <text x="393" y="185" class="small" text-anchor="middle">and enabled</text>
+  <rect x="450" y="148" width="300" height="112" rx="12" fill="#e8f8f4" stroke="#9ed7c5"/>
+  <text x="470" y="183" class="heading">Temporary priority</text>
+  <text x="470" y="213" class="body">Exact model + finite lease</text>
+  <text x="470" y="240" class="small">Check scope, price and expiry.</text>
+  <path d="M750 208H846" class="flow"/>
+  <text x="803" y="164" class="small" text-anchor="middle">Expires</text>
+  <text x="803" y="185" class="small" text-anchor="middle">or disabled</text>
+  <rect x="860" y="148" width="300" height="112" rx="12" fill="#e9f0ff" stroke="#b7caee"/>
+  <text x="880" y="183" class="heading">Normal route again</text>
+  <text x="880" y="213" class="body">Only for new independent jobs</text>
+  <text x="880" y="240" class="small">Still subject to eligibility checks.</text>
+  <path d="M600 260V319" class="flow"/>
+  <text x="620" y="295" class="small">A job was already pinned to the temporary route</text>
+  <rect x="170" y="333" width="860" height="120" rx="12" fill="#fff4df" stroke="#e8c887"/>
+  <text x="194" y="369" class="heading">Recheck the lease before each new provider request</text>
+  <text x="194" y="400" class="body">An expired pinned request stops. It does not silently switch to the baseline.</text>
+  <text x="194" y="430" class="small">Inspect partial effects and retained evidence before authorizing any follow-up work.</text>
+  <text x="40" y="495" class="small">A free-offer deadline is not proof of zero billing, provider availability or task correctness. Keep independent checks.</text>
+</svg>

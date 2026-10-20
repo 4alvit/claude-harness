@@ -19,6 +19,8 @@ Die optionale [ARTEMIS-Integration für Android](docs/ARTEMIS.md) ergänzt `mobi
 
 [Evidence-Ausgabe messen und native/FCC vergleichen](docs/EVIDENCE_EFFICIENCY.md) — Anleitung auf Englisch.
 
+[Zeitlich begrenzte Modellangebote](docs/TEMPORARY_MODEL_ROUTES.md): Preis und Ablauf prüfen, die Route testen und den bisherigen Anbieter beibehalten. Anleitung auf Englisch.
+
 [Quellcode-Betas und Integritätsprüfung](docs/RELEASES.md) erläutern den Inhalt der Vorschau und die noch ausstehende Release-Qualifizierung (auf Englisch).
 
 ## Einstieg

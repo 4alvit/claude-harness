@@ -4,6 +4,10 @@ For optional Ollama inference, use [local-model troubleshooting](LOCAL_MODELS.md
 `--model local` needs its own verified model server and `bin/proxy start --local-only`;
 restarting the cloud proxy cannot repair missing local weights or a changed digest.
 
+For expiring cloud offers, use the [temporary-model guide](TEMPORARY_MODEL_ROUTES.md#troubleshooting).
+An Ollama cloud route is separate from local/offline inference and direct native
+Claude authentication.
+
 For new review/scheduling features, see [campaign recovery](CAMPAIGNS.md#pause-resume-cancel-and-failure-recovery),
 [comparison troubleshooting](WORKBENCH_COMPARISONS.md#installation-and-troubleshooting)
 and [background-result troubleshooting](WORKBENCH_DELIVERIES.md#installation-and-troubleshooting).
@@ -36,6 +40,30 @@ and [coordinator setup](COORDINATOR.md#install-for-a-coordinator). The
 [API reference](COORDINATOR_API.md) lists exact fields, defaults and bounds. For the
 execution contract, see [maintenance](MAINTENANCE.md),
 [result semantics](RESULTS.md) and [known capability gaps](CONTROL_GAPS.md).
+
+## A temporary model is missing, expired or ignored
+
+Run `python3 bin/temporary-model status` from the correct installation and use
+the returned `temporary:LEASE_ID` selector. Confirm the profile and private
+`CLAUDE_HARNESS_TEMPORARY_MODELS` path match the worker and proxy. The management
+command's `--config` option alone does not configure those running processes.
+Do not edit expiry, model or profile fields by hand: the lease ID binds the
+immutable contract, and a changed contract invalidates the old selector.
+
+Register a lease before starting the owned FCC proxy. If the proxy was already
+running, drain active work and use the documented
+[proxy readiness procedure](TEMPORARY_MODEL_ROUTES.md#provider-credentials-and-proxy-readiness);
+check the loaded lease IDs afterward. Source publication does not upgrade a
+live process. Temporary preferences apply only to omitted models in selected
+FCC profiles. Explicit model selections, including a workflow's normalized
+implementation/review models, keep their pinned route.
+
+An expired or disabled explicit selector stops; it does not silently fall back
+or replay partial work. Preserve the affected run and inspect its state before
+starting a separate job on a currently eligible route. New jobs with no
+explicit model return to the normal route only when no other active lease
+applies to that profile. See [expiry and return](TEMPORARY_MODEL_ROUTES.md#expiry-and-return-to-the-normal-route)
+for cutoff, stream and billing limitations.
 
 ## Private CI is queued, rejected or using the wrong Python environment
 

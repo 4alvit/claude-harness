@@ -30,10 +30,12 @@ import zlib
 if __package__:
     from .context_budget import ContextBudgetError, catalog_limits
     from . import gateway_policy
+    from . import temporary_model_policy as temporary
     from .routing_observation import HEALTH_KEYS as RESPONSE_HEALTH_KEYS
 else:
     from context_budget import ContextBudgetError, catalog_limits
     import gateway_policy
+    import temporary_model_policy as temporary
     from routing_observation import HEALTH_KEYS as RESPONSE_HEALTH_KEYS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,6 +72,10 @@ def utc_now() -> str:
 def resolve_alias(value: str) -> tuple[str, dict]:
     if not isinstance(value, str):
         raise ModelPolicyError("Model must be a reviewed alias or exact OpenRouter reference")
+    if temporary.is_temporary(value):
+        lease = temporary.find(value, require_active=False)
+        return temporary.selector(lease), {"id": lease["model_id"], "image": True,
+                                           "role": "Explicit expiring model offer"}
     if gateway_policy.is_gateway_model(value):
         alias = gateway_policy.gateway_alias(value)
         return "gateway:" + alias, REGISTRY[alias]
@@ -88,6 +94,8 @@ def resolve_alias(value: str) -> tuple[str, dict]:
 
 def known_model_ref(value: str) -> bool:
     """Validate historical references without making a current availability claim."""
+    if temporary.known_reference(value):
+        return True
     return isinstance(value, str) and (any(value == "open_router/" + entry["id"] for entry in REGISTRY.values())
                                       or (value.startswith("ollama/") and is_local_model(value))
                                       or gateway_policy.is_gateway_model(value))
@@ -147,7 +155,44 @@ def _select_local(model_name: str, profile: str, *, offline: bool, needs_image: 
 def default_model(profile: str) -> str:
     if profile not in PROFILES:
         raise ModelPolicyError("Unknown capability profile")
-    return "qwen" if profile in IMAGE_PROFILES else "nemotron" if profile in {"research", "services", "services-write"} else "north"
+    preferred = temporary.preferred(profile)
+    return preferred or ("qwen" if profile in IMAGE_PROFILES else "nemotron" if profile in {"research", "services", "services-write"} else "north")
+
+
+def _select_temporary(model_name, profile, *, offline, needs_image):
+    try:
+        lease = temporary.find(model_name)
+        if profile not in lease["profiles"]:
+            raise temporary.TemporaryModelError("Temporary model is not enabled for this capability profile")
+        catalog = {"source": lease["source_url"], "fetched_at": None, "age_seconds": None,
+                   "fresh": False, "pricing_verified": False}
+        inputs, parameters, pricing = ["text", "image"], ["tools", "tool_choice"], None
+        if not offline:
+            if lease["provider"] == "ollama_cloud":
+                catalog = temporary.ollama_catalog()
+            else:
+                row, snapshot = temporary.openrouter_row(lease["model_id"], require_image=needs_image)
+                inputs, parameters, pricing = row["architecture"]["input_modalities"], row["supported_parameters"], row["pricing"]
+                catalog = {"source": temporary.OPENROUTER_SOURCE, "fetched_at": snapshot["fetched_at"],
+                           "age_seconds": _snapshot_age(snapshot, time.time()), "fresh": True, "pricing_verified": True,
+                           "sha256": snapshot.get("sha256")}
+            # A slow catalog request must not extend the offer window.
+            lease = temporary.find(model_name)
+        return {"alias": temporary.selector(lease), "catalog_id": lease["model_id"],
+                "fcc_model": temporary.fcc_model(lease), "requested_model": model_name, "profile": profile,
+                "required_capabilities": ["text", "tools"] + (["image"] if needs_image else []),
+                "nondeterministic": False, "experimental": True, "configured_fallbacks": [],
+                "resolved_upstream_model": None, "resolved_upstream_provider": None,
+                "resolution_provenance": "Explicit temporary provider route; actual upstream identity is unverified",
+                "verified": not offline, "inference_allowed": not offline, "input_modalities": inputs,
+                "supported_parameters": parameters, "pricing": pricing, "catalog": catalog,
+                "temporary_runtime": temporary.binding(lease), "runtime_scope": "temporary_cloud_offer",
+                "context_limits": {"context_length": lease["context_length"],
+                                   "max_completion_tokens": lease["max_completion_tokens"],
+                                   "capacity_provenance": "Conservative host ceilings; not a measured model maximum"}}
+    except (temporary.TemporaryModelError, OSError) as error:
+        raise ModelPolicyError(str(error) if isinstance(error, temporary.TemporaryModelError)
+                               else "Temporary-model catalog unavailable; inference is blocked") from None
 
 
 def _atomic_json(path: Path, value: dict) -> None:
@@ -276,8 +321,12 @@ def _zero_prices(pricing: object) -> None:
 
 def select_model(model_name: str | None = None, profile: str = "observe", *, refresh: bool = False, cache_path: Path | None = None, offline: bool = False, require_image: bool | None = None, snapshot: dict | None = None) -> dict:
     """Select one fixed route. Offline results are plans and cannot authorize inference."""
-    default = default_model(profile)
+    if profile not in PROFILES:
+        raise ModelPolicyError("Unknown capability profile")
+    default = default_model(profile) if model_name is None else model_name
     needs_image = profile in IMAGE_PROFILES if require_image is None else require_image
+    if temporary.is_temporary(model_name or default):
+        return _select_temporary(model_name or default, profile, offline=offline, needs_image=needs_image)
     if gateway_policy.is_gateway_model(model_name):
         try:
             core = select_model(gateway_policy.gateway_alias(model_name), profile, refresh=refresh,
@@ -338,6 +387,8 @@ def record_health(event: dict, *, path: Path | None = None) -> None:
                     "gateway_http_status", "gateway_retry_after_seconds", "gateway_reported_provider", "gateway_reported_model",
                     "gateway_metadata_status", "gateway_metadata_provenance", "request_observation_id",
                     "gateway_retry_after_observed_at", "gateway_route_metadata", "gateway_retry_blocked", "gateway_transport_status"})
+    allowed.update({"temporary_attempt_count", "temporary_dispatch_observed", "temporary_http_status",
+                    "temporary_transport_status", "temporary_lease_id"})
     safe = {key: value for key, value in event.items() if key in allowed and (value is None or isinstance(value, (str, int, float, bool)))}
     safe = {key: value[:256] if isinstance(value, str) else value for key, value in safe.items()}
     safe["recorded_at"] = utc_now()
