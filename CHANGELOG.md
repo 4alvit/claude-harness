@@ -6,6 +6,25 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — evidence efficiency and portable evaluation
+
+- Recompute admitted evidence response counts, canonical UTF-8 payload bytes and
+  unique returned source bytes from verified receipts. Expose the numeric usage
+  in the existing coordinator result; missing or invalid evidence stays unknown.
+- Add an offline, exact-line comparison of complete reading and focused retrieval.
+  No model requests, dependencies, worker prompt or JavaScript changes are needed.
+- Extend the frozen delivery evaluator to explicitly selected native Claude and
+  FCC, with a no-execution matrix plan and recorded backend/authentication intent.
+  Preserve the corpus and prompt contract; retain failed attempts and bounded
+  controller cleanup. Evaluator v3 results remain separate from historical v2.
+- Handle SIGTERM during main-thread evaluation with bounded controller cleanup
+  and retained interruption evidence; stop the remaining evaluation matrix.
+  Repeated SIGTERM does not interrupt cleanup. Library calls from other threads
+  retain their caller-owned signal handling, recorded in each attempt.
+- Publish the weekly source review, usage guide and measured SVG comparison.
+- Retry transient backpressure when writing to a local provider's nonblocking
+  stdin, retaining pending bytes and the original deadline while draining output.
+
 ## Unreleased — optional ARTEMIS Android tools
 
 - Add `mobile-observe` and `mobile` for native Claude and FCC workers, with exact

@@ -986,6 +986,7 @@ class Store:
                                 "claims_verified": verification.get("claims_verified") is True,
                                 "source_count": len(verification.get("sources", [])),
                                 "citation_count": sum(len(claim["citations"]) for claim in verification.get("claims", [])),
+                                "usage": verification.get("usage"),
                                 "narrative_verified": False, "independently_accepted": False}
             compact = None
             if isinstance(report, dict):

@@ -241,6 +241,7 @@ def _verified(artifact_dir):
                 previous, workdir, sources, data_by_source = None, None, {}, {}
                 searches = []
                 output_bytes = 0
+                response_counts = {}
                 for sequence in range(1, head["sequence"] + 1):
                     raw, record = _read(session, f"{sequence:04}.json")
                     total += len(raw)
@@ -295,6 +296,7 @@ def _verified(artifact_dir):
                             or output_bytes > adapter.SESSION_OUTPUT
                             or len(encoded({"jsonrpc": "2.0", "id": None, "result": adapter.tool_result(result)})) > adapter.MAX_RESPONSE):
                         reject()
+                    response_counts[name] = response_counts.get(name, 0) + 1
                     replay.coverage[source_id] = pending
                     sources[source_id] = {**replay.provenance(source_id, header), "session_id": session_id,
                                           "coverage": result["coverage"]}
@@ -309,7 +311,10 @@ def _verified(artifact_dir):
                 if previous != head["sha256"] or _read(session, "head.json")[0] != head_bytes:
                     reject()
                 states.append({"session_id": session_id, "sources": sources, "data": data_by_source,
-                               "ranges": replay.coverage, "searches": searches})
+                               "ranges": replay.coverage, "searches": searches,
+                               "usage": {"admitted_responses": head["sequence"],
+                                         "responses_by_tool": response_counts,
+                                         "canonical_payload_utf8_bytes": output_bytes}})
             finally:
                 os.close(session)
         if sorted(os.listdir(root)) != names:
@@ -321,13 +326,44 @@ def _verified(artifact_dir):
                 os.close(fd)
 
 
+def _usage(states):
+    """Measure replayed payloads, not wire delivery, tokens or model inspection.
+
+    Repeated responses count in full. Source text counts once per source identity
+    across all verified sessions. This aggregation never changes the separate
+    single-session coverage required when validating a worker's claims.
+    """
+    calls, payload_bytes, counts, ranges = 0, 0, {}, {}
+    for state in states:
+        usage = state["usage"]
+        calls += usage["admitted_responses"]
+        payload_bytes += usage["canonical_payload_utf8_bytes"]
+        for name, count in usage["responses_by_tool"].items():
+            counts[name] = counts.get(name, 0) + count
+        for source_id, coverage in state["ranges"].items():
+            ranges.setdefault(source_id, []).extend(coverage["text"])
+    source_bytes = 0
+    for spans in ranges.values():
+        end = 0
+        for left, right in sorted(spans):
+            source_bytes += max(0, right - max(left, end))
+            end = max(end, right)
+    return {"scope": "verified_evidence_receipts", "admitted_responses": calls,
+            "responses_by_tool": dict(sorted(counts.items())),
+            "canonical_payload_utf8_bytes": payload_bytes,
+            "unique_returned_source_bytes": source_bytes,
+            "source_identity_count": len(ranges), "session_count": len(states),
+            "delivery_acknowledged": False, "model_tokens_measured": False}
+
+
 def _inspection(states):
     result = {"schema_version": 1, "status": "unavailable", "sessions": [], "sources": [],
-              "claims_verified": False,
+              "claims_verified": False, "usage": None,
               "narrative_verified": False, "independently_accepted": False}
     if states:
         result.update(status="verified", sessions=[state["session_id"] for state in states],
-                      sources=[source for state in states for source in state["sources"].values()])
+                      sources=[source for state in states for source in state["sources"].values()],
+                      usage=_usage(states))
     return result
 
 

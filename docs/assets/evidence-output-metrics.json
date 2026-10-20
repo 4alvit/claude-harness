@@ -1,0 +1,67 @@
+{
+  "measured_on": "2026-10-19",
+  "environment": "macOS arm64; Python 3.14.7",
+  "command": "python3 evals/evidence_output/benchmark.py",
+  "result": {
+    "comparison": {
+      "canonical_payload_bytes_saved": 101848,
+      "canonical_payload_reduction_percent": 96.92,
+      "focused_payload_smaller": true
+    },
+    "kind": "offline_evidence_output_comparison",
+    "measurement": "Successful admitted canonical JSON payloads only; excludes errors, MCP framing, provider history and model tokens.",
+    "model_attempts": 0,
+    "model_quality_measured": false,
+    "results": [
+      {
+        "exact_quote_verified": true,
+        "read_complete": true,
+        "strategy": "complete_read",
+        "task_contract_passed": true,
+        "usage": {
+          "admitted_responses": 13,
+          "canonical_payload_utf8_bytes": 105085,
+          "delivery_acknowledged": false,
+          "model_tokens_measured": false,
+          "responses_by_tool": {
+            "evidence_index": 1,
+            "evidence_read": 12
+          },
+          "scope": "verified_evidence_receipts",
+          "session_count": 1,
+          "source_identity_count": 1,
+          "unique_returned_source_bytes": 92419
+        }
+      },
+      {
+        "exact_quote_verified": true,
+        "read_complete": false,
+        "strategy": "focused_lookup",
+        "task_contract_passed": true,
+        "usage": {
+          "admitted_responses": 3,
+          "canonical_payload_utf8_bytes": 3237,
+          "delivery_acknowledged": false,
+          "model_tokens_measured": false,
+          "responses_by_tool": {
+            "evidence_index": 1,
+            "evidence_read": 1,
+            "evidence_search": 1
+          },
+          "scope": "verified_evidence_receipts",
+          "session_count": 1,
+          "source_identity_count": 1,
+          "unique_returned_source_bytes": 207
+        }
+      }
+    ],
+    "schema_version": 1,
+    "source": {
+      "lines": 1200,
+      "sha256": "92b02f5af3c7dedc58e654c382b707faedd6d5b02c43fe71ac51bb05435e42b7",
+      "utf8_bytes": 92419
+    },
+    "status": "passed",
+    "task": "Quote the complete line containing RARE_ERROR_9381"
+  }
+}
