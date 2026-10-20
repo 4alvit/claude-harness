@@ -5,7 +5,7 @@ other Claude Code CLI sessions on the same machine**. macOS is the primary
 local setup; the native workspace core also supports Linux. Claude Code is the
 only required AI client. Follow the core setup before adding optional tools.
 Commands and examples are maintained in English and describe the native backend
-as of 13 October 2026. Existing installations on other machines are unaffected.
+as of 19 October 2026. Existing installations on other machines are unaffected.
 
 For ongoing GitHub/GitLab maintenance, use the separate
 [campaign guide and prompt pack](REPOSITORY_MAINTENANCE.md): agents, independent
@@ -719,6 +719,22 @@ skipped. Read [the validation record](VALIDATION.md) for tested versions and
 the distinction between fixtures, live trials and independent acceptance.
 The project's full regression CI also tests FCC; it is separate from what
 must be installed to operate native mode.
+
+To plan the same twelve factual-delivery cases used by FCC, without a model
+call or new run state:
+
+```bash
+.venv/bin/python evals/delivery/evaluate.py --plan \
+  --backend claude-native --auth subscription --models sonnet --repeat 1
+```
+
+This checks corpus and request syntax, not your account or provider readiness.
+Remove `--plan` only when intentionally starting the twelve live model calls;
+add `--case billing-day` for a single case. Use `--auth api` for a configured
+API installation. The [evaluation guide](DELIVERY_EVALUATION.md) explains versioned
+receipts, limits and failure accounting. The separate
+[evidence efficiency benchmark](EVIDENCE_EFFICIENCY.md) requires no model and
+measures returned bytes, not model quality or tokens.
 
 For changes to the harness itself, use a separate development branch, validate
 the affected behavior and documentation, create a signed commit, push the branch

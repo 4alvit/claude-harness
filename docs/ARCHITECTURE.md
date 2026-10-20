@@ -106,7 +106,9 @@ per-request admission checks. See [native context limits](NATIVE_CLAUDE.md#direc
 
 Skills and optional tool schemas are loaded when selected, rather than putting
 every manual into startup context. A bounded handoff carries selected evidence
-between stages. The repository's documentation, wiki, translations and SVGs
+between stages. [Evidence output accounting](EVIDENCE_EFFICIENCY.md) reconstructs
+response counts and canonical UTF-8 payload sizes from verified receipts. It
+does not add fields to worker tool responses or count model tokens. The repository's documentation, wiki, translations and SVGs
 are operator resources and are not injected into worker prompts.
 
 Workbench's result/comparison panels and non-default locale data are separate

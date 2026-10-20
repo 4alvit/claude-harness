@@ -17,6 +17,8 @@ Apple Silicon. Le mode natif ne nécessite ni FCC, ni OpenCode, ni agy, ni passe
 
 L’[intégration facultative ARTEMIS pour Android](docs/ARTEMIS.md) ajoute `mobile-observe` et `mobile` pour un appareil explicitement configuré. L’installation et la configuration sont séparées ; les profils et le contexte initial par défaut restent inchangés.
 
+[Mesurer les données retournées et comparer native/FCC](docs/EVIDENCE_EFFICIENCY.md) — guide en anglais.
+
 ## Pour commencer
 
 - [Installation en français](docs/i18n/fr/INSTALLATION.md) et [exploitation et dépannage](docs/i18n/fr/OPERATIONS.md).

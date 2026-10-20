@@ -17,6 +17,9 @@ only the capabilities your tasks need.
 
 - [Android through ARTEMIS](../ARTEMIS.md): optional device tools, installation, target isolation and evidence limits.
 
+- [Evidence efficiency](../EVIDENCE_EFFICIENCY.md): measured payloads and portable evaluations.
+- [Weekly source review](../UPSTREAM_REVIEW_2026_10_19.md): selected upstream ideas and their limits.
+
 This wiki is versioned with the code under `docs/wiki`; it works in a clone and
 on the repository website. The canonical technical manuals remain in `docs/`.
 See [wiki maintenance and export](../WIKI.md) before publishing a separate copy.
