@@ -8,6 +8,11 @@ from pathlib import Path
 import re
 import stat
 
+try:
+    from .nofollow import open_directory_component
+except ImportError:  # Direct entrypoints also put lib itself on sys.path.
+    from nofollow import open_directory_component
+
 MAX_SKILLS = 8
 MAX_BYTES = 64 * 1024
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
@@ -78,11 +83,10 @@ def load_one(root: Path, name: str, limit: int = MAX_BYTES) -> dict:
     validate_name(name)
     # Open each component relative to an already-open directory and refuse
     # symlinks. A later replacement cannot redirect the file descriptor.
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     try:
-        root_fd = os.open(root, flags)
+        root_fd = open_directory_component(root)
         try:
-            directory_fd = os.open(name, flags, dir_fd=root_fd)
+            directory_fd = open_directory_component(name, dir_fd=root_fd)
             try:
                 fd = os.open("SKILL.md", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
                 with os.fdopen(fd, "rb") as stream:
@@ -120,7 +124,7 @@ def list_available(root: Path) -> list[dict]:
     if not root.exists() and not root.is_symlink():
         return []
     try:
-        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        fd = open_directory_component(root)
         try:
             names = sorted(os.listdir(fd))
             if len(names) > 1024:

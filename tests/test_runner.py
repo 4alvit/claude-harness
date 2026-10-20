@@ -144,7 +144,7 @@ class RunnerTests(unittest.TestCase):
         self.runner = self.root / "bin/harness"
         shutil.copy2(SOURCE, self.runner)
         (self.root / "lib").mkdir()
-        for module in ("skills.py", "model_policy.py", "context_budget.py", "run_reports.py", "service_profiles.py",
+        for module in ("skills.py", "nofollow.py", "model_policy.py", "context_budget.py", "run_reports.py", "service_profiles.py",
                        "gateway_policy.py", "routing_observation.py", "model_health.py", "local_model_runtime.py",
                        "worker_instructions.py", "launch_lifetime.py", "stage_handoff.py", "verified_memory.py",
                        "token_accounting.py", "tool_capabilities.py", "evidence_receipts.py",

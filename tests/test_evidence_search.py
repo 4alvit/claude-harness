@@ -374,9 +374,9 @@ class EvidenceTests(unittest.TestCase):
             return fd
 
         with patch.object(evidence.os, "open", side_effect=replacing_open):
-            result = self.session.call("evidence_index", {"path": "logs/output.txt"})
-        page = self.session.call("evidence_read", {"source_id": result["source_id"]})
-        self.assertEqual(page["text"], "authorized")
+            with self.assertRaises(OSError):
+                self.session.call("evidence_index", {"path": "logs/output.txt"})
+        self.assertEqual(list(self.artifacts.glob(".evidence/*.snapshot")), [])
 
     def test_source_mutation_during_capture_fails_instead_of_claiming_complete(self):
         path = self.work / "changing.txt"
