@@ -760,13 +760,18 @@ def main(argv=None):
     parser.add_argument("--source", type=Path, help="Existing checkout at the reviewed revision; copied, never changed")
     parser.add_argument("--upstream-key-file", type=Path, help="Explicit private OpenRouter key file, read only during configure")
     args = parser.parse_args(argv)
-    previous_term = None
+    previous_handlers = {}
     manage_signals = threading.current_thread() is threading.main_thread()
-    if manage_signals:
-        def interrupt(signum, _frame):
-            raise PilotInterrupted(signum)
-        previous_term = signal.signal(signal.SIGTERM, interrupt)
+
+    def interrupt(signum, _frame):
+        raise PilotInterrupted(signum)
+
     try:
+        if manage_signals:
+            # Background launchers may pass down SIGINT=SIG_IGN. Own both CLI
+            # cancellation signals instead of relying on Python's default.
+            for signum in (signal.SIGINT, signal.SIGTERM):
+                previous_handlers[signum] = signal.signal(signum, interrupt)
         if args.command in {"plan", "status"}:
             result = globals()[args.command]()
         else:
@@ -791,8 +796,8 @@ def main(argv=None):
         print(f"Pilot interrupted by {signal.Signals(signum).name}; inspect retained installation and command logs", file=sys.stderr)
         return 128 + signum
     finally:
-        if manage_signals:
-            signal.signal(signal.SIGTERM, previous_term)
+        for signum, handler in previous_handlers.items():
+            signal.signal(signum, handler)
 
 
 if __name__ == "__main__":

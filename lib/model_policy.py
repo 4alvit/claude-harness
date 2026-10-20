@@ -12,11 +12,14 @@ import datetime as dt
 from decimal import Decimal, InvalidOperation
 import fcntl
 import hashlib
+from http.client import HTTPException
 import json
+import math
 import os
 from pathlib import Path
 import re
 import secrets
+import stat
 import struct
 import tempfile
 import time
@@ -174,13 +177,67 @@ def _snapshot_age(snapshot: dict, timestamp: float) -> float:
         raise ModelPolicyError("Invalid cached model catalog; refresh it") from error
 
 
+def _strict_json(raw: bytes | str) -> object:
+    """Reject ambiguous fields and numeric loss before evaluating free prices."""
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("Duplicate JSON field")
+            result[key] = value
+        return result
+
+    def number(value):
+        parsed = float(value)
+        if not math.isfinite(parsed) or (parsed == 0 and Decimal(value) != 0):
+            raise ValueError("Nonfinite or underflowed JSON number")
+        return parsed
+
+    def constant(_value):
+        raise ValueError("Nonfinite JSON constant")
+
+    try:
+        return json.loads(raw, object_pairs_hook=pairs, parse_float=number, parse_constant=constant)
+    except (ValueError, UnicodeError, RecursionError, OverflowError, InvalidOperation):
+        raise ModelPolicyError("Provider metadata or response contains invalid or ambiguous JSON") from None
+
+
+def _cached_catalog(path: Path) -> object:
+    # O_NONBLOCK lets us reject a FIFO without waiting for a writer. Check the
+    # opened descriptor rather than a racy pre-open path stat.
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ModelPolicyError("Cached model catalog must be a regular file")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            raw = stream.read(MAX_CATALOG_BYTES + 1)
+    finally:
+        os.close(fd)
+    if len(raw) > MAX_CATALOG_BYTES:
+        raise ModelPolicyError("Cached model catalog exceeded its size limit")
+    return _strict_json(raw)
+
+
+def _response_body(response, maximum: int) -> bytes:
+    """Keep sized reads bounded without accepting truncated HTTP framing."""
+    expected = getattr(response, "length", None)
+    if expected is not None and expected > maximum:
+        raise ModelPolicyError("Provider response exceeded its size limit")
+    raw = response.read(maximum + 1)
+    if len(raw) > maximum:
+        raise ModelPolicyError("Provider response exceeded its size limit")
+    if expected is not None and len(raw) != expected:
+        raise ModelPolicyError("Provider response ended before its declared length")
+    return raw
+
+
 def load_catalog(*, refresh: bool = False, cache_path: Path | None = None, now: float | None = None) -> dict:
     """Return a fresh catalog, fetching once when absent/stale; never use stale data."""
     path = Path(cache_path) if cache_path is not None else DEFAULT_CACHE
     timestamp = time.time() if now is None else now
     if not refresh:
         try:
-            snapshot = json.loads(path.read_text(encoding="utf-8"))
+            snapshot = _cached_catalog(path)
             if _snapshot_age(snapshot, timestamp) <= MAX_CATALOG_AGE:
                 return snapshot
         except (OSError, ValueError, TypeError):
@@ -190,16 +247,14 @@ def load_catalog(*, refresh: bool = False, cache_path: Path | None = None, now: 
         with urllib.request.urlopen(request, timeout=20) as response:
             if response.geturl() != CATALOG_URL:
                 raise ModelPolicyError("Unexpected catalog redirect")
-            raw = response.read(MAX_CATALOG_BYTES + 1)
-        if len(raw) > MAX_CATALOG_BYTES:
-            raise ModelPolicyError("Model catalog exceeded its size limit")
-        value = json.loads(raw)
+            raw = _response_body(response, MAX_CATALOG_BYTES)
+        value = _strict_json(raw)
         if not isinstance(value, dict) or not isinstance(value.get("data"), list) or not value["data"]:
             raise ModelPolicyError("Model catalog has no model rows")
         snapshot = {"schema_version": 1, "source": CATALOG_URL, "fetched_at": dt.datetime.fromtimestamp(timestamp, dt.timezone.utc).isoformat(), "sha256": hashlib.sha256(raw).hexdigest(), "data": value["data"]}
         _atomic_json(path, snapshot)
         return snapshot
-    except (OSError, ValueError, urllib.error.URLError) as error:
+    except (OSError, ValueError, HTTPException, urllib.error.URLError) as error:
         raise ModelPolicyError("Fresh OpenRouter catalog unavailable; inference is blocked (no stale or paid fallback)") from error
 
 
@@ -355,20 +410,16 @@ def probe_model(model_name: str, *, port: int | None = None, image: bool = False
             raise TimeoutError("Probe deadline exceeded")
         request = urllib.request.Request(f"http://127.0.0.1:{port}/v1/messages", data=json.dumps(body).encode(), headers=headers)
         with opener.open(request, timeout=remaining) as response:
-            raw = response.read(1024 * 1024 + 1)
-            if len(raw) > 1024 * 1024:
-                raise ModelPolicyError("Oversized probe response")
+            raw = _response_body(response, 1024 * 1024)
             result["http_status"] = response.status
-            return json.loads(raw)
+            return _strict_json(raw)
 
     try:
         if is_local_model(model_name) or gateway:
             request = urllib.request.Request(f"http://127.0.0.1:{port}/_harness/status")
             with opener.open(request, timeout=timeout) as response:
-                raw_status = response.read(65537)
-            if len(raw_status) > 65536:
-                raise ModelPolicyError("Oversized local proxy status")
-            status = json.loads(raw_status)
+                raw_status = _response_body(response, 65536)
+            status = _strict_json(raw_status)
             if gateway:
                 if (not isinstance(status, dict) or status.get("gateway_only") is not True
                         or status.get("gateway_model_protocol") != 1
@@ -396,7 +447,7 @@ def probe_model(model_name: str, *, port: int | None = None, image: bool = False
             content.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": _probe_image(rgb)}})
         messages += [{"role": "assistant", "content": blocks}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": calls[0]["id"], "content": content}]}]
         second = call({"model": "sonnet", "max_tokens": 2048, "stream": False, "messages": messages, "tools": tools, "tool_choice": {"type": "none"}})
-        answer = json.loads("".join(block["text"] for block in _probe_content(second) if block["type"] == "text"))
+        answer = _strict_json("".join(block["text"] for block in _probe_content(second) if block["type"] == "text"))
         if not isinstance(answer, dict):
             raise ModelPolicyError("Probe final JSON must be an object")
         result["tool_roundtrip"] = answer.get("nonce") == nonce
@@ -407,7 +458,7 @@ def probe_model(model_name: str, *, port: int | None = None, image: bool = False
         if error.code == 429:
             result["rate_limit_origin"] = "unknown_upstream_or_fcc_recovery"
         error.close()
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, HTTPException, KeyError, TypeError) as error:
         result["error_type"] = type(error).__name__
         if isinstance(error, TimeoutError):
             result["status"] = "timeout"

@@ -74,7 +74,8 @@ FCC_PYTHON="$PWD/.venv/bin/python" \
 
 Node.js is needed for the Chrome API and DOM fixtures. Artifact integration
 tests additionally need Poppler's `pdftoppm` in a standard installation directory
-and a supported Unicode font; Linux CI installs Poppler and DejaVu. The artifact
+and a supported Unicode font; the approved self-hosted runner image preinstalls
+Poppler and DejaVu, which the fixture job verifies without sudo. The artifact
 launcher uses `HARNESS_ARTIFACT_PYTHON` or the current user's bundled runtime.
 An unavailable artifact interpreter or Node causes explicit test skips. Missing
 libraries in a selected interpreter are failures, not successful verification.
@@ -84,6 +85,15 @@ It allows loopback fixtures and rejects other Python connections, including DNS
 lookups. This is not an OS-wide network sandbox. CI downloads dependencies before
 the guard is active; fixture execution uses synthetic providers and account
 responses, with no live model inference or service credentials.
+
+CI uses the [private runner contract](DEVELOPMENT.md#private-ci-runner-contract):
+the approved k3s pool only, never `syn`, with no GitHub-hosted fallback. Each
+native or FCC fixture job gets its own temporary Python virtual environment;
+native tests must not inherit the fixture job's FCC packages. Python user-site
+imports and inherited Python path/home overrides are disabled. The cleanup step
+removes the job environment, while runner and workspace isolation are verified
+separately by infrastructure. A configured workflow is not evidence that the
+new pool has run successfully; see [CI troubleshooting](TROUBLESHOOTING.md#private-ci-is-queued-rejected-or-using-the-wrong-python-environment).
 
 The optional installed-Claude tests are disabled unless explicitly selected:
 

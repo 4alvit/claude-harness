@@ -244,8 +244,15 @@ key and risk duplicate changes.
 
 The local default store is `.state/coordinator`. SQLite transactions reserve
 job identity, event order and dispatch slots before execution. Detached workers
-survive a coordinator client closing. All connected servers reconcile state and
-dispatch queued work; the stdio server ticks every two seconds while connected.
+survive a coordinator client closing. One initialized stdio client per pool
+holds the permanent `maintenance.lock` kernel lock and reconciles the queue
+every two seconds. Other clients keep their independent protocol connections
+but do not poll the database or hash runtime sources in the background.
+Closing or losing the owner releases its lock; another client takes over.
+An idle owner uses read-only probes, with no empty write transaction or source
+content scan. Unchanged uncertain work retains its reservation and receives a
+full audit on the next maintenance pass after 60 seconds; evidence or ownership
+changes wake it earlier. See [idle operation and measurement](COORDINATOR_PERFORMANCE.md).
 After every client closes, queued work requires a coordinator to reconnect.
 This is a same-host queue, not a multi-machine scheduler.
 
@@ -268,6 +275,13 @@ name or task text. A process disappearing after dispatch is not proof that no
 action occurred. Ambiguous execution is retained as uncertain, never silently
 replayed. Inspect the job/run evidence and actual target before submitting a
 new corrective task. A cancellation request has the same limitation.
+
+JSON and task evidence are read from a single nonblocking regular-file
+descriptor with an enforced byte limit. Symlink/FIFO substitutions, growth
+beyond the limit and in-place changes during a read are rejected. Invalid or
+unreadable evidence cannot establish success or release uncertain ownership;
+inspect the retained run before recovery. The capability summary reports this
+store's queue and runtime status directly, without a second runtime scan.
 
 Separate execution ownership now survives runner failure through the reviewed
 FCC-to-Claude launcher chain. The process-local adapter uses an exec handoff

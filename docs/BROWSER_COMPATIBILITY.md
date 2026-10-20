@@ -1,0 +1,126 @@
+# Browser compatibility checks
+
+Two independent jobs exercise the actual extension and the built Workbench UI.
+Both use the pinned shared pipeline and its isolated Playwright toolchains. The
+`CI gate` requires both jobs, native-core tests and offline fixtures to succeed;
+a missing, failed, skipped or cancelled dependency cannot pass the gate.
+
+## Runner selection and reproducible workflow sources
+
+The browser jobs call local copies of the shared TypeScript workflow and its
+change-scope dependency. The authoritative source remains toolkit commit
+`872b9d2e96f30473e88d378cd1b457e15e11a0d5`; the original references and generated
+SHA-256 hashes are recorded in
+[the workflow lock](../.github/ci-toolkit-workflows.lock.json). This keeps jobs
+under the caller's owner when selecting private runners. Never edit the generated
+`toolkit-*.yml` files directly.
+
+Regenerate or verify the copies with the toolkit's existing
+`scripts/vendor_workflows.py`, its hash-locked generator dependencies, and
+`--toolkit-repository /path/to/toolkit`; add `--check` for read-only verification.
+The toolkit checkout must contain the source commit recorded in the lock.
+
+Linux browser jobs use the existing `CI_RUNNER_MODE` and `CI_RUNNER_LABELS`.
+The final `CI gate` uses `CI_RUNNER_AUTOMATION_LABELS` for trusted private jobs.
+Provisioning and runtime admission remain separate; see [RUNNERS.md](../RUNNERS.md).
+
+### Hosted budget and selected acceptance
+
+`CI_HOSTED_RUNNERS_ENABLED=false` is the explicit policy for exhausted hosted
+minutes. It requires the configured self-hosted/k3s CI reserve and disables hosted
+fallback for the planner and all local required jobs. Missing reserve labels fail
+configuration instead of silently passing or consuming hosted minutes. Private
+manual branch dispatches use that same reserve; this grants no reserve access to
+fork PRs or untrusted public branches.
+
+- With hosted runners disabled, ordinary PRs and pushes select **one Linux
+  extension target and three Linux Workbench targets**.
+- Scheduled/manual runs include extended generations: **three Linux extension
+  targets and 13 Linux Workbench targets**. This also applies to a manual dispatch
+  on the PR branch, so no hosted planner is needed.
+- With the variable unset or `true`, ordinary scope selects **three extension
+  targets and five Workbench targets** across real operating systems. Extended
+  scope selects all **nine extension and 35 Workbench targets**. Existing Linux
+  routing settings remain independent of the hosted budget setting.
+
+Both reusable browser calls require every selected target to pass. The final
+`CI gate` requires their verified `browser-coverage` outputs, checks that the
+budget policy was applied, and lists every omitted target with its actual OS.
+A missing, failed, skipped or cancelled selected job blocks acceptance. Skipped
+Windows/macOS rows have no fabricated platform result and are not described as
+qualified. The inventories and browser/version pins remain intact.
+An explicit documentation-only receipt can pass without browser scenarios, and
+the gate reports that they were not exercised. This requires successful reusable
+checks and an exact empty-scope receipt, not a missing or skipped required job.
+
+The owner explicitly permits reduced Linux acceptance while hosted minutes are
+unavailable. A green current-source Linux run can therefore make this PR ready;
+full Windows/macOS acceptance is deferred until hosted runners are re-enabled.
+Changing the variable is sufficient after this one-time shared-source update.
+
+### Verification on 18 October 2026
+
+The failed Windows/macOS jobs in
+[run 38846729454](https://github.com/4alvit/claude-harness/actions/runs/38846729454)
+never started: GitHub recorded account payment/spending-limit errors, with no
+runner, executed steps or application logs. The macOS job also recorded a
+capacity advisory. These were hosted execution blockers, not successful
+application checks. The complete target inventory remains configured; current
+acceptance follows the explicit hosted-budget policy above.
+
+After integrating main commit `961bba6`, local Apple Silicon testing passed all
+10 extension scenarios in Chromium `156.0.8078.4` and all 20 Workbench scenarios
+in WebKit `27.2`, both from Playwright `1.64.0`. The machine used macOS `26.7.1`
+and Node `26.8.2`; this does not replace the hosted `macos-15`/Node 24 job or
+Windows qualification. Browser transport and API fixtures remained synthetic.
+
+## Workbench
+
+The existing 20 browser scenarios in
+[`result-panels.mjs`](../workbench/ui/tests/result-panels.mjs) run unchanged against
+the bundled production UI. They cover lazy reports and artifacts, inert untrusted
+content, stale responses, session expiry, explicit acceptance and cancellation,
+attention and pagination, plan details, failure review, provider roles, blind
+comparisons, background deliveries, retry identity, UTF-8 limits, five languages,
+mobile layouts and a terminal connection surviving language changes. The 16
+unit/i18n checks remain in the offline fixtures job.
+
+The five required targets in the full inventory are current Chromium, Firefox
+and WebKit on Linux, Chromium on Windows, and WebKit on macOS. Private Linux
+scope selects the three Linux targets, or 13 Linux targets with extended
+generations. Full extended acceptance selects all 35 targets, including three
+pinned browser generations and available branded Chrome/Edge channels. The matrix is
+[`.github/workbench-browser-compatibility.json`](../.github/workbench-browser-compatibility.json).
+These are configured checks, not a claim that every target has already passed.
+
+The HTTP server serves only preloaded, hashed build assets. API and terminal
+responses are synthetic; no provider, personal session or installed native
+service is contacted. Unexpected outbound requests, page errors, skipped tests
+and fixture cleanup failures fail acceptance. Each target retains test events,
+traces, actual browser/version metadata and hashes of the bytes served. This
+checks UI compatibility; native backend integration remains separate.
+
+To reproduce one installed target from the repository root:
+
+```bash
+npm ci --ignore-scripts --prefix workbench/ui
+npm --prefix workbench/ui run build
+CI_PLAYWRIGHT_MODULE=/absolute/path/to/node_modules/playwright \
+CI_BROWSER_ENGINE=firefox \
+CI_BROWSER_DIAGNOSTICS=/absolute/path/to/empty/evidence \
+node workbench/ui/tests/browser-compatibility.mjs
+```
+
+Use `CI_BROWSER_CHANNEL` only for a configured branded Chromium channel. The
+original `npm --prefix workbench/ui run test:browser` command remains available
+for local development with the headless fixture runtime.
+
+## Extension
+
+The [extension acceptance guide](../browser/README.md#browser-acceptance) describes
+its ten scenarios and synthetic native messaging transport. The full inventory
+requires current bundled Chromium on all three operating systems, or three
+pinned Chromium generations per system for extended acceptance: nine targets.
+Private Linux scope selects one current target, or three extended targets.
+This matrix intentionally makes no Firefox, WebKit or branded Chrome extension
+side-loading claim. It does not replace a live native-host integration check.

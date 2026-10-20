@@ -5,9 +5,14 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: "23 7 * * 2"
 
 permissions:
   contents: read
+
+env:
+  PYTHONNOUSERSITE: '1'
 
 concurrency:
   group: tests-${{ github.workflow }}-${{ github.ref }}
@@ -15,7 +20,7 @@ concurrency:
 
 jobs:
   native-core:
-    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
     timeout-minutes: 10
     strategy:
       matrix:
@@ -27,13 +32,33 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: ${{ matrix.python }}
+      - name: Create an isolated Python environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          ci_venv="$(mktemp -d "$RUNNER_TEMP/harness-python.XXXXXX")"
+          printf 'HARNESS_CI_VENV=%s\n' "$ci_venv" >> "$GITHUB_ENV"
+          python -I -m venv "$ci_venv"
+          printf '%s/bin\n' "$ci_venv" >> "$GITHUB_PATH"
+          printf 'PYTHONPATH=\nPYTHONHOME=\n' >> "$GITHUB_ENV"
       - name: Verify native core without FCC or provider packages
         run: |
           python -c 'import importlib.util; assert importlib.util.find_spec("free_claude_code") is None'
           HARNESS_PYTHON="$(command -v python)" bash scripts/test-native.sh -v
+      - name: Remove the job Python environment
+        if: always()
+        shell: bash
+        run: |
+          case "${HARNESS_CI_VENV:-}" in
+            "$RUNNER_TEMP"/harness-python.*) rm -rf -- "$HARNESS_CI_VENV" ;;
+          esac
   fixtures:
-    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
     timeout-minutes: 25
+    env:
+      npm_config_proxy: ''
+      npm_config_https_proxy: ''
+      npm_config_registry: https://registry.npmjs.org
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -41,12 +66,21 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.14.7'
+      - name: Create an isolated Python environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          ci_venv="$(mktemp -d "$RUNNER_TEMP/harness-python.XXXXXX")"
+          printf 'HARNESS_CI_VENV=%s\n' "$ci_venv" >> "$GITHUB_ENV"
+          python -I -m venv "$ci_venv"
+          printf '%s/bin\n' "$ci_venv" >> "$GITHUB_PATH"
+          printf 'PYTHONPATH=\nPYTHONHOME=\n' >> "$GITHUB_ENV"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
       - name: Validate documentation and language entry points
         run: python scripts/docs.py check
-      - name: Install fixture dependencies
+      - name: Install isolated fixture dependencies
         run: |
           if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
             sudo apt-get update -qq
@@ -56,10 +90,14 @@ jobs:
               command -v "$tool" >/dev/null || { echo "ARC image lacks required fixture tool: $tool" >&2; exit 1; }
             done
           fi
+          command -v pdftoppm pdftotext tmux soffice fc-match
+          test "$(fc-match --format '%{family}' 'DejaVu Sans')" = 'DejaVu Sans'
           SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0 python -m pip install -r requirements-test.txt
       - name: Install the pinned headless fixture runtime
         working-directory: headless
         run: |
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+          export NO_PROXY='*' no_proxy='*'
           npm ci --ignore-scripts
           if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
             npx --no-install playwright install --with-deps chromium --only-shell
@@ -68,20 +106,106 @@ jobs:
           fi
       - name: Install pinned static REA runtime
         working-directory: reverse
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        run: |
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+          export NO_PROXY='*' no_proxy='*'
+          npm ci --ignore-scripts --no-audit --no-fund
       - name: Build workbench terminal UI
         working-directory: workbench/ui
         run: |
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+          export NO_PROXY='*' no_proxy='*'
           npm ci --ignore-scripts
           npm run check
           npm run build
-          npm run test:browser
       - name: Run offline fixtures
         run: |
           FCC_PYTHON="$(command -v python)"
           export FCC_PYTHON
           export HARNESS_ARTIFACT_PYTHON="$FCC_PYTHON"
-          export HARNESS_TEST_SOFFICE="$(command -v soffice)"
+          HARNESS_TEST_SOFFICE="$(command -v soffice)"
+          export HARNESS_TEST_SOFFICE
           export HARNESS_TEST_HEADLESS=1
           export HARNESS_TEST_REA=1
           bash scripts/test.sh -v
+      - name: Remove the job Python environment
+        if: always()
+        shell: bash
+        run: |
+          case "${HARNESS_CI_VENV:-}" in
+            "$RUNNER_TEMP"/harness-python.*) rm -rf -- "$HARNESS_CI_VENV" ;;
+          esac
+
+  browser-compatibility:
+    name: Extension browser acceptance
+    uses: ./.github/workflows/toolkit-typescript-ci-872b9d2e96f30473e88d378cd1b457e15e11a0d5.yml
+    permissions:
+      contents: read
+    with:
+      node-version: '24'
+      run-node-ci: false
+      browser-matrix-file: .github/browser-compatibility.json
+      browser-prepare-command: node --check browser/acceptance.cjs
+      browser-test-command: node browser/acceptance.cjs
+      browser-extended: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+
+  workbench-browser:
+    name: Workbench browser acceptance
+    uses: ./.github/workflows/toolkit-typescript-ci-872b9d2e96f30473e88d378cd1b457e15e11a0d5.yml
+    permissions:
+      contents: read
+    with:
+      node-version: '24'
+      run-node-ci: false
+      browser-matrix-file: .github/workbench-browser-compatibility.json
+      browser-evidence-prefix: workbench-browser
+      browser-prepare-command: npm ci --ignore-scripts --prefix workbench/ui && npm --prefix workbench/ui run build
+      browser-test-command: node workbench/ui/tests/browser-compatibility.mjs
+      browser-extended: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+
+  ci-gate:
+    name: CI gate
+    if: ${{ !cancelled() }}
+    needs: [native-core, fixtures, browser-compatibility, workbench-browser]
+    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_AUTOMATION_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
+    timeout-minutes: 5
+    steps:
+      - name: Require every check
+        env:
+          CHECK_RESULTS: ${{ toJSON(needs) }}
+          CI_HOSTED_RUNNERS_ENABLED: ${{ vars.CI_HOSTED_RUNNERS_ENABLED }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          results = json.loads(os.environ['CHECK_RESULTS'])
+          if set(results) != {'native-core', 'fixtures', 'browser-compatibility', 'workbench-browser'}:
+              raise SystemExit('Required check inventory differs')
+          failed = {name: job['result'] for name, job in results.items() if job['result'] != 'success'}
+          if failed:
+              raise SystemExit(f'Required checks did not succeed: {failed}')
+          summary = ['## Selected browser acceptance', '']
+          for name in ('browser-compatibility', 'workbench-browser'):
+              raw = results[name].get('outputs', {}).get('browser-coverage', '')
+              try:
+                  coverage = json.loads(raw)
+              except (TypeError, ValueError):
+                  raise SystemExit(f'{name}: missing browser coverage receipt') from None
+              documentation_only = {'schema': 1, 'status': 'documentation-only', 'selectedTargetIds': [], 'skippedTargets': []}
+              if coverage == documentation_only:
+                  summary.extend([f'{name}: documentation-only; browser scenarios were not exercised.', ''])
+                  continue
+              if not isinstance(coverage, dict) or coverage.get('schema') != 1 or coverage.get('status') != 'selected-targets-passed' or not coverage.get('selectedTargetIds') or not isinstance(coverage.get('skippedTargets'), list):
+                  raise SystemExit(f'{name}: incomplete browser coverage receipt')
+              if os.environ.get('CI_HOSTED_RUNNERS_ENABLED') == 'false' and (coverage.get('hostedRunnersEnabled') is not False or coverage.get('platformScope') != 'linux'):
+                  raise SystemExit(f'{name}: hosted budget policy was not applied')
+              summary.append(f"{name}: {len(coverage['selectedTargetIds'])} selected targets passed.")
+              for target in coverage['skippedTargets']:
+                  summary.append(f"- Skipped: {target['id']} ({target['os']}; {target['reason']}).")
+              summary.append('')
+          text = '\n'.join(summary) + '\n'
+          print(text)
+          if os.environ.get('GITHUB_STEP_SUMMARY'):
+              with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as output:
+                  output.write(text)
+          PYTHON

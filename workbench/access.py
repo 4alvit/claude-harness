@@ -28,7 +28,7 @@ def server_health(port):
             if isinstance(result, dict) and result.get("service") == "harness-workbench" and result.get("status") == "ready":
                 return {"service": result["service"], "status": result["status"],
                         "version": str(result.get("version", "unknown"))[:32], "pid": result.get("pid")}
-    except (OSError, ValueError, HTTPException):
+    except (OSError, ValueError, HTTPException, RecursionError):
         pass
     return None
 
@@ -66,7 +66,7 @@ def connection_url(state, port, *, lan=False):
         raise RuntimeError(messages.get(error.code, f"Workbench refused the connection exchange (HTTP {error.code}).")) from None
     except urllib.error.URLError:
         raise RuntimeError("Cannot connect to Workbench. Start it with bin/workbench-service start.") from None
-    except (OSError, HTTPException):
+    except (OSError, HTTPException, ValueError, RecursionError):
         raise RuntimeError("Workbench returned an incomplete or invalid connection response. Run bin/workbench doctor.") from None
     ticket = payload.get("ticket") if isinstance(payload, dict) else None
     if not isinstance(ticket, str) or len(ticket) != 43 or not all(c.isalnum() or c in "-_" for c in ticket):
