@@ -19,6 +19,8 @@ Optional [ARTEMIS Android tools](docs/ARTEMIS.md) add scoped device observation 
 
 [Measure evidence output and compare native/FCC results](docs/EVIDENCE_EFFICIENCY.md).
 
+[Temporary model offers](docs/TEMPORARY_MODEL_ROUTES.md): verify price and expiry, test the route and preserve the normal provider.
+
 [Source beta previews and integrity checks](docs/RELEASES.md) describe what a preview includes and what still needs release qualification.
 
 ## Start here

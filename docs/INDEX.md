@@ -48,6 +48,10 @@ remain the worker's default guidance.
   reports, request/route provenance, isolated OmniRoute pilot, installation,
   comparison protocol and recovery without changing native/local defaults.
 
+- [Temporary model offers](TEMPORARY_MODEL_ROUTES.md): verify promotional
+  pricing and UTC expiry, qualify a route, configure a bounded routing lease
+  and preserve the baseline when temporary preference ends.
+
 - [UnoRouter synthetic pilot](UNOROUTER_PILOT.md): optional catalog inspection,
   exact model/group selection, zero-price preflight, private credential setup,
   deterministic protocol probes and troubleshooting without default-route changes.

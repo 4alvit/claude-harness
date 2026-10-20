@@ -17,6 +17,7 @@ from free_claude_code.config.loader import compose_settings_snapshot
 from model_policy import ModelPolicyError, custom_headers, known_model_ref, is_local_model
 from gateway_policy import is_gateway_model, worker_environment
 import launch_lifetime
+import temporary_model_policy as temporary
 
 PROVIDER_SELECTOR_VARIABLES = (
     "CLAUDE_CODE_USE_BEDROCK",
@@ -75,17 +76,23 @@ def build_harness_env(*, proxy_root_url, auth_token, base_env):
     for variable in INHERITED_CUSTOMIZATION_VARIABLES:
         environment.pop(variable, None)
     environment.update(ISOLATION_ENVIRONMENT)
-    if is_local_model(model) or is_gateway_model(model):
+    is_temporary = temporary.is_temporary(model)
+    if is_local_model(model) or is_gateway_model(model) or is_temporary:
         for variable in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
             environment.pop(variable, None)
         environment.update(NO_PROXY="127.0.0.1,localhost,::1", no_proxy="127.0.0.1,localhost,::1")
-    if is_local_model(model):
-        from local_model_runtime import CONTEXT_LENGTH, MAX_COMPLETION_TOKENS
-        # Local inference has a smaller, explicitly provisioned context window.
-        # Never inherit proxy routing or an output/thinking budget from a cloud run.
-        environment.update(CLAUDE_CODE_MAX_OUTPUT_TOKENS=str(MAX_COMPLETION_TOKENS), MAX_THINKING_TOKENS="0",
-                           CLAUDE_CODE_DISABLE_THINKING="1", CLAUDE_CODE_MAX_CONTEXT_TOKENS=str(CONTEXT_LENGTH),
-                           CLAUDE_CODE_AUTO_COMPACT_WINDOW=str(CONTEXT_LENGTH),
+    if is_local_model(model) or is_temporary:
+        if is_temporary:
+            lease = temporary.find(model, path=base_env.get(temporary.CONFIG_ENV))
+            context_length, completion_tokens = lease["context_length"], lease["max_completion_tokens"]
+        else:
+            from local_model_runtime import CONTEXT_LENGTH, MAX_COMPLETION_TOKENS
+            context_length, completion_tokens = CONTEXT_LENGTH, MAX_COMPLETION_TOKENS
+        # These routes have a smaller, explicitly provisioned context window.
+        # Never inherit proxy routing or an output/thinking budget from another run.
+        environment.update(CLAUDE_CODE_MAX_OUTPUT_TOKENS=str(completion_tokens), MAX_THINKING_TOKENS="0",
+                           CLAUDE_CODE_DISABLE_THINKING="1", CLAUDE_CODE_MAX_CONTEXT_TOKENS=str(context_length),
+                           CLAUDE_CODE_AUTO_COMPACT_WINDOW=str(context_length),
                            NO_PROXY="127.0.0.1,localhost,::1", no_proxy="127.0.0.1,localhost,::1")
     environment["CLAUDE_HARNESS_CLI_MODE"] = mode
     environment["ANTHROPIC_CUSTOM_HEADERS"] = headers
