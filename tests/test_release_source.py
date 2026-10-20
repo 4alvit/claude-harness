@@ -42,11 +42,17 @@ class SourceReleaseTests(unittest.TestCase):
         self.commit = self.command("rev-parse", "HEAD").strip()
         self.bundle = self.root / "bundle"
 
-    def command(self, *args):
+    def command(self, *args, input_data=None):
         env = dict(os.environ, GIT_AUTHOR_DATE="2026-10-20T10:00:00+0000",
-                   GIT_COMMITTER_DATE="2026-10-20T10:00:00+0000")
-        return subprocess.check_output(
-            ["git", "-C", str(self.repo), *args], env=env, text=True, stderr=subprocess.DEVNULL)
+                   GIT_COMMITTER_DATE="2026-10-20T10:00:00+0000",
+                   GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_COUNT="0")
+        with tempfile.TemporaryFile() as request:
+            if input_data is not None:
+                request.write(input_data)
+                request.seek(0)
+            return subprocess.check_output(
+                ["git", "-C", str(self.repo), *args], stdin=request,
+                env=env, text=True, stderr=subprocess.DEVNULL)
 
     def build(self):
         return release.build(self.repo, self.commit, "0.1.0-beta.3", self.bundle)
@@ -135,14 +141,15 @@ class SourceReleaseTests(unittest.TestCase):
         self.assertFalse(self.bundle.exists())
 
     def test_large_batch_completes_without_duplex_pipe_deadlock(self):
-        sources = self.repo / "sources"
-        sources.mkdir()
-        for number in range(1024):
-            (sources / f"file-{number:04}.txt").write_text(f"source {number}\n", encoding="utf-8")
-        (sources / "large.txt").write_bytes(b"large source fixture\n" * 8192)
-        self.command("add", "sources")
-        self.command("-c", "commit.gpgsign=false", "commit", "-qm", "Batch exceeds pipe capacity")
-        self.commit = self.command("rev-parse", "HEAD").strip()
+        # A real large Git tree without 1024 checkout writes or commit hooks.
+        blob = self.command("hash-object", "-w", "--stdin",
+                            input_data=b"synthetic source\n" * 128).strip()
+        large = self.command("hash-object", "-w", "--stdin",
+                             input_data=b"large source fixture\n" * 8192).strip()
+        entries = "".join(f"100644 blob {blob}\tfile-{number:04}.txt\n" for number in range(1024))
+        entries += f"100644 blob {large}\tlarge.txt\n"
+        tree = self.command("mktree", input_data=entries.encode("ascii")).strip()
+        self.commit = self.command("commit-tree", tree, "-m", "Batch exceeds pipe capacity").strip()
         with tempfile.TemporaryFile() as log:
             process = subprocess.Popen(
                 [os.sys.executable, release.__file__, "build", "--repo", str(self.repo),
@@ -162,7 +169,7 @@ class SourceReleaseTests(unittest.TestCase):
                     process.wait(timeout=5)
             log.seek(0)
             self.assertEqual(process.returncode, 0, log.read().decode(errors="replace"))
-        self.assertEqual(release.verify(self.bundle)["files"], 1028)
+        self.assertEqual(release.verify(self.bundle)["files"], 1025)
 
     def test_git_timeout_is_reported_as_release_error(self):
         with mock.patch.object(release.subprocess, "run",
