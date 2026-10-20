@@ -24,6 +24,7 @@ OWNER = "claude-harness-artemis-v1"
 DEPENDENCIES = {"adbutils": "2.12.0", "mcp": "1.29.0", "pillow": "12.3.0"}
 ROOT = Path(__file__).resolve().parents[1]
 CHILDREN = {"runtime", "python", "cache", "installation.json", "runtime.lock"}
+MAX_COMMAND_OUTPUT_BYTES = 16 * 1024 * 1024
 
 
 class LifecycleError(ValueError):
@@ -36,15 +37,26 @@ class _Interrupted(BaseException):
 
 
 @contextmanager
-def _interrupt_cleanup():
+def _interrupt_cleanup(*, defer: bool = False):
     previous = {}
+    requested = None
+
     def stop(signum, _frame):
-        raise _Interrupted(signum)
+        nonlocal requested
+        if not defer:
+            raise _Interrupted(signum)
+        requested = requested or signum
+
+    def checkpoint():
+        if requested is not None:
+            raise _Interrupted(requested)
+
     try:
         if threading.current_thread() is threading.main_thread():
             for signum in (signal.SIGINT, signal.SIGTERM):
                 previous[signum] = signal.signal(signum, stop)
-        yield
+        yield checkpoint
+        checkpoint()
     finally:
         for signum, handler in previous.items():
             signal.signal(signum, handler)
@@ -152,41 +164,85 @@ def _environment(managed: Path | None = None) -> dict[str, str]:
     return env
 
 
-def _command(argv: list[str], *, cwd: Path, env: dict[str, str], timeout: float = 900) -> str:
-    """No shell; bound time/output and kill the complete group on interruption."""
-    process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               start_new_session=True)
-    output = bytearray()
-    deadline = time.monotonic() + timeout
+def _require_process_controls() -> None:
+    if (not callable(getattr(os, "waitid", None))
+            or any(not hasattr(os, name) for name in ("P_PID", "WEXITED", "WNOHANG", "WNOWAIT"))):
+        raise LifecycleError(
+            "ARTEMIS setup requires waitid/WNOWAIT process controls "
+            "(Python 3.13+ on macOS; Python 3.11+ on Linux)")
+
+
+def _stop_command(process) -> None:
+    """Signal only a still-owned group, before its leader can be reaped."""
+    if process.returncode is not None:
+        return
     try:
-        with selectors.DefaultSelector() as selector:
-            selector.register(process.stdout, selectors.EVENT_READ)
-            while selector.get_map():
+        os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    except OSError as exc:
+        raise LifecycleError("ARTEMIS setup child ownership is unconfirmed; no process was signalled") from exc
+    group_failure = None
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except OSError as exc:
+        group_failure = exc
+        try:
+            os.kill(process.pid, signal.SIGKILL)
+        except OSError:
+            pass
+    try:
+        process.wait(timeout=3)
+    except subprocess.TimeoutExpired as exc:
+        raise LifecycleError("ARTEMIS setup child cleanup exceeded three seconds; termination is unconfirmed") from exc
+    if group_failure is not None:
+        raise LifecycleError("ARTEMIS setup child was reaped, but process-group termination is unconfirmed") from group_failure
+
+
+def _command(argv: list[str], *, cwd: Path, env: dict[str, str], timeout: float = 900) -> str:
+    """Bound local command time/output and retain ownership through cleanup."""
+    _require_process_controls()
+    # A signal during Popen must not prevent its returned child from being owned.
+    # Repeated signals also cannot abandon cleanup. Threaded hosts own signals.
+    with _interrupt_cleanup(defer=True) as checkpoint:
+        checkpoint()
+        process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   start_new_session=True)
+        output = bytearray()
+        deadline = time.monotonic() + timeout
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                while selector.get_map():
+                    checkpoint()
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(argv[0], timeout)
+                    for key, _ in selector.select(min(remaining, 0.1)):
+                        chunk = os.read(key.fileobj.fileno(), 65536)
+                        if not chunk:
+                            selector.unregister(key.fileobj)
+                        else:
+                            output.extend(chunk)
+                            if len(output) > MAX_COMMAND_OUTPUT_BYTES:
+                                raise LifecycleError("ARTEMIS setup command exceeded its output limit")
+            # Preserve the leader's PID/PGID until the final group signal.
+            while os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+                checkpoint()
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise subprocess.TimeoutExpired(argv[0], timeout)
-                for key, _ in selector.select(remaining):
-                    chunk = os.read(key.fileobj.fileno(), 65536)
-                    if not chunk:
-                        selector.unregister(key.fileobj)
-                    else:
-                        output.extend(chunk)
-                        if len(output) > 16 * 1024 * 1024:
-                            raise LifecycleError("ARTEMIS setup command exceeded its output limit")
-        process.wait(timeout=max(0.001, deadline - time.monotonic()))
+                time.sleep(min(remaining, 0.05))
+        finally:
+            try:
+                _stop_command(process)
+            finally:
+                process.stdout.close()
+        checkpoint()
         if process.returncode:
             raise LifecycleError("ARTEMIS setup command failed; check Git/uv availability and direct network access")
         return output.decode("utf-8", errors="replace").strip()
-    except BaseException:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.wait()
-        raise
-    finally:
-        process.stdout.close()
 
 
 def _validate_git_config(runtime: Path) -> None:
@@ -210,6 +266,7 @@ def _validate_git_config(runtime: Path) -> None:
 
 
 def install(root: Path = ROOT) -> dict:
+    _require_process_controls()
     managed = _state(root, create=True)
     with _lease(managed):
         receipt = _receipt(managed)

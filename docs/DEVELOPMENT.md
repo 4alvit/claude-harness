@@ -264,7 +264,13 @@ Merge only through the approved review process with required checks satisfied.
 Pushing or merging does not update running MCP/proxy processes, deploy source
 on another machine, or publish an installable package. Follow the
 [upgrade procedure](INSTALLATION.md#upgrade-an-existing-installation) for each
-installation. The repository has no package-version/tag release mechanism to
-invoke; adding one is a separate change.
+installation.
+
+For reproducible source previews, use the separately reviewed
+[source beta procedure](RELEASES.md). It builds and verifies an archive from an
+exact commit and publishes it only through an explicit maintainer action.
+A prerelease preview may identify unmerged code and pending CI; it does not
+satisfy the merge gate above, qualify a platform or update an installation.
+There is no automatic package publication or promotion to RC/stable.
 
 Optional live fixtures use `HARNESS_TEST_HEADLESS=1` and `HARNESS_TEST_SOFFICE=/absolute/path/to/soffice`. CI installs these runtimes and runs their local fixtures; it does not call public models. The delivery corpus runner is a separate explicit evaluation command, never an implicit part of ordinary tests.

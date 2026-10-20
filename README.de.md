@@ -19,6 +19,8 @@ Die optionale [ARTEMIS-Integration für Android](docs/ARTEMIS.md) ergänzt `mobi
 
 [Evidence-Ausgabe messen und native/FCC vergleichen](docs/EVIDENCE_EFFICIENCY.md) — Anleitung auf Englisch.
 
+[Quellcode-Betas und Integritätsprüfung](docs/RELEASES.md) erläutern den Inhalt der Vorschau und die noch ausstehende Release-Qualifizierung (auf Englisch).
+
 ## Einstieg
 
 - [Installation auf Deutsch](docs/i18n/de/INSTALLATION.md) und [Betrieb und Fehlerbehebung](docs/i18n/de/OPERATIONS.md).

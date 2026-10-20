@@ -19,6 +19,8 @@ Optional [ARTEMIS Android tools](docs/ARTEMIS.md) add scoped device observation 
 
 [Measure evidence output and compare native/FCC results](docs/EVIDENCE_EFFICIENCY.md).
 
+[Source beta previews and integrity checks](docs/RELEASES.md) describe what a preview includes and what still needs release qualification.
+
 ## Start here
 
 - **Only Claude Code installed?** Follow the [native operator guide](docs/NATIVE_CLAUDE.md).
