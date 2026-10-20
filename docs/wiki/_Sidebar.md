@@ -7,5 +7,6 @@
 - [Operations](Operations.md)
 - [Languages](Languages.md)
 - [Development](Development.md)
+- [Harness experiments](../HARNESS_EXPERIMENTS.md)
 - [FAQ](FAQ.md)
 - [Full index](../INDEX.md)
