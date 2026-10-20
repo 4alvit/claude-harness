@@ -193,6 +193,25 @@ class ServiceProfileTests(unittest.TestCase):
         with self.assertRaises(common.IntegrationError):
             common.bounded_command([sys.executable, '-c', "print('x'*4096)"], timeout=3, limit=1024)
 
+    def test_bounded_command_retries_temporary_write_without_losing_input(self):
+        data = bytes(range(256)) * 1000
+        program = ("import hashlib,sys; sys.stdout.write('r'*120000); sys.stdout.flush(); "
+                   "data=sys.stdin.buffer.read(); print(hashlib.sha256(data).hexdigest())")
+        original_write = os.write
+        attempts = []
+
+        def temporarily_unavailable(fd, pending):
+            attempts.append(bytes(pending))
+            if len(attempts) <= 2:
+                raise BlockingIOError(errno.EAGAIN, 'Synthetic nonblocking write backpressure')
+            return original_write(fd, pending)
+
+        with mock.patch.object(common.os, 'write', side_effect=temporarily_unavailable):
+            result = common.bounded_command([sys.executable, '-c', program], input_data=data,
+                                            timeout=3, limit=150000)
+        self.assertEqual(attempts[:3], [data[:4096]] * 3)
+        self.assertEqual(result, b'r' * 120000 + hashlib.sha256(data).hexdigest().encode() + b'\n')
+
     def test_bounded_command_retries_stale_writability_without_losing_bytes(self):
         payload = bytes(range(251)) * 97
         write = os.write

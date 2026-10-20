@@ -81,6 +81,8 @@ remain the worker's default guidance.
 - [Workbench attention](WORKBENCH_ATTENTION.md): cross-project review queue,
   observed wait reasons and output timing, durable failure-review notes, scope,
   upgrades and troubleshooting.
+- [Weekly upstream review, 19 October 2026](UPSTREAM_REVIEW_2026_10_19.md): source-verified shortlist, adoption decisions and implementation limits.
+- [Evidence output efficiency](EVIDENCE_EFFICIENCY.md): verified byte accounting, an offline comparison and low-context task guidance.
 - [Upstream review, 12 October 2026](UPSTREAM_REVIEW_2026_10_12.md): today's
   source snapshot, FCC compatibility gaps, context-mode overlap and bounded
   follow-up experiments; separates proposals from installed capabilities.

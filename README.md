@@ -17,6 +17,8 @@ Native Claude does not require FCC, OpenCode, agy or a gateway.
 
 Optional [ARTEMIS Android tools](docs/ARTEMIS.md) add scoped device observation and interaction through `mobile-observe` and `mobile`. They require explicit installation and target configuration; default profiles and worker context stay unchanged.
 
+[Measure evidence output and compare native/FCC results](docs/EVIDENCE_EFFICIENCY.md).
+
 ## Start here
 
 - **Only Claude Code installed?** Follow the [native operator guide](docs/NATIVE_CLAUDE.md).
