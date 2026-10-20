@@ -17,6 +17,7 @@ LIBRARY_ROOT = str(Path(__file__).resolve().parents[1] / "lib")
 if LIBRARY_ROOT not in sys.path:
     sys.path.insert(0, LIBRARY_ROOT)
 import evidence_receipts
+import liveness_store
 from nofollow import open_directory_component
 
 MAX_FILE = 8 * 1024**2
@@ -438,6 +439,9 @@ class Session:
 
     def call(self, name, value, *, admit=None):
         value = arguments(name, value)
+        budget = liveness_store.evidence_budget(self.artifacts)
+        if budget is not None:
+            liveness_store.reserve_tool(**budget)
         if self.calls >= SESSION_CALLS or self.output_bytes >= SESSION_OUTPUT:
             fail("SESSION_LIMIT", "Evidence session budget is exhausted; use a bounded follow-up, not an unbounded dump.")
         self.calls += 1
@@ -449,6 +453,11 @@ class Session:
             fail("SESSION_LIMIT", "Returning this evidence would exceed the 256 KiB session budget; request a smaller page.")
         if admit is not None:
             admit(result)
+        if budget is not None:
+            # Reserve before writing a receipt or exposing the response. A
+            # failed write still consumes its reservation; retries do not
+            # silently refund uncertain work.
+            liveness_store.reserve_tool(**budget, output_bytes=size)
         # Keep machine-verifiable receipts separate from worker-authored reports.
         # Failed persistence means this response is not admitted or counted.
         try:

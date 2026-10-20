@@ -65,6 +65,13 @@ def build_harness_env(*, proxy_root_url, auth_token, base_env):
     if not known_model_ref(model):
         raise ModelPolicyError("The harness launcher requires a reviewed CLAUDE_HARNESS_MODEL")
     headers = custom_headers({"fcc_model": model}, run_id)
+    nonce = base_env.get("CLAUDE_HARNESS_LIVENESS_NONCE")
+    if nonce is not None:
+        import liveness_store
+        activity = liveness_store.snapshot(run_id, nonce)
+        if activity["model"] != model or activity["sealed"]:
+            raise ModelPolicyError("Liveness routing is sealed or differs from the selected model")
+        headers += "\n" + liveness_store.HEADER + ": " + nonce
     environment = fcc_build_env(proxy_root_url=proxy_root_url, auth_token=auth_token,
                                 base_env=worker_environment(base_env, require_config=is_gateway_model(model)))
     # These switches select a different Claude transport even when an

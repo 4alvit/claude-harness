@@ -1,5 +1,72 @@
 # Validation records
 
+## 2026-10-20 — bounded liveness observation and one read-only retry
+
+The opt-in [output watchdogs and retry controller](RUN_LIVENESS.md) passed a
+guarded full suite with **1,943 tests: 1,936 passed and seven optional skips**,
+exit 0, in 415.110 seconds. All 24 frozen source, test and documentation file
+hashes and modes matched after the run. The skipped environments were
+LibreOffice (three), installed REA (three) and Serena (one). Installed Claude
+CLI coverage was enabled:
+
+```bash
+HARNESS_TEST_CLAUDE_CLI="$(command -v claude)" \
+FCC_PYTHON="/absolute/path/to/reviewed/fcc/python" \
+bash scripts/test.sh -v
+```
+
+A separate installed-Claude 2.1.267 loopback lane passed 18 tests in 11.915
+seconds. These overlap the full suite and are not additional unique tests.
+Synthetic checks and independent source reviews cover output classification,
+stale observations, monotonic deadlines, sealed admission, positive closure
+acknowledgements, conserved budgets and refusal to repeat work after invalid
+evidence, changed inputs or uncertain termination. Earlier interrupted runs
+do not count as final acceptance.
+
+The isolated live MiniMax canary used controller
+`liveness-known-readonly-20261020` and run `20261020T152832Z-1f931e43`.
+It completed with exit 0 in **15.728134 seconds**, using one attempt and no
+retry. Independent review confirmed the exact 101-byte source and citation:
+the function named `smallest` used `max`, contradicting its docstring. The
+model correctly described `[2, 5]` producing `5` as a conclusion from the
+source, explicitly stating that no code or tests were executed. Its retained
+`task_outcome: partial` was not rewritten into a claim of complete testing.
+
+All four requests returned HTTP 200 and completed. The observations contained
+19 thinking, six text and six tool-delta events; these are event counts, not
+token counts or distinct tool calls. Admission was sealed, all four local
+stream closes were acknowledged, and the owned worker group stopped.
+The shared ledger recorded four of 20 permitted dispatches, two of eight
+evidence calls and 1,607 of 16,384 permitted evidence payload bytes.
+Its 557,056 reserved tokens are a worst-case exposure bound, not measured
+usage or a bill. The owned test proxy was stopped after the trial.
+
+This live check establishes the successful first-attempt path and its
+telemetry. It did **not** exercise a live timeout followed by a retry;
+that transition has deterministic test coverage only. Local closure does not
+prove that remote computation or billing stopped. Thinking indicates activity,
+not correct reasoning. Timing is observed after FCC conversion, not at the
+raw provider. Independent semantic acceptance is retained separately from the
+worker's report.
+
+Private evidence is retained under `harness-liveness-20261020`:
+`frozen-v3-manifest.json`, `full-suite-v3-result.json`, `canary-result.json`
+and `canary-independent-review.json`. The full-suite log SHA-256 is
+`996c1cdd8e0bd9323bc79183511d04a479d134a7e4a5e738bac262a2b5abd9b9`;
+the source manifest SHA-256 is
+`6c342e29a6874d7f7a678721daeabf3341ed988f322cfd124563a3ab31f30399`.
+This validation record was added afterward; executable source remained
+unchanged.
+
+The production installation and the held portfolio queue were not changed
+by this trial. At the preceding PR #43 head `20806621`, five GitHub jobs in
+run `39425018929` remained queued for `private-22cf6f3cf955-ci`, with no assigned
+runner. Retained infrastructure records describe an intentional pool hold;
+current Kubernetes limits were not independently read back. Those jobs had
+not executed and are not evidence of CI acceptance. Pool qualification belongs
+to the existing infrastructure owner; this work did not alter its limits or
+run a worker on `syn`.
+
 ## 2026-10-20 — experimental reasoning capacity preset
 
 This separate source revision adds explicit

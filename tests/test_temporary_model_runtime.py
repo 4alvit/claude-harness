@@ -22,7 +22,7 @@ from free_claude_code.config.settings import Settings
 class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
     setUp = policy_tests.TemporaryPolicyTests.setUp
     async def exercise(self, *, status=200, provider='ollama_cloud', request_fields=None, return_reasoning=False,
-                       capacity_preset='conservative'):
+                       capacity_preset='conservative', streaming_transport=False):
         if provider == 'open_router':
             row = {'id': 'test/promotional:free', 'pricing': {'prompt': '0', 'completion': '0'},
                    'architecture': {'input_modalities': ['text', 'image'], 'output_modalities': ['text']},
@@ -49,6 +49,13 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 chunks.insert(0, {**chunk, 'choices': [{'index': 0, 'delta': {
                     'role': 'assistant', 'reasoning': 'synthetic reasoning marker'}, 'finish_reason': None}]})
             body = ''.join('data: ' + json.dumps(value) + '\n\n' for value in chunks) + 'data: [DONE]\n\n'
+            if streaming_transport:
+                class Stream(httpx2.AsyncByteStream):
+                    async def __aiter__(self):
+                        yield body.encode()
+                    async def aclose(self):
+                        pass
+                return httpx2.Response(200, headers={'content-type': 'text/event-stream'}, stream=Stream())
             return httpx2.Response(200, headers={'content-type': 'text/event-stream'}, content=body.encode())
         original = runtime.TemporaryTransport
         def transport(current):
