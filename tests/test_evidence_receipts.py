@@ -222,8 +222,9 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(smaller["claims"][0]["citations"][0]["quote"], text)
 
     def test_inspection_with_repeated_long_paths_returns_small_invalid_export(self):
-        source = receipts._verified(self.artifacts)[0]["sources"][self.source_id]
-        states = [{"session_id": f"{session:032x}", "sources": {
+        state = receipts._verified(self.artifacts)[0]
+        source = state["sources"][self.source_id]
+        states = [{**state, "session_id": f"{session:032x}", "sources": {
             f"{index:064x}": {**source, "source_path": "/" + "private-path/" * 250}
             for index in range(32)}} for session in range(4)]
         self.assertGreater(len(receipts.encoded(receipts._inspection(states))), receipts.MAX_EXPORT_BYTES)

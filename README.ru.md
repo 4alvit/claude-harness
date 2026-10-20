@@ -17,6 +17,8 @@
 моделью на Apple Silicon macOS. Для native-режима не нужны FCC, OpenCode, agy
 или отдельный шлюз.
 
+[Измерение объёма evidence и сравнение native/FCC](docs/EVIDENCE_EFFICIENCY.md) — руководство на английском.
+
 ## С чего начать
 
 - **Установлен только Claude Code?** Откройте [русское руководство установки](docs/i18n/ru/INSTALLATION.md) и [полный native-справочник](docs/NATIVE_CLAUDE.md).

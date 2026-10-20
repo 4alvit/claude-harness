@@ -6,6 +6,21 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — evidence efficiency and portable evaluation
+
+- Recompute admitted evidence response counts, canonical UTF-8 payload bytes and
+  unique returned source bytes from verified receipts. Expose the numeric usage
+  in the existing coordinator result; missing or invalid evidence stays unknown.
+- Add an offline, exact-line comparison of complete reading and focused retrieval.
+  No model requests, dependencies, worker prompt or JavaScript changes are needed.
+- Extend the frozen delivery evaluator to explicitly selected native Claude and
+  FCC, with a no-execution matrix plan and recorded backend/authentication intent.
+  Preserve the corpus and prompt contract; retain failed attempts and bounded
+  controller cleanup. Evaluator v3 results remain separate from historical v2.
+- Publish the weekly source review, usage guide and measured SVG comparison.
+- Retry transient backpressure when writing to a local provider's nonblocking
+  stdin, retaining pending bytes and the original deadline while draining output.
+
 ## Unreleased — installation recovery, languages and documentation
 
 - Add a real Workbench task-form screenshot and perspective hero to the five

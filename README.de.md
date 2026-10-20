@@ -15,6 +15,8 @@ Code-Reviews und eine optionale Workbench im Browser.
 ausdrücklich gewählte kostenlose Cloud-Routen und ein optionales lokales Modell
 auf Apple Silicon. Der native Betrieb benötigt weder FCC noch OpenCode, agy oder Gateway.
 
+[Evidence-Ausgabe messen und native/FCC vergleichen](docs/EVIDENCE_EFFICIENCY.md) — Anleitung auf Englisch.
+
 ## Einstieg
 
 - [Installation auf Deutsch](docs/i18n/de/INSTALLATION.md) und [Betrieb und Fehlerbehebung](docs/i18n/de/OPERATIONS.md).
