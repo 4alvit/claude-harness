@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 540" role="img" aria-labelledby="title description">
+  <title id="title">Bounded strategy experiments with a fixed goal</title>
+  <desc id="description">A host freezes the goal, source revision, checks, permissions and budget. Baseline, variant and any composed strategy receive separate workflow trials. Checks, independent reviews and failed attempts are retained. The host can keep the baseline, select a variant or declare insufficient evidence. Optional learning review produces a draft, not automatic promotion.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#52647c"/></marker>
+  </defs>
+  <style>
+    text{font-family:Arial,Helvetica,sans-serif;fill:#172b45}
+    .title{font-size:30px;font-weight:700}.heading{font-size:21px;font-weight:700}
+    .body{font-size:17px;fill:#40546c}.small{font-size:15px;fill:#52647c}
+    .flow{fill:none;stroke:#52647c;stroke-width:2;marker-end:url(#arrow)}
+  </style>
+  <rect width="1200" height="540" rx="18" fill="#f8faff"/>
+  <rect width="1200" height="7" fill="#087f75"/>
+  <text x="40" y="54" class="title">Compare strategies; keep the goal</text>
+  <text x="40" y="86" class="body">Optional host-run experiment · finite plan · separate trials · explicit selection</text>
+  <rect x="40" y="112" width="1120" height="80" rx="12" fill="#e9f0ff" stroke="#b7caee"/>
+  <text x="62" y="143" class="heading">Freeze the common contract before execution</text>
+  <text x="62" y="171" class="body">Goal + source revision + checks + requested model + permission ceiling + job/time limits</text>
+  <path d="M210 192V224" class="flow"/><path d="M600 192V224" class="flow"/><path d="M990 192V224" class="flow"/>
+  <rect x="40" y="228" width="340" height="96" rx="12" fill="#e8f8f4" stroke="#9ed7c5"/>
+  <text x="62" y="260" class="heading">Unchanged baseline</text>
+  <text x="62" y="287" class="body">Always included in the trial plan</text>
+  <text x="62" y="310" class="small">Keeping it is a valid outcome.</text>
+  <rect x="430" y="228" width="340" height="96" rx="12" fill="#eef0ff" stroke="#c2c1eb"/>
+  <text x="452" y="260" class="heading">Short strategy variant</text>
+  <text x="452" y="287" class="body">Fresh workflow at the same base</text>
+  <text x="452" y="310" class="small">Tools and skills may only narrow.</text>
+  <rect x="820" y="228" width="340" height="96" rx="12" fill="#fff4df" stroke="#e8c887"/>
+  <text x="842" y="260" class="heading">Composition, if planned</text>
+  <text x="842" y="287" class="body">A separate full trial is required</text>
+  <text x="842" y="310" class="small">Parent results do not transfer.</text>
+  <path d="M210 324V357H355V378" class="flow"/>
+  <path d="M600 324V357H355" fill="none" stroke="#52647c" stroke-width="2"/>
+  <path d="M990 324V357H600" fill="none" stroke="#52647c" stroke-width="2"/>
+  <rect x="40" y="382" width="730" height="92" rx="12" fill="#e9f0ff" stroke="#b7caee"/>
+  <text x="62" y="414" class="heading">Checks + independent review → host selection</text>
+  <text x="62" y="443" class="body">Keep baseline / select variant / insufficient evidence</text>
+  <text x="62" y="465" class="small">Retain failed trials. Selection does not accept or publish code.</text>
+  <path d="M770 428H812" class="flow"/>
+  <rect x="820" y="382" width="340" height="92" rx="12" fill="#e8f8f4" stroke="#9ed7c5"/>
+  <text x="842" y="414" class="heading">Optional learning review</text>
+  <text x="842" y="443" class="body">One scoped draft or no lesson</text>
+  <text x="842" y="465" class="small">No automatic instruction changes.</text>
+  <text x="40" y="513" class="small">Count every workflow reservation. Account separately for parent proposal and reflection calls outside this controller.</text>
+</svg>

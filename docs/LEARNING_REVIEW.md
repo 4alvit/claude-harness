@@ -9,6 +9,12 @@ Both the native Claude and FCC backends use the existing recipe and frozen-skill
 path; this workflow adds no service, model call outside the selected run,
 memory store or dependency.
 
+Bounded [harness strategy experiments](HARNESS_EXPERIMENTS.md) can provide
+another source of observations. Supply the fixed task and revision, baseline
+and variant records, actual checks and failed trials. A selected strategy is
+not automatically a reusable lesson; inspect overlap and applicability with
+this workflow before persisting new guidance.
+
 A [repeatable synthetic exercise](examples/learning-review/README.md) supplies
 the task, input files and separate host checks for either backend.
 
