@@ -15,6 +15,8 @@ Basta con **Claude Code nativo** en macOS o Linux. El backend **FCC** permite ru
 gratuitas de nube elegidas explícitamente y un modelo local opcional en Apple Silicon.
 El modo nativo no necesita FCC, OpenCode, agy ni una pasarela.
 
+[Medir la salida de evidencia y comparar native/FCC](docs/EVIDENCE_EFFICIENCY.md) — guía en inglés.
+
 ## Por dónde empezar
 
 - [Instalación en español](docs/i18n/es/INSTALLATION.md) y [operación y diagnóstico](docs/i18n/es/OPERATIONS.md).

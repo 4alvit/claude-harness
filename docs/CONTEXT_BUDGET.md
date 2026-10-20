@@ -1,5 +1,9 @@
 # Context budget and integration audit
 
+For the separate measurement of admitted evidence responses, see
+[receipt-derived output efficiency](EVIDENCE_EFFICIENCY.md). It measures payload
+bytes, not whole-request token usage or this admission policy.
+
 Evidence paths under `.runs/`, `.state/` and `../../output/` refer to private
 local validation archives and are not included in this repository. They record
 historical checks, not results automatically reproduced by cloning the source.
