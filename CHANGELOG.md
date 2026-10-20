@@ -6,7 +6,7 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
-## Unreleased — consolidated source beta
+## 0.1.0-beta.3 — source preview (2026-10-20)
 
 - Combine the reviewed coordinator, browser, optional Android, bounded-reader
   and evidence-evaluation changes in one integration candidate.
