@@ -184,11 +184,30 @@ canonical 72-attempt pilot and works without Node or Promptfoo.
   do not infer cancellation from an interrupted parent process alone.
 - Malformed result: a non-object result, non-object `claude_result` or rejected
   JSON is retained as a failed attempt, not silently omitted from the denominator.
-- Timeout or interruption: the evaluator allows the harness controller a bounded
-  ten-second cooperative shutdown before final process-group cleanup. It observes
-  the child without reaping it before signalling. This gives the controller time
-  to stop its separately grouped worker; it is not a guarantee against arbitrary
-  detached descendants or an uninterruptible OS process. Inspect retained logs.
+- Timeout, Ctrl-C or SIGTERM in the direct CLI: the evaluator allows the harness
+  controller a bounded ten-second cooperative shutdown before final process-group
+  cleanup. It observes the child without reaping it before signalling. This gives
+  the controller time to stop its separately grouped worker. An in-flight SIGTERM
+  interruption is recorded as `error: "SIGTERM"` and `termination_signal: 15`; the
+  CLI exits with status 143 after preserving the failed-attempt receipt.
+  Repeated SIGTERM during cleanup does not restart or
+  interrupt that cleanup. The previous signal handler is restored afterward.
+  If SIGTERM arrives while an already computed final result is being persisted,
+  that attempt can retain its completed outcome while the CLI exits 143 and stops
+  the matrix. A late termination does not rewrite a completed attempt's receipt.
+- Library callers: main-thread `run_case` calls use the same scoped SIGTERM
+  handling, recorded as `sigterm_handling: "scoped_main_thread"`. Calls from other
+  threads retain their existing API behavior and record
+  `sigterm_handling: "caller_owned_non_main_thread"`; Python delivers process
+  signals to the main thread, so the embedding application must manage shutdown.
+  Do not assume a threaded Promptfoo/library call has the direct CLI's SIGTERM
+  receipt guarantee.
+- SIGKILL, arbitrary detached descendants and uninterruptible OS processes are
+  outside cooperative shutdown guarantees. Inspect retained logs and the recorded
+  run ID before deciding whether a fresh attempt is safe.
+- A failure while creating the attempt directory or writing evidence can leave
+  only partial records, including no final receipt. Check the original I/O error
+  and any retained intent/logs; absence of a receipt is not a successful result.
 
 For a model-free comparison of returned source volume, run the separate
 [evidence output benchmark](EVIDENCE_EFFICIENCY.md#reproduce-the-offline-comparison).

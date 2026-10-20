@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -315,3 +316,121 @@ while True: time.sleep(.05)
         receipts = list((self.root / ".state").glob("delivery-evaluations-v3/*/result.json"))
         self.assertEqual(len(receipts), 1)
         self.assertEqual(json.loads(receipts[0].read_text())["error"], "KeyboardInterrupt")
+
+    def test_sigterm_handler_restored_after_attempt_and_validation_error(self):
+        previous = signal.signal(signal.SIGTERM, lambda *_: None)
+        expected = signal.getsignal(signal.SIGTERM)
+        try:
+            result = evaluation.run_case("billing-day", "north", timeout=1)
+            self.assertEqual(result["sigterm_handling"], "scoped_main_thread")
+            self.assertIs(signal.getsignal(signal.SIGTERM), expected)
+            with self.assertRaises(ValueError):
+                evaluation.run_case("unknown", "north")
+            self.assertIs(signal.getsignal(signal.SIGTERM), expected)
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+
+    def test_non_main_thread_keeps_library_compatibility_and_labels_signal_owner(self):
+        results, errors = [], []
+        def run():
+            try:
+                results.append(evaluation.run_case("billing-day", "north", timeout=1))
+            except BaseException as error:
+                errors.append(error)
+        previous = signal.getsignal(signal.SIGTERM)
+        thread = threading.Thread(target=run)
+        thread.start()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(results[0]["sigterm_handling"], "caller_owned_non_main_thread")
+        self.assertIs(signal.getsignal(signal.SIGTERM), previous)
+
+    def test_sigterm_during_popen_does_not_lose_owned_process(self):
+        process = mock.Mock(pid=12345, args=["fixture"], returncode=0)
+        def launch(*_args, **_kwargs):
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            return process
+        previous = signal.getsignal(signal.SIGTERM)
+        with mock.patch.object(evaluation.subprocess, "Popen", side_effect=launch), \
+                mock.patch.object(evaluation, "stop_controller") as cleanup:
+            with self.assertRaises(evaluation.EvaluationTerminated):
+                evaluation.run_case("billing-day", "north", timeout=1)
+        cleanup.assert_called_once_with(process)
+        receipt = next((self.root / ".state").glob("delivery-evaluations-v3/*/result.json"))
+        saved = json.loads(receipt.read_text())
+        self.assertEqual(saved["error"], "SIGTERM")
+        self.assertEqual(saved["termination_signal"], signal.SIGTERM)
+        self.assertFalse(saved["passed"])
+        self.assertIs(signal.getsignal(signal.SIGTERM), previous)
+
+    def test_sigterm_before_launch_retains_intent_without_starting_child(self):
+        original = evaluation.write
+        def write_and_stop(path, value):
+            original(path, value)
+            if path.name == "intent.json":
+                signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+        with mock.patch.object(evaluation, "write", side_effect=write_and_stop), \
+                mock.patch.object(evaluation.subprocess, "Popen") as launch:
+            with self.assertRaises(evaluation.EvaluationTerminated):
+                evaluation.run_case("billing-day", "north", timeout=1)
+        launch.assert_not_called()
+        receipt = next((self.root / ".state").glob("delivery-evaluations-v3/*/result.json"))
+        self.assertEqual(json.loads(receipt.read_text())["error"], "SIGTERM")
+
+    def test_repeated_real_sigterm_cleans_controller_records_attempt_and_stops_matrix(self):
+        # No model is used: this fixture marks cooperative cleanup and exits.
+        # Its independent safety deadline prevents a leaked fixture on old code.
+        fixture = '''import pathlib,signal,sys,time
+root=pathlib.Path(__file__).resolve().parents[1]
+def stop(*_):
+    (root/'stopping').write_text('yes')
+    time.sleep(.4)
+    (root/'cleaned').write_text('yes')
+    raise SystemExit(0)
+signal.signal(signal.SIGTERM,stop)
+(root/'ready').write_text('yes')
+deadline=time.monotonic()+6
+while time.monotonic()<deadline: time.sleep(.02)
+'''
+        (self.root / "bin/harness").write_text(fixture)
+        wrapper = '''import importlib.util,pathlib,signal,sys
+spec=importlib.util.spec_from_file_location('fixture_evaluator',sys.argv[1])
+m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+m.ROOT=pathlib.Path(sys.argv[2])
+previous=signal.getsignal(signal.SIGTERM)
+sys.argv=['evaluate.py','--models','north','nemotron','--repeat','2','--case','billing-day']
+code=0
+try:
+    code=m.main()
+except KeyboardInterrupt:
+    code=143
+finally:
+    (m.ROOT/'handler-restored').write_text(str(signal.getsignal(signal.SIGTERM)==previous))
+raise SystemExit(code)
+'''
+        process = subprocess.Popen([sys.executable, "-c", wrapper, str(MODULE_PATH), str(self.root)],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        def await_marker(name):
+            deadline = time.monotonic() + 4
+            while not (self.root / name).exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(.01)
+            self.assertTrue((self.root / name).exists(), name)
+        try:
+            await_marker("ready")
+            process.send_signal(signal.SIGTERM)
+            await_marker("stopping")
+            process.send_signal(signal.SIGTERM)
+            self.assertEqual(process.wait(timeout=5), 143)
+            self.assertEqual((self.root / "cleaned").read_text(), "yes")
+            self.assertEqual((self.root / "handler-restored").read_text(), "True")
+            attempts = list((self.root / ".state/delivery-evaluations-v3").iterdir())
+            self.assertEqual(len(attempts), 1)
+            receipt = json.loads((attempts[0] / "result.json").read_text())
+            self.assertEqual(receipt["error"], "SIGTERM")
+            self.assertEqual(receipt["termination_signal"], signal.SIGTERM)
+            self.assertFalse(receipt["passed"])
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=3)

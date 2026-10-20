@@ -8,7 +8,7 @@ delivery evaluation, then cross-reviewed the implementations and documentation.
 The [weekly review](UPSTREAM_REVIEW_2026_10_19.md) records the dated GitHub
 snapshot, source revisions, license boundaries and decisions.
 
-The final native fixture entry point ran **282 cases in 47.043 seconds**:
+Before the SIGTERM follow-up, the native fixture entry point ran **282 cases in 47.043 seconds**:
 278 passed and four optional installed-CLI/REA checks were skipped, on plain macOS arm64 Python
 3.14.7 without the FCC package. Independent review also passed all **19 delivery
 evaluator tests**, including a real local controller that needs more than three
@@ -39,13 +39,34 @@ exercise concurrent output draining, exact input delivery and persistent
 backpressure timing out. This is a local subprocess transport fix, not a change
 to remote service credentials or permissions.
 
-After that independently reviewed fix, the final full `scripts/test.sh -v` run
+After that independently reviewed fix, the full `scripts/test.sh -v` run
 completed **1,550 cases in 368.846 seconds: 1,526 passed, 24 optional checks
 skipped, zero errors or failures**. Skips cover opt-in installed-Claude,
 LibreOffice, REA and Serena integrations; they are not live acceptance for those tools.
-Both final suites ran with frozen runtime source. Documentation validation
+Both suites cover the frozen runtime source published in `91373ab`, before the
+subsequent SIGTERM correction; they are not full-suite results for that correction.
+Documentation validation
 checked **120 Markdown files with zero issues**, including the five README
 entry points, links, anchors and accessible SVG metadata.
+
+The final independent review found a SIGTERM gap: on `91373ab`, terminating the
+evaluator left a synthetic controller alive and produced no final attempt
+receipt. The corrected evaluator passed **24 focused tests**, including an
+independent run in **13.017 seconds**. A real repeated-SIGTERM fixture now
+finishes controller cleanup, retains exactly one failed attempt and stops the
+remaining matrix with exit status 143. Additional regressions cover handler
+restoration, termination before and during process creation, and caller-owned
+signal handling for library calls outside the main thread. No model was called.
+
+After that correction, the native suite ran **287 cases in 73.047 seconds:
+283 passed, four optional checks skipped, zero failures or errors**, again on
+plain macOS arm64 Python 3.14.7 without FCC. The interruption contract and its
+limits are documented in [delivery evaluation](DELIVERY_EVALUATION.md).
+The full `scripts/test.sh -v` rerun then completed **1,555 cases in 774.356
+seconds: 1,531 passed, 24 optional checks skipped, zero failures or errors**.
+Runtime and test source hashes stayed unchanged throughout these final runs;
+the optional skips retain the same integration acceptance limits described
+above.
 
 No worker instruction, MCP tool schema, JavaScript bundle, external dependency,
 provider route or running installation was changed. Source publication and

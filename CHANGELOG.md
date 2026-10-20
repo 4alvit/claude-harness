@@ -17,6 +17,10 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   FCC, with a no-execution matrix plan and recorded backend/authentication intent.
   Preserve the corpus and prompt contract; retain failed attempts and bounded
   controller cleanup. Evaluator v3 results remain separate from historical v2.
+- Handle SIGTERM during main-thread evaluation with bounded controller cleanup
+  and retained interruption evidence; stop the remaining evaluation matrix.
+  Repeated SIGTERM does not interrupt cleanup. Library calls from other threads
+  retain their caller-owned signal handling, recorded in each attempt.
 - Publish the weekly source review, usage guide and measured SVG comparison.
 - Retry transient backpressure when writing to a local provider's nonblocking
   stdin, retaining pending bytes and the original deadline while draining output.
