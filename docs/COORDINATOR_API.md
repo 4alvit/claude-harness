@@ -469,7 +469,8 @@ duplicated outcome fields prevent successful reconciliation. A nonzero runner
 exit observed after result publication leaves the effective outcome unverified.
 
 For receipt-backed evidence runs, `result.evidence_verification` contains
-`status`, `claims_verified`, `source_count` and `citation_count`, plus
+`status`, `claims_verified`, `source_count`, `citation_count` and
+[receipt-derived `usage`](EVIDENCE_EFFICIENCY.md), plus
 `narrative_verified: false` and `independently_accepted: false`. The coordinator
 recomputes these fields from retained receipts; it does not trust a stored
 verification flag. Generic runs use null. Full canonical source/citation facts

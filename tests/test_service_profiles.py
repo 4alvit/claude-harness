@@ -1,4 +1,6 @@
 """Service profile contracts and real local subprocess checks without network."""
+import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -190,6 +192,35 @@ class ServiceProfileTests(unittest.TestCase):
         self.assertTrue(result.endswith(b'120000\n'))
         with self.assertRaises(common.IntegrationError):
             common.bounded_command([sys.executable, '-c', "print('x'*4096)"], timeout=3, limit=1024)
+
+    def test_bounded_command_retries_temporary_write_without_losing_input(self):
+        data = bytes(range(256)) * 1000
+        program = ("import hashlib,sys; sys.stdout.write('r'*120000); sys.stdout.flush(); "
+                   "data=sys.stdin.buffer.read(); print(hashlib.sha256(data).hexdigest())")
+        original_write = os.write
+        attempts = []
+
+        def temporarily_unavailable(fd, pending):
+            attempts.append(bytes(pending))
+            if len(attempts) <= 2:
+                raise BlockingIOError(errno.EAGAIN, 'Synthetic nonblocking write backpressure')
+            return original_write(fd, pending)
+
+        with mock.patch.object(common.os, 'write', side_effect=temporarily_unavailable):
+            result = common.bounded_command([sys.executable, '-c', program], input_data=data,
+                                            timeout=3, limit=150000)
+        self.assertEqual(attempts[:3], [data[:4096]] * 3)
+        self.assertEqual(result, b'r' * 120000 + hashlib.sha256(data).hexdigest().encode() + b'\n')
+
+    def test_bounded_command_repeated_write_backpressure_keeps_original_deadline(self):
+        started = time.monotonic()
+        with mock.patch.object(common.os, 'write', side_effect=BlockingIOError(errno.EAGAIN, 'Synthetic backpressure')) as write:
+            with self.assertRaises(common.IntegrationError) as caught:
+                common.bounded_command([sys.executable, '-c', 'import time; time.sleep(20)'],
+                                       input_data=b'x' * 300000, timeout=0.15)
+        self.assertEqual(caught.exception.code, 'CREDENTIAL_TIMEOUT')
+        self.assertGreater(write.call_count, 1)
+        self.assertLess(time.monotonic() - started, 3)
 
 
 if __name__ == '__main__':

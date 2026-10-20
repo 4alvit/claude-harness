@@ -252,16 +252,25 @@ class CoordinatorJobsTests(unittest.TestCase):
         (self.workspace / "gateway.log").write_text(text)
         session = evidence_receipts._adapter().Session(self.workspace, artifacts)
         source = session.call("evidence_index", {"path": "gateway.log"})
-        session.call("evidence_read", {"source_id": source["source_id"]})
+        read_response = session.call("evidence_read", {"source_id": source["source_id"]})
         path = directory / "result.json"
         result = json.loads(path.read_text())
         result["worker_report"]["evidence_claims"] = [{"source_id": source["source_id"], "read_complete": True,
             "citations": [{"byte_start": 8, "byte_end": len(text), "quote": text[8:], "line_start": 2, "line_end": 2}]}]
-        result["evidence_verification"] = {"claims_verified": False, "narrative_verified": True}
+        result["evidence_verification"] = {"claims_verified": False, "narrative_verified": True,
+                                           "usage": {"admitted_responses": 999, "model_tokens_measured": True}}
         path.write_text(json.dumps(result))
         observed = self.store._run_evidence(row)
         self.assertTrue(observed["worker_report"]["truncated"])
         verified = observed["evidence_verification"]
+        usage = verified.pop("usage")
+        self.assertEqual(usage["admitted_responses"], 2)
+        self.assertEqual(usage["responses_by_tool"], {"evidence_index": 1, "evidence_read": 1})
+        self.assertEqual(usage["canonical_payload_utf8_bytes"],
+                         len(evidence_receipts.encoded(source)) + len(evidence_receipts.encoded(read_response)))
+        self.assertEqual(usage["unique_returned_source_bytes"], len(text.encode("utf-8")))
+        self.assertFalse(usage["model_tokens_measured"])
+        self.assertFalse(usage["delivery_acknowledged"])
         self.assertEqual(verified, {"status": "verified", "claims_verified": True, "source_count": 1,
                                    "citation_count": 1, "narrative_verified": False, "independently_accepted": False})
         context_path = directory / jobs.run_reports.CONTEXT_FILE
@@ -288,6 +297,7 @@ class CoordinatorJobsTests(unittest.TestCase):
         self.assertEqual(failed["task_outcome"], "unverified")
         self.assertEqual(failed["evidence_verification"]["status"], "invalid")
         self.assertFalse(failed["evidence_verification"]["claims_verified"])
+        self.assertIsNone(failed["evidence_verification"]["usage"])
 
     def test_completed_task_outcome_must_match_the_validated_report(self):
         job = self.submit()

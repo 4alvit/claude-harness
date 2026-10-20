@@ -448,3 +448,10 @@ behavior, not model reasoning quality. A live delegated
 acceptance test must still verify the worker finds the expected error, cites the
 same hash and location, ignores injected log instructions, and stays within its
 selected tools and task scope.
+
+## Measuring returned data
+
+[Evidence output efficiency](EVIDENCE_EFFICIENCY.md) describes the host-derived
+`usage` counters, their exclusions and an offline full-read versus focused-search
+comparison. These counters do not change read coverage or permit a search to
+claim that all text was read.

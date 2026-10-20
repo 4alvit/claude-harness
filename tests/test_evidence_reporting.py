@@ -127,7 +127,8 @@ class EvidenceReportingTests(unittest.TestCase):
 
     def test_unverified_report_branches_respect_complete_export_byte_limit(self):
         self.retrieve()
-        source = evidence_receipts.inspect_evidence(self.artifacts)["sources"][0]
+        observed = evidence_receipts._verified(self.artifacts)[0]
+        source = next(iter(observed["sources"].values()))
         states = []
         for session_index in range(2):
             session_id = f"{session_index:032x}"
@@ -136,7 +137,7 @@ class EvidenceReportingTests(unittest.TestCase):
                 source_id = f"{session_index * 32 + index:064x}"
                 sources[source_id] = {**source, "source_id": source_id,
                                       "session_id": session_id, "source_path": "/"}
-            states.append({"session_id": session_id, "sources": sources})
+            states.append({**observed, "session_id": session_id, "sources": sources})
         # Exercise wrapper framing at the real boundary independently of
         # receipt validation. Every synthetic path stays below 4096 bytes.
         with mock.patch.object(evidence_receipts, "_verified", return_value=states):

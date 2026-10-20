@@ -1,5 +1,57 @@
 # Validation on this Mac
 
+## 2026-10-19 — evidence efficiency and portable evaluation
+
+Developed from `56fc0f86fbe212196c469ef2b4ee2c6170ece1c3` in an isolated
+worktree. Three agents divided upstream research, receipt accounting and
+delivery evaluation, then cross-reviewed the implementations and documentation.
+The [weekly review](UPSTREAM_REVIEW_2026_10_19.md) records the dated GitHub
+snapshot, source revisions, license boundaries and decisions.
+
+The final native fixture entry point ran **282 cases in 47.043 seconds**:
+278 passed and four optional installed-CLI/REA checks were skipped, on plain macOS arm64 Python
+3.14.7 without the FCC package. Independent review also passed all **19 delivery
+evaluator tests**, including a real local controller that needs more than three
+seconds to clean its separately grouped worker. Review found and fixed two
+defects: malformed result shapes losing the failed-attempt receipt, and a
+controller grace period too short for its own worker cleanup.
+
+Both native and FCC `--plan` examples ran under `python3 -S`, with zero model
+attempts; the twelve frozen offline contracts passed. These are request planning
+and deterministic validation, not live model acceptance. No provider credentials
+or model requests were used in this iteration.
+
+The [offline evidence comparison](EVIDENCE_EFFICIENCY.md) returned the same
+host-verified complete line with **105,085 bytes / 13 admitted responses** for
+complete reading and **3,237 bytes / 3 responses** for focused retrieval.
+Only complete reading covered the whole 92,419-byte source. The reduction is
+**96.92% of canonical response payload bytes for this fixture**, not measured
+model tokens, latency or general task quality. The corpus hash and machine-readable
+measurements are retained in [the chart data](assets/evidence-output-metrics.json).
+The SVG was rendered and visually inspected.
+
+The first full fixture run covered 1,548 tests (24 optional skips) and found two errors in the
+existing service adapter: nonblocking stdin writes did not handle `EAGAIN`.
+Both errors reproduced without the evaluator and directly against unchanged
+`origin/main` source. The adapter now retries transient backpressure without
+discarding pending bytes or resetting its deadline. Deterministic regressions
+exercise concurrent output draining, exact input delivery and persistent
+backpressure timing out. This is a local subprocess transport fix, not a change
+to remote service credentials or permissions.
+
+After that independently reviewed fix, the final full `scripts/test.sh -v` run
+completed **1,550 cases in 368.846 seconds: 1,526 passed, 24 optional checks
+skipped, zero errors or failures**. Skips cover opt-in installed-Claude,
+LibreOffice, REA and Serena integrations; they are not live acceptance for those tools.
+Both final suites ran with frozen runtime source. Documentation validation
+checked **120 Markdown files with zero issues**, including the five README
+entry points, links, anchors and accessible SVG metadata.
+
+No worker instruction, MCP tool schema, JavaScript bundle, external dependency,
+provider route or running installation was changed. Source publication and
+remote CI acceptance are separate from installing this revision; pending runner
+qualification and physical Android checks are outside this iteration.
+
 ## 2026-10-15 — installer recovery, five languages and documentation
 
 Developed from `1ce53905e8e0911023401dc7203039b6085c4c31` in a separate
