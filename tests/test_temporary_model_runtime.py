@@ -21,7 +21,8 @@ from free_claude_code.config.settings import Settings
 
 class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
     setUp = policy_tests.TemporaryPolicyTests.setUp
-    async def exercise(self, *, status=200, provider='ollama_cloud', request_fields=None, return_reasoning=False):
+    async def exercise(self, *, status=200, provider='ollama_cloud', request_fields=None, return_reasoning=False,
+                       capacity_preset='conservative'):
         if provider == 'open_router':
             row = {'id': 'test/promotional:free', 'pricing': {'prompt': '0', 'completion': '0'},
                    'architecture': {'input_modalities': ['text', 'image'], 'output_modalities': ['text']},
@@ -32,7 +33,7 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
             refresh = self.enterContext(patch.object(model_policy, 'load_catalog', return_value=snapshot))
             created = policy.enable_openrouter(row['id'], '2026-10-21T00:00:00Z', ['workspace'])
         else:
-            created = policy.enable_ollama(['workspace'])
+            created = policy.enable_ollama(['workspace'], capacity_preset=capacity_preset)
         lease = policy.find(created['selector'])
         selected = model_policy.select_model(created['selector'], 'workspace')
         seen = []
@@ -114,6 +115,114 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(self.last_sent['reasoning_effort'], 'low')
 
+    async def test_reasoning_preset_sends_8192_output_through_actual_fcc(self):
+        response = await self.exercise(capacity_preset='reasoning', request_fields={'max_tokens': 8192})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.last_sent['max_tokens'], 8192)
+        self.assertEqual(self.last_sent['reasoning_effort'], 'low')
+
+    def test_reasoning_context_admission_remains_bounded(self):
+        from context_budget import ContextBudgetError, admit_request
+        created = policy.enable_ollama(['workspace'], capacity_preset='reasoning')
+        selected = model_policy.select_model(created['selector'], 'workspace')
+        payload = {'max_tokens': 8192, 'messages': [{'role': 'user', 'content': 'x' * 60000}]}
+        metrics = admit_request(payload, selected)
+        self.assertEqual(metrics['input_token_allowance'], 65536)
+        self.assertEqual(metrics['output_token_reserve'], 8192)
+        self.assertFalse(metrics['exact_tokens'])
+        continued = {'max_tokens': 8192, 'messages': [
+            {'role': 'assistant', 'content': 'prior turn'}, {'role': 'user', 'content': 'x' * 80000}]}
+        self.assertEqual(admit_request(continued, selected)['input_token_allowance'], 103219)
+        for invalid in (
+            {**payload, 'max_tokens': 8193},
+            {'max_tokens': 8192, 'messages': [{'role': 'user', 'content': 'x' * 66000}]},
+            {'max_tokens': 8192, 'messages': [
+                {'role': 'assistant', 'content': 'prior turn'}, {'role': 'user', 'content': 'x' * 104000}]},
+        ):
+            with self.assertRaises(ContextBudgetError):
+                admit_request(invalid, selected)
+
+    async def test_header_wait_is_preset_bound_and_clipped_to_lease_deadline(self):
+        from contextlib import asynccontextmanager
+        for preset, expected in (('conservative', 30), ('reasoning', 90)):
+            created = policy.enable_ollama(['workspace'], capacity_preset=preset)
+            lease = policy.find(created['selector'])
+            binding = policy.binding(lease)
+            waits, seen = [], []
+            @asynccontextmanager
+            async def timeout(seconds):
+                waits.append(seconds)
+                yield
+            async def upstream(request):
+                seen.append(request)
+                return httpx2.Response(200, content=b'{}')
+            transport = runtime.TemporaryTransport(lease, transport=httpx2.MockTransport(upstream))
+            try:
+                for remaining, wait in ((1000, expected), (7, 7)):
+                    with self.subTest(preset=preset, remaining=remaining):
+                        self.clock.return_value = policy._timestamp(binding['effective_cutoff']) - remaining
+                        with runtime.request_scope({'temporary_runtime': binding}), patch.object(runtime.asyncio, 'timeout', timeout):
+                            response = await transport.handle_async_request(httpx2.Request(
+                                'POST', runtime.BASE_URLS['ollama_cloud'] + '/chat/completions',
+                                json={'model': lease['model_id'], 'max_tokens': lease['max_completion_tokens']}))
+                            self.assertEqual(response.status_code, 200)
+                            await response.aclose()
+                        self.assertEqual(waits[-1], wait)
+                self.clock.return_value = policy._timestamp(binding['effective_cutoff'])
+                with runtime.request_scope({'temporary_runtime': binding}):
+                    response = await transport.handle_async_request(httpx2.Request(
+                        'POST', runtime.BASE_URLS['ollama_cloud'] + '/chat/completions',
+                        json={'model': lease['model_id'], 'max_tokens': lease['max_completion_tokens']}))
+                    self.assertEqual(response.status_code, 400)
+                self.assertEqual(len(seen), 2)
+            finally:
+                await transport.aclose()
+                self.clock.return_value = self.now
+
+    async def test_reasoning_header_timeout_does_not_retry(self):
+        created = policy.enable_ollama(['workspace'], capacity_preset='reasoning')
+        lease = policy.find(created['selector'])
+        waits, seen = [], []
+        actual_timeout = asyncio.timeout
+        def timeout(seconds):
+            waits.append(seconds)
+            return actual_timeout(0.001)
+        async def upstream(request):
+            seen.append(request)
+            await asyncio.sleep(1)
+            return httpx2.Response(200, content=b'{}')
+        transport = runtime.TemporaryTransport(lease, transport=httpx2.MockTransport(upstream))
+        try:
+            with runtime.request_scope({'temporary_runtime': policy.binding(lease)}) as metrics, patch.object(runtime.asyncio, 'timeout', timeout):
+                for _ in range(2):
+                    response = await transport.handle_async_request(httpx2.Request(
+                        'POST', runtime.BASE_URLS['ollama_cloud'] + '/chat/completions',
+                        json={'model': lease['model_id'], 'max_tokens': 8192}))
+                    self.assertEqual(response.status_code, 400)
+                self.assertEqual(metrics['temporary_transport_status'], 'retry_blocked')
+            self.assertEqual(waits, [90])
+            self.assertEqual(len(seen), 1)
+        finally:
+            await transport.aclose()
+
+    async def test_reasoning_output_cap_rejects_excess_before_dispatch(self):
+        created = policy.enable_ollama(['workspace'], capacity_preset='reasoning')
+        lease = policy.find(created['selector'])
+        seen = []
+        async def upstream(request):
+            seen.append(request)
+            return httpx2.Response(200, content=b'{}')
+        transport = runtime.TemporaryTransport(lease, transport=httpx2.MockTransport(upstream))
+        try:
+            with runtime.request_scope({'temporary_runtime': policy.binding(lease)}):
+                response = await transport.handle_async_request(httpx2.Request(
+                    'POST', runtime.BASE_URLS['ollama_cloud'] + '/chat/completions',
+                    json={'model': lease['model_id'], 'max_tokens': 8193}))
+                self.assertEqual(response.status_code, 400)
+            self.assertEqual(seen, [])
+        finally:
+            await transport.aclose()
+
     async def test_final_transport_rejects_alternate_controls_and_enforces_low(self):
         created = policy.enable_ollama(['workspace'])
         lease = policy.find(created['selector'])
@@ -192,10 +301,15 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     @unittest.skipUnless(os.environ.get('HARNESS_TEST_CLAUDE_CLI'), 'set HARNESS_TEST_CLAUDE_CLI for installed temporary-model CLI checks')
     async def test_installed_cli_sends_only_lease_bounded_output_requests(self):
+        for preset in ('conservative', 'reasoning'):
+            with self.subTest(preset=preset):
+                await self.check_installed_cli_capacity(preset)
+
+    async def check_installed_cli_capacity(self, preset):
         from claude_catalog_fixture import check_catalog
         from context_budget import admit_request
         from fcc_vision_server import preview_fcc_request
-        created = policy.enable_ollama(['workspace'])
+        created = policy.enable_ollama(['workspace'], capacity_preset=preset)
         selection = model_policy.select_model(created['selector'], 'workspace')
         def observe(body):
             projection = preview_fcc_request(body, temporary_selection=selection)
@@ -211,11 +325,11 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
         for call in result['provider_calls']:
             observation = call['request_observation']
             self.assertGreater(observation['max_tokens'], 0)
-            self.assertLessEqual(observation['max_tokens'], 4096)
-            self.assertEqual(observation['output_token_reserve'], 4096)
-            self.assertEqual(observation['context_length'], 65536)
+            self.assertLessEqual(observation['max_tokens'], created['max_completion_tokens'])
+            self.assertEqual(observation['output_token_reserve'], created['max_completion_tokens'])
+            self.assertEqual(observation['context_length'], created['context_length'])
             self.assertIn(observation['thinking'], (None, {'type': 'disabled'}))
-        print(json.dumps({'fixture': 'temporary_model_cli_limits', 'cli_version': result['cli_version'],
+        print(json.dumps({'fixture': 'temporary_model_cli_limits', 'capacity_preset': preset, 'cli_version': result['cli_version'],
                           'request_count': len(result['provider_calls']), 'max_tokens': [
                               call['request_observation']['max_tokens'] for call in result['provider_calls']]}))
 

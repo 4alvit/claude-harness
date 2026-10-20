@@ -1,5 +1,75 @@
 # Validation records
 
+## 2026-10-20 — experimental reasoning capacity preset
+
+This separate source revision adds explicit
+`enable-ollama --capacity-preset reasoning` selection for the reviewed MiniMax
+route: 131,072 context tokens, 8,192 output tokens and a 90-second
+response-header deadline. The default `conservative` preset and existing
+Ollama leases retain 65,536/4,096 tokens and a 30-second header deadline;
+OpenRouter is unchanged. A new capacity preset creates a new immutable lease
+identity rather than changing previous runs or selectors.
+
+The motivation is a capacity hypothesis, not a diagnosed cause or proven
+remedy: [MiniMax counts thinking within `max_tokens`](https://platform.minimax.io/docs/api-reference/text-openai-api), while the
+earlier failed CLI runs did not expose a `length` finish reason. The current
+public catalog does not independently qualify these limits. Full returned
+history, per-run limits and expiry enforcement remain required; the live
+qualification retained a 240-second run timeout.
+
+Focused capacity checks passed **56 tests in 1.587 seconds**; the regression
+run passed **97 tests in 0.518 seconds**. Installed Claude CLI loopback
+coverage observed three conservative requests at `max_tokens: 4096` and
+three reasoning-preset requests at `max_tokens: 8192`. Checks cover preserved
+old leases, rejected arbitrary or mismatched limits, OpenRouter isolation,
+catalog limits, context/output admission, 30/90-second header deadlines,
+expiry clipping and no automatic retry.
+
+The logs are `route-diagnostics/reasoning-capacity-focused.log` and
+`route-diagnostics/reasoning-capacity-regressions.log` under the private
+portfolio-review artifact directory. The guarded full suite completed with
+**1,869 tests: 1,862 passed and seven skipped**, in 395.812 seconds, with
+exit 0. All seven frozen source/test hashes still matched
+`route-diagnostics/capacity-tested-source.json`. The full log is
+`route-diagnostics/full-capacity-policy.log`; its summary and log hash are
+retained in `route-diagnostics/full-capacity-policy-result.json`.
+
+Two explicit capacity-preset follow-up runs completed with exit 0 and
+`succeeded`, while preserving their original failed runs and receipts:
+
+- `ha-homelab/assist-scenario-lab`, commit
+  `b881c2b3c0ac05876bdfbdf67a0c7d33f4d75283`, run
+  `20261020T124236Z-e34bbfd5`. Independent source review supported one
+  low-severity, conditional portability issue: final-symlink rejection
+  silently degrades on platforms without `O_NOFOLLOW`, despite an
+  unqualified documented guarantee. This is not a demonstrated failure on
+  the current macOS/Linux hosts. A proposed fixture-loader coverage change
+  was rejected because existing callers and dedicated tests already cover
+  the relevant loader path.
+- `4alvit/alvit-meet`, commit
+  `21aecc783431f6b6549eaed8ea73b920ff2edd64`, run
+  `20261020T124338Z-23eff0a2`. Synchronous update handling presents a
+  hypothesis requiring isolated timeout/lock-contention validation; no
+  deployed failure or need for the proposed background-thread fix was
+  established. A duplicate-attribute parser change was rejected because the
+  current consumers did not demonstrate the claimed multi-peer defect.
+
+These were bounded samples: each worker read three 1,536-byte ranges, with
+one additional search in `alvit-meet`. Both accurately reported incomplete
+source coverage. No project tests were executed and no project files were
+changed. Verified source citations did not establish correct diagnosis:
+the four proposals produced one conditional supported issue, one requiring
+validation and two rejections. Private reviews are retained as
+`reviews/ha-homelab__assist-scenario-lab.json` and
+`reviews/4alvit__alvit-meet.json`.
+
+The two completions establish feasibility for these sampled tasks under the
+larger preset, not a causal comparison: context, output allowance and header
+deadline changed together, and provider behavior can vary. They do not
+qualify complete audits, automatic fixes, portfolio-wide accuracy or
+unattended acceptance. The owned proxy on port 18482 was stopped after the
+trials; the original failures remain recorded below.
+
 ## 2026-10-20 — MiniMax reasoning policy correction
 
 The previous temporary-route record incorrectly said that thinking was

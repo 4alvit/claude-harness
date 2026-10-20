@@ -27,6 +27,9 @@ def main():
         if name == "enable-openrouter":
             command.add_argument("--model", required=True, help="Exact OpenRouter catalog ID")
             command.add_argument("--until", required=True, help="UTC expiry ending in Z")
+        else:
+            command.add_argument("--capacity-preset", choices=("conservative", "reasoning"), default="conservative",
+                                 help="Explicit MiniMax capacity experiment; creates a new immutable lease")
     args = parser.parse_args()
     if os.environ.get("HARNESS_RUN_DIR") or os.environ.get("CLAUDE_HARNESS_CURRENT_RUN_ID"):
         parser.error("Delegated workers cannot change or inspect host routing leases")
@@ -39,7 +42,8 @@ def main():
         elif args.command == "disable":
             result = policy.disable(args.lease_id, path=args.config)
         elif args.command == "enable-ollama":
-            result = policy.enable_ollama(args.profile, priority=args.priority, path=args.config)
+            result = policy.enable_ollama(args.profile, priority=args.priority, path=args.config,
+                                          capacity_preset=args.capacity_preset)
         else:
             result = policy.enable_openrouter(args.model, args.until, args.profile,
                                               priority=args.priority, path=args.config)

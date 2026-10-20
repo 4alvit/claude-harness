@@ -33,6 +33,7 @@ OPENROUTER_SOURCE = "https://openrouter.ai/api/v1/models"
 CUTOFF_MARGIN_SECONDS = 60
 MAX_CONFIG_BYTES = 128 * 1024
 MAX_LEASES = 32
+CAPACITY_PRESETS = {"conservative": (65536, 4096, 30), "reasoning": (131072, 8192, 90)}
 LEASE_FIELDS = {"lease_id", "registration_nonce", "provider", "model_id", "created_at", "expires_at", "enabled",
                 "profiles", "priority", "context_length", "max_completion_tokens", "source_url"}
 
@@ -44,6 +45,31 @@ class TemporaryModelError(ValueError):
 def requested_reasoning_effort(route):
     """The reviewed MiniMax offer requires thinking; request its lowest effort."""
     return "low" if route.get("provider") == "ollama_cloud" and route.get("model_id") == OLLAMA_MODEL else None
+
+
+def capacity_preset(lease):
+    pair = (lease.get("context_length"), lease.get("max_completion_tokens"))
+    if not all(type(value) is int for value in pair):
+        raise TemporaryModelError("Temporary capacity limits must be integers")
+    for name, (context, output, _timeout) in CAPACITY_PRESETS.items():
+        if pair == (context, output) and (name == "conservative" or requested_reasoning_effort(lease) is not None):
+            return name
+    raise TemporaryModelError("Temporary offers require a reviewed provider-specific capacity preset")
+
+
+def header_timeout_seconds(lease):
+    return CAPACITY_PRESETS[capacity_preset(lease)][2]
+
+
+def validate_ollama_capacity(catalog, lease):
+    """Check explicit advertised limits; absent metadata remains unverified."""
+    limits = catalog.get("advertised_limits", {})
+    if not isinstance(limits, dict):
+        raise TemporaryModelError("Invalid Ollama model capacity metadata")
+    for key in ("context_length", "max_completion_tokens"):
+        value = limits.get(key)
+        if value is not None and (type(value) is not int or value < lease[key]):
+            raise TemporaryModelError("Ollama catalog does not meet the selected capacity preset")
 
 
 def _json(value):
@@ -105,8 +131,7 @@ def _validate_lease(value):
         raise TemporaryModelError("Offer profiles must be unique supported capability profiles")
     if type(value["enabled"]) is not bool or type(value["priority"]) is not int or not 1 <= value["priority"] <= 1000:
         raise TemporaryModelError("Invalid offer enablement or priority")
-    if value["context_length"] != 65536 or value["max_completion_tokens"] != 4096:
-        raise TemporaryModelError("Temporary offers use reviewed 64K context and 4096 output ceilings")
+    capacity_preset(value)
     return value
 
 
@@ -204,6 +229,7 @@ def fcc_model(lease):
 def public(lease):
     return {**lease, "selector": selector(lease), "fcc_model": fcc_model(lease), "active": active(lease),
             "effective_cutoff": _stamp(_timestamp(lease["expires_at"]) - CUTOFF_MARGIN_SECONDS),
+            "capacity_preset": capacity_preset(lease), "header_timeout_seconds": header_timeout_seconds(lease),
             "persistent_defaults_changed": False}
 
 
@@ -283,8 +309,23 @@ def ollama_catalog():
     if (not isinstance(capabilities, list) or not all(isinstance(item, str) for item in capabilities)
             or not {"completion", "tools", "vision"} <= set(capabilities)):
         raise TemporaryModelError("Reviewed Ollama offer is unavailable or its advertised capabilities changed")
+    row = matches[0]
+    model_info = row.get("model_info", {})
+    if not isinstance(model_info, dict):
+        raise TemporaryModelError("Invalid Ollama model capacity metadata")
+    # max_tokens is ambiguous in catalogs and is not an output-capacity claim.
+    context_values = [row.get("context_length")] + [
+        value for key, value in model_info.items() if key.endswith(".context_length")]
+    output_values = [row.get("max_output_tokens")]
+    limits = {}
+    for key, values in (("context_length", context_values), ("max_completion_tokens", output_values)):
+        present = [value for value in values if value is not None]
+        if any(type(value) is not int or value <= 0 for value in present):
+            raise TemporaryModelError("Invalid Ollama model capacity metadata")
+        limits[key] = min(present) if present else None
     return {"source": OLLAMA_CATALOG, "fetched_at": _stamp(), "age_seconds": 0, "fresh": True,
-            "sha256": hashlib.sha256(raw).hexdigest(), "pricing_verified": False}
+            "sha256": hashlib.sha256(raw).hexdigest(), "pricing_verified": False,
+            "advertised_limits": limits, "capacity_verified": all(value is not None for value in limits.values())}
 
 
 def openrouter_row(model_id, *, require_image=False):
@@ -314,19 +355,22 @@ def openrouter_row(model_id, *, require_image=False):
     return row, snapshot
 
 
-def _enable(provider, model_id, expires_at, profiles, priority, path):
+def _enable(provider, model_id, expires_at, profiles, priority, path, *, capacity="conservative"):
+    if not isinstance(capacity, str) or capacity not in CAPACITY_PRESETS or (capacity != "conservative" and provider != "ollama_cloud"):
+        raise TemporaryModelError("Unsupported temporary-model capacity preset")
+    context_length, max_completion_tokens, _timeout = CAPACITY_PRESETS[capacity]
     now = time.time()
     value = {"registration_nonce": uuid.uuid4().hex, "provider": provider, "model_id": model_id,
              "created_at": _stamp(now), "expires_at": expires_at, "enabled": True,
              "profiles": sorted(profiles) if isinstance(profiles, list) else profiles, "priority": priority,
-             "context_length": 65536, "max_completion_tokens": 4096,
+             "context_length": context_length, "max_completion_tokens": max_completion_tokens,
              "source_url": OLLAMA_SOURCE if provider == "ollama_cloud" else OPENROUTER_SOURCE}
     value["lease_id"] = lease_id(value)
     _validate_lease(value)
     if not active(value, now=now):
         raise TemporaryModelError("No usable promotion window remains")
     if provider == "ollama_cloud":
-        ollama_catalog()
+        validate_ollama_capacity(ollama_catalog(), value)
     else:
         model_policy = importlib.import_module(".model_policy", __package__) if __package__ else importlib.import_module("model_policy")
         openrouter_row(model_id, require_image=bool(set(profiles) & model_policy.IMAGE_PROFILES))
@@ -343,8 +387,8 @@ def _enable(provider, model_id, expires_at, profiles, priority, path):
     return public(value)
 
 
-def enable_ollama(profiles, *, priority=100, path=None):
-    return _enable("ollama_cloud", OLLAMA_MODEL, OLLAMA_EXPIRES, profiles, priority, path)
+def enable_ollama(profiles, *, priority=100, path=None, capacity_preset="conservative"):
+    return _enable("ollama_cloud", OLLAMA_MODEL, OLLAMA_EXPIRES, profiles, priority, path, capacity=capacity_preset)
 
 
 def enable_openrouter(model_id, expires_at, profiles, *, priority=100, path=None):
