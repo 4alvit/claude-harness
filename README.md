@@ -21,6 +21,8 @@ Optional [ARTEMIS Android tools](docs/ARTEMIS.md) add scoped device observation 
 
 [Compare agent strategies](docs/HARNESS_EXPERIMENTS.md): bounded native/FCC experiments with a fixed goal, retained baseline and explicit host selection.
 
+[Temporary model offers](docs/TEMPORARY_MODEL_ROUTES.md): verify price and expiry, test the route and preserve the normal provider.
+
 [Source beta previews and integrity checks](docs/RELEASES.md) describe what a preview includes and what still needs release qualification.
 
 ## Start here

@@ -1,5 +1,29 @@
 # Validation records
 
+## 2026-10-20 — combined experiment and temporary-route integration
+
+The staged merge of the bounded-experiment branch (`1a0718d`) with the
+integrated temporary-model/liveness branch (`fa913723`) passed the guarded
+full fixture suite on Apple Silicon macOS: **1,979 tests, 1,972 passed and
+seven optional skips**, exit 0, in **522.284 seconds**. The source manifest
+contained 604 tracked files; every recorded SHA-256 and file mode still matched
+after the run. Independent merge review confirmed that both branches' changes,
+localized README links and all native test modules were preserved.
+
+The seven skips cover three LibreOffice fixtures, three installed-REA fixtures
+and one live Serena fixture. Installed Claude CLI 2.1.267 loopback checks ran,
+including the read/write/report context fixture and both temporary-model output
+ceilings: 4,096 tokens for the conservative preset and 8,192 for the reasoning
+preset. These are synthetic local provider checks, not new cloud-model calls
+or evidence of automatic retry quality.
+
+This validation record was added after the frozen run; runtime and test files
+were not changed afterward. The integration's GitHub checks and merge status
+are separate from this local result. No installed harness or primary runtime
+was changed by the merge preparation. Detailed local logs and the source
+manifest are retained in the operator's `harness-finalization-20261020`
+artifact directory.
+
 ## 2026-10-20 — bounded strategy experiments
 
 This follow-up adds the optional host-driven experiment controller described in
@@ -70,6 +94,349 @@ Local logs and the failed pilot's private receipts are retained in the operator
 artifact directory `harness-experiments-20261020`. The installed primary harness
 and its coordinator state were not upgraded. Remote CI and live model-quality
 comparison remain separate acceptance steps; this record does not claim either.
+
+## 2026-10-20 — bounded liveness observation and one read-only retry
+
+The opt-in [output watchdogs and retry controller](RUN_LIVENESS.md) passed a
+guarded full suite with **1,943 tests: 1,936 passed and seven optional skips**,
+exit 0, in 415.110 seconds. All 24 frozen source, test and documentation file
+hashes and modes matched after the run. The skipped environments were
+LibreOffice (three), installed REA (three) and Serena (one). Installed Claude
+CLI coverage was enabled:
+
+```bash
+HARNESS_TEST_CLAUDE_CLI="$(command -v claude)" \
+FCC_PYTHON="/absolute/path/to/reviewed/fcc/python" \
+bash scripts/test.sh -v
+```
+
+A separate installed-Claude 2.1.267 loopback lane passed 18 tests in 11.915
+seconds. These overlap the full suite and are not additional unique tests.
+Synthetic checks and independent source reviews cover output classification,
+stale observations, monotonic deadlines, sealed admission, positive closure
+acknowledgements, conserved budgets and refusal to repeat work after invalid
+evidence, changed inputs or uncertain termination. Earlier interrupted runs
+do not count as final acceptance.
+
+The isolated live MiniMax canary used controller
+`liveness-known-readonly-20261020` and run `20261020T152832Z-1f931e43`.
+It completed with exit 0 in **15.728134 seconds**, using one attempt and no
+retry. Independent review confirmed the exact 101-byte source and citation:
+the function named `smallest` used `max`, contradicting its docstring. The
+model correctly described `[2, 5]` producing `5` as a conclusion from the
+source, explicitly stating that no code or tests were executed. Its retained
+`task_outcome: partial` was not rewritten into a claim of complete testing.
+
+All four requests returned HTTP 200 and completed. The observations contained
+19 thinking, six text and six tool-delta events; these are event counts, not
+token counts or distinct tool calls. Admission was sealed, all four local
+stream closes were acknowledged, and the owned worker group stopped.
+The shared ledger recorded four of 20 permitted dispatches, two of eight
+evidence calls and 1,607 of 16,384 permitted evidence payload bytes.
+Its 557,056 reserved tokens are a worst-case exposure bound, not measured
+usage or a bill. The owned test proxy was stopped after the trial.
+
+This live check establishes the successful first-attempt path and its
+telemetry. It did **not** exercise a live timeout followed by a retry;
+that transition has deterministic test coverage only. Local closure does not
+prove that remote computation or billing stopped. Thinking indicates activity,
+not correct reasoning. Timing is observed after FCC conversion, not at the
+raw provider. Independent semantic acceptance is retained separately from the
+worker's report.
+
+Private evidence is retained under `harness-liveness-20261020`:
+`frozen-v3-manifest.json`, `full-suite-v3-result.json`, `canary-result.json`
+and `canary-independent-review.json`. The full-suite log SHA-256 is
+`996c1cdd8e0bd9323bc79183511d04a479d134a7e4a5e738bac262a2b5abd9b9`;
+the source manifest SHA-256 is
+`6c342e29a6874d7f7a678721daeabf3341ed988f322cfd124563a3ab31f30399`.
+This validation record was added afterward; executable source remained
+unchanged.
+
+The production installation and the held portfolio queue were not changed
+by this trial. At the preceding PR #43 head `20806621`, five GitHub jobs in
+run `39425018929` remained queued for `private-22cf6f3cf955-ci`, with no assigned
+runner. Retained infrastructure records describe an intentional pool hold;
+current Kubernetes limits were not independently read back. Those jobs had
+not executed and are not evidence of CI acceptance. Pool qualification belongs
+to the existing infrastructure owner; this work did not alter its limits or
+run a worker on `syn`.
+
+## 2026-10-20 — experimental reasoning capacity preset
+
+This separate source revision adds explicit
+`enable-ollama --capacity-preset reasoning` selection for the reviewed MiniMax
+route: 131,072 context tokens, 8,192 output tokens and a 90-second
+response-header deadline. The default `conservative` preset and existing
+Ollama leases retain 65,536/4,096 tokens and a 30-second header deadline;
+OpenRouter is unchanged. A new capacity preset creates a new immutable lease
+identity rather than changing previous runs or selectors.
+
+The motivation is a capacity hypothesis, not a diagnosed cause or proven
+remedy: [MiniMax counts thinking within `max_tokens`](https://platform.minimax.io/docs/api-reference/text-openai-api), while the
+earlier failed CLI runs did not expose a `length` finish reason. The current
+public catalog does not independently qualify these limits. Full returned
+history, per-run limits and expiry enforcement remain required; the live
+qualification retained a 240-second run timeout.
+
+Focused capacity checks passed **56 tests in 1.587 seconds**; the regression
+run passed **97 tests in 0.518 seconds**. Installed Claude CLI loopback
+coverage observed three conservative requests at `max_tokens: 4096` and
+three reasoning-preset requests at `max_tokens: 8192`. Checks cover preserved
+old leases, rejected arbitrary or mismatched limits, OpenRouter isolation,
+catalog limits, context/output admission, 30/90-second header deadlines,
+expiry clipping and no automatic retry.
+
+The logs are `route-diagnostics/reasoning-capacity-focused.log` and
+`route-diagnostics/reasoning-capacity-regressions.log` under the private
+portfolio-review artifact directory. The guarded full suite completed with
+**1,869 tests: 1,862 passed and seven skipped**, in 395.812 seconds, with
+exit 0. All seven frozen source/test hashes still matched
+`route-diagnostics/capacity-tested-source.json`. The full log is
+`route-diagnostics/full-capacity-policy.log`; its summary and log hash are
+retained in `route-diagnostics/full-capacity-policy-result.json`.
+
+Two explicit capacity-preset follow-up runs completed with exit 0 and
+`succeeded`, while preserving their original failed runs and receipts:
+
+- `ha-homelab/assist-scenario-lab`, commit
+  `b881c2b3c0ac05876bdfbdf67a0c7d33f4d75283`, run
+  `20261020T124236Z-e34bbfd5`. Independent source review supported one
+  low-severity, conditional portability issue: final-symlink rejection
+  silently degrades on platforms without `O_NOFOLLOW`, despite an
+  unqualified documented guarantee. This is not a demonstrated failure on
+  the current macOS/Linux hosts. A proposed fixture-loader coverage change
+  was rejected because existing callers and dedicated tests already cover
+  the relevant loader path.
+- `4alvit/alvit-meet`, commit
+  `21aecc783431f6b6549eaed8ea73b920ff2edd64`, run
+  `20261020T124338Z-23eff0a2`. Synchronous update handling presents a
+  hypothesis requiring isolated timeout/lock-contention validation; no
+  deployed failure or need for the proposed background-thread fix was
+  established. A duplicate-attribute parser change was rejected because the
+  current consumers did not demonstrate the claimed multi-peer defect.
+
+These were bounded samples: each worker read three 1,536-byte ranges, with
+one additional search in `alvit-meet`. Both accurately reported incomplete
+source coverage. No project tests were executed and no project files were
+changed. Verified source citations did not establish correct diagnosis:
+the four proposals produced one conditional supported issue, one requiring
+validation and two rejections. Private reviews are retained as
+`reviews/ha-homelab__assist-scenario-lab.json` and
+`reviews/4alvit__alvit-meet.json`.
+
+The two completions establish feasibility for these sampled tasks under the
+larger preset, not a causal comparison: context, output allowance and header
+deadline changed together, and provider behavior can vary. They do not
+qualify complete audits, automatic fixes, portfolio-wide accuracy or
+unattended acceptance. The owned proxy on port 18482 was stopped after the
+trials; the original failures remain recorded below.
+
+## 2026-10-20 — MiniMax reasoning policy correction
+
+The previous temporary-route record incorrectly said that thinking was
+disabled. Its installed-Claude loopback checked `max_tokens: 4096`; it did
+not establish the upstream model's reasoning behavior. MiniMax's
+[model guide](https://platform.minimax.io/docs/guides/text-generation#thinking)
+states that M3.1 Flash requires thinking and supports reducing effort to
+`low`. This correction does not rewrite the earlier runs or their evidence.
+
+The source candidate now requests `reasoning_effort: "low"` only for the
+temporary Ollama `minimax-m3.1-flash` route. Conversion, admission preview and
+final owned transport apply that policy; alternative top-level reasoning
+containers are rejected. Returned thinking and tool history are preserved.
+The 65,536-token context and 4,096-token output ceilings remain unchanged.
+
+Selection metadata reports the requested effort with
+`thinking_disabled: false` and `provider_compliance_verified: false`.
+`temporary_wire_reasoning_effort` records the outgoing normalized field,
+not proof of how the provider computes. Source inspection and these metadata
+definitions are not live qualification.
+
+Focused checks passed **46 temporary-route tests and 83 routing/model-policy/
+health/vision tests**. The temporary-route suite exercised installed Claude
+CLI against a synthetic loopback: three requests, each with
+`max_tokens: 4096`. The actual FCC conversion tests verified the outgoing
+low-effort field and preserved synthetic thinking history. An independent
+34-test review passed 33 tests and skipped one optional installed-CLI case;
+that is a separate review run, not 34 additional distinct coverage cases.
+
+One direct synthetic request through the guarded `TemporaryTransport`
+returned HTTP 200, the requested `minimax-m3.1-flash` model label, the exact
+answer `LOW_ROUTE_READY` and `finish_reason: stop`. There was one dispatch,
+no retry, a 1,024-token output request limit and a 30-second timeout; the
+observed elapsed time was 1.167 seconds. Transport metrics recorded requested
+and outgoing effort as `low`. No reasoning string fields were returned.
+That absence does **not** establish disabled internal thinking, exact
+reasoning-token consumption or provider compliance with the requested effort.
+
+Private receipts are retained under
+`~/.codex/artifacts/harness-portfolio-review-20261020/route-diagnostics/`:
+`low-effort-temporary-tests.log`, `low-effort-routing-tests.log` and
+`live-low-synthetic.json`. The probe used synthetic input and did not change
+stored configuration. This establishes only direct API acceptance.
+
+The full guarded suite then completed with **1,859 tests: 1,852 passed and
+seven skipped**, in 385.430 seconds, with exit 0. Its log is
+`route-diagnostics/full-low-policy.log`. All seven tracked source/test hashes
+still matched `route-diagnostics/low-policy-tested-source.json`; the tests
+did not run against a moving source candidate.
+
+The end-to-end harness canary, `20261020T123458Z-b4d8eaa8`, completed with
+exit 0 and `succeeded`. It correctly identified that `subtotal <= 100`
+charged a fee at exactly 100 despite the fixture's free-shipping requirement,
+proposed `< 100` and the regression assertion `shipping_fee(100) == 0`.
+Independent inspection accepted this **bounded read-only fixture review**.
+The worker neither edited files nor executed code or tests.
+
+All three synthetic files were fully read: 416 unique source bytes, with
+unchanged hashes. The run used three index calls, three reads, four searches
+and one structured report. All five observed provider requests completed with
+HTTP 200, one attempt each and outgoing effort `low`. The retained stream
+contained **11,461 UTF-8 bytes of thinking content**, demonstrating that the
+route did not disable returned thinking. This byte count is not a token count
+or proof of the provider's internal effort setting. Four searches repeated
+already-read text; they were permitted but unnecessary.
+
+Private setup, command and acceptance records are under
+`harness-portfolio-review-20261020/low-canary/`, including
+`independent-review.json`. This accepts the diagnosis and proposed regression
+for one small synthetic task, not a tested code fix, general repository-review
+accuracy or latency improvement.
+
+Both subsequent real-repository qualification runs failed without a worker
+report. `assist-scenario-lab`, run `20261020T123546Z-1e2dea3b`, reached the
+transport response-header deadline after approximately 30 seconds; no
+upstream HTTP status was observed. `alvit-meet`, run
+`20261020T123546Z-8fa90ea6`, reached accumulated-input context rejection after
+long thinking-only responses. Exhaustion of the 4,096-token completion
+allowance by thinking is a hypothesis, not an observed finish reason;
+`finish_reason: length` was not exposed. MiniMax's output allowance includes
+thinking, so this possibility warrants a separately bounded capacity
+experiment rather than a retrospective claim about these failures.
+
+The owned proxy on port 18482 was stopped. The synthetic canary remains
+accepted within its stated scope, but portfolio-scale review is **not
+qualified**. A further model-capacity experiment belongs to a separate
+revision. The historical passing cohorts below preceded this correction and
+must not be relabeled as tests of it.
+
+## 2026-10-20 — temporary model route preview
+
+The final plain-Python native lane completed **504 tests: 498 passed and
+6 skipped**, in 64.849 seconds on Apple Silicon macOS with Python 3.14.7.
+The optional skips cover two installed-Claude catalog checks, two installed-REA
+checks and two Pillow image fixtures. No FCC installation was needed for this
+lane.
+
+This checkpoint covers the separate temporary-route source candidate, not an
+installed or globally activated route. The [operator guide](TEMPORARY_MODEL_ROUTES.md)
+describes the lease, profile scope and expiry contract.
+
+Two direct Ollama API smoke cohorts completed **seven successful synthetic
+requests** using the requested model `minimax-m3.1-flash`:
+
+- Three OpenAI-compatible cases: an exact text marker, a synthetic function
+  call with expected arguments, and a response using the supplied tool result.
+- Four independent cases: a simple red/blue image, a complete text stream
+  ending with `stop` and `[DONE]`, Anthropic-compatible text ending with
+  `end_turn`, and an Anthropic-compatible `tool_use` response with expected
+  arguments.
+
+All seven returned HTTP 200 and echoed the requested model ID. Each successful
+case used one attempt, no automatic retries and at most 512 output tokens.
+Inputs were synthetic; no repository content was sent. Stored FCC credentials
+and configuration were unchanged. A response model label is not independent
+attestation of the serving weights.
+
+The independent probe's initial version also made **four HTTP 401 requests**.
+Its handwritten credential parser incorrectly treated FCC's JSON-array
+representation as a bearer token. The failed receipts and diagnosis were
+retained; using FCC's normal credential loader corrected the probe setup.
+These were authentication/setup failures, not failed model-capability answers.
+
+Private receipts are retained in
+`~/.codex/artifacts/harness-temporary-model-routes-20261020/`, including
+`ollama-direct-synthetic-probe.json`,
+`ollama-independent-capabilities-probe-v2.json`,
+`ollama-independent-capabilities-probe.json` and
+`ollama-independent-capabilities-probe-diagnosis.json`.
+
+The focused temporary-model CLI suite passed **five local tests**. The first
+isolated FCC/Claude CLI trial, `20261020T115112Z-edeb432a`, failed local context
+admission: Claude CLI's default `max_tokens` exceeded the lease's 4,096-token
+output ceiling. No request reached the upstream model and no fixture was
+edited. The full and native test runs were then intentionally interrupted
+(exit 130) before the launcher correction; their
+`*-before-launcher-fix.log` files were retained. Those interrupted runs are not
+passing results.
+
+At this checkpoint the launcher enforced the trusted 4,096-token output and
+65,536-token context/compaction budgets and supplied Claude CLI's request-side
+thinking controls. Those controls did not prove that upstream thinking was
+disabled; see the [later correction](#2026-10-20--minimax-reasoning-policy-correction).
+Installed Claude CLI **2.1.267** completed the synthetic loopback `Read`/`Write`
+regression: **three requests**, all with `max_tokens: 4096`. This exercises the
+real CLI and local adapter without claiming a live model answer.
+
+The corrected shell-enabled live trial, `20261020T115221Z-aeb8c7ee`, produced
+a source fix and tests, but was **not accepted**. It wrote to `/tmp/mutcheck`
+outside the allowed repository and ended with `error_max_turns`: 11 reported
+turns against a limit of 10. A `report_result` structured report was present;
+the CLI did not reach successful final completion.
+
+Independent review in `live-coding/review.json` passed all **13,824 host-checker
+cases** with strict boolean returns and **16 unit tests**. The function
+signature and expected semantics were preserved; only the intended two files
+changed inside the repository. The reported tests and mutation failures were
+supported by tool evidence. Ten complete single-attempt provider responses
+were observed. These positive checks do not override the out-of-repository
+operations and failed terminal result. The CLI's displayed USD estimate had
+unknown cost basis and was not verified provider billing.
+
+The separate edit-only cohort, `20261020T115319Z-2cdccddb`, completed with
+exit 0. Its `Read`, `Edit` and `Write` calls stayed inside the fixture, and its
+structured report explicitly said that tests had not been executed by the
+worker. Independent host verification passed **13,824 strict-boolean cases
+and 15 unit tests**, with the exact API and correct docstring retained.
+`live-edit-only/review.json` accepts this bounded editing task. Seven complete,
+single-attempt provider responses were observed. The CLI's reported
+`num_turns: 11` is retained separately from its configured eight-turn limit
+and successful terminal status; those counters are not treated as identical.
+This task does not qualify the model for broad autonomous execution.
+
+The pilot lease was disabled after the probes. Omitted-model selection
+returned to `north` for workspace and `nemotron` for research; observe
+remained on `qwen`. Explicit use of the disabled lease was rejected. The
+owned proxy on port 18482 was stopped. `pilot-restoration.json` records this
+check; persistent FCC defaults and the primary installation were not changed.
+
+The full fixture lane exposed a copied-runner fixture missing the new policy
+module. That run was stopped and retained as
+`full-before-fixture-dependency-fix.log`; the fixture dependency list was
+corrected without changing production code. All 85 affected hermetic fixture
+tests then passed.
+
+A subsequent full run completed 1,854 tests with 1,846 passing, seven skipped
+and one error: the unchanged Darwin process-cleanup path's `/bin/ps` snapshot
+exceeded its two-second timeout. Its log is retained as `full-ps-timeout.log`.
+All 21 workflow-check tests and 20 repetitions of that exact concurrency case
+then passed; ten system process snapshots took 54–76 ms. These observations
+support a transient host stall but do not identify its precise cause. No
+cleanup code, ownership checks or timeout was changed.
+
+The unchanged full-suite rerun completed successfully: **1,854 tests,
+1,847 passed and seven skipped**, in 403.521 seconds. Its log is `full.log`;
+all 15 recorded runtime/test-file hashes still matched the tested source.
+The skips were three optional LibreOffice conversion fixtures, three
+installed-REA fixtures and one live Serena fixture. Both installed-Claude
+catalog cases ran in this full environment. Documentation validation covered
+128 Markdown files with zero issues.
+
+The direct API results and accepted bounded edit do not establish general
+coding quality, sustained capacity, the advertised context window, or
+independently verified zero billing. No installation or global model priority
+is inferred from these checks.
 
 ## 2026-10-20 — consolidated source-preview validation
 

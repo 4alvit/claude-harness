@@ -21,6 +21,8 @@ L’[intégration facultative ARTEMIS pour Android](docs/ARTEMIS.md) ajoute `mob
 
 [Comparer les stratégies des agents](docs/HARNESS_EXPERIMENTS.md) : expériences native/FCC bornées, avec un objectif fixe, une référence initiale conservée et une sélection explicite par le coordinateur. Guide en anglais.
 
+[Offres temporaires de modèles](docs/TEMPORARY_MODEL_ROUTES.md) : vérifier le prix et l’échéance, tester la route et conserver le fournisseur habituel. Guide en anglais.
+
 [Bêtas du code source et contrôle d’intégrité](docs/RELEASES.md) : contenu de l’aperçu et validations restant à effectuer (en anglais).
 
 ## Pour commencer
