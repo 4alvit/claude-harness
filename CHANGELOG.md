@@ -18,6 +18,12 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 - Recheck OpenRouter catalog prices at each temporary dispatch and send
   explicit zero-price provider constraints with provider fallback disabled.
   Leave persistent FCC defaults and credentials unchanged.
+- Request low reasoning effort for the exact temporary Ollama MiniMax M3.1
+  Flash route in conversion, admission preview and final transport, retaining
+  thinking and tool history within the existing context/output limits.
+  Record requested and outgoing effort separately from provider compliance.
+  Correct the earlier documentation claim that this always-thinking model
+  could be made non-thinking through Claude CLI settings.
 - Document registration, private state, proxy readiness, workflow selection,
   expiry, data handling and troubleshooting, with an accessible SVG and links
   from all five README languages. Direct synthetic API smoke results are

@@ -1,5 +1,94 @@
 # Validation records
 
+## 2026-10-20 — MiniMax reasoning policy correction
+
+The previous temporary-route record incorrectly said that thinking was
+disabled. Its installed-Claude loopback checked `max_tokens: 4096`; it did
+not establish the upstream model's reasoning behavior. MiniMax's
+[model guide](https://platform.minimax.io/docs/guides/text-generation#thinking)
+states that M3.1 Flash requires thinking and supports reducing effort to
+`low`. This correction does not rewrite the earlier runs or their evidence.
+
+The source candidate now requests `reasoning_effort: "low"` only for the
+temporary Ollama `minimax-m3.1-flash` route. Conversion, admission preview and
+final owned transport apply that policy; alternative top-level reasoning
+containers are rejected. Returned thinking and tool history are preserved.
+The 65,536-token context and 4,096-token output ceilings remain unchanged.
+
+Selection metadata reports the requested effort with
+`thinking_disabled: false` and `provider_compliance_verified: false`.
+`temporary_wire_reasoning_effort` records the outgoing normalized field,
+not proof of how the provider computes. Source inspection and these metadata
+definitions are not live qualification.
+
+Focused checks passed **46 temporary-route tests and 83 routing/model-policy/
+health/vision tests**. The temporary-route suite exercised installed Claude
+CLI against a synthetic loopback: three requests, each with
+`max_tokens: 4096`. The actual FCC conversion tests verified the outgoing
+low-effort field and preserved synthetic thinking history. An independent
+34-test review passed 33 tests and skipped one optional installed-CLI case;
+that is a separate review run, not 34 additional distinct coverage cases.
+
+One direct synthetic request through the guarded `TemporaryTransport`
+returned HTTP 200, the requested `minimax-m3.1-flash` model label, the exact
+answer `LOW_ROUTE_READY` and `finish_reason: stop`. There was one dispatch,
+no retry, a 1,024-token output request limit and a 30-second timeout; the
+observed elapsed time was 1.167 seconds. Transport metrics recorded requested
+and outgoing effort as `low`. No reasoning string fields were returned.
+That absence does **not** establish disabled internal thinking, exact
+reasoning-token consumption or provider compliance with the requested effort.
+
+Private receipts are retained under
+`~/.codex/artifacts/harness-portfolio-review-20261020/route-diagnostics/`:
+`low-effort-temporary-tests.log`, `low-effort-routing-tests.log` and
+`live-low-synthetic.json`. The probe used synthetic input and did not change
+stored configuration. This establishes only direct API acceptance.
+
+The full guarded suite then completed with **1,859 tests: 1,852 passed and
+seven skipped**, in 385.430 seconds, with exit 0. Its log is
+`route-diagnostics/full-low-policy.log`. All seven tracked source/test hashes
+still matched `route-diagnostics/low-policy-tested-source.json`; the tests
+did not run against a moving source candidate.
+
+The end-to-end harness canary, `20261020T123458Z-b4d8eaa8`, completed with
+exit 0 and `succeeded`. It correctly identified that `subtotal <= 100`
+charged a fee at exactly 100 despite the fixture's free-shipping requirement,
+proposed `< 100` and the regression assertion `shipping_fee(100) == 0`.
+Independent inspection accepted this **bounded read-only fixture review**.
+The worker neither edited files nor executed code or tests.
+
+All three synthetic files were fully read: 416 unique source bytes, with
+unchanged hashes. The run used three index calls, three reads, four searches
+and one structured report. All five observed provider requests completed with
+HTTP 200, one attempt each and outgoing effort `low`. The retained stream
+contained **11,461 UTF-8 bytes of thinking content**, demonstrating that the
+route did not disable returned thinking. This byte count is not a token count
+or proof of the provider's internal effort setting. Four searches repeated
+already-read text; they were permitted but unnecessary.
+
+Private setup, command and acceptance records are under
+`harness-portfolio-review-20261020/low-canary/`, including
+`independent-review.json`. This accepts the diagnosis and proposed regression
+for one small synthetic task, not a tested code fix, general repository-review
+accuracy or latency improvement.
+
+Both subsequent real-repository qualification runs failed without a worker
+report. `assist-scenario-lab`, run `20261020T123546Z-1e2dea3b`, reached the
+transport response-header deadline after approximately 30 seconds; no
+upstream HTTP status was observed. `alvit-meet`, run
+`20261020T123546Z-8fa90ea6`, reached accumulated-input context rejection after
+long thinking-only responses. Exhaustion of the 4,096-token completion
+allowance by thinking is a hypothesis, not an observed finish reason;
+`finish_reason: length` was not exposed. MiniMax's output allowance includes
+thinking, so this possibility warrants a separately bounded capacity
+experiment rather than a retrospective claim about these failures.
+
+The owned proxy on port 18482 was stopped. The synthetic canary remains
+accepted within its stated scope, but portfolio-scale review is **not
+qualified**. A further model-capacity experiment belongs to a separate
+revision. The historical passing cohorts below preceded this correction and
+must not be relabeled as tests of it.
+
 ## 2026-10-20 — temporary model route preview
 
 The final plain-Python native lane completed **504 tests: 498 passed and
@@ -50,8 +139,10 @@ edited. The full and native test runs were then intentionally interrupted
 `*-before-launcher-fix.log` files were retained. Those interrupted runs are not
 passing results.
 
-The launcher now enforces the trusted 4,096-token output and 65,536-token
-context/compaction budgets and disables thinking for temporary routes.
+At this checkpoint the launcher enforced the trusted 4,096-token output and
+65,536-token context/compaction budgets and supplied Claude CLI's request-side
+thinking controls. Those controls did not prove that upstream thinking was
+disabled; see the [later correction](#2026-10-20--minimax-reasoning-policy-correction).
 Installed Claude CLI **2.1.267** completed the synthetic loopback `Read`/`Write`
 regression: **three requests**, all with `max_tokens: 4096`. This exercises the
 real CLI and local adapter without claiming a live model answer.

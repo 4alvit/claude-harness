@@ -78,8 +78,9 @@ limitations for hosted WebSearch and advanced tool controls.
 
 The [Anthropic compatibility reference](https://docs.ollama.com/api/anthropic-compatibility)
 describes a subset of the API: forced `tool_choice`, token-count requests,
-prompt caching and PDF document blocks are not fully available; a thinking
-token budget is not enforced. An adapter must account for these differences
+prompt caching and PDF document blocks are not fully available. Thinking
+controls are model-dependent; an effort setting is not a separate hard
+reasoning-token budget. An adapter must account for these differences
 instead of assuming that every Anthropic request has equivalent behavior.
 
 Never copy a routing token into the native OAuth field to make its doctor pass.
@@ -257,10 +258,9 @@ reference. Use the actual returned values; neither spelling is a provider's
 public model name. All temporary routes apply a **65,536-token context ceiling
 and 4,096-token output ceiling**, independent of a larger advertised window.
 The launcher replaces inherited output/context budgets with those trusted
-lease bounds, including a 65,536-token compaction setting. Its initial
-temporary-route policy also disables thinking. The provider's advertised
-thinking capability does not mean that feature is enabled in these bounded
-workers.
+lease bounds, including a 65,536-token compaction setting. These are token
+limits, not byte limits. Claude CLI's request-side thinking controls do not
+establish that an upstream model has stopped reasoning.
 
 The lease ID is the first 32 hexadecimal characters of the SHA-256 digest of
 its canonical immutable contract. That contract includes a fresh
@@ -276,6 +276,34 @@ inspect `status` before trying again; the command does not use an idempotency
 key. Registration is not proof of successful account authentication or model
 execution. Qualify the route using the bounded checks above before assigning
 real work.
+
+### MiniMax reasoning policy
+
+MiniMax documents M3.1 Flash as an always-thinking model: supported effort
+levels include `low`, and disabling thinking is not supported on its native
+API. An omitted effort defaults to `max`. See the
+[official model invocation guide](https://platform.minimax.io/docs/guides/text-generation#thinking).
+
+For the exact temporary `ollama_cloud` / `minimax-m3.1-flash` route, the harness
+requests OpenAI-compatible `reasoning_effort: "low"`. The FCC conversion and
+the admission preview use the same policy. The owned transport applies the
+same field before dispatch and rejects alternative top-level `reasoning`,
+`think` or `thinking` containers. Other models and routes do not inherit this
+override.
+
+`low` is a requested effort level, not a promise about latency, output length,
+reasoning-token use or provider compliance. The adapter preserves returned
+thinking content and tool history; it does not discard prior reasoning to
+make the next request fit. The 65,536-token context ceiling, 4,096-token output
+ceiling, lease expiry and tool restrictions remain in force.
+
+Selection metadata records `reasoning_policy.requested_effort: "low"`,
+`thinking_disabled: false` and `provider_compliance_verified: false`. Response
+health records distinguish `temporary_requested_reasoning_effort` from
+`temporary_wire_reasoning_effort`; the latter records the normalized outgoing
+field, not evidence of the provider's internal computation. The dated
+[validation record](VALIDATION.md#2026-10-20--minimax-reasoning-policy-correction)
+separates this source policy from live qualification.
 
 ### Provider credentials and proxy readiness
 
@@ -503,7 +531,10 @@ The first isolated FCC/Claude CLI trial failed local admission because its
 default output allowance exceeded the lease ceiling; no upstream request or
 fixture edit occurred. After the launcher fix, installed Claude CLI 2.1.267
 completed a synthetic loopback `Read`/`Write` regression with three requests,
-all at `max_tokens: 4096`.
+all at `max_tokens: 4096`. That check proved the request output setting, not
+that MiniMax thinking was disabled. Earlier wording claiming disabled
+upstream thinking was incorrect. These historical cohorts preceded the
+explicit low-effort policy and do not qualify that later change.
 
 The corrected shell-enabled live trial produced a source fix, tests and a
 `report_result` structured report. It was **not accepted**: it wrote to
@@ -541,6 +572,27 @@ promotion follows from these results.
 See the dated [validation record](VALIDATION.md#2026-10-20--temporary-model-route-preview)
 for the corresponding scope and later results.
 
+After the explicit low-effort correction, 46 temporary-route tests and 83
+routing/model-policy/health/vision tests passed. A direct synthetic request
+through the guarded transport returned the expected `LOW_ROUTE_READY` answer
+with one dispatch and outgoing `reasoning_effort: "low"`. It returned no
+reasoning string fields; this does not prove that internal thinking stopped.
+The full guarded suite also passed: 1,859 tests, with 1,852 passing and seven
+skipped. An end-to-end harness canary then completed and independently passed
+a three-file, 416-byte synthetic review: it diagnosed the shipping threshold
+error and proposed the correct regression test without editing or executing
+code. Its five observed requests all sent low effort; returned thinking
+content was preserved. This is acceptance of that bounded review, not a
+general autonomous-code-review qualification. Two subsequent real-repository
+trials failed without reports: one at the response-header deadline with no
+observed HTTP status, the other at accumulated-input context admission after
+long thinking-only responses. The output cap may have contributed, but no
+`length` finish reason was observed. Portfolio-scale review remains
+unqualified; the pilot proxy was stopped. See the
+[correction record](VALIDATION.md#2026-10-20--minimax-reasoning-policy-correction)
+for the exact limits and distinction between direct API acceptance and
+complete task delivery.
+
 ## Troubleshooting
 
 **The promotional ID is rejected by `bin/models`.** An exact provider ID alone
@@ -574,6 +626,15 @@ the harness's local inference route.
 **A short probe passes but coding or reporting fails.** Retain the failed
 attempt, narrow the compatibility claim and inspect tool/report evidence.
 Advertised context and tool support do not certify the entire agent workflow.
+
+**MiniMax still returns thinking content or reaches the context ceiling.**
+This model requires reasoning. Check the selected route's reasoning-policy
+metadata and outgoing effort field; do not infer disabled thinking from
+Claude CLI environment settings. Low effort cannot guarantee a shorter
+history. Split the next task into smaller source ranges and preserve the
+failed run rather than deleting prior thinking or raising the lease limits.
+If a proposal was recorded before a later failure, it can be reviewed as a
+proposal, but it does not turn that run into successful execution.
 
 **The offer expired while a job was running.** Preserve that job and its
 effects. Stop new promotional calls, inspect its state and choose the next
