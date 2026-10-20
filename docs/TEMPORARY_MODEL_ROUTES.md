@@ -19,6 +19,11 @@ Registering a lease is separate from account setup, compatibility testing and
 installation into a running harness. The [local model](LOCAL_MODELS.md) remains
 a separately pinned offline route, and direct native Claude is unchanged.
 
+For stalled temporary-model tasks, [run liveness and bounded read-only
+retry](RUN_LIVENESS.md) documents optional output watchdogs and a conserved
+two-attempt allowance. A longer wait or an active thinking stream is not
+evidence of correct work; no model or price fallback is introduced.
+
 ## A verified example: MiniMax M3.1 Flash on Ollama
 
 On **20 October 2026**, the official

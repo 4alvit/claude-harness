@@ -19,11 +19,13 @@ OPENROUTER_ROUTING = {"allow_fallbacks": False, "require_parameters": True,
 
 
 @contextmanager
-def request_scope(selection):
+def request_scope(selection, *, activity_callback=None):
     current = {"binding": selection["temporary_runtime"], "metrics": {
         "temporary_attempt_count": 0, "temporary_dispatch_observed": False,
         "temporary_http_status": None, "temporary_transport_status": "not_dispatched",
-        "temporary_lease_id": selection["temporary_runtime"]["lease_id"]}}
+        "temporary_lease_id": selection["temporary_runtime"]["lease_id"],
+        "temporary_local_stream_closed": False, "temporary_local_stream_close_error": False},
+        "activity_callback": activity_callback}
     effort = policy.requested_reasoning_effort(current["binding"])
     if effort is not None:
         current["metrics"].update(temporary_reasoning_policy_version=1,
@@ -70,8 +72,12 @@ def enforce_reasoning_policy(value, route):
 
 
 class _ExpiringStream(httpx2.AsyncByteStream):
-    def __init__(self, stream, binding):
+    def __init__(self, stream, binding, *, metrics=None, activity_callback=None):
         self.stream, self.binding = stream, binding
+        self.metrics = metrics if metrics is not None else {}
+        self.activity_callback = activity_callback
+        self._close_finished = self._close_failed = False
+        self._close_lock = asyncio.Lock()
 
     async def __aiter__(self):
         iterator = self.stream.__aiter__()
@@ -92,7 +98,21 @@ class _ExpiringStream(httpx2.AsyncByteStream):
             await self.aclose()
 
     async def aclose(self):
-        await self.stream.aclose()
+        async with self._close_lock:
+            if self._close_finished:
+                return
+            try:
+                await self.stream.aclose()
+            except BaseException:
+                self._close_failed = True
+                self.metrics["temporary_local_stream_close_error"] = True
+                raise
+            else:
+                self._close_finished = True
+                self.metrics["temporary_local_stream_closed"] = not self._close_failed
+            finally:
+                if self.activity_callback is not None:
+                    self.activity_callback()
 
 
 class TemporaryTransport(httpx2.AsyncBaseTransport):
@@ -148,6 +168,8 @@ class TemporaryTransport(httpx2.AsyncBaseTransport):
         metrics.update(temporary_attempt_count=1, temporary_dispatch_observed=True, temporary_transport_status="dispatched")
         if policy.requested_reasoning_effort(lease) is not None:
             metrics["temporary_wire_reasoning_effort"] = value["reasoning_effort"]
+        if current["activity_callback"] is not None:
+            current["activity_callback"]()
         try:
             async with asyncio.timeout(min(policy.header_timeout_seconds(lease), remaining)):
                 response = await self.transport.handle_async_request(request)
@@ -160,7 +182,20 @@ class TemporaryTransport(httpx2.AsyncBaseTransport):
             await response.aclose()
             return _failure()
         metrics["temporary_transport_status"] = "response_headers"
-        response.stream = _ExpiringStream(response.stream, current["binding"])
+        response.stream = _ExpiringStream(response.stream, current["binding"],
+                                          metrics=metrics, activity_callback=current["activity_callback"])
+        try:
+            if current["activity_callback"] is not None:
+                current["activity_callback"]()
+        except BaseException:
+            # A failed journal write cannot transfer ownership of an open
+            # upstream response to the caller. Close it, preserving the first
+            # failure even if the cleanup observer also cannot persist.
+            try:
+                await response.aclose()
+            except BaseException:
+                pass
+            raise
         return response
 
     async def aclose(self):

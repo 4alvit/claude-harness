@@ -16,6 +16,10 @@ or credentials. See [the model policy](MODELS.md),
 price and expiry checks, baseline preservation and the differences between
 Ollama cloud, local inference and direct native Claude.
 
+[Run liveness and bounded retry](RUN_LIVENESS.md) adds optional output watchdogs
+and a separate controller for one fresh read-only attempt. Local stream closure,
+remote completion and independent task acceptance remain different facts.
+
 The separate [UnoRouter synthetic pilot](UNOROUTER_PILOT.md) inspects its own
 catalog and tests built-in fixtures against one explicitly selected free model
 and provider group. It is not a `gateway:*` alias or an FCC worker backend.
