@@ -24,6 +24,13 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   Record requested and outgoing effort separately from provider compliance.
   Correct the earlier documentation claim that this always-thinking model
   could be made non-thinking through Claude CLI settings.
+- Add the opt-in experimental Ollama `reasoning` capacity preset: 131,072
+  context tokens, 8,192 output tokens and a 90-second response-header
+  deadline. Keep the conservative default, existing lease identities,
+  OpenRouter limits, run deadlines and expiry policy unchanged. Two bounded
+  repository triages completed under the larger preset; independent review
+  still rejected or deferred three of four proposals. This is not a proven
+  fix for earlier incomplete runs or qualification for complete audits.
 - Document registration, private state, proxy readiness, workflow selection,
   expiry, data handling and troubleshooting, with an accessible SVG and links
   from all five README languages. Direct synthetic API smoke results are
