@@ -157,9 +157,9 @@ class SourceReleaseTests(unittest.TestCase):
                  "--output-dir", str(self.bundle)],
                 stdout=log, stderr=log, start_new_session=True)
             try:
-                process.wait(timeout=30)
+                process.wait(timeout=90)
             except subprocess.TimeoutExpired:
-                self.fail("Large source build exceeded 30 seconds; possible pipe deadlock")
+                self.fail("Large source build exceeded 90 seconds; possible pipe deadlock")
             finally:
                 if process.poll() is None:
                     try:

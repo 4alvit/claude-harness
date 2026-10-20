@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import html
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -16,6 +17,10 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "https://github.com/4alvit/claude-harness"
 LINK = re.compile(r"!?\[[^\]\n]*\]\((<[^>]+>|[^\s)]+)(?:\s+[\"'][^\n)]*)?\)")
+DOCUMENT_EXCLUDES = {
+    "node_modules", "__pycache__", "venv", "vendor", "runtime", "cache",
+    "runs", "artifact-output", "output", "build", "dist", "coverage", "htmlcov",
+}
 
 
 def unfenced(text):
@@ -58,11 +63,35 @@ def anchors(text):
 
 
 def documents(root):
-    paths = set(root.glob("*.md")) | set((root / "docs").rglob("*.md"))
-    tracked = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "*README*.md"],
-                             capture_output=True, check=True).stdout
-    paths.update(root / item.decode() for item in tracked.split(b"\0") if item)
-    return sorted(path for path in paths if path.is_file())
+    """Find source docs in a checkout or an archive, without following links."""
+    root = Path(root)
+    tracked = None
+    # A source archive may itself be inside another checkout. Only this root's
+    # marker selects Git mode; a broken marker or missing Git is still an error.
+    if os.path.lexists(root / ".git"):
+        output = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "*README*.md"],
+                                capture_output=True, check=True).stdout
+        tracked = {item.decode("utf-8") for item in output.split(b"\0") if item}
+
+    def walk_error(error):
+        raise error
+
+    paths = []
+    for directory, directories, filenames in os.walk(root, onerror=walk_error, followlinks=False):
+        current = Path(directory)
+        directories[:] = [name for name in directories
+                          if not name.startswith(".") and name not in DOCUMENT_EXCLUDES
+                          and not (current / name).is_symlink()]
+        for name in filenames:
+            if name.startswith(".") or not name.endswith(".md"):
+                continue
+            path = current / name
+            relative = path.relative_to(root)
+            source_doc = len(relative.parts) == 1 or relative.parts[0] == "docs"
+            readme = ("README" in name if tracked is None else relative.as_posix() in tracked)
+            if (source_doc or readme) and not path.is_symlink() and path.is_file():
+                paths.append(path)
+    return sorted(paths)
 
 
 def check(root=ROOT):
@@ -401,7 +430,7 @@ def main(argv=None):
         else:
             export_wiki(args.output, args.ref)
         return 0
-    except (ValueError, OSError, KeyError) as error:
+    except (ValueError, OSError, KeyError, subprocess.SubprocessError) as error:
         print(f"Documentation command failed: {error}", file=sys.stderr)
         return 2
 
