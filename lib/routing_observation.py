@@ -34,7 +34,13 @@ def _json_value(raw):
         return value
     def constant(_value):
         raise ValueError("Nonfinite response value")
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=constant)
+    def number(value):
+        parsed = float(value)
+        if not math.isfinite(parsed):
+            raise ValueError("Nonfinite response value")
+        return parsed
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=pairs,
+                      parse_constant=constant, parse_float=number)
 
 
 def _header(headers, name):

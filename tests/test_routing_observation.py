@@ -113,6 +113,21 @@ class ResponseObservationTests(unittest.TestCase):
         item.body(b"event: message_stop\ndata: " + SECRET.encode() + b"\n\n")
         self.assertEqual(self.assert_private(item)["response_state"], "invalid")
 
+    def test_overflowed_numbers_cannot_produce_completed_json_or_sse_observations(self):
+        for number in (b"1e999", b"-1e999"):
+            raw = json.dumps({**message(), "usage": {"output_tokens": "NUMBER"}}).encode()
+            raw = raw.replace(b'"NUMBER"', number)
+            item = self.observer()
+            item.body(raw)
+            with self.subTest(format="json", number=number):
+                self.assertEqual(self.assert_private(item)["response_state"], "invalid")
+            raw = sse("message_start", {"type": "message_start", "message": {"model": MODEL},
+                                       "usage": {"output_tokens": "NUMBER"}})
+            item = self.observer(kind="sse")
+            item.body(raw.replace(b'"NUMBER"', number) + sse("message_stop"))
+            with self.subTest(format="sse", number=number):
+                self.assertEqual(self.assert_private(item)["response_state"], "invalid")
+
     def test_json_body_bound_does_not_buffer_oversized_response(self):
         item = self.observer()
         item.body(SECRET.encode() * observation.MAX_JSON_BYTES)

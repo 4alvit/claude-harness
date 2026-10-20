@@ -1,4 +1,327 @@
-# Validation on this Mac
+# Validation records
+
+## 2026-10-18 — synthetic UnoRouter requests remain unqualified
+
+Two separately authorized built-in synthetic requests were sent using the pilot
+module from revision `52a717e`. Each requested `gpt-oss-20b:free` with the pinned
+group `gq1-gpt-oss-20b-free`, made one inference attempt and used no automatic
+retry or fallback. No repository content was included.
+
+- The structured-output case started at 17:16:17 UTC, took 1.286 seconds and
+  reported 260 tokens. Its assistant message, exact result, finish reason and
+  single-choice checks passed; the requested-model identity check failed.
+- The tool-call case started at 17:17:35 UTC, took 1.244 seconds and reported
+  313 tokens. The same content checks passed and model identity failed. A
+  temporary diagnostic wrapper retained the returned identifier
+  `openai/gpt-oss-20b` without changing the request or acceptance check. The
+  first case did not retain its returned identifier; this alias must not be
+  inferred for that case.
+
+Both receipts therefore retain `probe_failed`, `full_task_acceptance: false`
+and unverified provider identity. These observations show authenticated
+synthetic responses, not accepted model identity, a reliable multi-turn tool
+loop or a production backend. The strict identity policy and production
+routing are unchanged. Earlier dated no-key records describe the initial
+delivery, before these requests.
+
+## 2026-10-18 — reconcile active ephemeral runner routing
+
+The coordinator branch was merged with main revision `961bba6`, preserving its
+explicit hosted/private ARC selection together with per-job isolated Python
+environments, native no-FCC checks, direct npm transport and all existing test
+lanes. Hosted workers install OS/browser dependencies; restricted self-hosted
+workers verify the preinstalled dependencies and do not invoke sudo.
+
+An independent reviewer checked unchanged Python versions and timeouts, parsed
+all shell bodies, and executed hosted/self-hosted installation paths with inert
+command doubles. The 14 runner-smoke regression tests and five documentation
+tooling tests passed; actionlint and 120-file documentation validation passed.
+These checks validate configuration and local behavior, not real runner capacity.
+
+At inspection, the configured private ARC scale-set name had no matching
+AutoscalingRunnerSet or registered runner and the main workflow remained queued
+without executing steps. The retired static NUC listener is not a fallback.
+Windows/macOS failures in the separate browser-acceptance PR were pre-execution
+billing/capacity failures; their required matrix is preserved. New Linux CI and
+platform acceptance must complete before those revisions can be accepted or
+released. No infrastructure or installed harness was changed by this merge.
+
+## 2026-10-17 — first NUC runner qualification
+
+A repository-scoped Linux/amd64 runner was built and registered on NUC during an
+explicitly approved temporary capacity window. The image and infrastructure
+record live in [infrastructure PR #237](https://github.com/4alvit/k3s-self-healing/pull/237).
+No runner or build was scheduled on the excluded `syn` node. The bootstrap Secret
+was removed once registration succeeded; permanent operator credentials were not
+copied into the runner.
+
+The first real [fixture run](https://github.com/4alvit/claude-harness/actions/runs/39043923840)
+at `8adfd790c418342761cbb9ccd6c4b320b9eb853b` completed 1,625 tests in 520.100 seconds:
+three failures, one error and 18 optional skips. Documentation, dependency
+installation, UI build and browser checks passed before the fixture step.
+This failed run is retained as evidence, not reported as acceptance.
+
+The failures exposed three different conditions:
+
+- Kubernetes fsGroup volumes inherited `setgid`: two directory assertions saw
+  `02700` instead of `0700`. Run and artifact directories now receive an explicit
+  `chmod(0700)`; a regression starts with a setgid parent.
+- The gateway signal test timed out on SIGINT. Read-only process inspection
+  confirmed that the background listener passed an ignored SIGINT to jobs.
+  The gateway CLI now installs and restores both cancellation handlers; the
+  infrastructure launcher separately resets inherited ignored signals before
+  executing its entrypoint. The original failure was reproduced locally with
+  an ignored SIGINT before applying the fix.
+- Concurrent source diagnostics could restore the test file before the first
+  reader captured the changed bytes. The regression now uses a strict read and
+  an explicit barrier after reading; the production stale-runtime latch is
+  unchanged. A separate run with identical file signatures also passes.
+
+The gateway module passed 32 tests on Python 3.14.7. Its real-process cancellation
+case passed all four normal/ignored × SIGINT/SIGTERM variants on Python 3.11.16
+and 3.14.7, checking exit status, child cleanup, retained receipt, lock release and
+handler restoration. The runtime-identity module passed 19 tests, and both private
+directory scenarios passed locally. Local macOS Python 3.11 lacks `os.waitid` in
+this installation and therefore cannot qualify the runner lane; the Linux matrix
+remains authoritative. Fixture PID publication was also made atomic to remove a
+separate demonstrated readiness race; that race was not the recorded CI error.
+
+The follow-up Linux run must succeed on the new source head before acceptance.
+Its final status is visible in [harness PR #33](https://github.com/4alvit/claude-harness/pull/33);
+the infrastructure record separately tracks token-free restart and restoration
+of the temporary NUC capacity window. These source changes do not update an
+already running local harness installation.
+
+## 2026-10-17 — independent catalog, evidence and transport audit
+
+Three agents reviewed coordinator lifecycle, provider policy and local/service
+transports from signed head `a450d22`. The host separately reviewed Workbench
+diagnostics and the evidence-reader change. Agents then reviewed one another's
+fixes, using synthetic input and local byte streams without provider accounts.
+
+The audit reproduced these failures before fixing them:
+
+- A cached or fetched OpenRouter price such as `1e-999`, or duplicate price
+  fields, could pass as zero. Strict parsing now precedes price admission;
+  invalid cached metadata still requires a fresh usable catalog.
+- Coordinator evidence could exceed a 20-byte limit when changed after its
+  path inspection. Descriptor-bound reads reject growth, in-place changes and
+  FIFO/symlink/directory substitutions. The FIFO regression runs in a bounded
+  child process, so a broken reader cannot hang the entire test suite.
+- A service HTTP body declaring more bytes than delivered could pass when the
+  prefix was valid JSON. A slowly delivered body could also keep a filling read
+  past its budget. Real `HTTPResponse` and local socket-pair fixtures verify
+  framing, incremental reads, retained socket timeouts and resource cleanup.
+- Independent cross-review found the same truncated-body false acceptance in
+  model probes. The original reproduction now fails after one request, before
+  a second probe or a positive protocol result.
+- Python 3.11 Workbench diagnostics could raise `RecursionError` on a 3,001-byte
+  nested JSON response or configuration. Health checks now report unavailable,
+  configuration diagnostics report invalid, and connection errors omit raw
+  response content. The input configuration is preserved.
+
+Final review also caught a raw descriptor left open when the catalog cache path
+was a directory. The reader now validates before wrapping the descriptor and
+closes it on every path; a regression checks closure after rejection. The first
+full run was deliberately interrupted for this fix and is not a validation
+result.
+
+Focused checks passed on Python 3.11 and 3.14: **24 model-policy tests**, **six
+service-transport tests**, **four evidence-reader tests**, and **17 Workbench
+operation tests**. The observer regressions also reject exponent overflow in
+both JSON and SSE. A separate capabilities regression verifies that summary
+discovery preserves the store's queue/runtime description without a second
+runtime inspection. These checks exercise implementation behavior, not live
+model quality or remote Linux CI.
+
+The final frozen-source full suite completed **1,625 tests in 341.247 seconds,
+24 optional cases skipped, no failures**, on Apple Silicon with FCC Python
+3.14.7. A comparison confirmed the runtime diff was unchanged throughout this
+completed run. Optional installed integration flags were not enabled; the
+skipped checks are not accepted as passing integration coverage.
+
+The native-only lane completed **316 tests in 41.222 seconds, 4 skipped, no
+failures**, in a newly created Python 3.14.7 virtual environment with FCC absent
+and user-site imports disabled. Documentation checks covered **118 Markdown
+files with zero issues**. The repository still had no registered self-hosted
+runner when inspected; these results do not claim successful Linux CI.
+
+No production service, local model or cluster workload was started. No mandatory
+dependency, browser JavaScript or worker startup context was added. The user
+chose no live UnoRouter trial without a key; this audit preserves that scope.
+
+## 2026-10-16 — final UnoRouter price review
+
+Three agents rechecked the pilot, PR readiness and CI capacity from signed head
+`ca23d7c`. Review found that JSON such as `1e-999` becomes floating-point zero
+before price validation. The parser now rejects nonzero numbers that underflow,
+including excessive decimal exponents, while retaining genuine decimal zero.
+The failure occurs before reading an API key or attempting inference.
+
+All **43 focused pilot tests passed on Python 3.11 and 3.14**, including the
+installed FCC interpreter. The new transport regression checks 12 combinations
+of numeric literals and catalog fields through `evaluate`, with only one public
+GET, zero inference attempts and no key load. Another regression preserves
+genuine zero literals. A different agent independently reviewed the fix and
+tested underflow, overflow, subnormal values and signed zero. No live inference
+was performed; the user's no-key scope is unchanged.
+
+The frozen-source full local suite completed **1,602 tests in 542.363 seconds,
+24 optional cases skipped, no failures**, with FCC Python 3.14.7 on this Apple
+Silicon Mac. Optional installed integration flags were not enabled, so these
+results do not replace the separately configured Linux CI lane.
+
+The native-only lane completed **316 tests in 54.544 seconds, 4 skipped, no
+failures**, in the isolated Python 3.14.7 virtual environment with FCC absent
+and user-site imports disabled. Documentation validation checked **118 Markdown
+files with zero issues**. No browser JavaScript, mandatory dependency or worker
+startup instruction changed in this follow-up.
+
+CI capacity was inspected again, without deploying a runner. The physical Mac
+Pro had about 11.57 GiB free; its separately installed portable-CI guard uses
+12/13 GiB stop/rearm thresholds and reported an unconfirmed stop. That guard
+does not protect the proposed dedicated harness runner. The 16-vCPU guest had
+load around 65 and CPU pressure around 81%. h7 is only a prospective ARM64
+alternative, requiring a separate image, resource/storage profile and actual
+fixture qualification. The repository had zero registered runners, so queued
+Linux jobs remain unverified. The dated measurements and guard limitations
+are in the [companion infrastructure admission record](https://github.com/4alvit/k3s-self-healing/pull/237).
+`syn` remains excluded. The primary harness installation remains stopped and
+unchanged.
+
+## 2026-10-16 — optional UnoRouter synthetic pilot
+
+Three agents split implementation, independent regression review and documentation
+in the development checkout based on `0e66dd4`. The host reviewed the transport
+and reporting boundaries again. This adds a standalone experiment, not a new FCC
+worker route, a Cline installation or a change to the maintained installation.
+
+The final **41 focused fixtures passed on Python 3.11 and 3.14**, including the
+installed FCC interpreter. They reject paid or unprovable group pricing, missing
+capabilities, wrong model/result/tool envelopes, duplicated or deeply nested JSON,
+unpaired Unicode surrogates, redirected requests and truncated HTTP bodies even
+when the received prefix is valid JSON. They check credential separation, fixed
+synthetic requests, consent and rate-limit failures, no retries, and uncertainty
+after transport or server failures. `inference_attempts` is a local attempt count,
+not proof that a provider received or executed a request.
+
+The frozen-source full local suite completed **1,600 tests in 352.923 seconds,
+24 optional cases skipped, no failures**, with FCC Python 3.14.7. The new pilot
+fixtures are also included in the native-only test lane. Optional installed
+integration flags were not enabled in this full run; these results do not
+replace the separately configured Linux CI lane.
+
+The native-only lane completed **314 tests in 49.612 seconds, 4 skipped, no
+failures**, in a fresh Python 3.14.7 virtual environment with FCC absent and
+user-site imports disabled. The repository still had no registered self-hosted
+runners when checked; these local results are not successful remote Linux CI.
+
+The real CLI's offline `plan`, public `catalog`, and public model-detail lookup
+were exercised. Public metadata also passed both fixture preflights for one
+explicit model/group at the time of inspection. These read-only requests sent no
+inference key or task content. Catalog advertising and a zero-price preflight
+do not prove model identity, account eligibility or inference quality.
+
+**No live inference was performed:** the user chose to prepare the experiment
+without a key. There is no live model acceptance or full coding-task acceptance
+claim. HTTP operations have socket and body-read budgets; OS DNS resolution and
+some blocking phases are not a strict whole-command wall-clock deadline, as
+documented in the [pilot guide](UNOROUTER_PILOT.md).
+
+Documentation validation checked **118 Markdown files with zero issues**. The
+five README entry points, routing reference and versioned wiki link to the new
+English guide. No browser JavaScript, mandatory package, worker startup context,
+production service or cluster workload was added.
+
+## 2026-10-16 — independent review of failure isolation and diagnostic transport
+
+Three agents reviewed the idle-coordinator changes again from `d300e9a`, with
+independent checks of each other's findings. Regressions reproduce replacement
+of a maintenance lock between identity inspection and acquisition, a blocking
+FIFO database probe, and one unreadable job ownership hint preventing unrelated
+job/deadline progress. The fixes recheck acquired ownership, reject nonregular
+database paths before SQLite, and isolate per-job inspection errors without
+releasing uncertain reservations or weakening runtime-mismatch fencing.
+
+Review also reproduced an evidence-parser `RecursionError` on Python 3.11 using
+only 4 KiB of deeply nested JSON. It now follows the existing invalid-evidence
+path. The real nested-data fixture, portable exception-normalization fixture
+and runtime-mismatch propagation regression passed on both Python 3.11 and
+3.14; this is not a claim of full native-worker support on macOS Python 3.11.
+
+Diagnostic MCP fixtures exercise silent servers, malformed/nonobject input,
+queue/message limits, normal EOF, protocol-error precedence, partial UTF-8
+writes, blocked stdin, bounded initialized notification, broken pipes and a
+stdout writer that outlives the direct server. Independent review exposed the
+blocked-send defect after the initial receive-side fix; the final transport
+uses binary pipes and a shared send/response deadline. All **14 diagnostic
+tests passed on Python 3.11**; the combined diagnostic/protocol set passed
+**24 tests on Python 3.14**. These are synthetic local processes and pipes,
+not a reconnection to the disabled production MCP server.
+
+The first 1,554-test full run exposed two existing service-command failures:
+nonblocking stdin could raise `EAGAIN` after a writable notification. The shared
+service helper and GitHub/GitLab CLI transport now retry only the unfinished
+local pipe operation under the original deadline. The latter also distinguishes
+transient read errors from EOF. Focused service tests passed **18/18** and Git
+host tests **16/16**, including exact-byte checks through partial writes,
+`EAGAIN`/`EINTR`, both output streams and persistent backpressure timeouts.
+The three new Git host regressions also passed on Python 3.11. These fixes do
+not retry an API request or start another process.
+
+The final frozen-source full suite completed **1,559 tests in 374.967 seconds,
+24 skipped, no failures**, using the installed FCC Python 3.14.7 on this
+Apple Silicon Mac. Optional installed-integration flags were not enabled;
+the skipped headless/REA/office cases still require the separately configured
+CI lane. This is local source validation, not passing Linux CI.
+
+The native-only lane completed **273 tests in 55.578 seconds, 4 skipped, no
+failures**, in a fresh Python 3.14.7 virtual environment with FCC absent and
+user-site imports disabled. Documentation validation checked **117 Markdown
+files with zero issues**, and actionlint passed. No browser JavaScript,
+mandatory dependency or worker startup instruction was added.
+
+The companion private-runner review adds complete executable Pod/hook checks
+before bootstrap, an independently supplied image digest, and validation of
+retained/restored repository registration. Deployment remains separate from
+source validation: the runner is not installed, MP capacity admission remains
+unresolved, and `syn` is excluded. The maintained harness installation stays
+stopped and unchanged. These fixtures did not install or start production
+services, call a live model or create cluster workloads.
+
+## 2026-10-16 — shared maintenance and inexpensive idle operation
+
+Developed from `4b5e20acd3811503fb572cd19305b19d30c32e3a` in a separate
+checkout. Three agents implemented, cross-checked and independently reviewed
+shared maintenance ownership and diagnostic source caching. Independent review
+caught a possible FIFO hang in a new uncertainty lock probe; the final probe
+uses nonblocking opens and validates the file. A separate reviewer exercised
+real stdio owner handoff after EOF, SIGTERM and SIGKILL.
+
+Focused tests passed: **25 coordinator job tests**, **9 MCP tests**, **10 new
+maintenance tests**, and **17 runtime identity tests**. The latter preserve
+same-size/restored-mtime detection, stale latching and transaction rollback;
+the new idle tests prohibit writable connections and source assertions on
+unchanged idle paths. The maintenance/runtime suites also run in the native
+core CI lane without FCC installed. These fixtures do not call a live model.
+
+The frozen-source full local suite completed **1,531 tests in 371.239 seconds,
+24 skipped, no failures**, using the installed FCC Python 3.14.7 on macOS
+26.7.1 arm64. The native-only lane completed **255 tests in 42.608 seconds,
+4 skipped, no failures**, using plain Homebrew Python 3.14.7. Optional installed
+integration flags were not enabled in this full local run; these results do
+not replace the CI lane that explicitly enables headless, REA and LibreOffice
+fixtures. A fresh virtual environment created from the FCC interpreter also
+confirmed that FCC was absent and user-site imports were disabled, validating
+the package-isolation strategy for the shared CI host.
+
+The [idle operation guide](COORDINATOR_PERFORMANCE.md) records the separate
+real-machine stopping observation and the reproducible eight-client empty-pool
+CPU comparison. The comparison observed 1.55 CPU seconds for the old installed
+source and 0.01 CPU seconds for the changed source over separate 20-second
+windows. SQLite shared-memory metadata still changed in the new measurement;
+the claim is reduced maintenance work, not zero I/O. All benchmark children
+were reaped and the production MCP connection stayed disabled.
 
 ## 2026-10-15 — installer recovery, five languages and documentation
 

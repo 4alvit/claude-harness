@@ -137,8 +137,7 @@ def _capabilities(store, **arguments):
     if store is None:
         raise ValueError("Coordinator operation requires the configured pool")
     if topic == "summary":
-        return {**store.capabilities(), "max_wait_seconds": 20, "runtime": store.runtime_status(),
-                "queue_progress": "Connected MCP servers reconcile every two seconds; reconnect to resume queued dispatch."}
+        return {**store.capabilities(), "max_wait_seconds": 20}
     if topic == "runtime":
         return {"runtime": store.runtime_status()}
     if topic in {"skills", "recipes"}:

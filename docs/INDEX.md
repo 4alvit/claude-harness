@@ -43,6 +43,10 @@ remain the worker's default guidance.
   reports, request/route provenance, isolated OmniRoute pilot, installation,
   comparison protocol and recovery without changing native/local defaults.
 
+- [UnoRouter synthetic pilot](UNOROUTER_PILOT.md): optional catalog inspection,
+  exact model/group selection, zero-price preflight, private credential setup,
+  deterministic protocol probes and troubleshooting without default-route changes.
+
 - [Optional local FCC model](LOCAL_MODELS.md): pinned Apple Silicon Ollama,
   Qwen3-Coder installation, Metal verification, offline routing, context limits,
   model selection and troubleshooting.
@@ -147,6 +151,8 @@ remain the worker's default guidance.
   persistence, context and independent acceptance.
 - [Durable code workflows](CODE_WORKFLOWS.md): immutable code candidates,
   bounded implementation/review/repair, host checks and restart recovery.
+- [Coordinator idle operation](COORDINATOR_PERFORMANCE.md): shared maintenance
+  ownership, safe stopping, strict runtime guards and repeatable CPU measurement.
 - [Coordinator API](COORDINATOR_API.md): exact fields/defaults/bounds, state
   machine, browser continuation, compact handoffs, event cursors, memory and recovery.
 - [Results](RESULTS.md): structured reports, process status and acceptance.
