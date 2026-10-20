@@ -11,6 +11,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -26,6 +27,10 @@ MAX_MODELS = 16
 CONTROLLER_STOP_GRACE_SECONDS = 10
 EVALUATOR_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 VALIDATOR_SHA256 = hashlib.sha256(Path(facts.__file__).read_bytes()).hexdigest()
+
+
+class EvaluationTerminated(KeyboardInterrupt):
+    """SIGTERM requested a stop; owned cleanup and the attempt receipt finished."""
 
 
 def corpus():
@@ -86,10 +91,14 @@ def plan(*, models=None, cases=None, repeat=3, timeout=120, backend="fcc", auth=
             "validation_scope": "frozen corpus and request syntax; no runtime, credentials or provider availability check"}
 
 
-def wait_for_exit(process, timeout):
+def wait_for_exit(process, timeout, *, termination=None):
     """Observe without reaping: cleanup still owns the leader's PID and PGID."""
     deadline = time.monotonic() + timeout
-    while os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+    while True:
+        if termination is not None and termination["requested"]:
+            raise EvaluationTerminated
+        if os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
+            return
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise subprocess.TimeoutExpired(process.args, timeout)
@@ -116,6 +125,31 @@ def stop_controller(process):
 
 
 def run_case(case_id, model, *, output=None, timeout=120, backend="fcc", auth=None):
+    """Own termination handling until child cleanup and receipt persistence finish."""
+    managed = threading.current_thread() is threading.main_thread()
+    termination = {"requested": False, "managed": managed}
+
+    def requested(_number, _frame):
+        # Do not raise inside Popen, cleanup or receipt writes. In particular,
+        # a second TERM must not abandon the controller's bounded shutdown.
+        termination["requested"] = True
+
+    # Library callers may use a worker thread (for example a provider host).
+    # Python only allows the main thread to own process signal handlers. Keep
+    # those callers compatible and label their external termination boundary.
+    previous = signal.signal(signal.SIGTERM, requested) if managed else None
+    try:
+        result = _run_case(case_id, model, output=output, timeout=timeout, backend=backend,
+                           auth=auth, termination=termination)
+    finally:
+        if managed:
+            signal.signal(signal.SIGTERM, previous)
+    if termination["requested"]:
+        raise EvaluationTerminated
+    return result
+
+
+def _run_case(case_id, model, *, output, timeout, backend, auth, termination):
     if os.environ.get("HARNESS_RUN_DIR") or os.environ.get("CLAUDE_HARNESS_CURRENT_RUN_ID"):
         raise ValueError("Delegated workers cannot launch evaluation workers")
     selection = plan(models=[model], cases=[case_id], repeat=1, timeout=timeout, backend=backend, auth=auth)
@@ -143,6 +177,7 @@ def run_case(case_id, model, *, output=None, timeout=120, backend="fcc", auth=No
     run_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + identifier[:8]
     intent = {"attempt_id": identifier, "case_id": case_id, "model": model, "run_id": run_id,
               "requested_backend": selection["requested_backend"], "requested_auth": selection["requested_auth"],
+              "sigterm_handling": "scoped_main_thread" if termination["managed"] else "caller_owned_non_main_thread",
               "corpus_sha256": digest, "task_utf8_bytes": len(task.encode()), "timeout_seconds": timeout,
               "evaluator_version": EVALUATOR_VERSION, "evaluator_sha256": EVALUATOR_SHA256,
               "validator_sha256": VALIDATOR_SHA256, "prompt_version": facts.REPORT_PROMPT_VERSION,
@@ -159,9 +194,11 @@ def run_case(case_id, model, *, output=None, timeout=120, backend="fcc", auth=No
     result, error, exit_code = {}, None, None
     try:
         with (directory / "stdout.log").open("xb") as stdout, (directory / "stderr.log").open("xb") as stderr:
+            if termination["requested"]:
+                raise EvaluationTerminated
             process = subprocess.Popen(command, stdout=stdout, stderr=stderr, start_new_session=True)
             try:
-                wait_for_exit(process, timeout + 45)
+                wait_for_exit(process, timeout + 45, termination=termination)
             finally:
                 # Shared runner cleanup sends its final signal before reaping,
                 # including normal exits with surviving descendants. All waits
@@ -177,6 +214,8 @@ def run_case(case_id, model, *, output=None, timeout=120, backend="fcc", auth=No
             result = parsed
     except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired) as exception:
         error = type(exception).__name__
+    except EvaluationTerminated:
+        error = "SIGTERM"
     except KeyboardInterrupt:
         error = "KeyboardInterrupt"
     verdict = facts.evaluate(result.get("worker_report"), case["contract"], case["sources"])
@@ -186,14 +225,19 @@ def run_case(case_id, model, *, output=None, timeout=120, backend="fcc", auth=No
         unchanged = False
         error = error or type(exception).__name__
     event = result.get("claude_result") or {}
+    if termination["requested"]:
+        error = "SIGTERM"
     metrics = {**intent, "elapsed_seconds": round(time.monotonic() - started, 3), "exit_code": exit_code,
                "error": error, "process_status": result.get("status"), "sources_unchanged": unchanged,
+               "termination_signal": signal.SIGTERM if error == "SIGTERM" else None,
                "report_present": result.get("worker_report") is not None,
                "fact_validation": verdict, "repair_attempts": 0, "parent_interventions": 0,
                "passed": error is None and exit_code == 0 and result.get("status") == "completed" and unchanged and verdict["contract_passed"],
                "cli_reported_usage": event.get("usage"), "usage_is_provider_verified": False,
                "independently_accepted": False, "evidence_directory": str(directory)}
     write(directory / "result.json", metrics)
+    if error == "SIGTERM":
+        raise EvaluationTerminated
     if error == "KeyboardInterrupt":
         raise KeyboardInterrupt
     return metrics
@@ -257,4 +301,7 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except EvaluationTerminated:
+        raise SystemExit(128 + signal.SIGTERM)
