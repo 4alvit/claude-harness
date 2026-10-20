@@ -6,15 +6,34 @@ import path from 'node:path';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const runtime = process.env.HEADLESS_PLAYWRIGHT_ROOT || fileURLToPath(new URL('../../../headless/node_modules/playwright/', import.meta.url));
-const { chromium } = createRequire(path.join(runtime, 'package.json'))(runtime);
+const runtime = process.env.CI_PLAYWRIGHT_MODULE || process.env.HEADLESS_PLAYWRIGHT_ROOT || fileURLToPath(new URL('../../../headless/node_modules/playwright/', import.meta.url));
+const playwright = createRequire(path.join(runtime, 'package.json'))(runtime);
+const engine = process.env.CI_BROWSER_ENGINE || 'chromium';
+const channel = process.env.CI_BROWSER_CHANNEL || '';
 const manifest = JSON.parse(await fs.readFile(path.join(root, 'dist/asset-manifest.json')));
-const allowedAssets = new Set(['index.html', ...manifest.assets]);
+const assets = new Map();
+for (const name of new Set(['index.html', ...manifest.assets])) {
+  assert.equal(path.basename(name), name, 'Built asset names must be flat');
+  assert(!name.includes('\\') && !name.includes(':') && !['.', '..'].includes(name));
+  const source = path.join(root, 'dist', name), info = await fs.lstat(source);
+  assert(info.isFile() && !info.isSymbolicLink());
+  assets.set(name, await fs.readFile(source));
+}
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64');
 let browser;
-before(async () => { browser = await chromium.launch({ headless: true }); });
+before(async () => {
+  assert(['chromium', 'firefox', 'webkit'].includes(engine));
+  browser = await playwright[engine].launch({ headless: true, ...(channel ? { channel } : {}) });
+  if (process.env.WORKBENCH_BROWSER_PROBE) await fs.writeFile(process.env.WORKBENCH_BROWSER_PROBE, JSON.stringify({
+    engine: browser.browserType().name(), browserVersion: browser.version(), channel,
+    playwrightVersion: createRequire(import.meta.url)(path.join(runtime, 'package.json')).version,
+    platform: process.platform,
+    applicationFiles: Object.fromEntries([...assets].map(([name, bytes]) => [name, createHash('sha256').update(bytes).digest('hex')])),
+  }));
+});
 after(async () => { await browser?.close(); });
 
 async function fixture(t, setup = {}) {
@@ -110,19 +129,36 @@ async function fixture(t, setup = {}) {
       return complete();
     }
     const asset = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-    if (!allowedAssets.has(asset)) { response.writeHead(404); return response.end(); }
+    if (!assets.has(asset)) { response.writeHead(404); return response.end(); }
     response.writeHead(200, { 'Content-Type': asset.endsWith('.js') ? 'text/javascript' : asset.endsWith('.css') ? 'text/css' : 'text/html',
       'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" });
-    response.end(await fs.readFile(path.join(root, 'dist', asset)));
+    response.end(assets.get(asset));
   };
   const server = http.createServer((request, response) => respond(request, response).catch((error) => { errors.push(error.message); if (!response.headersSent) response.writeHead(500); response.end(); }));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const origin = `http://127.0.0.1:${server.address().port}`, context = await browser.newContext({ viewport: { width: 1280, height: 950 }, locale: setup.locale || 'en-US' });
-  await context.route('**/*', (route) => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
+  const origin = `http://127.0.0.1:${server.address().port}`, context = await browser.newContext({ viewport: { width: 1280, height: 950 }, locale: setup.locale || 'en-US', serviceWorkers: 'block' });
+  await context.route('**/*', (route) => {
+    if (new URL(route.request().url()).origin === origin) return route.continue();
+    errors.push('Unexpected outbound browser request'); return route.abort();
+  });
+  await context.routeWebSocket('**/*', (route) => { errors.push('Unexpected WebSocket'); route.close(); });
   const page = await context.newPage(); page.on('pageerror', (error) => errors.push(error.message));
-  if (setup.websocket) await page.routeWebSocket('**/api/terminals/**/ws?*', setup.websocket);
+  if (setup.websocket) await page.routeWebSocket('**/api/terminals/**/ws?*', (route) => {
+    assert.equal(new URL(route.url()).origin, origin.replace('http:', 'ws:'));
+    return setup.websocket(route);
+  });
   page.setDefaultTimeout(10000);
-  t.after(async () => { await context.close(); server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); assert.deepEqual(errors, []); });
+  const diagnostics = process.env.CI_BROWSER_DIAGNOSTICS;
+  if (diagnostics) await context.tracing.start({ screenshots: true, snapshots: true });
+  t.after(async () => {
+    try {
+      if (diagnostics) await context.tracing.stop({ path: path.join(diagnostics, 'workbench-' + createHash('sha256').update(t.name).digest('hex').slice(0, 16) + '.zip') });
+    } finally {
+      await context.close(); server.closeAllConnections(); await new Promise((resolve) => server.close(resolve));
+    }
+    assert.deepEqual(errors, []);
+  });
+  assert.deepEqual(await Promise.all(['/package.json', '/.git/config', '/%2e%2e%2fpackage.json'].map(async (route) => (await fetch(origin + route)).status)), [404, 404, 404]);
   await page.goto(origin); await page.waitForSelector('#app:not([hidden])');
   const open = async (name) => { await page.getByRole('button', { name: `Needs review: Task ${name}`, exact: true }).click(); await page.waitForSelector('#job-detail-dialog[open]'); };
   const close = async () => { await page.locator('#job-detail-dialog [data-close]').first().click(); await page.waitForSelector('#job-detail-dialog[open]', { state: 'detached' }); };

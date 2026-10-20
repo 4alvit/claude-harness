@@ -8,6 +8,7 @@ import net from 'node:net';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {CATALOG,Session,parseOrigins,allowedURL,validate,readUpload,createScopeProxy} from './headless-mcp.mjs';
+import {observeChild,boundedWait,childTask,requestArrival,stopChild} from './fixture-lifecycle.mjs';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve(`http://127.0.0.1:${server.address().port}`)));
 const stop=server=>new Promise(resolve=>{server.closeAllConnections?.();server.close(resolve);});
@@ -60,28 +61,34 @@ test('proxy blocks foreign HTTP and CONNECT without reaching destination',async(
   } finally {await proxy.close();await stop(destination);}
 });
 
-test('MCP discovery requires no Playwright install and excludes escape hatches',async()=>{
+test('MCP discovery requires no Playwright install and excludes escape hatches',{timeout:10000},async t=>{
   const child=spawn(process.execPath,[path.join(root,'headless-mcp.mjs')],{env:{...process.env,HEADLESS_PLAYWRIGHT_ROOT:'/does/not/exist'},stdio:['pipe','pipe','pipe']});
+  const observed=observeChild(child);
   let output='';child.stdout.on('data',chunk=>output+=chunk);
-  child.stdin.end('null\n'+JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})+'\n');
-  await new Promise(resolve=>child.once('exit',resolve));
-  const messages=output.trim().split('\n').map(x=>JSON.parse(x));assert.equal(messages[0].error.code,-32600);
-  const reply=messages[1];assert.equal(reply.result.tools.length,6);
-  assert.equal(reply.result.tools.some(x=>/eval|attach|shell|storage/.test(x.name)),false);
+  try {
+    child.stdin.end('null\n'+JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})+'\n');
+    await boundedWait(observed.exited,{signal:t.signal,timeoutMs:8000,label:'MCP discovery exit'});
+    const messages=output.trim().split('\n').map(x=>JSON.parse(x));assert.equal(messages[0].error.code,-32600);
+    const reply=messages[1];assert.equal(reply.result.tools.length,6);
+    assert.equal(reply.result.tools.some(x=>/eval|attach|shell|storage/.test(x.name)),false);
+  } finally {await stopChild(child,observed);}
 });
 
-test('MCP cancellation removes a queued request before any dispatch',async()=>{
+test('MCP cancellation removes a queued request before any dispatch',{timeout:10000},async t=>{
   const child=spawn(process.execPath,[path.join(root,'headless-mcp.mjs')],{env:{...process.env,HEADLESS_PLAYWRIGHT_ROOT:'/does/not/exist'},stdio:['pipe','pipe','pipe']});
+  const observed=observeChild(child);
   let output='';child.stdout.on('data',chunk=>output+=chunk);
-  child.stdin.end([
-    {jsonrpc:'2.0',id:1,method:'tools/list'},
-    {jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'headless_open',arguments:{url:'http://127.0.0.1:1'}}},
-    {jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId:2}},
-  ].map(value=>JSON.stringify(value)).join('\n')+'\n');
-  await new Promise(resolve=>child.once('exit',resolve));
-  const messages=output.trim().split('\n').map(x=>JSON.parse(x));
-  assert.equal(messages.find(x=>x.id===1).result.tools.length,6);
-  assert.equal(messages.find(x=>x.id===2).error.code,-32800);
+  try {
+    child.stdin.end([
+      {jsonrpc:'2.0',id:1,method:'tools/list'},
+      {jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'headless_open',arguments:{url:'http://127.0.0.1:1'}}},
+      {jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId:2}},
+    ].map(value=>JSON.stringify(value)).join('\n')+'\n');
+    await boundedWait(observed.exited,{signal:t.signal,timeoutMs:8000,label:'MCP queued cancellation exit'});
+    const messages=output.trim().split('\n').map(x=>JSON.parse(x));
+    assert.equal(messages.find(x=>x.id===1).result.tools.length,6);
+    assert.equal(messages.find(x=>x.id===2).error.code,-32800);
+  } finally {await stopChild(child,observed);}
 });
 
 const live=process.env.HARNESS_TEST_HEADLESS==='1';
@@ -171,7 +178,7 @@ test('real isolated browser: frames, upload, dialogs, redirect guard, stale targ
 });
 
 
-test('MCP cancellation interrupts pending navigation and closes its owned session',{skip:!live,timeout:30000},async()=>{
+test('MCP cancellation interrupts pending navigation and closes its owned session',{skip:!live,timeout:30000},async t=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'harness-headless-cancel-'));
   let arrived;
   const requestArrived=new Promise(resolve=>arrived=resolve);
@@ -180,20 +187,21 @@ test('MCP cancellation interrupts pending navigation and closes its owned sessio
   const child=spawn(process.execPath,[path.join(root,'headless-mcp.mjs')],{env:{...process.env,
     CLAUDE_HARNESS_HEADLESS_ORIGINS:JSON.stringify([origin]),CLAUDE_HARNESS_WORKDIR:directory,
     CLAUDE_HARNESS_ARTIFACT_DIR:directory,CLAUDE_HARNESS_RUN_ID:'fixture-cancel'},stdio:['pipe','pipe','pipe']});
+  const observed=observeChild(child);
   let buffer='';const replies=new Map(),waiters=new Map();
   child.stdout.on('data',chunk=>{buffer+=chunk;while(buffer.includes('\n')){const n=buffer.indexOf('\n'),r=JSON.parse(buffer.slice(0,n));buffer=buffer.slice(n+1);replies.set(r.id,r);waiters.get(r.id)?.(r);}});
   const reply=id=>replies.has(id) ? Promise.resolve(replies.get(id)) : new Promise(resolve=>waiters.set(id,resolve));
   const send=value=>child.stdin.write(JSON.stringify(value)+'\n');
   try {
     send({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'headless_open',arguments:{url:origin}}});
-    await requestArrived;
+    await requestArrival(requestArrived,reply(1),observed,{signal:t.signal,timeoutMs:20000,label:'Cancellation fixture request'});
     send({jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId:1}});
-    assert.equal((await reply(1)).result.isError,true);
+    assert.equal((await childTask(reply(1),observed,{signal:t.signal,timeoutMs:5000,label:'Cancelled open reply'})).result.isError,true);
     send({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'headless_snapshot',arguments:{}}});
-    assert.equal(data((await reply(2)).result).error,'SESSION_CLOSED');
+    assert.equal(data((await childTask(reply(2),observed,{signal:t.signal,timeoutMs:5000,label:'Closed session reply'})).result).error,'SESSION_CLOSED');
   } finally {
-    child.stdin.end();await new Promise(resolve=>child.once('exit',resolve));
-    await stop(fixture);fs.rmSync(directory,{recursive:true,force:true});
+    try {await stopChild(child,observed);}
+    finally {await stop(fixture);fs.rmSync(directory,{recursive:true,force:true});}
   }
 });
 

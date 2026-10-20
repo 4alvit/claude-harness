@@ -180,7 +180,21 @@ export function pageOperation(method, a, expiresAt = Date.now() + 25000, expecte
     const style = getComputedStyle(el);
     return rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none";
   };
-  const name = el => (el.getAttribute("aria-label") || el.labels?.[0]?.innerText || el.getAttribute("placeholder") || el.innerText || el.getAttribute("title") || "").trim().slice(0, 180);
+  const labelText = label => {
+    if (!label) return "";
+    if (!label.childNodes) return label.innerText || "";
+    // A wrapping label contains the control too; option text is not its label.
+    const read = node => {
+      if (node.nodeType === 3) return node.textContent || "";
+      if (node.nodeType !== 1) return "";
+      if (["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(node.tagName)) return "";
+      const style = getComputedStyle(node);
+      if (style.display === "none" || style.visibility === "hidden") return "";
+      return [...node.childNodes].map(read).join("");
+    };
+    return read(label).replace(/\s+/g, " ").trim();
+  };
+  const name = el => (el.getAttribute("aria-label") || labelText(el.labels?.[0]) || el.getAttribute("placeholder") || el.innerText || el.getAttribute("title") || "").trim().slice(0, 180);
   const disabled = el => Boolean(el.disabled || el.matches?.(":disabled") || el.closest?.("[inert]"));
   const options = el => [...el.options].slice(0, 100).map(option => ({value: option.value.length <= 2000 ? option.value : null, label: option.label.slice(0, 180), selected: option.selected, disabled: Boolean(option.disabled || option.parentElement?.disabled)}));
   // Attribute reads avoid named form controls shadowing action/method properties.
