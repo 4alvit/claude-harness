@@ -91,11 +91,10 @@ installation needs the migration precautions below.
 
 ### Installation and development directories
 
-On the maintained Mac, the working installation is
-`/Users/vmedvedev/victron/claude-harness` (`~/victron/claude-harness`). It tracks
-`main`. The old `~/victron/claude_harness` name is a compatibility symlink to the
-same directory. `~/victron/claude-harness-staged-context` is a development
-worktree, not the working installation. Other Macs may use another stable path.
+Choose a stable installation path, for example `~/victron/claude-harness`,
+and track the reviewed `main` revision. Keep development worktrees separate from
+that installation. Preserve any existing compatibility symlinks during a
+planned migration; do not infer an installation path from a worktree name.
 
 Run operator commands from the working installation unless deliberately testing
 a separate checkout. Confirm the path, branch and revision before an upgrade:
