@@ -149,7 +149,7 @@ class TemporaryTransport(httpx2.AsyncBaseTransport):
         if policy.requested_reasoning_effort(lease) is not None:
             metrics["temporary_wire_reasoning_effort"] = value["reasoning_effort"]
         try:
-            async with asyncio.timeout(min(30, remaining)):
+            async with asyncio.timeout(min(policy.header_timeout_seconds(lease), remaining)):
                 response = await self.transport.handle_async_request(request)
         except (httpx2.HTTPError, TimeoutError):
             metrics["temporary_transport_status"] = "network_error"

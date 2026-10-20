@@ -1,5 +1,6 @@
 """Temporary preferences preserve defaults and historical identities."""
 import datetime as dt
+import io
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 import model_policy
 import temporary_model_policy as policy
+OLLAMA_CATALOG_LOADER = policy.ollama_catalog
 
 
 class TemporaryPolicyTests(unittest.TestCase):
@@ -104,6 +106,67 @@ class TemporaryPolicyTests(unittest.TestCase):
             policy.find(created['selector'])
         replacement = policy.load()['leases'][0]
         self.assertNotEqual(policy.selector(replacement), created['selector'])
+
+    def test_reasoning_preset_creates_new_identity_without_changing_old_contract(self):
+        conservative = policy.enable_ollama(['workspace'])
+        old_lease = policy.find(conservative['selector'])
+        old_binding = policy.binding(old_lease)
+        reasoning = policy.enable_ollama(['workspace'], capacity_preset='reasoning')
+        self.assertNotEqual(reasoning['lease_id'], conservative['lease_id'])
+        self.assertEqual(policy.verify_binding(old_binding), old_lease)
+        self.assertEqual(policy.load()['leases'][0], old_lease)
+        for created, context, output, seconds in ((conservative, 65536, 4096, 30), (reasoning, 131072, 8192, 90)):
+            selected = model_policy.select_model(created['selector'], 'workspace')
+            self.assertEqual(selected['context_limits']['context_length'], context)
+            self.assertEqual(selected['context_limits']['max_completion_tokens'], output)
+            self.assertEqual(selected['header_timeout_seconds'], seconds)
+            self.assertEqual(selected['capacity_preset'], created['capacity_preset'])
+
+    def test_arbitrary_mismatched_and_openrouter_reasoning_capacity_are_rejected(self):
+        lease = policy.find(policy.enable_ollama(['workspace'])['selector'])
+        for context, output in ((131072, 4096), (65536, 8192), (131073, 8192), (True, 4096)):
+            changed = {**lease, 'context_length': context, 'max_completion_tokens': output}
+            changed['lease_id'] = policy.lease_id(changed)
+            with self.subTest(context=context, output=output), self.assertRaises(policy.TemporaryModelError):
+                policy._validate_lease(changed)
+        changed = {**lease, 'provider': 'open_router', 'model_id': 'test/model',
+                   'source_url': policy.OPENROUTER_SOURCE, 'context_length': 131072, 'max_completion_tokens': 8192}
+        changed['lease_id'] = policy.lease_id(changed)
+        with self.assertRaises(policy.TemporaryModelError):
+            policy._validate_lease(changed)
+        for preset in ('automatic', None, [], 8192):
+            with self.subTest(preset=preset), self.assertRaises(policy.TemporaryModelError):
+                policy.enable_ollama(['workspace'], capacity_preset=preset)
+
+    def test_catalog_capacity_change_blocks_registration_and_admission(self):
+        reasoning = policy.enable_ollama(['workspace'], capacity_preset='reasoning')
+        for limits in ({'context_length': 65536}, {'max_completion_tokens': 4096},
+                       {'context_length': True}, []):
+            self.catalog.return_value = {'advertised_limits': limits}
+            with self.subTest(limits=limits):
+                with self.assertRaises(policy.TemporaryModelError):
+                    policy.enable_ollama(['workspace'], capacity_preset='reasoning')
+                with self.assertRaises(model_policy.ModelPolicyError):
+                    model_policy.select_model(reasoning['selector'], 'workspace')
+        self.assertEqual(len(policy.load()['leases']), 1)
+
+    def test_real_catalog_parser_distinguishes_missing_capacity_from_explicit_limits(self):
+        row = {'name': policy.OLLAMA_MODEL, 'capabilities': ['completion', 'tools', 'vision']}
+        def load(changes):
+            response = io.BytesIO(json.dumps({'models': [{**row, **changes}]}).encode())
+            response.headers = {}
+            with patch.object(policy.urllib.request, 'build_opener') as opener:
+                opener.return_value.open.return_value = response
+                return OLLAMA_CATALOG_LOADER()
+        missing = load({'max_tokens': 1000000})
+        self.assertFalse(missing['capacity_verified'])
+        self.assertEqual(missing['advertised_limits'], {'context_length': None, 'max_completion_tokens': None})
+        known = load({'model_info': {'minimax-m3.context_length': 1000000}, 'max_output_tokens': 8192})
+        self.assertTrue(known['capacity_verified'])
+        self.assertEqual(known['advertised_limits'], {'context_length': 1000000, 'max_completion_tokens': 8192})
+        for change in ({'context_length': False}, {'max_output_tokens': '8192'}, {'model_info': []}):
+            with self.subTest(change=change), self.assertRaises(policy.TemporaryModelError):
+                load(change)
 
 
 if __name__ == '__main__':

@@ -170,6 +170,7 @@ def _select_temporary(model_name, profile, *, offline, needs_image):
         if not offline:
             if lease["provider"] == "ollama_cloud":
                 catalog = temporary.ollama_catalog()
+                temporary.validate_ollama_capacity(catalog, lease)
             else:
                 row, snapshot = temporary.openrouter_row(lease["model_id"], require_image=needs_image)
                 inputs, parameters, pricing = row["architecture"]["input_modalities"], row["supported_parameters"], row["pricing"]
@@ -187,6 +188,8 @@ def _select_temporary(model_name, profile, *, offline, needs_image):
                 "verified": not offline, "inference_allowed": not offline, "input_modalities": inputs,
                 "supported_parameters": parameters, "pricing": pricing, "catalog": catalog,
                 "temporary_runtime": temporary.binding(lease), "runtime_scope": "temporary_cloud_offer",
+                "capacity_preset": temporary.capacity_preset(lease),
+                "header_timeout_seconds": temporary.header_timeout_seconds(lease),
                 **({"reasoning_policy": {"version": 1, "requested_effort": "low",
                                          "thinking_disabled": False, "provider_compliance_verified": False,
                                          "source": temporary.OLLAMA_REASONING_SOURCE}}

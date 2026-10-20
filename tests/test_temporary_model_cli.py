@@ -117,6 +117,25 @@ class TemporaryModelCliTests(unittest.TestCase):
         self.assertFalse(self.config.parent.exists())
         self.catalog.assert_not_called()
 
+    def test_reasoning_capacity_requires_explicit_ollama_flag(self):
+        code, output, _ = self.cli("enable-ollama", "--profile", "workspace", "--capacity-preset", "reasoning")
+        self.assertEqual(code, 0, output)
+        created = json.loads(output)
+        self.assertEqual((created["context_length"], created["max_completion_tokens"]), (131072, 8192))
+        self.assertEqual(created["header_timeout_seconds"], 90)
+        code, output, _ = self.cli("enable-ollama", "--profile", "workspace")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(json.loads(output)["capacity_preset"], "conservative")
+        for arguments in (
+            ("enable-ollama", "--profile", "workspace", "--capacity-preset", "unlimited"),
+            ("enable-openrouter", "--profile", "workspace", "--model", "test/model",
+             "--until", "2026-10-21T00:00:00Z", "--capacity-preset", "reasoning"),
+        ):
+            code, _, error = self.cli(*arguments)
+            self.assertEqual(code, 2)
+            self.assertTrue(error)
+        self.assertEqual(len(policy.load(self.config)["leases"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

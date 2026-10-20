@@ -255,10 +255,11 @@ defaults; those explicit selections are not silently replaced.
 Registration returns a 32-character `lease_id`, a selector
 `temporary:LEASE_ID` and the corresponding `custom_LEASE_ID/MODEL_ID` FCC
 reference. Use the actual returned values; neither spelling is a provider's
-public model name. All temporary routes apply a **65,536-token context ceiling
-and 4,096-token output ceiling**, independent of a larger advertised window.
+public model name. The default `conservative` Ollama preset and temporary
+OpenRouter routes apply a **65,536-token context ceiling and 4,096-token output
+ceiling**, independent of a larger advertised window.
 The launcher replaces inherited output/context budgets with those trusted
-lease bounds, including a 65,536-token compaction setting. These are token
+lease bounds, including the corresponding compaction setting. These are token
 limits, not byte limits. Claude CLI's request-side thinking controls do not
 establish that an upstream model has stopped reasoning.
 
@@ -277,6 +278,55 @@ key. Registration is not proof of successful account authentication or model
 execution. Qualify the route using the bounded checks above before assigning
 real work.
 
+### Experimental reasoning capacity
+
+The optional `reasoning` preset creates a new Ollama MiniMax lease with a
+**131,072-token context ceiling, 8,192-token output ceiling and 90-second
+response-header deadline**:
+
+```bash
+python3 bin/temporary-model enable-ollama \
+  --capacity-preset reasoning --profile evidence --priority 100
+```
+
+Omitting the flag, or specifying `--capacity-preset conservative`, keeps
+65,536 context tokens, 4,096 output tokens and a 30-second header deadline.
+The larger preset applies only to the reviewed Ollama MiniMax model.
+OpenRouter is unchanged. Existing leases keep their original immutable
+limits and selectors; do not edit a lease to convert it. Register a new lease,
+inspect its returned selector and capacity metadata, and refresh its owned
+proxy registration before testing it.
+
+This is an **experimental capacity option**, not a proven solution to the
+earlier failures. [MiniMax's API reference](https://platform.minimax.io/docs/api-reference/text-openai-api)
+counts thinking within `max_tokens`, so a small allowance can leave no final
+answer. The retained failed CLI runs did
+not expose an actual `length` finish reason, and neither a larger context
+window nor longer header wait establishes the cause of those failures.
+The current public catalog does not establish measured capacity for this
+route; advertised context is not a successful workload test.
+
+`capacity_preset` and `header_timeout_seconds` make the selected policy
+visible in status and model-selection metadata. Catalog `advertised_limits`
+and `capacity_verified` describe whether both explicit advertised limits
+were supplied, not measured capacity, serving weights or tokenizer accuracy.
+A header deadline bounds
+the wait for response headers, not the total job. Keep the separate run
+timeout: the qualification cohort uses 240 seconds per run. The preset does
+not extend that run deadline or the promotional expiry. It also does not
+remove reasoning from history, change tools, retry failed calls automatically
+or qualify portfolio-wide use.
+
+Two real-repository follow-up trials completed under this preset, using
+three 1,536-byte source samples per repository. Independent review supported
+one conditional portability issue, required further validation of one
+operational hypothesis and rejected two proposals. Neither trial ran project
+tests or performed a complete audit. Completion under changed limits is not
+proof that any particular limit caused the earlier failures, or that the
+model can be trusted to accept its own findings. See the
+[capacity checkpoint](VALIDATION.md#2026-10-20--experimental-reasoning-capacity-preset)
+for the exact runs, scope and retained failures.
+
 ### MiniMax reasoning policy
 
 MiniMax documents M3.1 Flash as an always-thinking model: supported effort
@@ -294,8 +344,9 @@ override.
 `low` is a requested effort level, not a promise about latency, output length,
 reasoning-token use or provider compliance. The adapter preserves returned
 thinking content and tool history; it does not discard prior reasoning to
-make the next request fit. The 65,536-token context ceiling, 4,096-token output
-ceiling, lease expiry and tool restrictions remain in force.
+make the next request fit. The selected lease's context/output ceilings,
+expiry and tool restrictions remain in force; requesting lower effort does
+not enlarge them.
 
 Selection metadata records `reasoning_policy.requested_effort: "low"`,
 `thinking_disabled: false` and `provider_compliance_verified: false`. Response
