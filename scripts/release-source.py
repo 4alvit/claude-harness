@@ -63,10 +63,21 @@ def safe_path(value: object) -> str:
 
 
 def git(repo: Path, *args: str, input_data: bytes | None = None) -> bytes:
-    result = subprocess.run(["git", "-C", str(repo), *args], input=input_data,
-                            env=dict(os.environ, GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
-                                     GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0"),
-                            capture_output=True, check=False)
+    # File-backed input avoids duplex pipe backpressure with large batch requests.
+    # In particular, macOS/Python 3.14 can block writing stdin while Git blocks
+    # writing stdout, preventing communicate() from enforcing its timeout.
+    with tempfile.TemporaryFile() as request:
+        if input_data is not None:
+            request.write(input_data)
+            request.seek(0)
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(repo), *args], stdin=request,
+                env=dict(os.environ, GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
+                         GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0"),
+                capture_output=True, check=False, timeout=60)
+        except subprocess.TimeoutExpired as exc:
+            raise ReleaseError(f"Git command timed out after 60 seconds: {' '.join(args[:2])}") from exc
     require(result.returncode == 0, f"Git command failed: {' '.join(args[:2])}")
     return result.stdout
 

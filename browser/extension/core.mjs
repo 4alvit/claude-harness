@@ -190,7 +190,10 @@ export function pageOperation(method, a, expiresAt = Date.now() + 25000, expecte
       if (["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(node.tagName)) return "";
       const style = getComputedStyle(node);
       if (style.display === "none" || style.visibility === "hidden") return "";
-      return [...node.childNodes].map(read).join("");
+      if (node.tagName === "BR") return " ";
+      const text = [...node.childNodes].map(read).join("");
+      // Preserve rendered word boundaries without splitting adjacent inline text.
+      return /^(block|flow-root|flex|grid|list-item|table(?:-.*)?)$/.test(style.display) ? ` ${text} ` : text;
     };
     return read(label).replace(/\s+/g, " ").trim();
   };
