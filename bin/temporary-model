@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Give an approved cloud model a bounded, reversible routing priority."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, help="Private lease file; never a credential file")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status", help="Show active, expired and disabled routing leases")
+    disable = commands.add_parser("disable", help="Stop selecting and sending through one lease")
+    disable.add_argument("lease_id")
+    for name in ("enable-ollama", "enable-openrouter"):
+        command = commands.add_parser(name)
+        command.add_argument("--profile", action="append", required=True,
+                             help="Eligible harness profile; repeat for several profiles")
+        command.add_argument("--priority", type=int, default=100)
+        if name == "enable-openrouter":
+            command.add_argument("--model", required=True, help="Exact OpenRouter catalog ID")
+            command.add_argument("--until", required=True, help="UTC expiry ending in Z")
+        else:
+            command.add_argument("--capacity-preset", choices=("conservative", "reasoning"), default="conservative",
+                                 help="Explicit MiniMax capacity experiment; creates a new immutable lease")
+    args = parser.parse_args()
+    if os.environ.get("HARNESS_RUN_DIR") or os.environ.get("CLAUDE_HARNESS_CURRENT_RUN_ID"):
+        parser.error("Delegated workers cannot change or inspect host routing leases")
+    os.umask(0o077)
+    import temporary_model_policy as policy
+
+    try:
+        if args.command == "status":
+            result = policy.status(path=args.config)
+        elif args.command == "disable":
+            result = policy.disable(args.lease_id, path=args.config)
+        elif args.command == "enable-ollama":
+            result = policy.enable_ollama(args.profile, priority=args.priority, path=args.config,
+                                          capacity_preset=args.capacity_preset)
+        else:
+            result = policy.enable_openrouter(args.model, args.until, args.profile,
+                                              priority=args.priority, path=args.config)
+        print(json.dumps(result, ensure_ascii=False, indent=2), flush=True)
+        return 0
+    except (ValueError, OSError, KeyError, TypeError):
+        print(json.dumps({
+            "ok": False,
+            "error": "Temporary route operation failed. Check the exact model, profiles, "
+                     "expiry, current catalog eligibility and private configuration path. "
+                     "Do not retry an uncertain model request.",
+        }), flush=True)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

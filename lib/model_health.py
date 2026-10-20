@@ -37,7 +37,7 @@ class ModelHealthError(ValueError):
     """A diagnostic argument is invalid; raw log data never enters errors."""
 
 
-def _routes() -> tuple[dict, dict]:
+def _routes(*, configuration_status=None) -> tuple[dict, dict]:
     # Resolve lazily: model_policy's CLI calls this module, and its reviewed
     # registry remains the source of truth for which identifiers may be shown.
     if __package__:
@@ -58,6 +58,23 @@ def _routes() -> tuple[dict, dict]:
         route = "gateway:" + alias
         models[route] = model
         selectors[route] = selectors[gateway_ref(alias)] = route
+    if __package__:
+        from . import temporary_model_policy as temporary
+    else:
+        import temporary_model_policy as temporary
+    try:
+        leases = temporary.load()["leases"]
+        temporary_status = "available"
+    except (ValueError, OSError):
+        # Read-only diagnostics for ordinary routes remain usable even when an
+        # optional lease file is invalid. Inference still fails closed.
+        leases, temporary_status = [], "unavailable"
+    if configuration_status is not None:
+        configuration_status["temporary_models"] = temporary_status
+    for lease in leases:
+        route = temporary.selector(lease)
+        models[route] = lease["model_id"]
+        selectors[route] = selectors[temporary.fcc_model(lease)] = route
     models["local"] = MODEL
     selectors["local"] = selectors["ollama/" + MODEL] = "local"
     return selectors, models
@@ -153,6 +170,17 @@ def _safe_record(value: object, *, now: float, selectors: dict, models: dict) ->
         "gateway_metadata_provenance": None,
         "resolved_upstream_provider": None, "resolved_upstream_model": None,
     }
+    if route.startswith("temporary:"):
+        result["temporary_dispatch_observed"] = _boolean(value.get("temporary_dispatch_observed"))
+        attempts = value.get("temporary_attempt_count")
+        result["temporary_attempt_count"] = attempts if type(attempts) is int and 0 <= attempts <= 1 else None
+        temporary_status = value.get("temporary_http_status")
+        result["temporary_http_status"] = temporary_status if type(temporary_status) is int and 100 <= temporary_status <= 599 else None
+        transport_status = value.get("temporary_transport_status")
+        result["temporary_transport_status"] = transport_status if isinstance(transport_status, str) and transport_status in _GATEWAY_TRANSPORT_STATES else None
+        result["temporary_reasoning_policy_version"] = 1 if value.get("temporary_reasoning_policy_version") == 1 else None
+        for key in ("temporary_requested_reasoning_effort", "temporary_wire_reasoning_effort"):
+            result[key] = "low" if value.get(key) == "low" else None
     gateway_status = value.get("gateway_http_status")
     if type(gateway_status) is int and 100 <= gateway_status <= 599:
         result["gateway_http_status"] = gateway_status
@@ -266,7 +294,8 @@ def summarize_health(path: str | Path, *, run_id: str | None = None, model: str 
     timestamp = time.time() if now is None else now
     if _number(timestamp, 253402214400) is None:
         raise ModelHealthError("Invalid observation time")
-    selectors, models = _routes()
+    configuration_status = {}
+    selectors, models = _routes(configuration_status=configuration_status)
     if model is not None and (not isinstance(model, str) or model not in selectors):
         raise ModelHealthError("Health model filter must be a reviewed alias or exact reference")
     route_filter = selectors[model] if model is not None else None
@@ -309,7 +338,7 @@ def summarize_health(path: str | Path, *, run_id: str | None = None, model: str 
                        "inference_ready": None, "task_success_verified": False})
     return {"schema_version": 1, "observed_at": _iso(timestamp), "evidence_scope": "bounded_health_tail",
             "live_check_performed": False, "recent_window_seconds": RECENT_SECONDS,
-            "source": source, "filters": {"run_id": run_id, "route": route_filter},
+            "configuration_status": configuration_status, "source": source, "filters": {"run_id": run_id, "route": route_filter},
             "observations": observations, "routes": routes,
             "linked_request_observations": sum(item["request_observation_id"] is not None for item in observations),
             "legacy_record_observations": sum(item["request_observation_id"] is None for item in observations)}

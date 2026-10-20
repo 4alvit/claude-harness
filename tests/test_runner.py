@@ -145,7 +145,8 @@ class RunnerTests(unittest.TestCase):
         shutil.copy2(SOURCE, self.runner)
         (self.root / "lib").mkdir()
         for module in ("skills.py", "nofollow.py", "model_policy.py", "context_budget.py", "run_reports.py", "service_profiles.py",
-                       "gateway_policy.py", "routing_observation.py", "model_health.py", "local_model_runtime.py",
+                       "gateway_policy.py", "temporary_model_policy.py", "routing_observation.py", "model_health.py", "local_model_runtime.py",
+                       "run_liveness.py", "liveness_store.py",
                        "worker_instructions.py", "launch_lifetime.py", "stage_handoff.py", "verified_memory.py",
                        "token_accounting.py", "tool_capabilities.py", "evidence_receipts.py",
                        "evidence_task_contracts.py", "operation_contracts.py", "execution_backend.py", "worker_config.py"):
