@@ -19,6 +19,8 @@ L’[intégration facultative ARTEMIS pour Android](docs/ARTEMIS.md) ajoute `mob
 
 [Mesurer les données retournées et comparer native/FCC](docs/EVIDENCE_EFFICIENCY.md) — guide en anglais.
 
+[Bêtas du code source et contrôle d’intégrité](docs/RELEASES.md) : contenu de l’aperçu et validations restant à effectuer (en anglais).
+
 ## Pour commencer
 
 - [Installation en français](docs/i18n/fr/INSTALLATION.md) et [exploitation et dépannage](docs/i18n/fr/OPERATIONS.md).

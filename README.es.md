@@ -19,6 +19,8 @@ La [integración opcional de ARTEMIS para Android](docs/ARTEMIS.md) añade `mobi
 
 [Medir la salida de evidencia y comparar native/FCC](docs/EVIDENCE_EFFICIENCY.md) — guía en inglés.
 
+[Betas del código fuente y comprobación de integridad](docs/RELEASES.md): contenido de la versión preliminar y validaciones pendientes (en inglés).
+
 ## Por dónde empezar
 
 - [Instalación en español](docs/i18n/es/INSTALLATION.md) y [operación y diagnóstico](docs/i18n/es/OPERATIONS.md).

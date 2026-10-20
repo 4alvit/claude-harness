@@ -70,8 +70,11 @@ pre-integration revision. No JavaScript or browser asset code is added.
 
 ## Prerequisites
 
-- A working harness backend on macOS or Linux. Native core Python requirements
-  remain unchanged; the separate ARTEMIS environment uses Python 3.12 or newer.
+- A working harness backend on macOS or Linux. Run the lifecycle installer with
+  Python 3.13+ on macOS or Python 3.11+ on Linux, providing `waitid`/`WNOWAIT`
+  process controls. Missing controls are rejected before installation writes or
+  command launch. The separate ARTEMIS runtime uses managed Python 3.12; it does
+  not replace the Python interpreter running `setup-artemis`.
 - Git and `uv` for the pinned optional installation. Installation is explicit
   and may download upstream dependencies; ordinary setup does not do so.
 - An authorized Android device or emulator running API 24 or newer. Android
@@ -104,6 +107,22 @@ The installer checks out the exact revision above under
 Python 3.12 environment, and verifies the reviewed dependency versions.
 Its local cache, interpreter and ownership receipt stay under `.state/artemis`.
 It does not use npm, start a device service or register an MCP server globally.
+
+Installation commands have time and output limits. In the main-thread CLI,
+Ctrl-C or SIGTERM during a command's launch or execution requests cancellation
+without abandoning the newly created child. Cleanup verifies that the child is
+still owned, signals its process group before reaping the leader, and waits at
+most three seconds for that child. Repeated signals do not interrupt this
+cleanup. After successful cleanup, Ctrl-C exits with status 130 and SIGTERM with
+143; an unconfirmed cleanup reports an error instead.
+
+These guarantees cover the installer's own command process groups. They do not
+cover SIGKILL, descendants that detach into another group, or uninterruptible OS
+processes. Library callers running installation in another thread must manage
+process signals in their main thread. Installation is not transactional:
+interruption can leave a partial managed runtime and a failure receipt. Check
+`setup-artemis status` before retrying; do not infer device provisioning from a
+successful local installation or cleanup.
 
 ### Prepare the helper and its credential explicitly
 
@@ -531,6 +550,10 @@ use stale semantics as proof of the application's current state.
 - **Optional runtime missing:** install it explicitly; workspace and other
   profiles remain usable without it. Do not redirect the command to an ambient
   Python environment just to hide a failed dependency check.
+- **Installation cleanup unconfirmed:** the installer could not prove child
+  ownership, stop its process group, or reap the child within three seconds.
+  Inspect the retained local installation state and relevant command before
+  retrying. Do not delete ownership locks or stop an unrelated ADB service.
 - **Target mismatch or multiple transports:** check the dedicated endpoint and
   the configured serial, model and Android ID. Reconcile the physical device;
   do not weaken checks or pick a different device automatically.

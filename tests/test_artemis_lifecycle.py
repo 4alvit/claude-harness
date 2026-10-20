@@ -13,7 +13,7 @@ import tempfile
 import time
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mobile"))
 import lifecycle as life
@@ -274,9 +274,97 @@ class ArtemisLifecycleTests(unittest.TestCase):
         with self.assertRaises(subprocess.TimeoutExpired):
             life._command([sys.executable, "-c", "import time; time.sleep(60)"],
                           cwd=self.root, env=life._environment(), timeout=0.1)
-        with self.assertRaisesRegex(life.LifecycleError, "output limit"):
-            life._command([sys.executable, "-c", "import sys; sys.stdout.write('x'*(17*1024*1024))"],
+        with patch.object(life, "MAX_COMMAND_OUTPUT_BYTES", 64 * 1024), \
+                self.assertRaisesRegex(life.LifecycleError, "output limit"):
+            life._command([sys.executable, "-c", "import sys; sys.stdout.write('x'*(128*1024))"],
                           cwd=self.root, env=life._environment(), timeout=3)
+
+    def test_missing_process_controls_fail_before_install_writes_or_child_launch(self):
+        for name in ("waitid", "WNOWAIT"):
+            with self.subTest(missing=name), patch.dict(life.os.__dict__), \
+                    patch.object(life.subprocess, "Popen") as launch:
+                delattr(life.os, name)
+                for action in (
+                        lambda: life.install(self.root),
+                        lambda: life._command(["fixture"], cwd=self.root, env={}, timeout=1)):
+                    with self.assertRaisesRegex(life.LifecycleError, r"Python 3\.13\+ on macOS"):
+                        action()
+                launch.assert_not_called()
+                self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_signal_during_spawn_and_repeated_signal_during_cleanup_reap_owned_child(self):
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=signum):
+                children = []
+                launch, kill_group = subprocess.Popen, os.killpg
+                before = {number: signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)}
+
+                def launch_then_interrupt(*args, **kwargs):
+                    child = launch(*args, **kwargs)
+                    children.append(child)
+                    signal.raise_signal(signum)
+                    return child
+
+                def interrupt_cleanup(pid, number):
+                    signal.raise_signal(signum)
+                    return kill_group(pid, number)
+
+                try:
+                    with life._interrupt_cleanup(), \
+                            patch.object(life.subprocess, "Popen", side_effect=launch_then_interrupt), \
+                            patch.object(life.os, "killpg", side_effect=interrupt_cleanup) as stop:
+                        with self.assertRaises(life._Interrupted) as caught:
+                            life._command([sys.executable, "-c", "import time; time.sleep(60)"],
+                                          cwd=self.root, env=life._environment(), timeout=1)
+                    self.assertEqual(caught.exception.signum, signum)
+                    stop.assert_called_once_with(children[0].pid, signal.SIGKILL)
+                    self.assertIsNotNone(children[0].returncode)
+                    self.assertTrue(children[0].stdout.closed)
+                    self.assertEqual({number: signal.getsignal(number) for number in before}, before)
+                finally:
+                    for child in children:
+                        if child.poll() is None:
+                            kill_group(child.pid, signal.SIGKILL)
+                        child.wait(timeout=3)
+                        child.stdout.close()
+
+    def test_cleanup_never_signals_a_reaped_or_unowned_child(self):
+        process = Mock(pid=12345, returncode=0)
+        with patch.object(life.os, "killpg") as group, patch.object(life.os, "waitid") as ownership:
+            life._stop_command(process)
+        group.assert_not_called()
+        ownership.assert_not_called()
+        process.returncode = None
+        with patch.object(life.os, "killpg") as group, \
+                patch.object(life.os, "waitid", side_effect=ChildProcessError):
+            with self.assertRaisesRegex(life.LifecycleError, "ownership is unconfirmed"):
+                life._stop_command(process)
+        group.assert_not_called()
+        process.wait.assert_not_called()
+
+    def test_cleanup_failure_is_bounded_and_does_not_claim_group_was_stopped(self):
+        process = Mock(pid=12345, returncode=None)
+        with patch.object(life.os, "waitid", return_value=None), \
+                patch.object(life.os, "killpg", side_effect=PermissionError), \
+                patch.object(life.os, "kill") as direct:
+            with self.assertRaisesRegex(life.LifecycleError, "group termination is unconfirmed"):
+                life._stop_command(process)
+        direct.assert_called_once_with(process.pid, signal.SIGKILL)
+        process.wait.assert_called_once_with(timeout=3)
+        process.wait.reset_mock()
+        process.wait.side_effect = subprocess.TimeoutExpired(["fixture"], 3)
+        with patch.object(life.os, "waitid", return_value=None), patch.object(life.os, "killpg"):
+            with self.assertRaisesRegex(life.LifecycleError, "cleanup exceeded three seconds"):
+                life._stop_command(process)
+        process.wait.assert_called_once_with(timeout=3)
+
+    def test_closed_output_does_not_end_command_deadline_or_reap_before_cleanup(self):
+        with patch.object(life, "_stop_command", wraps=life._stop_command) as cleanup:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                life._command([sys.executable, "-c", "import os,time; os.close(1); os.close(2); time.sleep(60)"],
+                              cwd=self.root, env=life._environment(), timeout=.1)
+        self.assertEqual(cleanup.call_count, 1)
+        self.assertIsNotNone(cleanup.call_args.args[0].returncode)
 
     def test_cli_interrupt_kills_child_and_grandchild_and_restores_handlers(self):
         for signum in (signal.SIGINT, signal.SIGTERM):

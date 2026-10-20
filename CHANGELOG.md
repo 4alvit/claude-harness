@@ -6,6 +6,18 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — consolidated source beta
+
+- Combine the reviewed coordinator, browser, optional Android, bounded-reader
+  and evidence-evaluation changes in one integration candidate.
+- Preserve partial-write, interruption and concurrent-output transport tests
+  while removing a duplicate persistent-backpressure regression.
+- Keep optional Android installer subprocess ownership across SIGINT/SIGTERM,
+  defer repeated signals during cleanup and bound child reaping.
+- Add reproducible source-preview archives, a file manifest and offline
+  integrity verification. A beta preview does not qualify CI or platforms.
+- Update the Workbench HTTP dependency to aiohttp 3.14.4.
+
 ## Unreleased — evidence efficiency and portable evaluation
 
 - Recompute admitted evidence response counts, canonical UTF-8 payload bytes and
