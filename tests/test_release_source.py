@@ -7,10 +7,12 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -131,6 +133,42 @@ class SourceReleaseTests(unittest.TestCase):
             release.build(partial, self.commit, "0.1.0-beta.3", self.bundle)
         self.assertEqual(missing_objects(), missing)
         self.assertFalse(self.bundle.exists())
+
+    def test_large_batch_completes_without_duplex_pipe_deadlock(self):
+        sources = self.repo / "sources"
+        sources.mkdir()
+        for number in range(1024):
+            (sources / f"file-{number:04}.txt").write_text(f"source {number}\n", encoding="utf-8")
+        (sources / "large.txt").write_bytes(b"large source fixture\n" * 8192)
+        self.command("add", "sources")
+        self.command("-c", "commit.gpgsign=false", "commit", "-qm", "Batch exceeds pipe capacity")
+        self.commit = self.command("rev-parse", "HEAD").strip()
+        with tempfile.TemporaryFile() as log:
+            process = subprocess.Popen(
+                [os.sys.executable, release.__file__, "build", "--repo", str(self.repo),
+                 "--commit", self.commit, "--version", "0.1.0-beta.3",
+                 "--output-dir", str(self.bundle)],
+                stdout=log, stderr=log, start_new_session=True)
+            try:
+                process.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                self.fail("Large source build exceeded 30 seconds; possible pipe deadlock")
+            finally:
+                if process.poll() is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait(timeout=5)
+            log.seek(0)
+            self.assertEqual(process.returncode, 0, log.read().decode(errors="replace"))
+        self.assertEqual(release.verify(self.bundle)["files"], 1028)
+
+    def test_git_timeout_is_reported_as_release_error(self):
+        with mock.patch.object(release.subprocess, "run",
+                               side_effect=subprocess.TimeoutExpired("git", 60)):
+            with self.assertRaisesRegex(release.ReleaseError, "timed out after 60 seconds"):
+                release.git(self.repo, "cat-file", "--batch-check", input_data=b"fixture\n")
 
     def test_rejects_git_symlink(self):
         (self.repo / "link").symlink_to("run")

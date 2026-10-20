@@ -85,6 +85,11 @@ toolchains can differ. Manifest source file digests provide a comparison
 independent of compression. No build time, local checkout path, credentials or
 model response is added.
 
+Large Git object batches use private temporary-file input rather than writing
+both directions through pipes. This avoids a reproduced macOS/Python 3.14
+backpressure deadlock. Each Git subprocess has a 60-second timeout; a timeout
+fails the build without publishing a partial bundle.
+
 The builder rejects symlinks, submodules, special files, unsafe paths, known
 runtime/dependency directories and secret-shaped paths such as `.env` and
 `*.key`. It has bounded file-count and archive-size limits. These checks do not

@@ -52,7 +52,7 @@ globalThis.location = {href: "https://fixture.test/"};
 globalThis.scrollX = 0; globalThis.scrollY = 0;
 globalThis.innerWidth = 800; globalThis.innerHeight = 600;
 globalThis.scrollBy = ({left,top}) => {globalThis.scrollX = Math.max(0,globalThis.scrollX+left); globalThis.scrollY = Math.max(0,globalThis.scrollY+top);};
-globalThis.getComputedStyle = el => ({display:"block",visibility:"visible",overflowX:el.overflowX || "visible",overflowY:el.overflowY || "visible"});
+globalThis.getComputedStyle = el => ({display:el.display || "block",visibility:el.visibility || "visible",overflowX:el.overflowX || "visible",overflowY:el.overflowY || "visible"});
 let nodes = [];
 globalThis.document = {title:"Local fixture",body:{innerText:"Public form text"},documentElement:{scrollWidth:1200,scrollHeight:3000},querySelectorAll:()=>nodes};
 const snapshot = () => pageOperation("browser_snapshot", {});
@@ -74,6 +74,40 @@ assert.equal(JSON.stringify(initial).includes(secret.value), false, "password va
 assert.equal(initial.elements[2].options[1].label, "Cloudflare Access");
 assert.equal(initial.elements[3].checked, false);
 assert.equal(initial.scroll.documentHeight, 3000);
+
+const textNode = textContent => ({nodeType:3,textContent});
+const labelNode = (tagName, childNodes = [], display = "inline", visibility = "visible") => ({nodeType:1,tagName,childNodes,display,visibility});
+const labelCases = [
+  ["line break", [textNode("First"), labelNode("BR"), textNode("Name")], "First Name"],
+  ["block boundary", [textNode("First"), labelNode("DIV", [textNode("Name")], "block"), textNode("Suffix")], "First Name Suffix"],
+  ["adjacent inline text", [labelNode("SPAN", [textNode("First")]), labelNode("SPAN", [textNode("Name")])], "FirstName"],
+  ["authored inline whitespace", [textNode("  First\n"), labelNode("SPAN", [textNode("  Name  ")])], "First Name"],
+  ["inline containers", [textNode("First"), labelNode("SPAN", [textNode("Name")], "inline-block"), labelNode("SPAN", [textNode("Suffix")], "contents")], "FirstNameSuffix"],
+  ["hidden breaks and blocks", [textNode("First"), labelNode("BR", [], "none"), labelNode("DIV", [textNode("hidden")], "block", "hidden"), textNode("Name")], "FirstName"],
+  ["nested controls", [
+    textNode("Connection"), labelNode("BR"), textNode("mode"),
+    labelNode("SPAN", [
+      labelNode("SELECT", [labelNode("OPTION", [textNode("Direct HTTPS")]), labelNode("OPTION", [textNode("Cloudflare Access")])]),
+      labelNode("TEXTAREA", [textNode("private draft")]),
+      labelNode("BUTTON", [textNode("Change setting")]),
+      labelNode("INPUT", [textNode("private value")]),
+    ]),
+  ], "Connection mode"],
+];
+for (const display of ["flow-root", "flex", "grid", "list-item", "table", "table-row", "table-cell"]) {
+  labelCases.push([`${display} boundary`, [textNode("First"), labelNode("SPAN", [textNode("Name")], display), textNode("Suffix")], "First Name Suffix"]);
+}
+for (const [description, children, expected] of labelCases) {
+  input.labels = [labelNode("LABEL", children)];
+  assert.equal(snapshot().elements[0].name, expected, description);
+}
+const labelBreak = labelNode("BR");
+input.labels = [labelNode("LABEL", [textNode("First"), labelBreak, textNode("Name")])];
+const labelSnapshot = snapshot();
+labelBreak.display = "none";
+assert.match(pageOperation("browser_fill", {snapshotId:labelSnapshot.snapshotId,elementId:"e1",value:"unexpected"}).error, /changed/, "a changed rendered label must invalidate the old target");
+assert.equal(input.value, "", "stale label rejection must happen before changing the control");
+input.labels = [{innerText:"Name"}];
 
 assert.equal(action("browser_fill", input, {value:"ordinary text"}).valueMatchesInput, true);
 assert.equal(input.value, "ordinary text");
