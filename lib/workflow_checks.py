@@ -217,13 +217,15 @@ def _envelope(binding, manifest_hash, receipt_id, started, results, *, status=No
 
 
 def run_checks(directory, candidate_metadata, checks, *, receipts_dir, verify_candidate=None,
-               timeout_budget_seconds=None, cancel_requested=None):
+               timeout_budget_seconds=None, cancel_requested=None, require_existing=False):
     """Run a host manifest once; reuse intact terminal evidence, never replay intent.
 
     ``directory`` is the materialized whole repository root. Commands run under
     its captured repository_subdirectory. An optional provenance callback takes
     (directory, candidate_metadata); checkout integrity is always checked too.
     ``receipts_dir`` must be unique to this workflow stage and outside checkout.
+    ``require_existing`` verifies retained evidence only, even if files disappear
+    between checks; it never enters the command-execution path.
     """
     checks = validate_checks(checks)
     binding = _candidate_binding(candidate_metadata)
@@ -260,7 +262,7 @@ def run_checks(directory, candidate_metadata, checks, *, receipts_dir, verify_ca
             return _envelope(binding, manifest_hash, receipt_id, started, [], status="uncertain",
                              reason="verification_process_still_holds_lease")
         intent_path, receipt_path = destination / "intent.json", destination / "receipt.json"
-        if intent_path.exists():
+        if intent_path.exists() or require_existing:
             try:
                 intent = _read(intent_path)
                 if intent.get("contract") != contract:

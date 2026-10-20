@@ -19,6 +19,8 @@ Die optionale [ARTEMIS-Integration für Android](docs/ARTEMIS.md) ergänzt `mobi
 
 [Evidence-Ausgabe messen und native/FCC vergleichen](docs/EVIDENCE_EFFICIENCY.md) — Anleitung auf Englisch.
 
+[Agentenstrategien vergleichen](docs/HARNESS_EXPERIMENTS.md): begrenzte native/FCC-Experimente mit festem Ziel, unveränderter Ausgangsvariante und ausdrücklicher Auswahl durch den Koordinator. Anleitung auf Englisch.
+
 [Quellcode-Betas und Integritätsprüfung](docs/RELEASES.md) erläutern den Inhalt der Vorschau und die noch ausstehende Release-Qualifizierung (auf Englisch).
 
 ## Einstieg

@@ -109,6 +109,9 @@ remain the worker's default guidance.
 
 ## Coordinate and verify workers
 
+- [Harness strategy experiments](HARNESS_EXPERIMENTS.md): fixed goals, bounded
+  native/FCC trials, an eligible baseline, explicit selection, learning review
+  and whole-experiment evaluation.
 - [Selected Odysseus ideas](ODYSSEUS_ADOPTION.md): independent implementation,
   architecture, context cost and installation boundaries.
 - [Finite campaign scheduler](CAMPAIGNS.md): native host CLI, persisted limits,

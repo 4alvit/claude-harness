@@ -19,6 +19,8 @@ L’[intégration facultative ARTEMIS pour Android](docs/ARTEMIS.md) ajoute `mob
 
 [Mesurer les données retournées et comparer native/FCC](docs/EVIDENCE_EFFICIENCY.md) — guide en anglais.
 
+[Comparer les stratégies des agents](docs/HARNESS_EXPERIMENTS.md) : expériences native/FCC bornées, avec un objectif fixe, une référence initiale conservée et une sélection explicite par le coordinateur. Guide en anglais.
+
 [Bêtas du code source et contrôle d’intégrité](docs/RELEASES.md) : contenu de l’aperçu et validations restant à effectuer (en anglais).
 
 ## Pour commencer

@@ -86,6 +86,24 @@ a maintenance loop from silently redefining its goal. See
 [code workflows](CODE_WORKFLOWS.md), [campaigns](CAMPAIGNS.md) and
 [repository maintenance](REPOSITORY_MAINTENANCE.md).
 
+## Compare strategies within a fixed contract
+
+The optional [harness experiment controller](HARNESS_EXPERIMENTS.md) sits above
+the same workflow engine. A reviewed finite plan supplies the common task,
+source revision, checks and limits, plus short strategy variants. Each trial
+uses a fresh workflow; implementation, review and permitted repairs remain
+subject to the existing job and evidence machinery. The unchanged baseline
+remains eligible for selection. A composed strategy receives a new trial
+rather than inheriting its parents' results.
+
+The controller retains trial results and job reservations for an explicit host
+decision. It neither ranks model prose as truth nor promotes instructions,
+accepts a code change, pushes or deploys. Reusable lessons pass through the
+existing [learning review](LEARNING_REVIEW.md) and ordinary reviewed edits.
+External parent calls used to propose or discuss strategies are outside its
+job counter and must be included separately in cost comparisons. The module
+adds no browser payload or default worker instruction pack.
+
 ## Keep context and browser payload bounded
 
 ![Illustrative complete-request admission budget](assets/context-budget.svg)
@@ -157,8 +175,10 @@ open chat reconnected. The authoritative sequence is
 
 ## Maintaining these diagrams
 
-Run `python3 scripts/docs.py render` to regenerate the tracked SVGs, then
+Run `python3 scripts/docs.py render` to regenerate the scripted SVGs, then
 `python3 scripts/docs.py check` to validate links, diagram structure and language
-entry points. Sources are ordinary Python/SVG, with no graphics package, CDN or
-runtime dependency. Review changed labels against the implementation; a diagram
-is explanatory documentation, not an executable policy.
+entry points. The [strategy-experiment diagram](assets/harness-experiments.svg)
+is maintained directly as SVG; the renderer leaves it unchanged. Sources are
+ordinary Python/SVG, with no graphics package, CDN or runtime dependency.
+Review changed labels against the implementation; a diagram is explanatory
+documentation, not an executable policy.

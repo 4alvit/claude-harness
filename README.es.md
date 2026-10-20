@@ -19,6 +19,8 @@ La [integración opcional de ARTEMIS para Android](docs/ARTEMIS.md) añade `mobi
 
 [Medir la salida de evidencia y comparar native/FCC](docs/EVIDENCE_EFFICIENCY.md) — guía en inglés.
 
+[Comparar estrategias de agentes](docs/HARNESS_EXPERIMENTS.md): experimentos native/FCC limitados, con un objetivo fijo, una referencia inicial conservada y selección explícita por el coordinador. Guía en inglés.
+
 [Betas del código fuente y comprobación de integridad](docs/RELEASES.md): contenido de la versión preliminar y validaciones pendientes (en inglés).
 
 ## Por dónde empezar
