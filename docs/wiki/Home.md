@@ -13,6 +13,7 @@ only the capabilities your tasks need.
 - [Operations and recovery](Operations.md): jobs, upgrades, local models and gateway installation.
 - [Languages](Languages.md): translated entry points and Workbench localization.
 - [Development and delivery](Development.md): tests, reviews, CI, documentation and publication.
+- [Source beta releases](../RELEASES.md): reproducible previews and integrity verification.
 - [Frequently asked questions](FAQ.md): common distinctions and limitations.
 
 - [Android through ARTEMIS](../ARTEMIS.md): optional device tools, installation, target isolation and evidence limits.
