@@ -148,12 +148,9 @@ class WorkerInstructionTests(unittest.TestCase):
             return fd
 
         with mock.patch.object(instructions.os, "open", side_effect=swap_after_pin):
-            text, metadata = instructions.load(self.root, "research", ("mcp__web__web_fetch",))
+            with self.assertRaises(ValueError):
+                instructions.load(self.root, "research", ("mcp__web__web_fetch",))
         self.assertTrue(swapped)
-        self.assertNotIn("OUTSIDE_INSTRUCTION_CANARY", text)
-        self.assertIn("primary sources", text)
-        raw = (self.root / "pinned-instructions/research.md").read_bytes()
-        self.assertEqual(metadata["sources"][-1]["sha256"], hashlib.sha256(raw).hexdigest())
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ LIBRARY_ROOT = str(Path(__file__).resolve().parents[1] / "lib")
 if LIBRARY_ROOT not in sys.path:
     sys.path.insert(0, LIBRARY_ROOT)
 import evidence_receipts
+from nofollow import open_directory_component
 
 MAX_FILE = 8 * 1024**2
 MAX_STORE = 32 * 1024**2
@@ -89,10 +90,10 @@ def digest(data):
 
 def open_directory(path):
     """Pin each directory component; callers supply canonical trusted roots."""
-    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    fd = open_directory_component("/")
     try:
         for part in path.parts[1:]:
-            next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            next_fd = open_directory_component(part, dir_fd=fd)
             os.close(fd)
             fd = next_fd
         return fd
@@ -238,7 +239,7 @@ class Session:
                 os.mkdir(".evidence", 0o700, dir_fd=parent)
             except FileExistsError:
                 pass
-            directory = os.open(".evidence", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            directory = open_directory_component(".evidence", dir_fd=parent)
             info = os.fstat(directory)
             if info.st_uid != os.getuid() or info.st_mode & 0o077:
                 fail("UNSAFE_STORE", "Evidence store must be owned by this account and private (0700).")
@@ -270,7 +271,7 @@ class Session:
         try:
             parts = path.relative_to(root).parts
             for part in parts[:-1]:
-                next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                next_fd = open_directory_component(part, dir_fd=fd)
                 os.close(fd)
                 fd = next_fd
             source = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
