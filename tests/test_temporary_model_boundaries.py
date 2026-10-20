@@ -304,7 +304,10 @@ class TemporaryTransportBoundaries(LeaseFixture, unittest.IsolatedAsyncioTestCas
             await response.aread()
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(seen), 1)
-        self.assertEqual(json.loads(seen[0].content), json.loads(body))
+        self.assertEqual(
+            json.loads(seen[0].content),
+            {**json.loads(body), "reasoning_effort": "low"},
+        )
 
     async def test_nonfinite_json_is_rejected_before_send(self):
         body = (

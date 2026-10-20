@@ -21,7 +21,7 @@ from free_claude_code.config.settings import Settings
 
 class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
     setUp = policy_tests.TemporaryPolicyTests.setUp
-    async def exercise(self, *, status=200, provider='ollama_cloud'):
+    async def exercise(self, *, status=200, provider='ollama_cloud', request_fields=None, return_reasoning=False):
         if provider == 'open_router':
             row = {'id': 'test/promotional:free', 'pricing': {'prompt': '0', 'completion': '0'},
                    'architecture': {'input_modalities': ['text', 'image'], 'output_modalities': ['text']},
@@ -43,7 +43,11 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
             chunk = {'id': 'synthetic-completion', 'object': 'chat.completion.chunk', 'created': 1,
                      'model': lease['model_id'], 'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': 'READY'}, 'finish_reason': None}]}
             end = {**chunk, 'choices': [{'index': 0, 'delta': {}, 'finish_reason': 'stop'}]}
-            body = ''.join('data: ' + json.dumps(value) + '\n\n' for value in (chunk, end)) + 'data: [DONE]\n\n'
+            chunks = [chunk, end]
+            if return_reasoning:
+                chunks.insert(0, {**chunk, 'choices': [{'index': 0, 'delta': {
+                    'role': 'assistant', 'reasoning': 'synthetic reasoning marker'}, 'finish_reason': None}]})
+            body = ''.join('data: ' + json.dumps(value) + '\n\n' for value in chunks) + 'data: [DONE]\n\n'
             return httpx2.Response(200, headers={'content-type': 'text/event-stream'}, content=body.encode())
         original = runtime.TemporaryTransport
         def transport(current):
@@ -62,7 +66,8 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     response = await asyncio.wait_for(client.post('/v1/messages', headers={
                         'authorization': 'Bearer freecc', 'x-harness-model': selected['fcc_model'],
                         'x-harness-run-id': 'temporary-runtime-test'}, json={
-                        'model': 'haiku', 'max_tokens': 128, 'messages': [{'role': 'user', 'content': 'Reply READY'}]}), timeout=5)
+                        'model': 'haiku', 'max_tokens': 128, 'messages': [{'role': 'user', 'content': 'Reply READY'}],
+                        **(request_fields or {})}), timeout=5)
         self.assertEqual(len(seen), 1, response.text)
         self.assertEqual(str(seen[0].url), runtime.BASE_URLS[provider] + '/chat/completions')
         credential = 'synthetic-router-key' if provider == 'open_router' else 'synthetic-cloud-key'
@@ -75,10 +80,16 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(all(call.kwargs == {'refresh': True} for call in refresh.call_args_list))
         else:
             self.assertNotIn('provider', sent)
+            self.assertEqual(sent['reasoning_effort'], 'low')
+        self.last_sent = sent
         record = json.loads((self.path.parent / 'health.jsonl').read_text().splitlines()[-1])
         self.assertEqual(record['temporary_attempt_count'], 1)
         self.assertTrue(record['temporary_dispatch_observed'])
         self.assertEqual(record['temporary_http_status'], status)
+        if provider == 'ollama_cloud':
+            self.assertEqual(record['temporary_requested_reasoning_effort'], 'low')
+            self.assertEqual(record['temporary_wire_reasoning_effort'], 'low')
+            self.assertEqual(record['temporary_reasoning_policy_version'], 1)
         return response
 
     async def test_actual_fcc_success_uses_guarded_transport(self):
@@ -90,6 +101,70 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
         response = await self.exercise(provider='open_router')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn('READY', response.text)
+        self.assertNotIn('reasoning_effort', self.last_sent)
+
+    async def test_actual_fcc_low_overrides_client_disabled_and_preserves_reasoning(self):
+        response = await self.exercise(request_fields={'thinking': {'type': 'disabled'}}, return_reasoning=True)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn('synthetic reasoning marker', response.text)
+        self.assertEqual(self.last_sent['reasoning_effort'], 'low')
+
+    async def test_actual_fcc_low_overrides_client_max_effort(self):
+        response = await self.exercise(request_fields={'output_config': {'effort': 'max'}})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.last_sent['reasoning_effort'], 'low')
+
+    async def test_final_transport_rejects_alternate_controls_and_enforces_low(self):
+        created = policy.enable_ollama(['workspace'])
+        lease = policy.find(created['selector'])
+        selection = {'temporary_runtime': policy.binding(lease)}
+        seen = []
+        async def upstream(request):
+            seen.append(json.loads(request.content))
+            return httpx2.Response(200, content=b'{}')
+        transport = runtime.TemporaryTransport(lease, transport=httpx2.MockTransport(upstream))
+        body = {'model': lease['model_id'], 'max_tokens': 128, 'reasoning_effort': 'max',
+                'messages': [{'role': 'user', 'content': '{"thinking":"user data must remain unchanged"}'}]}
+        try:
+            for alternative in ('reasoning', 'thinking', 'think'):
+                with self.subTest(alternative=alternative), runtime.request_scope(selection) as metrics:
+                    response = await transport.handle_async_request(httpx2.Request(
+                        'POST', runtime.BASE_URLS['ollama_cloud'] + '/chat/completions',
+                        json={**body, alternative: {'effort': 'max'}}))
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(metrics['temporary_attempt_count'], 0)
+                    self.assertIsNone(metrics['temporary_wire_reasoning_effort'])
+            self.assertEqual(seen, [])
+            with runtime.request_scope(selection) as metrics:
+                response = await transport.handle_async_request(httpx2.Request(
+                    'POST', runtime.BASE_URLS['ollama_cloud'] + '/chat/completions', json=body))
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(seen[0]['reasoning_effort'], 'low')
+                self.assertEqual(seen[0]['messages'], body['messages'])
+                self.assertEqual(metrics['temporary_wire_reasoning_effort'], 'low')
+                await response.aclose()
+        finally:
+            await transport.aclose()
+
+    def test_preview_uses_low_and_preserves_tool_turn_reasoning(self):
+        from fcc_vision_server import preview_fcc_request
+        selection = {'temporary_runtime': {'provider': 'ollama_cloud', 'model_id': policy.OLLAMA_MODEL}}
+        payload = {'model': 'haiku', 'max_tokens': 4096, 'thinking': {'type': 'disabled'},
+                   'messages': [{'role': 'user', 'content': 'Synthetic task'},
+                     {'role': 'assistant', 'content': [
+                         {'type': 'thinking', 'thinking': 'synthetic retained reasoning', 'signature': 'test'},
+                         {'type': 'tool_use', 'id': 'call_1', 'name': 'read_file', 'input': {'path': 'a.txt'}}]},
+                     {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': 'call_1', 'content': 'synthetic bytes'}]}]}
+        projected = preview_fcc_request(payload, temporary_selection=selection)
+        self.assertEqual(projected['reasoning_effort'], 'low')
+        self.assertEqual(projected['max_tokens'], 4096)
+        self.assertIn('synthetic retained reasoning', json.dumps(projected['messages']))
+
+    def test_reasoning_override_applies_only_to_exact_ollama_offer(self):
+        body = {'reasoning_effort': 'max', 'thinking': {'type': 'disabled'}}
+        for route in ({'provider': 'open_router', 'model_id': policy.OLLAMA_MODEL},
+                      {'provider': 'ollama_cloud', 'model_id': 'other-model'}):
+            self.assertIs(runtime.enforce_reasoning_policy(body, route), body)
 
     async def test_actual_fcc_rate_limit_never_retries_or_falls_back(self):
         response = await self.exercise(status=429)
