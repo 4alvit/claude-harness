@@ -1,5 +1,218 @@
 # Validation records
 
+## 2026-10-19 — bounded optional helper fixture cleanup
+
+The Java fixture preparation launcher now owns subprocess cleanup explicitly.
+If waiting for a running command is interrupted or fails, a denied process-group
+signal falls back to a direct-child kill with a bounded five-second reap, and
+reports descendant termination as unconfirmed. A reap
+timeout also fails explicitly. Captured pipes are closed in all completed paths;
+there is no subprocess context-manager exit that can wait without a timeout.
+Children already reaped are never signalled, including when interrupted just
+after reaping. The native suite includes thirteen regressions covering successful
+and failed child
+completion, exhausted budget, group-signal denial, missing groups, cleanup
+timeout, direct-signal denial, handled termination and a real timed-out child.
+Two CLI-path regressions exercise the previously unbounded context exit after
+denied group signalling and cleanup timeout.
+These checks exercise host-side fixture preparation only, not Android input.
+
+All **97 focused Python tests** passed on Python 3.14.7, including the thirteen
+new launcher cases. The actual native test entry point also selected and passed
+those thirteen cases on Python 3.11. The two CLI-path regressions failed against
+the previous launcher at `288ae87`, reaching the context-exit trap under both
+faults without starting real processes. The updated Java fixture entry point
+fetched and verified the pinned upstream and passed **124 synthetic Java cases**
+with JDK 17.0.20.1. Documentation validation passed for 123 Markdown files.
+Required remote CI and physical text input/clear qualification remain pending.
+
+## 2026-10-18 — required Java helper regressions in CI
+
+The existing `fixtures` job now requires the optional helper's 124-case Java suite
+on its selected hosted or self-hosted runner, using JDK 17 and a temporary checkout
+of the exact public upstream commit. Source and patch hashes are checked before
+the unchanged portable runner executes. This step precedes the heavier fixture
+installs and does not build an APK, use an Android SDK or access a device.
+The native Python job now also selects all 15 targeted-input tests on both Python
+versions; the actual native script selected and passed those 15 tests on Python
+3.11 locally. Remote CI success and physical input qualification remain pending.
+
+## 2026-10-18 — opt-in targeted input protocol and portable helper regressions
+
+The [targeted-input package](../mobile/helper-patches/targeted-input/README.md)
+adds an explicit helper capability, a short-lived prepared-field ticket and a
+single commit operation. Application and IME allowlists remain separate. The
+helper checks the complete returned window/node census, refreshes the intended
+field and rechecks its identity, focus, text and authorization generation before
+one possible text action. Expiry, changed scope or focus, duplicate/replayed
+tickets and malformed requests fail closed. A false or uncertain action result
+is never retried. These checks are not atomic with Android application changes.
+
+All **84 local Python tests** passed: the previous 65 ARTEMIS/transport checks,
+15 new targeted-input unit tests and 4 new isolated-child protocol tests using a
+loopback-only synthetic ADB/helper. Tests include capability refusal before any
+tap, separate IME scope, target and reply drift, preparation expiry/truncation,
+configuration-digest changes, and conservative dispatch classification. The
+original helper transport, legacy action guards and default runtime pin remain
+unchanged. The new mode requires explicit private configuration and a compatible
+operator-provisioned helper; it is not automatically installed or enabled.
+
+The full optional helper compiled with JDK 17.0.20.1, Android platform 36 and
+build-tools 36.0.0, targeting SDK 35. Signature and alignment checks passed. Its
+recorded APK SHA256 is
+`c97042404a1b0e5c0c90c00ddf4b874f9890d947de0555399e50e1866c7bdcc0`.
+The portable suite passed **124 synthetic Java cases**, compiling the actual
+patched `TargetedInput`, `TokenStore` and `CommandServer` against Android doubles
+and vendored test-only AOSP JSON sources. It exercises one-use/expiry/auth races,
+full focus census, changed field contents, Unicode scalar limits, HTTP framing,
+strict JSON and failure classification without network or device access.
+
+The distributed full-upstream patch SHA256 is
+`8188039a0e73470fd366455291a83808560a5383b2ae46304e09d84ea781999a`.
+Only blank-context serialization differs from the original build patch;
+applying it to the pinned upstream produces the exact recorded Java source
+hashes. The package retains Apache licensing/modification notices and includes
+source-hash verification, a clean-checkout build recipe and portable test
+instructions. No APK, signing key or private device evidence is committed.
+
+**Physical text entry and clearing nonempty text with this protocol are not
+qualified.** The intended device was unavailable; this iteration made no device
+changes. The earlier refreshed-focus refusal remains enforced, and the prior
+device records below are historical evidence, not acceptance of the new
+protocol. No Gradle build, byte-for-byte binary reproducibility or required Linux
+CI result is inferred from these local checks.
+
+## 2026-10-18 — optional helper patch and physical input diagnosis
+
+The optional [input-focus source patch](../mobile/helper-patches/input-focus/README.md)
+removes the upstream first-editable fallback, requires a unique safe focused
+node with `ACTION_SET_TEXT`, and reselects the same node before changing text.
+The package preserves the upstream Apache-2.0 license and adds modification
+notices. The adapter guards, default runtime pin, protocol and permissions are
+unchanged; the patch is not installed automatically.
+
+The full helper built with JDK 17.0.20.1, Android SDK platform 36 and build-tools
+36.0.0, targeting SDK 35. Signature, alignment and ZIP integrity passed. The
+candidate APK SHA256 is
+`fc4b4ef6b89211ca07d108e0c9cae67ac3b5469ec20f2f52ab619a8e6abf352f`;
+its installed bytes were read back and verified. Package version 1.2.0/code 6
+and protocol 2 are unchanged, so a version or ping alone does not identify it.
+
+All **65 local adapter/transport tests** passed: 58 ARTEMIS lifecycle, MCP and
+protocol tests plus 7 service-transport tests. Separately, the full-source helper
+build passed **23 synthetic Java cases**. Neither count is physical acceptance.
+The patch application/build instructions, documentation and whitespace checks
+also passed. No Gradle build or byte-for-byte reproducibility is claimed.
+
+On the authorized Android 9/API 28 device, the helper initially became
+unavailable. After a controlled restart it answered ping, then system-server
+`DSEventThread` explicitly force-stopped it while DuraSpeed was enabled. The
+operator temporarily disabled DuraSpeed through its UI, enabled only the helper
+accessibility service and restored the existing private credential. Authenticated
+observations and actual stdio MCP navigation then worked. These combined changes
+do not establish a single recovery cause or reliable operation with default
+background-management settings. No new credential or declared APK permission was added.
+
+With the candidate installed, an unapproved visible keyboard caused text input
+to fail before dispatch. After the operator hid the keyboard, the actual adapter
+attempted synthetic text in the observed empty search field and returned an
+unknown outcome. A correlated helper log showed first-selector rejection before
+`performAction`; subsequent field observations and screenshots remained empty.
+There was no automatic replay or ADB text injection.
+
+A separate temporary diagnostic APK, SHA256
+`555583602bf4096e4a46fa037a6f62d81ceabd4f729d42ab52205a296c6d7c53`,
+added scalar logs to an authenticated read-only dump probe. Independent review
+verified its source delta, signature and unchanged permissions; its 32 synthetic
+cases comprise the previous 23 plus 9 diagnostic cases. The installed bytes were
+verified. One root returned a non-null `findFocus` node; `refresh()` succeeded,
+but the refreshed node reported `focused=false` and was rejected. Later
+capability predicates were not reached. The nearby XML snapshot reported one
+focused editable field, but these observations are not atomic or bound to the
+same node identity. They identify a failed guard, not a proven platform bug.
+The diagnostic probe did not dispatch input and is not included in the patch.
+
+The operator restored the verified original APK in place, the original empty
+accessibility-service list and disabled flag, and the unchanged default keyboard.
+DuraSpeed was restored to ON; no individual application switches were changed.
+Its refreshed list then displayed the helper with its own switch OFF, so the
+initially absent row does not prove that a per-app exception is unavailable.
+The original application screen and selected row were visually restored.
+All temporary ADB containers and local proxy processes created for this resumed
+test were removed; final absence was verified after one removal-command timeout.
+No application data was cleared. Private device details, credentials and screen
+captures remain outside this repository.
+
+**Successful physical text entry and clearing nonempty text remain unqualified.**
+The earlier partial-acceptance record below is retained. CI must still pass before
+this stacked draft PR can merge; local tests and device observations do not
+replace required Linux CI.
+
+## 2026-10-18 — bounded ARTEMIS device checks and remaining text-input gap
+
+The integration candidate, including coordinator revision `2558ca1`, was
+exercised through its actual thirteen-tool stdio MCP adapter on one authorized
+Android 9/API 28 device. The existing helper was version 1.2.0, protocol 2. Its
+existing private credential was restored explicitly after a helper restart;
+the worker did not install, repair or reconfigure the helper. The temporary
+dedicated ADB transport remained private and bound to the verified device.
+
+Identity and authentication checks, 1280×800 PNG screenshots, scoped hierarchy,
+menu gestures and directional navigation worked. The original selected row was
+restored. An operator fixture opened Android Settings without changing settings;
+both hierarchy and tap requests then failed before dispatch, and allowed
+observations resumed after restoring the application. An unapproved visible
+keyboard likewise blocked hierarchy and text requests before dispatch.
+
+Temporarily authorizing the existing keyboard exposed an additional focused,
+noneditable keyboard node. The pinned helper's `findInputNode` selects the first
+focused node without requiring editability. A proposed relaxation to count only
+editable nodes was therefore rejected; the final adapter retains the strict
+unique-focused-node requirement. The temporary keyboard authorization was removed.
+
+Repeatedly tapping an already focused field was unnecessary and was followed by
+an unintended screen transition during testing. The retained change skips this
+tap only when the current unique focused node is an allowed, enabled, visible
+editable field containing the requested coordinates. A separate fresh hierarchy
+is still required immediately before typing or clearing. Regression tests cover
+focus changing between these checks and refusal to use another field as fallback.
+
+**Text input is not qualified on this device.** The helper did not confirm text
+entry with either the keyboard visible or hidden. Follow-up screenshots and
+field observations showed an empty search field, but the operation receipts
+correctly retained an unknown outcome; no automatic replay or ADB text fallback
+was used. Clearing nonempty text could not be qualified. The Android WebView also
+occasionally retained inner accessibility nodes from an earlier screen, so a
+fresh dump alone does not establish current application semantics.
+
+All **65 ARTEMIS and service-transport tests** passed locally on Python 3.14.7
+after the retained fixes. These combine synthetic protocol/lifecycle regression
+coverage with the separately limited device observations above, not full mobile
+acceptance or Linux CI. The search was cancelled, the original application screen
+and package scope were restored, and the temporary ADB containers, loopback
+bridges and optional runtime were removed. Private identities, screenshots and
+credentials are excluded from this repository.
+
+## 2026-10-18 — ARTEMIS configuration and device-lock race
+
+Independent review reproduced a target substitution between the parent's
+configuration read and its isolated worker's read of the same path. The worker
+could dispatch to the replacement target while the parent retained the original
+device's lock. The same race accepted a replacement credential-file path.
+
+Each worker now compares the canonical digest of every validated configuration
+field with the digest used to acquire the session lock before opening an ADB
+connection. A mismatch closes the session without a device request. Credential
+contents are neither added to the digest nor sent through the worker request.
+
+The new regression uses the real isolated worker and loopback-only fake ADB,
+atomically replacing the configuration after the parent read. Both target and
+credential-path variants reproduced successful dispatch before the fix; both
+now fail with zero ADB commands and a closed session. All **54 ARTEMIS tests**
+passed locally before and after integrating coordinator revision `52a717e`.
+The merged tree's documentation checker found no issues in 121 Markdown files.
+This is local regression evidence, not Linux CI or real-device acceptance.
+
 ## 2026-10-18 — synthetic UnoRouter requests remain unqualified
 
 Two separately authorized built-in synthetic requests were sent using the pilot
@@ -46,6 +259,63 @@ billing/capacity failures; their required matrix is preserved. New Linux CI and
 platform acceptance must complete before those revisions can be accepted or
 released. No infrastructure or installed harness was changed by this merge.
 
+## 2026-10-17 — optional ARTEMIS mobile integration
+
+Three agents implemented and independently reviewed the optional lifecycle,
+ADB/helper protocol and core profile integration. `mobile-observe` and `mobile`
+remain outside default/full setup; native-only use needs neither FCC nor another
+provider CLI. The integration pins Google ARTEMIS to
+`351ca8422f7b5b54e80a9c1ce03a222e02415b6b`. Private pilot identifiers, credentials,
+screenshots and raw device logs are excluded from the repository.
+
+The real optional installer completed installation, uninstallation and a second
+installation in the separate development worktree on Apple Silicon. Actual
+stdio MCP discovery succeeded without a target configuration: two observation
+tools and thirteen full-profile tools. Uninstall was refused while a real MCP
+session held the installation lease, then succeeded after the session closed.
+No helper, target configuration, global MCP connection or primary installed
+harness was changed. No Android device was contacted by this qualification.
+
+The final 53 ARTEMIS tests passed on Python 3.14. Tests exercise a loopback fake
+ADB/helper through the real isolated worker, bound transport identity, duplicate
+serial rejection, authentication and complete HTTP framing, allowed UI windows,
+real PNG bounds, cancellation, locking and installation ownership. Python 3.11
+passed 51 cases and skipped two image cases because Pillow was absent. Independent
+review reproduced the cross-transport lock defect before changing the lock key
+to Android identity; USB and TCP aliases now contend for the same session lock.
+
+The final isolated native-only suite completed **371 tests in 49.020 seconds
+with six skips and no failures**, including the positive offline-mobile readiness
+fixture. The 18-test native-install module also passed under both system Python
+and FCC's Python. An initial full run completed 1,682 tests in 343.399
+seconds with one failed assertion and 24 skips: the new fixture expected the
+macOS `/var` alias rather than the configured canonical `/private/var` path.
+The assertion now uses the resolved path while retaining exact argument checks.
+The final whole-suite run completed **1,682 tests in 352.765 seconds,
+24 optional skips, no failures**, using FCC Python 3.14.7 on Apple Silicon.
+Optional installed headless/REA/LibreOffice flags were not enabled locally; this
+result does not replace the separate Linux integration lane.
+
+Both manual helper-provisioning Python examples passed syntax checks. Offline
+mocks verified that a missing, mismatched or public token file prevents
+provisioning and token delivery. These are documentation checks, not evidence of
+successful helper installation on a device. The generated SVG was rendered and
+visually inspected, and all 119 Markdown files passed the documentation checker.
+
+Measured with the final real MCP wrapper, compact UTF-8 tool catalogs occupy
+681 bytes (observe) and 5,074 bytes (full mobile). Shared plus selected mobile
+instructions occupy 4,301 bytes. Workspace (4,627 bytes) and full (12,873 bytes)
+instructions remain byte-for-byte unchanged from the pre-integration revision.
+These counts exclude Claude's own prompt, task and observations and are not token
+estimates. No JavaScript or browser asset code was added.
+
+Real-device acceptance of this new adapter is still pending. The earlier private
+Android 9 pilot used a different wrapper and does not qualify this implementation.
+The successful NUC Linux CI below predates ARTEMIS and is not claimed as its CI.
+Screenshots cover the full display, not an isolated application surface; UI
+checks cannot make an Android interaction atomic. These limits are documented
+in [the ARTEMIS operator guide](ARTEMIS.md).
+
 ## 2026-10-17 — first NUC runner qualification
 
 A repository-scoped Linux/amd64 runner was built and registered on NUC during an
@@ -86,10 +356,19 @@ this installation and therefore cannot qualify the runner lane; the Linux matrix
 remains authoritative. Fixture PID publication was also made atomic to remove a
 separate demonstrated readiness race; that race was not the recorded CI error.
 
-The follow-up Linux run must succeed on the new source head before acceptance.
-Its final status is visible in [harness PR #33](https://github.com/4alvit/claude-harness/pull/33);
-the infrastructure record separately tracks token-free restart and restoration
-of the temporary NUC capacity window. These source changes do not update an
+The follow-up [Linux run 39046196422](https://github.com/4alvit/claude-harness/actions/runs/39046196422)
+succeeded on `bb5ae78f6a9aeecaa182d1cc9d917972879947a4`: fixtures completed
+1,625 tests in 508.187 seconds with 18 skips; native Python 3.11 and 3.14.7 each
+completed 316 tests with four skips. All three jobs passed. The fixture lane
+enabled the installed headless, REA and LibreOffice checks; installed-Claude
+and optional Serena checks accounted for its skips. This source predates ARTEMIS.
+
+Token-free restart preserved runner ID 21. After the runner became idle it stopped
+normally in 3.989 seconds. At 15:58 UTC, the original SpeedDial and Home Voice
+Ollama deployments were restored to 1/1 with unchanged UIDs/templates; SpeedDial
+was online and Ollama's version endpoint responded. The harness listener remains
+stopped with registration retained. The infrastructure record contains full
+qualification and restoration details. Source publication does not update an
 already running local harness installation.
 
 ## 2026-10-17 — independent catalog, evidence and transport audit

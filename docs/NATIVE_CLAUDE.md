@@ -518,11 +518,20 @@ the model. In native mode, `--direct` remains the npm installation option that
 bypasses inherited proxy configuration without changing global settings.
 
 Other opt-in profiles are `semantic`, `headless`, `browser`, `artifacts`,
-`services`, `services-write`, `observe` and `desktop`. Their documented external
+`services`, `services-write`, `observe`, `desktop`, `mobile-observe` and `mobile`. Their documented external
 tools, permissions and account setup remain necessary. `observe`/`desktop`
 require the reviewed Apple Silicon macOS Peekaboo release. `research` and `full`
 are rejected in native mode because their current web adapter imports FCC;
 there is no hidden FCC installation to make them work.
+
+[ARTEMIS Android tools](ARTEMIS.md) add optional device observation and interaction
+on macOS or Linux. Install with `python3 bin/setup-artemis install`, configure one
+explicit Android API 24+ target and its existing helper credentials, then select
+`--profile mobile-observe` or `--profile mobile` in setup and task commands.
+The runtime has its own Python environment; native workspace installation still
+needs no ARTEMIS, ADB, FCC, OpenCode or agy. The worker receives only its selected
+mobile tools and compact instructions. The parent Claude CLI coordinates and
+checks the worker's observations, just as it does for repository tasks.
 
 [Workbench](WORKBENCH.md#claude-only-installation-macos-or-linux) is optional. A fresh
 native Workbench state contains only a Claude worker and Claude planner, plus a

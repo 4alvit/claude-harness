@@ -117,6 +117,12 @@ retained evidence. See [context budgets](CONTEXT_BUDGET.md) and
 The [measured UI payload comparison](UI_PERFORMANCE.md) records the initial
 bundle cost separately from the optional locale catalog.
 
+## Optional Android adapter
+
+[ARTEMIS](ARTEMIS.md) runs in a separate, explicitly installed Python environment. The `mobile-observe` and `mobile` profiles start a stdio adapter for one configured Android target. A session lock, repeated identity checks and a bound ADB transport connect both helper HTTP and screenshots to that target. The adapter does not use upstream discovery, automatic helper repair, global rules or the autonomous planner.
+
+Only the selected mobile tools add schema and instruction context. `full`, workspace jobs, the five parent MCP tools and browser JavaScript gain no mobile payload. Device ownership is separate from the desktop lock; external ADB clients are outside this coordination boundary. See the operator guide for timeouts, evidence limits and private image handling.
+
 ## State and authority
 
 Tracked source includes implementation, public examples, tests and operator

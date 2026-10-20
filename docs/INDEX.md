@@ -37,6 +37,8 @@ remain the worker's default guidance.
   translated and untranslated content, README parity and contributor checks.
   [Language manifest](i18n/languages.json) lists maintained README/guide paths.
 
+- [ARTEMIS Android tools](ARTEMIS.md): explicit target configuration, observation and action profiles, lifecycle, bounded examples and troubleshooting.
+
 ## Install, operate and publish
 
 - [Routing observations and optional gateway](MODEL_ROUTING.md): bounded health

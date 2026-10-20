@@ -55,7 +55,7 @@ REGISTRY = {
     "apodex": {"id": "apodex/apodex-1.1-mini:free", "image": False, "role": "Experimental research candidate"},
     "free": {"id": "openrouter/free", "image": True, "role": "Explicit nondeterministic free router"},
 }
-IMAGE_PROFILES = {"observe", "desktop", "artifacts", "full"}
+IMAGE_PROFILES = {"observe", "desktop", "artifacts", "full", "mobile", "mobile-observe"}
 PROFILES = IMAGE_PROFILES | {"workspace", "browser", "research", "services", "services-write", "semantic", "headless", "evidence", "reverse", "reverse-extended"}
 
 
