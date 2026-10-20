@@ -632,6 +632,11 @@ def proxy_preflight(port: int, selection=None) -> dict:
             raise ValueError("Local model needs the matching offline-only FCC proxy; run bin/proxy start --local-only")
     elif status.get("local_only"):
         raise ValueError("Cloud model cannot use an offline-only FCC proxy")
+    if selection and selection.get("temporary_runtime"):
+        model_policy.temporary.verify_binding(selection["temporary_runtime"])
+        if (status.get("temporary_model_protocol") != 1
+                or selection["temporary_runtime"]["lease_id"] not in status.get("temporary_lease_ids", [])):
+            raise ValueError("Temporary model requires a proxy started with its lease; restart the owned proxy after registration")
     return {"model_routing_protocol": 1, "context_admission_policy": 1, "configured_fallbacks": [],
             **({"gateway_only": True, "gateway_config_sha256": status["gateway_config_sha256"]} if status.get("gateway_only") else {}),
             **({"local_only": True, "local_config_sha256": status["local_config_sha256"]} if status.get("local_only") else {})}

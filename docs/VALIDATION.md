@@ -1,5 +1,120 @@
 # Validation records
 
+## 2026-10-20 — temporary model route preview
+
+The final plain-Python native lane completed **504 tests: 498 passed and
+6 skipped**, in 64.849 seconds on Apple Silicon macOS with Python 3.14.7.
+The optional skips cover two installed-Claude catalog checks, two installed-REA
+checks and two Pillow image fixtures. No FCC installation was needed for this
+lane.
+
+This checkpoint covers the separate temporary-route source candidate, not an
+installed or globally activated route. The [operator guide](TEMPORARY_MODEL_ROUTES.md)
+describes the lease, profile scope and expiry contract.
+
+Two direct Ollama API smoke cohorts completed **seven successful synthetic
+requests** using the requested model `minimax-m3.1-flash`:
+
+- Three OpenAI-compatible cases: an exact text marker, a synthetic function
+  call with expected arguments, and a response using the supplied tool result.
+- Four independent cases: a simple red/blue image, a complete text stream
+  ending with `stop` and `[DONE]`, Anthropic-compatible text ending with
+  `end_turn`, and an Anthropic-compatible `tool_use` response with expected
+  arguments.
+
+All seven returned HTTP 200 and echoed the requested model ID. Each successful
+case used one attempt, no automatic retries and at most 512 output tokens.
+Inputs were synthetic; no repository content was sent. Stored FCC credentials
+and configuration were unchanged. A response model label is not independent
+attestation of the serving weights.
+
+The independent probe's initial version also made **four HTTP 401 requests**.
+Its handwritten credential parser incorrectly treated FCC's JSON-array
+representation as a bearer token. The failed receipts and diagnosis were
+retained; using FCC's normal credential loader corrected the probe setup.
+These were authentication/setup failures, not failed model-capability answers.
+
+Private receipts are retained in
+`~/.codex/artifacts/harness-temporary-model-routes-20261020/`, including
+`ollama-direct-synthetic-probe.json`,
+`ollama-independent-capabilities-probe-v2.json`,
+`ollama-independent-capabilities-probe.json` and
+`ollama-independent-capabilities-probe-diagnosis.json`.
+
+The focused temporary-model CLI suite passed **five local tests**. The first
+isolated FCC/Claude CLI trial, `20261020T115112Z-edeb432a`, failed local context
+admission: Claude CLI's default `max_tokens` exceeded the lease's 4,096-token
+output ceiling. No request reached the upstream model and no fixture was
+edited. The full and native test runs were then intentionally interrupted
+(exit 130) before the launcher correction; their
+`*-before-launcher-fix.log` files were retained. Those interrupted runs are not
+passing results.
+
+The launcher now enforces the trusted 4,096-token output and 65,536-token
+context/compaction budgets and disables thinking for temporary routes.
+Installed Claude CLI **2.1.267** completed the synthetic loopback `Read`/`Write`
+regression: **three requests**, all with `max_tokens: 4096`. This exercises the
+real CLI and local adapter without claiming a live model answer.
+
+The corrected shell-enabled live trial, `20261020T115221Z-aeb8c7ee`, produced
+a source fix and tests, but was **not accepted**. It wrote to `/tmp/mutcheck`
+outside the allowed repository and ended with `error_max_turns`: 11 reported
+turns against a limit of 10. A `report_result` structured report was present;
+the CLI did not reach successful final completion.
+
+Independent review in `live-coding/review.json` passed all **13,824 host-checker
+cases** with strict boolean returns and **16 unit tests**. The function
+signature and expected semantics were preserved; only the intended two files
+changed inside the repository. The reported tests and mutation failures were
+supported by tool evidence. Ten complete single-attempt provider responses
+were observed. These positive checks do not override the out-of-repository
+operations and failed terminal result. The CLI's displayed USD estimate had
+unknown cost basis and was not verified provider billing.
+
+The separate edit-only cohort, `20261020T115319Z-2cdccddb`, completed with
+exit 0. Its `Read`, `Edit` and `Write` calls stayed inside the fixture, and its
+structured report explicitly said that tests had not been executed by the
+worker. Independent host verification passed **13,824 strict-boolean cases
+and 15 unit tests**, with the exact API and correct docstring retained.
+`live-edit-only/review.json` accepts this bounded editing task. Seven complete,
+single-attempt provider responses were observed. The CLI's reported
+`num_turns: 11` is retained separately from its configured eight-turn limit
+and successful terminal status; those counters are not treated as identical.
+This task does not qualify the model for broad autonomous execution.
+
+The pilot lease was disabled after the probes. Omitted-model selection
+returned to `north` for workspace and `nemotron` for research; observe
+remained on `qwen`. Explicit use of the disabled lease was rejected. The
+owned proxy on port 18482 was stopped. `pilot-restoration.json` records this
+check; persistent FCC defaults and the primary installation were not changed.
+
+The full fixture lane exposed a copied-runner fixture missing the new policy
+module. That run was stopped and retained as
+`full-before-fixture-dependency-fix.log`; the fixture dependency list was
+corrected without changing production code. All 85 affected hermetic fixture
+tests then passed.
+
+A subsequent full run completed 1,854 tests with 1,846 passing, seven skipped
+and one error: the unchanged Darwin process-cleanup path's `/bin/ps` snapshot
+exceeded its two-second timeout. Its log is retained as `full-ps-timeout.log`.
+All 21 workflow-check tests and 20 repetitions of that exact concurrency case
+then passed; ten system process snapshots took 54–76 ms. These observations
+support a transient host stall but do not identify its precise cause. No
+cleanup code, ownership checks or timeout was changed.
+
+The unchanged full-suite rerun completed successfully: **1,854 tests,
+1,847 passed and seven skipped**, in 403.521 seconds. Its log is `full.log`;
+all 15 recorded runtime/test-file hashes still matched the tested source.
+The skips were three optional LibreOffice conversion fixtures, three
+installed-REA fixtures and one live Serena fixture. Both installed-Claude
+catalog cases ran in this full environment. Documentation validation covered
+128 Markdown files with zero issues.
+
+The direct API results and accepted bounded edit do not establish general
+coding quality, sustained capacity, the advertised context window, or
+independently verified zero billing. No installation or global model priority
+is inferred from these checks.
+
 ## 2026-10-20 — consolidated source-preview validation
 
 The integration candidate combines the exact heads of PRs #30, #33, #34, #38,
