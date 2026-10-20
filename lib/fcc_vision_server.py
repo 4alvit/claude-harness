@@ -16,7 +16,8 @@ from fcc_vision import compatibility, install
 from context_budget import ContextBudgetError, admit_request
 from token_accounting import HEALTH_KEYS as TOKENIZER_HEALTH_KEYS
 from model_policy import MODEL_HEADER, RUN_HEADER, ROUTING_PROTOCOL, RUN_ID_RE, ModelPolicyError, is_local_model, record_health, select_model
-from routing_observation import ResponseObservation
+from routing_observation import ResponseActivity, ResponseObservation
+import liveness_store
 from gateway_policy import is_gateway_model
 
 FREE_MODEL = "open_router/openrouter/free"  # Legacy identity only; requests require an explicit route header.
@@ -123,7 +124,7 @@ async def send_error(send, status, message, *, details=None):
     await send({"type": "http.response.body", "body": body})
 
 
-def preview_fcc_request(payload, *, local=False):
+def preview_fcc_request(payload, *, local=False, temporary_selection=None):
     """Use installed FCC's matching provider conversion without provider IO.
 
     The same vision overlay, tool-name encoding, tool/result ordering and opaque
@@ -133,20 +134,35 @@ def preview_fcc_request(payload, *, local=False):
     """
     try:
         from free_claude_code.core.anthropic.models import MessagesRequest
-        from free_claude_code.core.reasoning import ReasoningPolicy
+        from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
         from free_claude_code.providers.openai_chat.request_policy import build_openai_chat_request_body
-        if local:
+        if temporary_selection is not None:
+            payload = {**payload, "model": temporary_selection["temporary_runtime"]["model_id"]}
+        if local or (temporary_selection is not None and temporary_selection["temporary_runtime"]["provider"] == "ollama_cloud"):
             from free_claude_code.providers.openai_chat.profiles import OPENAI_CHAT_PROFILES
-            profile = OPENAI_CHAT_PROFILES["ollama"]
+            profile = OPENAI_CHAT_PROFILES["ollama" if local else "ollama_cloud"]
         else:
             from free_claude_code.providers.open_router.client import _PROFILE
             profile = _PROFILE
         install()
-        return build_openai_chat_request_body(
-            MessagesRequest.model_validate(payload), reasoning=ReasoningPolicy.off() if local else ReasoningPolicy.provider_default(),
+        reasoning = ReasoningPolicy.off() if local else ReasoningPolicy.provider_default()
+        if temporary_selection is not None:
+            from temporary_model_runtime import enforce_reasoning_policy
+            from temporary_model_policy import requested_reasoning_effort
+            effort = requested_reasoning_effort(temporary_selection["temporary_runtime"])
+            if effort is not None:
+                reasoning = ReasoningPolicy.on(effort=ReasoningEffort(effort))
+        projection = build_openai_chat_request_body(
+            MessagesRequest.model_validate(payload), reasoning=reasoning,
             policy=profile.request_policy, postprocessors=profile.request_postprocessors,
             structured_reasoning_details=profile.structured_reasoning_details,
         )
+        if temporary_selection is not None:
+            projection = enforce_reasoning_policy(projection, temporary_selection["temporary_runtime"])
+        if temporary_selection is not None and temporary_selection["temporary_runtime"]["provider"] == "open_router":
+            from temporary_model_runtime import OPENROUTER_ROUTING
+            projection["provider"] = OPENROUTER_ROUTING
+        return projection
     except Exception:
         raise ContextBudgetError("Cannot project the complete request through the reviewed FCC converter; inspect compatibility and request structure") from None
 
@@ -164,12 +180,14 @@ def context_health(metrics):
 class ModelRoutingMiddleware:
     """Bind every Claude alias to one validated route without shared settings changes."""
 
-    def __init__(self, app, *, selector=select_model, health_path=None, local_selection=None, gateway_config=None):
+    def __init__(self, app, *, selector=select_model, health_path=None, local_selection=None, gateway_config=None, temporary_lease_ids=(), activity_root=None):
+        self.temporary_lease_ids = frozenset(temporary_lease_ids)
         self.app = app
         self.selector = selector
         self.health_path = health_path
         self.local_selection = local_selection
         self.gateway_config = gateway_config
+        self.activity_root = activity_root
         if gateway_config is not None and local_selection is not None:
             raise ValueError("A proxy cannot combine local-only and gateway-only routing")
 
@@ -190,12 +208,14 @@ class ModelRoutingMiddleware:
         headers = scope.get("headers", [])
         model_values = [v for k, v in headers if k.lower() == MODEL_HEADER.lower().encode()]
         run_values = [v for k, v in headers if k.lower() == RUN_HEADER.lower().encode()]
-        if len(model_values) != 1 or len(run_values) != 1:
+        activity_values = [v for k, v in headers if k.lower() == liveness_store.HEADER.lower().encode()]
+        if len(model_values) != 1 or len(run_values) != 1 or len(activity_values) > 1:
             await send_error(send, 400, "Exactly one model and run ID routing header is required")
             return
         try:
             model = model_values[0].decode("ascii")
             run_id = run_values[0].decode("ascii")
+            activity_nonce = activity_values[0].decode("ascii") if activity_values else None
             if not RUN_ID_RE.fullmatch(run_id):
                 raise ModelPolicyError("Invalid run ID")
             if self.local_selection is not None:
@@ -231,7 +251,16 @@ class ModelRoutingMiddleware:
                 if not isinstance(tool, dict) or tool.get("type", "custom") != "custom":
                     raise ModelPolicyError("Only client-executed custom tools are supported")
             needs_image = request_needs_image(payload)
-            selection = await asyncio.to_thread(self.selector, model, "workspace", require_image=needs_image)
+            import temporary_model_policy
+            profile = "workspace"
+            if temporary_model_policy.is_temporary(model):
+                lease = temporary_model_policy.find(model)
+                if lease["lease_id"] not in self.temporary_lease_ids:
+                    raise ModelPolicyError("Temporary model needs a proxy started with its registered lease")
+                # The host already validates its selected task profile. The wire
+                # header pins a model, not a profile; use one approved profile.
+                profile = lease["profiles"][0]
+            selection = await asyncio.to_thread(self.selector, model, profile, require_image=needs_image)
             if selection.get("inference_allowed") is not True:
                 raise ModelPolicyError("Unverified model selection cannot authorize inference")
             local = self.local_selection is not None
@@ -256,7 +285,7 @@ class ModelRoutingMiddleware:
                 except Exception:
                     raise ContextBudgetError("Cannot project the request through the reviewed FCC gateway converter") from None
             else:
-                projection = preview_fcc_request(payload, local=local)
+                projection = preview_fcc_request(payload, local=local, **({"temporary_selection": selection} if selection.get("temporary_runtime") else {}))
             context = await asyncio.to_thread(admit_request, payload, selection, token_count=is_count, converted_payload=projection)
             body = json.dumps(payload, separators=(",", ":")).encode()
         except ContextBudgetError as error:
@@ -275,6 +304,18 @@ class ModelRoutingMiddleware:
             return
         event = {"kind": "proxy_request", "request_kind": "token_count" if path.endswith("/count_tokens") else "inference", "run_id": run_id, "alias": selection["alias"], "catalog_id": selection["catalog_id"], "fcc_model": selection["fcc_model"], "catalog_fetched_at": selection["catalog"]["fetched_at"], "status": "dispatching", "resolved_upstream_model": None, "resolved_upstream_provider": None, "resolution_provenance": "unknown; FCC model echo is not upstream evidence", "provider_dispatch_observed": None, **context_health(context)}
         event["request_observation_id"] = secrets.token_hex(8)
+        recorder = activity = None
+        if not is_count:
+            try:
+                options = {"root": self.activity_root} if self.activity_root is not None else {}
+                recorder = liveness_store.open_request_activity(
+                    run_id, activity_nonce, event["request_observation_id"],
+                    model=selection["fcc_model"], **options)
+                if recorder is not None:
+                    activity = ResponseActivity(admitted_monotonic=recorder.admitted_monotonic)
+            except (OSError, liveness_store.LivenessError):
+                await send_error(send, 503, "Cannot admit request to the harness liveness journal")
+                return
         if self.local_selection is not None:
             event.update(local_only=True, local_config_sha256=selection["local_config_sha256"],
                          local_model_digest=selection["local_runtime"]["model_digest"])
@@ -288,11 +329,32 @@ class ModelRoutingMiddleware:
         except OSError:
             await send_error(send, 503, "Cannot persist harness routing evidence")
             return
-        routed_scope = {**scope, "headers": [(k, v) for k, v in headers if k.lower() not in {b"content-length", b"x-harness-model", b"x-harness-run-id"}] + [(b"content-length", str(len(body)).encode())]}
+        routed_scope = {**scope, "headers": [(k, v) for k, v in headers if k.lower() not in {b"content-length", b"x-harness-model", b"x-harness-run-id", b"x-harness-liveness"}] + [(b"content-length", str(len(body)).encode())]}
         delivered = False
         started = time.monotonic()
         observation = ResponseObservation(request_kind=event["request_kind"], requested_model=selection["fcc_model"])
         cancelled = interrupted = False
+        gateway_metrics = None
+        last_activity_write = None
+        last_activity_snapshot = {}
+
+        def persist_activity(*, force=False, terminal=False):
+            nonlocal last_activity_write, last_activity_snapshot
+            if activity is None:
+                return
+            value = activity.snapshot(terminal=terminal, metrics=gateway_metrics)
+            observed = time.monotonic()
+            first_changed = any(value[key] != last_activity_snapshot.get(key) for key in (
+                "first_output_monotonic", "first_meaningful_monotonic", "first_body_monotonic"))
+            if force or first_changed or last_activity_write is None or observed - last_activity_write >= 1:
+                recorder.write(value)
+                last_activity_write, last_activity_snapshot = observed, value
+
+        try:
+            persist_activity(force=True)
+        except (OSError, liveness_store.LivenessError):
+            await send_error(send, 503, "Cannot persist harness liveness evidence")
+            return
 
         async def routed_receive():
             nonlocal delivered
@@ -311,14 +373,27 @@ class ModelRoutingMiddleware:
                 if message["status"] == 429:
                     event["rate_limit_origin"] = "unknown_upstream_or_fcc_recovery"
                 observation.start(message["status"], message.get("headers", []))
+                if activity is not None:
+                    activity.headers(message["status"], message.get("headers", []))
+                    persist_activity(force=True)
                 message = {**message, "headers": list(message.get("headers", [])) + [(b"x-harness-routing-protocol", str(ROUTING_PROTOCOL).encode())]}
+            if message["type"] == "http.response.body" and activity is not None:
+                activity.received(message.get("body", b""), more_body=message.get("more_body", False))
+                persist_activity()
             await send(message)
             if message["type"] == "http.response.body":
                 observation.body(message.get("body", b""), more_body=message.get("more_body", False))
+                if activity is not None:
+                    activity.delivered(message.get("body", b""))
+                    persist_activity()
 
         if self.gateway_config is not None:
             import gateway_runtime
             transport_scope = gateway_runtime.request_scope(selection)
+        elif selection.get("temporary_runtime"):
+            import temporary_model_runtime
+            transport_scope = temporary_model_runtime.request_scope(
+                selection, activity_callback=(lambda: persist_activity(force=True)) if activity is not None else None)
         else:
             transport_scope = nullcontext(None)
         with transport_scope as gateway_metrics:
@@ -330,6 +405,12 @@ class ModelRoutingMiddleware:
                 event.update(status="interrupted", error_type=type(error).__name__)
                 raise
             finally:
+                try:
+                    persist_activity(force=True, terminal=True)
+                except (OSError, liveness_store.LivenessError):
+                    # Missing terminal/close receipt blocks retry; never invent
+                    # an acknowledgement after a journal persistence failure.
+                    print("harness: final liveness evidence could not be persisted", file=sys.stderr)
                 event.update(observation.finish(cancelled=cancelled, interrupted=interrupted))
                 if gateway_metrics is not None:
                     event.update(gateway_metrics)
@@ -411,6 +492,7 @@ def main():
     local_selection = None
     gateway_config = None
     provider_factory = None
+    temporary_leases = []
     if args.gateway_only:
         import gateway_policy
         import gateway_runtime
@@ -431,17 +513,26 @@ def main():
         managed = managed_env_path()
         values = dotenv_values_from_file(managed) if managed.is_file() else {}
         settings = harness_settings(compose_settings_snapshot(values, env).settings)
+        import functools
+        import temporary_model_policy
+        import temporary_model_runtime
+        temporary_leases = temporary_model_policy.load()["leases"]
+        settings = temporary_model_runtime.augment_settings(settings, temporary_leases)
+        provider_factory = functools.partial(temporary_model_runtime.runtime_factory, leases=temporary_leases)
     app = ModelRoutingMiddleware(build_inference_app(settings, log_file=task_logs / "server.log", runtime_factory=provider_factory),
-                                 local_selection=local_selection, gateway_config=gateway_config)
+                                 local_selection=local_selection, gateway_config=gateway_config,
+                                 temporary_lease_ids=[item["lease_id"] for item in temporary_leases])
     fcc_version = version("free-claude-code")
 
     async def wrapped(scope, receive, send):
         path = scope.get("path", "")
         if scope["type"] == "http" and path == "/_harness/status" and scope.get("method") == "GET":
-            response = {"harness": "victron-claude", "vision_adapter": True, "native_tool_images": True, "runtime_scope": "inference_only", "assistant_placeholder_adapter": True, "context_admission_policy": 1, "context_estimator": "utf8_bytes_plus_image_reserve_v1", "default_model": None, "model_routing_protocol": ROUTING_PROTOCOL, "routing_headers": [MODEL_HEADER, RUN_HEADER], "configured_fallbacks": [], "port": args.port, "pid": os.getpid(), "control_nonce": os.environ.get("HARNESS_PROXY_NONCE")}
+            response = {"harness": "victron-claude", "vision_adapter": True, "native_tool_images": True, "runtime_scope": "inference_only", "assistant_placeholder_adapter": True, "context_admission_policy": 1, "context_estimator": "utf8_bytes_plus_image_reserve_v1", "default_model": None, "model_routing_protocol": ROUTING_PROTOCOL, "liveness_protocol": 1, "routing_headers": [MODEL_HEADER, RUN_HEADER], "configured_fallbacks": [], "port": args.port, "pid": os.getpid(), "control_nonce": os.environ.get("HARNESS_PROXY_NONCE")}
             response.update(fcc_version=fcc_version, reviewed_fcc_revision=report["reviewed_fcc_revision"])
             response["local_only"] = args.local_only
             response["gateway_only"] = args.gateway_only
+            if not args.local_only and not args.gateway_only:
+                response.update(temporary_model_protocol=1, temporary_lease_ids=[item["lease_id"] for item in temporary_leases])
             if gateway_config is not None:
                 response.update(gateway_model_protocol=1, gateway_config_sha256=gateway_config["config_sha256"])
             if local_selection is not None:

@@ -7,6 +7,11 @@ The runner still inspects the CLI result event and process exit. Neither a tool
 receipt, a successful process exit, nor a worker's `succeeded` claim independently
 proves that the application task met its acceptance criteria.
 
+The opt-in [liveness and read-only retry controller](RUN_LIVENESS.md) retains
+every attempt separately. An existing report blocks automatic replay, even if
+the worker later fails to finish its farewell. Activity or successful local
+cleanup never upgrades a self-report to independent acceptance.
+
 ## Worker contract
 
 Finish all task actions and checks, then publish one report through `report_result`. Use these
