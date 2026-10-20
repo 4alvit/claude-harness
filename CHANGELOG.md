@@ -16,6 +16,10 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   defer repeated signals during cleanup and bound child reaping.
 - Add reproducible source-preview archives, a file manifest and offline
   integrity verification. A beta preview does not qualify CI or platforms.
+- Avoid Git batch pipe deadlocks during packaging and fail missing-object
+  builds without implicit network access or local replacement-ref substitution.
+- Preserve browser label word boundaries around line breaks and block content;
+  changed labels still invalidate stale action targets.
 - Update the Workbench HTTP dependency to aiohttp 3.14.4.
 
 ## Unreleased — evidence efficiency and portable evaluation
