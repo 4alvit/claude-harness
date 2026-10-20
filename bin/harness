@@ -34,6 +34,7 @@ import launch_lifetime
 import tool_capabilities
 import execution_backend
 import worker_config
+import run_liveness
 
 MODEL = "open_router/openrouter/free"
 DEFAULT_EXECUTABLE = ROOT / "bin/fcc-harness-client"
@@ -207,6 +208,11 @@ def parser() -> argparse.ArgumentParser:
         if mode == "run":
             run.add_argument("--max-turns", type=bounded_turns, default=20)
             run.add_argument("--context-from", metavar="RUN_ID", help="include bounded historical task/report context from a finished run; starts a fresh Claude session")
+            run.add_argument("--first-output-timeout", type=positive_timeout,
+                             help="Opt-in FCC deadline for first nonempty model output; headers and pings do not count")
+            run.add_argument("--idle-output-timeout", type=positive_timeout,
+                             help="Opt-in FCC deadline between nonempty model output; active thinking counts as activity")
+            run.add_argument("--liveness-binding-file", type=Path, help=argparse.SUPPRESS)
         else:
             run.set_defaults(context_from=None)
         run.add_argument("--continue-browser", metavar="RUN_ID", help="reuse a finished browser/full run's owned tabs; starts a fresh Claude session")
@@ -482,7 +488,7 @@ def control_live(directory: Path, run_id: str) -> bool:
         return False
 
 
-def wait_for_worker(process, timeout: float, control: RunControl, task: bytes | None = None):
+def wait_for_worker(process, timeout: float, control: RunControl, task: bytes | None = None, *, observe=None):
     """Observe exit without reaping, keeping the owned PID/PGID reserved.
 
     stdout/stderr already go to files (or the terminal). Nonblocking stdin
@@ -498,6 +504,10 @@ def wait_for_worker(process, timeout: float, control: RunControl, task: bytes | 
         while True:
             if control.cancelled():
                 raise Cancelled
+            if os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
+                return
+            if observe is not None:
+                observe()
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise subprocess.TimeoutExpired(process.args, timeout)
@@ -521,12 +531,12 @@ def wait_for_worker(process, timeout: float, control: RunControl, task: bytes | 
             writer.close()
 
 
-def terminate_group(process: subprocess.Popen) -> None:
+def terminate_group(process: subprocess.Popen, *, verify=False):
     # The leader remains our unreaped child, even after normal exit. Its reserved
     # PID prevents this PGID from being reassigned before the final group signal.
     # Never send a group signal after wait()/poll()/communicate() has reaped it.
     if process.returncode is not None:
-        return
+        return {"owned_group_stopped": False, "reason": "worker_already_reaped"}
     try:
         os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
     except ChildProcessError as error:
@@ -554,10 +564,29 @@ def terminate_group(process: subprocess.Popen) -> None:
             break
         time.sleep(0.025)
     signal_owned_group(signal.SIGKILL)
+    if verify:
+        # Keep the leader unreaped while checking its group. No signal or group
+        # lookup is permitted after the PID becomes reusable.
+        deadline = time.monotonic() + 3
+        while True:
+            listing = subprocess.run(["/bin/ps", "-axo", "pid=,pgid=,stat="],
+                                     capture_output=True, text=True, timeout=2, check=True).stdout
+            live = []
+            for row in listing.splitlines():
+                fields = row.split()
+                if len(fields) == 3 and fields[1].isdigit() and int(fields[1]) == process.pid and not fields[2].startswith("Z"):
+                    live.append(fields[0])
+            if not live:
+                break
+            if time.monotonic() >= deadline:
+                raise ValueError("owned worker group still has live members; replay is not permitted")
+            time.sleep(0.025)
     try:
         process.wait(timeout=3)
     except subprocess.TimeoutExpired as error:
         raise ValueError("owned worker did not exit after SIGKILL within the cleanup deadline") from error
+    return {"owned_group_stopped": bool(verify), "leader_reaped": True,
+            "remote_completion_verified": False}
 
 
 def extract_result(path: Path) -> dict | None:
@@ -632,6 +661,11 @@ def proxy_preflight(port: int, selection=None) -> dict:
             raise ValueError("Local model needs the matching offline-only FCC proxy; run bin/proxy start --local-only")
     elif status.get("local_only"):
         raise ValueError("Cloud model cannot use an offline-only FCC proxy")
+    if selection and selection.get("temporary_runtime"):
+        model_policy.temporary.verify_binding(selection["temporary_runtime"])
+        if (status.get("temporary_model_protocol") != 1
+                or selection["temporary_runtime"]["lease_id"] not in status.get("temporary_lease_ids", [])):
+            raise ValueError("Temporary model requires a proxy started with its lease; restart the owned proxy after registration")
     return {"model_routing_protocol": 1, "context_admission_policy": 1, "configured_fallbacks": [],
             **({"gateway_only": True, "gateway_config_sha256": status["gateway_config_sha256"]} if status.get("gateway_only") else {}),
             **({"local_only": True, "local_config_sha256": status["local_config_sha256"]} if status.get("local_only") else {})}
@@ -641,6 +675,12 @@ def run_task(args: argparse.Namespace) -> int:
     policy = execution_backend.resolve_settings(ROOT, args.backend, args.auth)
     args.backend, args.auth = policy["backend"], policy["auth"]
     native = args.backend == "claude-native"
+    liveness_enabled = (getattr(args, "first_output_timeout", None) is not None
+                        or getattr(args, "idle_output_timeout", None) is not None)
+    if liveness_enabled and (native or args.command != "run"):
+        raise ValueError("Liveness observation currently requires an FCC run")
+    if getattr(args, "liveness_binding_file", None) and not liveness_enabled:
+        raise ValueError("A liveness binding requires explicit watchdog deadlines")
     args.profile = args.profile or ("workspace" if native else "observe")
     args.executable = args.executable or ("claude" if native else str(DEFAULT_EXECUTABLE))
     if native:
@@ -717,6 +757,15 @@ def run_task(args: argparse.Namespace) -> int:
                            18084 if not native and model_policy.gateway_policy.is_gateway_model(args.model_ref) else 18082)
     cli_mode = 'standard' if native or STANDARD_NATIVE_TOOLS.intersection(selected) else 'bare'
     proxy_state = proxy_preflight(args.proxy_port, selection) if not native and not args.dry_run else None
+    if liveness_enabled and not args.dry_run:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+                f"http://127.0.0.1:{args.proxy_port}/_harness/status", timeout=3) as response:
+            raw_liveness = response.read(65537)
+            if len(raw_liveness) > 65536:
+                raise ValueError("Liveness proxy status exceeds its byte bound")
+            liveness_proxy = json.loads(raw_liveness)
+        if liveness_proxy.get("liveness_protocol") != 1:
+            raise ValueError("Liveness observation requires a matching owned proxy")
     if dispatch_deadline is not None and time.time() >= dispatch_deadline:
         raise ValueError("absolute deadline expired during runner preflight; no worker was started")
     instructions += (
@@ -746,6 +795,21 @@ def run_task(args: argparse.Namespace) -> int:
     artifact_directory = directory / "artifacts"
     artifact_directory.mkdir(mode=0o700)
     artifact_directory.chmod(0o700)
+    liveness_nonce = None
+    if liveness_enabled:
+        import liveness_store
+        controller_binding = None
+        if getattr(args, "liveness_binding_file", None):
+            binding = read_json_file(args.liveness_binding_file, 16 * 1024)
+            if (not isinstance(binding, dict) or set(binding) != {"nonce", "controller_binding"}
+                    or not isinstance(binding["controller_binding"], dict)
+                    or binding["controller_binding"].get("model") != args.model_ref):
+                raise ValueError("Invalid or differently routed liveness binding")
+            liveness_nonce, controller_binding = binding["nonce"], binding["controller_binding"]
+        else:
+            liveness_nonce = secrets.token_hex(16)
+        liveness_store.prepare_run(directory, run_id, liveness_nonce,
+                                   controller_binding=controller_binding, model=args.model_ref, root=ROOT)
     (directory / "task.md").write_text(task, encoding="utf-8")
     if args.context_from or loaded_skills:
         (directory / "input.md").write_text(input_text, encoding="utf-8")
@@ -810,6 +874,9 @@ def run_task(args: argparse.Namespace) -> int:
     if not native:
         environment_overrides.update(HOST="127.0.0.1", PORT=str(args.proxy_port),
                                     ANTHROPIC_CUSTOM_HEADERS=model_policy.custom_headers(selection, run_id))
+        if liveness_nonce is not None:
+            environment_overrides["ANTHROPIC_CUSTOM_HEADERS"] += "\nX-Harness-Liveness: " + liveness_nonce
+            environment_overrides["CLAUDE_HARNESS_LIVENESS_NONCE"] = liveness_nonce
     if not interactive:
         environment_overrides["HARNESS_RUN_DIR"] = str(directory)
     write_json(directory / "command.json", {"argv": command_record, "cwd": str(workdir),
@@ -848,8 +915,27 @@ def run_task(args: argparse.Namespace) -> int:
     }
     if evidence_contract is not None:
         metadata["evidence_contract_sha256"] = contract_sha256
+    if liveness_enabled:
+        metadata["liveness"] = {"enabled": True, "first_output_timeout_seconds": args.first_output_timeout,
+                                "idle_output_timeout_seconds": args.idle_output_timeout,
+                                "remote_completion_verified": False}
 
     def finish(status: str, exit_code: int, reason: str, event=None) -> int:
+        if liveness_nonce is not None:
+            try:
+                liveness_store.seal_run(run_id, liveness_nonce, root=ROOT)
+                close_deadline = time.monotonic() + 3
+                if dispatch_deadline is not None:
+                    close_deadline = min(close_deadline, time.monotonic() + max(0, dispatch_deadline - time.time()))
+                while True:
+                    live = liveness_store.snapshot(run_id, liveness_nonce, root=ROOT)
+                    if live["all_closed"] or time.monotonic() >= close_deadline:
+                        break
+                    time.sleep(0.05)
+                metadata["liveness"].update(sealed=live["sealed"], all_closed=live["all_closed"],
+                                            requests=live["requests"])
+            except (OSError, ValueError) as error:
+                metadata["liveness"].update(sealed=False, all_closed=False, error=type(error).__name__)
         report = None
         report_error = None
         report_source = None
@@ -917,6 +1003,9 @@ def run_task(args: argparse.Namespace) -> int:
                                                "diagnostic": diagnostic,
                                                "evidence_verification": verification,
                                                "transport_observations": transport,
+                                               **({"run_id": run_id, "model": args.model_ref,
+                                                   "liveness": metadata["liveness"],
+                                                   "cleanup": metadata.get("cleanup")} if liveness_enabled else {}),
                                                **contract_fields,
                                                "independently_accepted": False})
         emit(metadata)
@@ -952,6 +1041,7 @@ def run_task(args: argparse.Namespace) -> int:
         if control.cancelled():
             return finish("cancelled", 130, "cancellation requested before worker startup")
         environment = native_env.copy() if native else os.environ.copy()
+        environment.pop("CLAUDE_HARNESS_LIVENESS_NONCE", None)
         environment.update(environment_overrides)
         lifetime_fds = tuple(sorted(set(inherited_fds + tuple(
             owned.fileno() for owned in (lock, browser_lock) if owned is not None))))
@@ -976,24 +1066,63 @@ def run_task(args: argparse.Namespace) -> int:
                                        stdout=output, stderr=errors, start_new_session=True, pass_fds=lifetime_fds)
             metadata.update(status="running", pid=process.pid)
             write_json(directory / "status.json", metadata)
+            watchdog = (run_liveness.Watchdog(started=time.monotonic(),
+                        first_output_timeout=args.first_output_timeout,
+                        idle_output_timeout=args.idle_output_timeout) if liveness_enabled else None)
+            last_observation = 0.0
+
+            def observe():
+                nonlocal last_observation
+                if time.monotonic() - last_observation < 0.25:
+                    return
+                live = liveness_store.snapshot(run_id, liveness_nonce, root=ROOT)
+                last_observation = time.monotonic()
+                try:
+                    metadata["liveness"]["observation"] = watchdog.check(live, now=last_observation)
+                except run_liveness.LivenessTimeout:
+                    if os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
+                        return
+                    if (directory / "worker-report.json").exists():
+                        # Reporting is complete. Only the absolute deadline,
+                        # never an idle-based replay decision, applies now.
+                        return
+                    try:
+                        liveness_store.seal_run(run_id, liveness_nonce, root=ROOT,
+                                                expected_sequence=live["sequence"])
+                    except liveness_store.LivenessChanged:
+                        return  # Fresh observed activity won the cancellation race.
+                    raise
+
+            def cleanup():
+                if liveness_nonce is not None:
+                    liveness_store.seal_run(run_id, liveness_nonce, root=ROOT)
+                receipt = terminate_group(process, verify=liveness_enabled)
+                if liveness_enabled:
+                    metadata["cleanup"] = receipt
             try:
                 remaining = worker_timeout if dispatch_deadline is None else min(worker_timeout, max(0, dispatch_deadline - time.time()))
-                wait_for_worker(process, remaining, control, input_text.encode("utf-8"))
+                wait_for_worker(process, remaining, control, input_text.encode("utf-8"),
+                                observe=observe if watchdog is not None else None)
+            except run_liveness.LivenessTimeout as error:
+                cleanup()
+                metadata["liveness"].update(timeout_reason=error.code, observation=error.observation)
+                metadata["process_exit_code"] = process.returncode
+                return finish("timeout", 124, error.code + "; owned worker process group terminated")
             except Cancelled:
-                terminate_group(process)
+                cleanup()
                 metadata["process_exit_code"] = process.returncode
                 return finish("cancelled", 130, "cancellation requested; owned worker process group terminated")
             except subprocess.TimeoutExpired:
-                terminate_group(process)
+                cleanup()
                 metadata["process_exit_code"] = process.returncode
                 return finish("timeout", 124, "wall-clock timeout reached; process group terminated")
             except KeyboardInterrupt:
-                terminate_group(process)
+                cleanup()
                 metadata["process_exit_code"] = process.returncode
                 return finish("interrupted", 130, "run interrupted; process group terminated")
             # Clean up surviving MCP/background children before publishing a
             # finished run or releasing browser/desktop ownership locks.
-            terminate_group(process)
+            cleanup()
         event = extract_result(directory / "stdout.jsonl")
         metadata["process_exit_code"] = process.returncode
         status, code, reason = classify(process.returncode, event)
@@ -1085,6 +1214,15 @@ def status_with_liveness(directory: Path, status: dict) -> dict:
     value["controller_state"] = ("live" if value["controller_live"] else
                                  "unavailable" if active and not (directory / "control.json").exists() else
                                  "stale" if active else "finished")
+    if status.get("liveness", {}).get("enabled"):
+        try:
+            import liveness_store
+            configuration = read_json_file(directory / "liveness.json")
+            observed = liveness_store.snapshot(status["run_id"], configuration["nonce"], root=ROOT)
+            value["liveness_observation"] = {key: observed[key] for key in
+                ("sequence", "sealed", "all_closed", "requests", "updated_at")}
+        except (OSError, ValueError, KeyError):
+            value["liveness_observation"] = {"available": False}
     return value
 
 
