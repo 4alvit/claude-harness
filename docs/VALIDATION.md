@@ -41,7 +41,29 @@ An unchanged exact rerun passed in 0.111 seconds. The test now advances a
 controlled monotonic clock on real injected EAGAIN events, with the same
 50 ms logical deadline and a separate real-time watchdog. All 16 Git-host tests
 passed after that test-only repair; production Git-host code was unchanged.
-Full-suite rerun and live post-install results are recorded below when complete.
+The second full run at signed commit `e559a193806621dd80798b45d8501dd1fe8b551e`
+completed 2,014 tests in 673.132 seconds, with one failure, one error and nine
+optional skips. Both remaining failures were in existing coordinator fixtures:
+
+- Concurrent pool construction exceeded the configured two-second SQLite writer
+  wait. The unchanged exact test passed in 3.351 seconds. A separate controlled
+  lock probe refused with `SQLITE_BUSY` in 2.109 seconds and attached successfully
+  after release, without creating jobs. This establishes bounded contention,
+  not a deadlock, corruption or a guarantee of admission under heavy load.
+- The stdio saturation fixture discarded failed nonblocking writes. A bounded
+  instrumented probe reproduced four failures in 12 runs; missing response IDs
+  matched request writes returning `None`, including both missing malformed
+  envelopes from the full run. Successful replies arrived promptly. The fixture
+  now uses the diagnostic client's deadline-bounded full-write method; the
+  two-second response limit and production server are unchanged.
+
+These failures are retained rather than replaced by isolated passes. Final
+verification and live post-install results are recorded below when complete.
+The corrected MCP module passed ten tests; an instrumented saturation check
+received every expected response with no unsafe raw writes. A final overlapping
+console/diagnostic-client/MCP lane passed 46 tests in 16.376 seconds. It includes
+the console's retry and original-attempt reason display, privacy canaries,
+partial writes and backpressure. Independent review approved both narrow fixes.
 Private evidence is retained in `analysis/harness-completion-fix-20261021` beside
 the checkout. The runtime freeze manifest SHA-256 is
 `621f8aa8af2f634bcdfcf20480f09fa4602b0aac7141234c5ffcb63648cfbad6`.
