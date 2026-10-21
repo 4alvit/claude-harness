@@ -58,16 +58,67 @@ optional skips. Both remaining failures were in existing coordinator fixtures:
   two-second response limit and production server are unchanged.
 
 These failures are retained rather than replaced by isolated passes. Final
-verification and live post-install results are recorded below when complete.
+verification and live post-install results are recorded below.
 The corrected MCP module passed ten tests; an instrumented saturation check
 received every expected response with no unsafe raw writes. A final overlapping
 console/diagnostic-client/MCP lane passed 46 tests in 16.376 seconds. It includes
 the console's retry and original-attempt reason display, privacy canaries,
 partial writes and backpressure. Independent review approved both narrow fixes.
+
+The final guarded full suite at signed runtime commit
+`a3d12814796297560411d6f8f3887d945c3a294b` passed **2,015 tests: 2,006 passed and
+nine optional skips**, in **626.126 seconds**, with the installed Claude 2.1.267
+loopback checks enabled. All 105 files in the delivery runtime manifest remained
+unchanged through this run. The skips cover three LibreOffice, five installed-REA
+and one Serena integration fixture; they are not live acceptance of those
+optional integrations. Full-suite log SHA-256:
+`60c89e4ff0eab927db2df73c53b6441789ef1894eee25acd536d2b7d2a3fa710`.
 Private evidence is retained in `analysis/harness-completion-fix-20261021` beside
-the checkout. The runtime freeze manifest SHA-256 is
+the checkout. The initial repair freeze manifest SHA-256 is
 `621f8aa8af2f634bcdfcf20480f09fa4602b0aac7141234c5ffcb63648cfbad6`.
+The final delivery manifest, including the reviewed console-display delta, is
+`09a0c856ea15c35197f34692a4d75efc2ffba16e4756e5cfe145fbd4822c4edc`.
 No JavaScript code, dependency or bundle was changed.
+
+### Installed candidate and bounded live outcome
+
+Signed candidate `a3d12814796297560411d6f8f3887d945c3a294b` was installed only
+after parent MCP disconnection, an empty active-job inventory, stopping the
+owned proxy and verifying a private state/source backup. All 105 selected
+runtime files matched the delivery manifest. Launcher/adapter compatibility,
+proxy restart and the selected evidence-profile doctor passed. Parent MCP
+reconnection is a separate check and was not claimed by this CLI validation.
+The final console-only delta also passed all 22 tests on plain Homebrew Python
+3.14.7 in 0.400 seconds, supplementing the earlier complete native lane.
+
+The live trial used the same frozen three-file source packet as the earlier
+failed review: 25,894 source bytes, with a clarified per-file indexing and
+8,192-byte read-page instruction. Controller `20261021T153341Z-92619e93` had a
+420-second overall cap, a 180-second attempt cap and a 120-second report reserve.
+The first run, `20261021T153342Z-cdb3689e`, indexed three files and read all their
+bytes in four calls, without tool errors. It then produced reasoning without a
+report and reached its wall-clock cap.
+
+Local closure was verified, and the controller automatically launched the
+separate report-only run `20261021T153645Z-0c4d9365`. It used the retained source
+text and made no task-tool calls. This run also reached its wall-clock cap;
+neither run submitted a report. The controller stopped after 304.72 seconds with
+exit 2 and `completion_failed`, rather than starting unbounded retries. This
+live trial **failed report delivery and semantic acceptance**. It does not
+establish a diagnosis, a product fix or resolution of any historical incident.
+
+Independent inspection verified all eight local provider streams closed,
+sealed admission, stopped/reaped owned process groups and released ownership
+locks. First-run evidence was unchanged after completion. The shared ledger
+used eight of 18 dispatches, seven of 14 evidence calls and 32,287 of 65,536
+serialized tool-output bytes. The completion failure was a wall-clock timeout,
+not a dispatch-budget rejection. These observations qualify bounded control,
+closure, retained-evidence handoff and terminal failure reporting; they do not
+qualify this model for reliable autonomous review or prove remote cancellation.
+All eight live requests received headers; pre-header cancellation is covered by
+the separate loopback fixtures, not by this pilot. No additional live replay or
+model fallback was made. The independent live audit SHA-256 is
+`f1ca284a0a23b22dc0a1a2858d7d1514225f14da76ce4d1fbefe68ac7a5eb3c9`.
 
 ## 2026-10-21 — terminal console and bounded retry recovery
 
