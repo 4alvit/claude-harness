@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1040" height="310" viewBox="0 0 1040 310" role="img" aria-labelledby="title desc">
   <title id="title">Visible, bounded read-only task execution</title>
-  <desc id="desc">A frozen task enters preflight then a capped attempt. A report ends execution for independent review. An eligible timeout requires confirmed local closure before a limited retry, with one shared overall budget.</desc>
+  <desc id="desc">A frozen task enters preflight then a capped attempt. The run outcome and any retained report enter independent review. An eligible timeout requires confirmed local closure before a limited retry, with one shared overall budget.</desc>
   <rect width="1040" height="310" rx="20" fill="#0f172a"/>
   <g font-family="system-ui,sans-serif" fill="#f8fafc">
     <text x="30" y="40" font-size="23" font-weight="700">See the work. Bound the retries. Verify the result.</text>
