@@ -131,6 +131,86 @@ class ConsoleTests(unittest.TestCase):
         self.assertIn("see retained receipt", rendered)
         self.assertNotIn("SECRET_PROVIDER_MESSAGE", rendered)
 
+    def test_missing_completion_result_reports_finalization_and_existing_diagnostics(self):
+        self.controller(state="uncertain", stop_reason="TimeoutExpired", attempts=[{
+            "run_id": self.run_id, "kind": "report_completion", "state": "started"}])
+        self.status()
+        log = self.root / ".state/retries" / self.retry_id / "completion/launcher.log"
+        log.parent.mkdir()
+        log.write_text("SECRET_PROVIDER_OUTPUT")
+        controller_log = self.root / ".state/console" / self.retry_id / "controller.log"
+        controller_log.parent.mkdir(parents=True)
+        controller_log.write_text("SECRET_CONTROLLER_OUTPUT")
+        value = self.view()
+        rendered = console.render(value)
+        self.assertIsNone(value["result_path"])
+        self.assertNotIn("Result:", rendered)
+        self.assertIn("Final result is missing", rendered)
+        self.assertIn("finalization is unverified", rendered)
+        self.assertIn("A controller subprocess exceeded its deadline; inspect retained logs.", rendered)
+        self.assertNotIn("wait for runner finalization exceeded", rendered)
+        self.assertIn(str(self.root / ".runs" / self.run_id / "status.json"), rendered)
+        self.assertIn(str(log), rendered)
+        self.assertIn(str(controller_log), rendered)
+        self.assertNotIn("SECRET_", rendered)
+
+    def test_result_link_requires_matching_terminal_record(self):
+        self.controller(state="stopped")
+        self.status(status="timeout")
+        path = self.save((".runs", self.run_id, "result.json"), {
+            "run_id": self.run_id, "status": "timeout", "response": "SECRET_RESPONSE"})
+        self.assertEqual(self.view()["result_path"], str(path))
+        self.assertNotIn("SECRET_RESPONSE", console.render(self.view()))
+        for raw in ('{"incomplete":', '[]', json.dumps({"run_id": "another", "status": "timeout"}),
+                    json.dumps({"run_id": self.run_id, "status": "running"}),
+                    json.dumps({"run_id": self.run_id, "status": "completed"})):
+            with self.subTest(raw=raw):
+                path.write_text(raw)
+                value = self.view()
+                self.assertIsNone(value["result_path"])
+                self.assertIn("Final result is invalid or unavailable", console.render(value))
+
+    def test_unsafe_result_and_diagnostic_paths_are_not_advertised(self):
+        self.controller(state="uncertain")
+        self.status()
+        outside = self.root / "private-secret"
+        outside.write_text("SECRET_CONTENT")
+        (self.root / ".runs" / self.run_id / "result.json").symlink_to(outside)
+        (self.root / ".state/retries" / self.retry_id / "attempt-1.log").symlink_to(outside)
+        value = self.view()
+        rendered = console.render(value)
+        self.assertIsNone(value["result_path"])
+        self.assertNotIn("attempt-1.log", rendered)
+        self.assertNotIn("private-secret", rendered)
+        self.assertNotIn("SECRET_CONTENT", rendered)
+
+    def test_legacy_native_result_uses_same_directory_terminal_status_identity(self):
+        self.status(status="completed", backend="claude-native")
+        path = self.save((".runs", self.run_id, "result.json"), {
+            "status": "completed", "worker_report": {"summary": "SECRET_LEGACY_REPORT"}})
+        value = console.snapshot(self.root, "run", self.run_id)
+        self.assertEqual(value["result_path"], str(path))
+        self.assertNotIn("SECRET_LEGACY_REPORT", console.render(value))
+        for extra in ({"run_id": "other"}, {"run_id": None}, {"model": "other-model"}):
+            self.save((".runs", self.run_id, "result.json"), {"status": "completed", **extra})
+            self.assertIsNone(console.snapshot(self.root, "run", self.run_id)["result_path"])
+        self.save((".runs", self.run_id, "result.json"), {"status": "completed"})
+        self.status(status="running")
+        self.assertIsNone(console.snapshot(self.root, "run", self.run_id)["result_path"])
+
+    def test_completion_finalization_reasons_remain_precise_and_unverified(self):
+        for reason, explanation in (
+            ("completion_runner_closure_deadline", "reserved shutdown time"),
+            ("completion_finalization_unverified", "final receipts could not be verified")):
+            with self.subTest(reason=reason):
+                self.controller(state="uncertain", stop_reason=reason)
+                value = self.view()
+                rendered = console.render(value)
+                self.assertIn("Stop reason: " + reason, rendered)
+                self.assertIn(explanation, rendered)
+                self.assertIn("finalization or closure unverified", value["phase"])
+                self.assertFalse(value["independently_accepted"])
+
     def test_retry_and_report_transition_reasons_are_visible_without_private_prose(self):
         self.status()
         self.controller(state="backoff", next_retry_at=1064, attempts=[{
