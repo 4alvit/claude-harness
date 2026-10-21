@@ -237,22 +237,36 @@ class GitHostTests(unittest.TestCase):
             with self.subTest(direction=direction):
                 operation = getattr(os, direction)
                 attempts = 0
+                elapsed = 0.0
+                monotonic = time.monotonic
+                started = monotonic()
+
+                def clock():
+                    # Child startup must not consume the synthetic 50ms
+                    # deadline before backpressure is exercised. Keep a real
+                    # watchdog so a broken fixture cannot wait indefinitely.
+                    if monotonic() - started >= 2:
+                        raise AssertionError("Backpressure fixture exceeded its real-time bound")
+                    return elapsed
 
                 def unavailable(descriptor, value):
-                    nonlocal attempts
+                    nonlocal attempts, elapsed
                     if not os.get_blocking(descriptor):
                         attempts += 1
+                        elapsed += .02
                         raise BlockingIOError(errno.EAGAIN, "synthetic readiness race")
                     return operation(descriptor, value)
 
                 program = "import sys; sys.stdin.buffer.read()" if direction == "write" else "print('fixture')"
-                started = time.monotonic()
-                with mock.patch.object(hosts, "TIMEOUT", .05), mock.patch.object(hosts.os, direction, new=unavailable):
+                with mock.patch.object(hosts, "TIMEOUT", .05), \
+                     mock.patch.object(hosts.time, "monotonic", new=clock), \
+                     mock.patch.object(hosts.os, direction, new=unavailable):
                     with self.assertRaises(hosts.GitHostError) as caught:
                         hosts.run_cli([sys.executable, "-c", program], {}, b"fixture" if direction == "write" else None)
                 self.assertEqual(caught.exception.code, "REQUEST_TIMEOUT")
                 self.assertGreater(attempts, 1)
-                self.assertLess(time.monotonic() - started, 3)
+                self.assertLessEqual(attempts, 4)  # Both output pipes can be ready in one selector turn.
+                self.assertLess(monotonic() - started, 3)
 
 
 if __name__ == "__main__":

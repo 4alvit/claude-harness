@@ -21,6 +21,7 @@ import uuid
 import liveness_store
 import model_policy
 import run_liveness
+import report_completion
 import worker_config
 from nofollow import open_directory_component
 
@@ -309,6 +310,10 @@ def parser():
     p.add_argument("--max-tool-output-bytes", type=positive, default=65536)
     p.add_argument("--backoff", type=run_liveness.duration, default=2)
     p.add_argument("--retry-id", help="New immutable controller identity; existing state is never resumed")
+    p.add_argument("--report-reserve-timeout", type=run_liveness.duration,
+                   help="Reserve seconds and one separate zero-tool completion stage; at most two task retries")
+    p.add_argument("--report-context-bytes", type=positive, default=65536,
+                   help="Bound the entire frozen completion prompt in UTF-8 bytes")
     return p
 
 
@@ -329,7 +334,14 @@ def main(argv=None, *, root=ROOT):
     elif args.profile != "evidence" or not selected or len(set(selected)) != len(selected) or any(x not in EVIDENCE for x in selected):
         raise ValueError("Retry permits only the exact rooted evidence tools")
     attempt_count = args.max_retries + 1
-    per_attempt_turns = args.max_turns // attempt_count
+    completion_enabled = args.report_reserve_timeout is not None
+    if completion_enabled and (args.report_only or args.profile != "evidence" or args.max_retries > 2
+            or args.report_reserve_timeout < 1
+            or args.timeout <= args.report_reserve_timeout + CLEANUP_RESERVE_SECONDS + 1
+            or args.max_dispatches <= report_completion.REPORT_DISPATCHES
+            or not 4096 <= args.report_context_bytes <= report_completion.MAX_CONTEXT_BYTES):
+        raise ValueError("Completion reserve needs evidence tasks, at most two retries, and remaining time/context/dispatch budget")
+    per_attempt_turns = (args.max_turns - (report_completion.REPORT_TURNS if completion_enabled else 0)) // attempt_count
     if not 1 <= per_attempt_turns <= (3 if args.report_only else 100):
         raise ValueError("Invalid conserved per-attempt turn budget")
     workdir = args.workdir.resolve(strict=True)
@@ -358,6 +370,8 @@ def main(argv=None, *, root=ROOT):
     def remaining_worker():
         return min(worker_deadline - time.time(),
                    monotonic_deadline - time.monotonic() - CLEANUP_RESERVE_SECONDS)
+    def remaining_task():
+        return remaining_worker() - (args.report_reserve_timeout or 0)
     identity = args.retry_id or dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", identity):
         raise ValueError("Invalid retry identity")
@@ -371,7 +385,7 @@ def main(argv=None, *, root=ROOT):
     binding = liveness_store.prepare_lineage(identity, nonce, selection["fcc_model"],
         max_dispatches=args.max_dispatches, input_tokens=lease["context_length"],
         output_tokens=lease["max_completion_tokens"], max_tool_calls=args.max_tool_calls,
-        max_tool_output_bytes=args.max_tool_output_bytes, root=root)
+        max_tool_output_bytes=args.max_tool_output_bytes, root=root, completion_reserve=completion_enabled)
     binding_file = directory / "binding.json"
     write(binding_file, {"nonce": nonce, "controller_binding": binding})
     state = {"version": 1, "retry_id": identity, "state": "prepared", "phase": "prepared", "deadline": deadline,
@@ -386,6 +400,8 @@ def main(argv=None, *, root=ROOT):
              "source": source, "runtime": runtime, "task_sha256": hashlib.sha256(raw).hexdigest(),
              "tools": selected, "max_retries": args.max_retries, "max_turns": args.max_turns,
              "turns_reserved_per_attempt": per_attempt_turns, "attempts": [],
+             "report_reserve_seconds": args.report_reserve_timeout,
+             "report_context_limit_bytes": args.report_context_bytes if completion_enabled else None,
              "remote_completion_verified": False, "independently_accepted": False}
     def persist():
         state.update(phase=state["state"], updated_at=time.time())
@@ -398,7 +414,7 @@ def main(argv=None, *, root=ROOT):
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     try:
         for index in range(attempt_count):
-            if remaining_worker() < 0.1:
+            if remaining_task() < 0.1:
                 state.update(state="deadline", stop_reason="total_deadline")
                 break
             if source_snapshot(workdir) != source or runtime_snapshot(root, args.profile) != runtime or read_bytes(task, 1_000_000) != raw:
@@ -425,7 +441,7 @@ def main(argv=None, *, root=ROOT):
             state["attempts"].append(record)
             state.update(state="running", backoff_seconds=None, next_retry_at=None)
             persist()  # uncertain launch is never replayed
-            remaining = remaining_worker()
+            remaining = remaining_task()
             if remaining < 0.1:
                 state.update(state="deadline", stop_reason="total_deadline")
                 break
@@ -474,7 +490,7 @@ def main(argv=None, *, root=ROOT):
             tool_names = transcript_tools(run / "stdout.jsonl")
             receipt_hashes = {name: digest_file(run / name)[0] for name in
                               ("result.json", "status.json", "stdout.jsonl")}
-            if index + 1 < attempt_count:
+            if index + 1 < attempt_count or completion_enabled:
                 def waiting_for_stream():
                     state["state"] = "closing"
                     record["state"] = "closing"
@@ -507,6 +523,76 @@ def main(argv=None, *, root=ROOT):
             if result["status"] == "completed":
                 state.update(state="completed", stop_reason="runner_completed_not_independent_acceptance")
                 break
+            if completion_enabled and result["status"] in {"timeout", "invalid_output", "failed"}:
+                # A source-read attempt may finish its report without repeating
+                # any task action. Invalid/missing receipts cannot enter this stage.
+                completion_dir = directory / "completion"
+                prepared = None
+                try:
+                    if (source_snapshot(workdir) != source or runtime_snapshot(root, args.profile) != runtime
+                            or read_bytes(task, 1_000_000) != raw):
+                        raise ValueError("Frozen completion inputs changed")
+                    prepared = report_completion.prepare(root, run_id, nonce, completion_dir,
+                                                         context_bytes=args.report_context_bytes)
+                except (OSError, ValueError) as error:
+                    state["completion"] = {"state": "unavailable", "reason": report_completion.unavailable_reason(error)}
+                    persist()
+                if prepared is not None:
+                    timeout = min(args.report_reserve_timeout, remaining_worker())
+                    if timeout < 1:
+                        state.update(state="deadline", stop_reason="completion_deadline")
+                        break
+                    model_policy.temporary.verify_binding(lease_binding)
+                    report_completion.recheck(root, nonce, completion_dir, prepared)
+                    timeout = min(args.report_reserve_timeout, remaining_worker())
+                    if timeout < 1:
+                        state.update(state="deadline", stop_reason="completion_deadline")
+                        break
+                    completion_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
+                    completion_deadline = min(worker_deadline, time.time() + timeout)
+                    intent = {**prepared, "run_id": completion_id, "source_run_id": run_id,
+                              "model": selection["fcc_model"], "deadline": completion_deadline,
+                              "timeout_seconds": timeout, "max_turns": report_completion.REPORT_TURNS,
+                              "max_dispatches": report_completion.REPORT_DISPATCHES}
+                    # Exclusive durable intent precedes both slot claim and launch.
+                    report_completion.report_recovery._write(completion_dir / "intent.json",
+                                                              report_completion.canonical(intent))
+                    liveness_store.claim_completion(binding, completion_id, root=root)
+                    completion_record = {"run_id": completion_id, "parent_run_id": run_id,
+                                         "kind": "report_completion", "state": "reserved",
+                                         "attempt_number": len(state["attempts"]) + 1,
+                                         "timeout_seconds": timeout, "deadline": completion_deadline,
+                                         "turns_reserved": report_completion.REPORT_TURNS}
+                    state["attempts"].append(completion_record)
+                    state.update(state="reporting", completion={**intent, "state": "reserved"})
+                    persist()
+                    command = [sys.executable, str(root / "bin/harness"), "run", "--backend", "fcc",
+                               "--report-only", "--profile", "evidence", "--run-id", completion_id,
+                               "--model", selection["fcc_model"], "--workdir", str(completion_dir),
+                               "--task-file", str(completion_dir / "task.md"), "--timeout", str(timeout),
+                               "--deadline", str(completion_deadline), "--max-turns", str(report_completion.REPORT_TURNS),
+                               "--proxy-port", str(args.proxy_port), "--first-output-timeout", str(min(timeout, args.first_output_timeout)),
+                               "--idle-output-timeout", str(min(timeout, args.idle_output_timeout)),
+                               "--liveness-binding-file", str(binding_file)]
+                    write(completion_dir / "command.json", {"argv": command})
+                    with (completion_dir / "launcher.log").open("xb") as log:
+                        current = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
+                                                   start_new_session=True, env=child_environment)
+                        completion_record.update(state="started", started_at=time.time(), launcher_pid=current.pid)
+                        state["completion"]["state"] = "running"
+                        persist()
+                        current.wait(timeout=max(0.1, min(remaining_worker() + CLEANUP_RESERVE_SECONDS,
+                                                         timeout + RUNNER_CLEANUP_SECONDS)))
+                    completion_record.update(state="finished", returncode=current.returncode, finished_at=time.time())
+                    current = None
+                    receipt = report_completion.record(root, nonce, completion_dir, prepared, completion_id)
+                    state["completion"].update(state="finished", receipt=receipt)
+                    state["budget"] = liveness_store.budget_snapshot(binding, root=root)
+                    state.update(state="reported" if receipt["report_completed"] and receipt["citation_verification"]["claims_verified"] else "stopped",
+                                 stop_reason="report_synthesis_completed_original_failed" if receipt["report_completed"] and receipt["citation_verification"]["claims_verified"]
+                                 else "completion_citations_invalid" if receipt["report_completed"] else "completion_failed")
+                    persist()
+                    break
             if not permitted or index + 1 == attempt_count:
                 state.update(state="deadline" if reason == "total_deadline" else "stopped",
                              stop_reason=reason if not permitted else "retry_limit")
@@ -516,7 +602,7 @@ def main(argv=None, *, root=ROOT):
                 state.update(state="stopped", stop_reason="shared_budget_exhausted:" + exhausted)
                 break
             delay = min(30, args.backoff * (2 ** index) + random.SystemRandom().uniform(0, min(1, args.backoff / 2)))
-            if delay >= remaining_worker():
+            if delay >= remaining_task():
                 state.update(state="deadline", stop_reason="backoff_exceeds_total_deadline")
                 break
             record["backoff_seconds"] = delay

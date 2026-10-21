@@ -1,5 +1,52 @@
 # Validation records
 
+## 2026-10-21 — owned cleanup and reserved report completion
+
+The follow-up closes a measured gap in the earlier console candidate: cancellation
+before response headers and non-success HTTP responses did not retain sufficient
+local cleanup evidence. Three real loopback HTTP/subprocess regressions failed
+on the original implementation and pass with request-owned transports. Closing
+one request does not close a concurrent sibling. Cleanup remains bounded at
+three seconds; failure, interruption and borrowed preheader transports retain
+uncertainty. This is local resource evidence, not proof of remote cancellation.
+
+An independent review passed 24 focused tests, including 13 adversarial completion
+tests. A second reviewer checked all 105 frozen runtime hashes, independently
+reproduced the three original receipt gaps as fixed, and passed 16 overlapping
+completion tests. These counts overlap and must not be added together. Checks
+cover actual tool calls, authenticated report binding, duplicate/nonfinite JSON,
+original citations, unread sources, partial coverage, shared dispatch reserves,
+changed inputs, deadline expiry, ambiguous launch and refusal to replay an
+existing controller. Original failed-run bytes remain unchanged.
+
+The installed Claude 2.1.267 reporting fixture returned a stored structured
+report followed by acknowledgement using exactly two synthetic loopback API
+requests and zero task tools. It used the same three-turn cap as completion.
+This qualifies CLI/reporting plumbing, not model reasoning or live task quality.
+The new evidence-profile report-only runner regression also failed on the
+original candidate and passes after the explicit profile allowance.
+
+The plain Homebrew Python 3.14.7 native-only lane completed **622 tests: 613 passed
+and nine optional skips**, in **147.393 seconds**. An earlier full native attempt
+had one 15-second timeout in an existing REA fixture; the unchanged exact test
+passed independently in 1.394 seconds and the complete lane then passed. The
+host was heavily loaded, which is a possible cause rather than a proven one.
+Both attempts are retained; the timeout limit was not raised.
+
+The first full run completed 2,014 tests in 900.805 seconds with one failure
+and nine optional skips: an existing Git-host backpressure fixture expected a
+new real Python subprocess to produce repeated read readiness within 50 ms.
+The deadline error itself was correct; the fixture observed zero read attempts.
+An unchanged exact rerun passed in 0.111 seconds. The test now advances a
+controlled monotonic clock on real injected EAGAIN events, with the same
+50 ms logical deadline and a separate real-time watchdog. All 16 Git-host tests
+passed after that test-only repair; production Git-host code was unchanged.
+Full-suite rerun and live post-install results are recorded below when complete.
+Private evidence is retained in `analysis/harness-completion-fix-20261021` beside
+the checkout. The runtime freeze manifest SHA-256 is
+`621f8aa8af2f634bcdfcf20480f09fa4602b0aac7141234c5ffcb63648cfbad6`.
+No JavaScript code, dependency or bundle was changed.
+
 ## 2026-10-21 — terminal console and bounded retry recovery
 
 The tested executable candidate was local signed commit

@@ -213,7 +213,7 @@ def _binding(value):
 
 
 def _check_lineage(value, binding):
-    if set(value) != {"version", "lineage_id", "nonce", "model", "limits", "used", "runs"}:
+    if set(value) - {"completion"} != {"version", "lineage_id", "nonce", "model", "limits", "used", "runs"}:
         raise LivenessError("Invalid liveness lineage fields")
     if any(value.get(key) != expected for key, expected in binding.items()):
         raise LivenessError("Liveness lineage binding changed")
@@ -240,6 +240,17 @@ def _check_lineage(value, binding):
     expected = used["dispatches"] * (limits["input_tokens_per_dispatch"] + limits["output_tokens_per_dispatch"])
     if used["reserved_tokens"] != expected:
         raise LivenessError("Ambiguous requests must retain their token reservation")
+    completion = value.get("completion")
+    if "completion" in value:
+        if (not isinstance(completion, dict) or set(completion) != {"dispatches", "run_id", "used_dispatches"}
+                or completion["dispatches"] != 2 or type(completion["dispatches"]) is not int
+                or type(completion["used_dispatches"]) is not int or not 0 <= completion["used_dispatches"] <= 2
+                or completion["run_id"] is not None and (
+                    not isinstance(completion["run_id"], str) or not _ID.fullmatch(completion["run_id"]))
+                or limits["dispatches"] <= 2
+                or completion["used_dispatches"] > used["dispatches"]
+                or used["dispatches"] - completion["used_dispatches"] > limits["dispatches"] - 2):
+            raise LivenessError("Invalid completion reservation")
 
 
 def _check_run(value, run_id, nonce):
@@ -271,8 +282,10 @@ def _check_run(value, run_id, nonce):
 
 
 def prepare_lineage(lineage_id, nonce, model, *, max_dispatches, input_tokens, output_tokens,
-                    max_tool_calls, max_tool_output_bytes, root=ROOT):
+                    max_tool_calls, max_tool_output_bytes, root=ROOT, completion_reserve=False):
     """Reserve a finite budget shared by at most four fresh runs, never refunded."""
+    if type(completion_reserve) is not bool:
+        raise LivenessError("Completion reserve must be an explicit boolean")
     binding = {"lineage_id": _identifier(lineage_id), "nonce": _nonce(nonce), "model": _model(model)}
     limits = {"dispatches": max_dispatches, "input_tokens_per_dispatch": input_tokens,
               "output_tokens_per_dispatch": output_tokens, "tool_calls": max_tool_calls,
@@ -286,10 +299,27 @@ def prepare_lineage(lineage_id, nonce, model, *, max_dispatches, input_tokens, o
         raise LivenessError("Token exposure exceeds the supported budget bound")
     with _locked(_lineage_path(binding, root), create=True) as directory:
         _absent(directory)
-        _write(directory, {"version": 1, **binding, "limits": limits,
-                           "used": {"dispatches": 0, "reserved_tokens": 0,
-                                    "tool_calls": 0, "tool_output_bytes": 0}, "runs": []})
+        value = {"version": 1, **binding, "limits": limits,
+                 "used": {"dispatches": 0, "reserved_tokens": 0,
+                          "tool_calls": 0, "tool_output_bytes": 0}, "runs": []}
+        if completion_reserve:
+            value["completion"] = {"dispatches": 2, "run_id": None, "used_dispatches": 0}
+            _check_lineage(value, binding)
+        _write(directory, value)
     return binding
+
+
+def claim_completion(binding, run_id, *, root=ROOT):
+    """Bind the protected two-dispatch slot once, before its uncertain launch."""
+    _identifier(run_id)
+    with _locked(_lineage_path(binding, root)) as directory:
+        value = _read(directory)
+        _check_lineage(value, binding)
+        completion = value.get("completion")
+        if completion is None or completion["run_id"] is not None or run_id in value["runs"]:
+            raise LivenessError("Completion slot is absent or already claimed; never relaunch")
+        completion["run_id"] = run_id
+        _write(directory, value)
 
 
 def prepare_run(run_dir, run_id, nonce, controller_binding=None, *, model=None, root=ROOT):
@@ -312,6 +342,9 @@ def prepare_run(run_dir, run_id, nonce, controller_binding=None, *, model=None, 
             _check_lineage(lineage, controller_binding)
             if run_id in lineage["runs"] or len(lineage["runs"]) >= MAX_RUNS:
                 raise LivenessError("Liveness attempt budget is exhausted")
+            completion = lineage.get("completion")
+            if completion and run_id != completion["run_id"] and len(lineage["runs"]) >= MAX_RUNS - 1:
+                raise LivenessError("Final run slot is reserved for report completion")
         with _locked(run_dir) as directory:
             _absent(directory)
             if lineage is not None:
@@ -450,6 +483,14 @@ def open_request_activity(run_id, nonce, request_id, *, model=None, root=ROOT):
                 _check_lineage(lineage, binding)
                 if run_id not in lineage["runs"] or lineage["used"]["dispatches"] >= lineage["limits"]["dispatches"]:
                     raise LivenessError("Shared inference budget is exhausted")
+                completion = lineage.get("completion")
+                if completion is not None:
+                    if run_id == completion["run_id"]:
+                        if completion["used_dispatches"] >= completion["dispatches"]:
+                            raise LivenessError("Completion inference budget is exhausted")
+                        completion["used_dispatches"] += 1
+                    elif lineage["used"]["dispatches"] >= lineage["limits"]["dispatches"] - completion["dispatches"]:
+                        raise LivenessError("Remaining inference budget is reserved for report completion")
                 lineage["used"]["dispatches"] += 1
                 lineage["used"]["reserved_tokens"] += (lineage["limits"]["input_tokens_per_dispatch"]
                                                        + lineage["limits"]["output_tokens_per_dispatch"])

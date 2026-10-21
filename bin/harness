@@ -181,7 +181,7 @@ def parser() -> argparse.ArgumentParser:
                             ("interactive", "open Claude in the current terminal with the selected capabilities")):
         run = commands.add_parser(mode, help=help_text)
         if mode == "run":
-            run.add_argument("--report-only", action="store_true", help="report recovery with zero task tools; workspace, at most 3 turns, no skill/history/browser context")
+            run.add_argument("--report-only", action="store_true", help="report recovery with zero task tools; workspace/evidence, at most 3 turns, no skill/history/browser context")
             run.add_argument("--evidence-contract", type=Path, help="host-authored JSON requirements pinned before launch; requires the selected evidence tools")
             run.add_argument("--run-id", help="preassigned coordinator run ID; existing evidence is never reused")
             run.add_argument("--deadline", type=absolute_deadline,
@@ -696,10 +696,10 @@ def run_task(args: argparse.Namespace) -> int:
     if assigned_run_id is not None and not re.fullmatch(RUN_ID_PATTERN, assigned_run_id):
         raise ValueError("run-id must have format YYYYMMDDTHHMMSSZ-xxxxxxxx (lowercase hex)")
     inherited_fds = launch_lifetime.inherited_leases(os.environ, assigned_run_id)
-    if getattr(args, "report_only", False) and (args.profile != "workspace" or args.only_tools is not None
+    if getattr(args, "report_only", False) and (args.profile not in {"workspace", "evidence"} or args.only_tools is not None
             or args.skill or args.skills_file or args.context_from or args.continue_browser or args.max_turns > 3
             or getattr(args, "evidence_contract", None)):
-        raise ValueError("report-only requires workspace, at most 3 turns and no tools, skills or prior context")
+        raise ValueError("report-only requires workspace/evidence, at most 3 turns and no tools, skills or prior context")
     task = load_task(args)
     selected = () if getattr(args, "report_only", False) else selected_tools(args.profile, args.only_tools)
     omitted = tuple(name for name in permitted_tools(args.profile) if name not in selected)

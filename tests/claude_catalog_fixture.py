@@ -24,7 +24,8 @@ def check_catalog(cli: str, selected: list[str], *, deny: list[str] | None = Non
                   bounded_read: bool = False, explicit_read_limit: bool = False,
                   append_system_prompt: str | None = None,
                   reporting_evidence: bool | None = None, native_backend: bool = False,
-                  local_model: str | None = None, temporary_model: str | None = None, request_observer=None) -> dict:
+                  local_model: str | None = None, temporary_model: str | None = None, request_observer=None,
+                  reporting_payload: dict | None = None) -> dict:
     if forced_tool not in {"Write", "Glob", "Grep"}:
         raise ValueError("Only the bounded Write, Glob, and Grep fixtures are supported")
     if local_model is not None and temporary_model is not None:
@@ -32,6 +33,8 @@ def check_catalog(cli: str, selected: list[str], *, deny: list[str] | None = Non
     routed_model = local_model or temporary_model
     if native_backend and routed_model is not None:
         raise ValueError("Local FCC model and native backend are mutually exclusive")
+    if reporting_payload is not None and (reporting_evidence is None or selected):
+        raise ValueError("Report-only fixture requires reporting and zero task tools")
     with tempfile.TemporaryDirectory(prefix="claude-tool-catalog-") as temporary:
         root = Path(temporary).resolve()
         output = root / "write-fixture.json"
@@ -129,6 +132,9 @@ def check_catalog(cli: str, selected: list[str], *, deny: list[str] | None = Non
                     }[forced_tool]
                     content = [{"type": "tool_use", "id": "toolu_fixture", "name": forced_tool,
                                 "input": fixture_input}]
+                    if reporting_payload is not None:
+                        content = [{"type": "tool_use", "id": "toolu_fixture",
+                                    "name": "mcp__reporting__report_result", "input": reporting_payload}]
                     reason = "tool_use"
                 else:
                     content = [{"type": "text", "text": "Synthetic test completed."}]
@@ -231,7 +237,8 @@ def check_catalog(cli: str, selected: list[str], *, deny: list[str] | None = Non
                 "--no-chrome", "--disable-slash-commands",
                 "--settings", json.dumps(settings), "--strict-mcp-config", "--mcp-config", json.dumps(mcp_config),
                 "--tools", ",".join(selected), "--allowedTools", ",".join(allowed),
-                "--permission-mode", "dontAsk", "--permission-prompts", "none", "--max-turns", "4",
+                "--permission-mode", "dontAsk", "--permission-prompts", "none", "--max-turns",
+                "3" if reporting_payload is not None else "4",
                 "--no-session-persistence", "--model", routed_model or "claude-sonnet-4-6"]
         if setting_sources is not None:
             args.extend(["--setting-sources", setting_sources])
@@ -270,6 +277,8 @@ def check_catalog(cli: str, selected: list[str], *, deny: list[str] | None = Non
                 "write_created": output.exists(), "write_content": output.read_text() if output.exists() else None,
                 "hook_executed": hook_marker.exists(), "unexpected_mcp_started": mcp_marker.exists(),
                 "tool_results": observations, "returncode": result.returncode, "stderr": result.stderr[-2000:],
+                "stored_report": (json.loads((directory / "worker-report.json").read_text())
+                                  if reporting_evidence is not None and (directory / "worker-report.json").exists() else None),
                 "final_result": next((event.get("subtype") for event in reversed(events) if event.get("type") == "result"), None)}
 
 
