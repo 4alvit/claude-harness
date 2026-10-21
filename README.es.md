@@ -25,6 +25,8 @@ La [integración opcional de ARTEMIS para Android](docs/ARTEMIS.md) añade `mobi
 
 ## Por dónde empezar
 
+- **¿Quiere ver el progreso y los reintentos limitados?** Use la [consola de tareas](docs/CONSOLE.md) (guía en inglés).
+
 - [Instalación en español](docs/i18n/es/INSTALLATION.md) y [operación y diagnóstico](docs/i18n/es/OPERATIONS.md).
 - [Guía nativa completa](docs/NATIVE_CLAUDE.md), [instalación FCC](docs/INSTALLATION.md) y [campañas de mantenimiento](docs/REPOSITORY_MAINTENANCE.md).
 - [Arquitectura](docs/ARCHITECTURE.md), [fuentes de la wiki](docs/wiki/Home-es.md) e [índice](docs/INDEX.md).

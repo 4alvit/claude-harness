@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 import signal
+import textwrap
 import unittest
 from unittest import mock
 
@@ -269,7 +270,7 @@ class RetryTests(unittest.TestCase):
                      mock.patch.object(retry.subprocess, "Popen", side_effect=launch), \
                      mock.patch.object(retry.time, "sleep", side_effect=cooldown), \
                      mock.patch.object(retry.time, "time", return_value=1_000_000), redirect_stdout(io.StringIO()):
-                    if mode in {"late_report", "clock_rollback"}:
+                    if mode in {"late_report", "clock_rollback", "sigterm"}:
                         self.assertEqual(retry.main(args, root=root), 2)
                     else:
                         with self.assertRaises((ValueError, KeyboardInterrupt)):
@@ -281,6 +282,293 @@ class RetryTests(unittest.TestCase):
                     processes[0].terminate.assert_called_once()
                 self.assertLessEqual(float(commands[0][commands[0].index("--deadline") + 1]),
                                      state["deadline"] - retry.CLEANUP_RESERVE_SECONDS)
+
+    def test_attempt_timeout_requires_exact_runner_receipt_and_measured_elapsed(self):
+        record = {"deadline_kind": "attempt", "returncode": 124, "timeout_seconds": 60,
+                  "deadline": 1060, "elapsed_seconds": 60.2}
+        status = {"exit_code": 124, "timeout_seconds": 60, "worker_timeout_seconds": 58,
+                  "dispatch_deadline": 1060, "liveness": {"timeout_reason": "wall_clock"}}
+        self.assertTrue(retry.observed_attempt_timeout(status, record, remaining=100))
+        self.assertFalse(retry.observed_attempt_timeout(status, record, remaining=0))
+        for changed in ({"deadline_kind": "total"}, {"elapsed_seconds": 59}, {"returncode": 0},
+                        {"deadline": 1100}, {"timeout_seconds": 50}):
+            with self.subTest(changed=changed):
+                self.assertFalse(retry.observed_attempt_timeout(status, {**record, **changed}, remaining=100))
+        for changed in ({"exit_code": 0}, {"worker_timeout_seconds": None}, {"worker_timeout_seconds": float("nan")},
+                        {"worker_timeout_seconds": True}, {"worker_timeout_seconds": 61},
+                        {"liveness": None}, {"liveness": {"timeout_reason": "output_idle_timeout"}}):
+            with self.subTest(changed=changed):
+                self.assertFalse(retry.observed_attempt_timeout({**status, **changed}, record, remaining=100))
+        activity = {"sealed": True, "all_closed": True}
+        wall = {**self.result(), "liveness": {"timeout_reason": "wall_clock"}}
+        self.assertFalse(retry.eligible(wall, status, activity)[0])
+        self.assertTrue(retry.eligible(wall, {**status, "status": "timeout"}, activity, allow_wall_clock=True)[0])
+        for kwargs in ({"report_exists": True}, {"tool_names": ("Write",)}):
+            self.assertFalse(retry.eligible(wall, {**status, "status": "timeout"}, activity,
+                                           allow_wall_clock=True, **kwargs)[0])
+
+    def exercise_real_children(self, root, *, mode="complete_fourth", extra=(), cooldown=None):
+        """Run real local child processes and durable ledgers, never an API call.
+
+        The fixture acts as the runner; real worker-group teardown is separately
+        covered by test_runner_liveness. Its streaming receipt records thinking
+        without claiming semantic task progress.
+        """
+        source = root / "source"
+        source.mkdir()
+        (source / "readme").write_text("sample")
+        task = root / "task.txt"
+        task.write_text("Read the sample.")
+        (root / "bin").mkdir()
+        script = textwrap.dedent('''\
+            import json, pathlib, signal, sys, time
+            sys.path.insert(0, LIBRARY)
+            import harness_retry as retry
+            import liveness_store as ledger
+            root = pathlib.Path(__file__).resolve().parent.parent
+            def option(name): return sys.argv[sys.argv.index(name) + 1]
+            run_id = option('--run-id')
+            run = root / '.runs' / run_id
+            run.mkdir(parents=True)
+            binding = retry.read(pathlib.Path(option('--liveness-binding-file')))
+            ledger.prepare_run(run, run_id, binding['nonce'], binding['controller_binding'],
+                               model=option('--model'), root=root)
+            activity = ledger.open_request_activity(run_id, binding['nonce'], 'fixture-request', root=root)
+            stamp = time.monotonic()
+            activity.write({'stage': 'streaming', 'first_output_monotonic': stamp,
+                            'last_output_monotonic': stamp, 'thinking_events': 1})
+            limit = float(option('--timeout'))
+            deadline = float(option('--deadline'))
+            count = len(list((root / '.runs').iterdir()))
+            wall = MODE not in ('complete_fourth', 'delayed_stream') or count < 4
+            cancelled = False
+            def stop(*_): raise KeyboardInterrupt()
+            if MODE == 'cancel':
+                signal.signal(signal.SIGTERM, stop)
+                (root / 'cancel-ready').write_text('ready')
+            try:
+                if wall: time.sleep(limit)
+            except KeyboardInterrupt:
+                cancelled = True
+            stamp = time.monotonic()
+            pending = MODE == 'delayed_stream' and wall
+            activity.write({'stage': 'streaming' if pending else 'closed', 'last_output_monotonic': stamp,
+                            'thinking_events': 2, 'terminal': not pending,
+                            'local_stream_closed': not pending and MODE != 'open_stream'})
+            ledger.seal_run(run_id, binding['nonce'], root=root)
+            status = {'run_id': run_id, 'model': option('--model'),
+                      'status': 'timeout' if wall else 'completed', 'exit_code': 124 if wall else 0,
+                      'timeout_seconds': limit, 'dispatch_deadline': deadline,
+                      'worker_timeout_seconds': limit,
+                      'cleanup': {'owned_group_stopped': MODE != 'open_group'},
+                      'liveness': {'timeout_reason': 'wall_clock'} if wall else {}}
+            result = dict(status, worker_report=None if wall else {'outcome': 'succeeded'})
+            if cancelled:
+                status.update(status='cancelled', exit_code=130)
+                result.update(status='cancelled', exit_code=130)
+            if MODE == 'bad_receipt': status['timeout_seconds'] += 1
+            retry.write(run / 'status.json', status)
+            retry.write(run / 'result.json', result)
+            tool = {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Write'}]}}
+            (run / 'stdout.jsonl').write_text(json.dumps(tool) + '\\n' if MODE == 'unknown_tool' else '')
+            sys.exit(status['exit_code'])
+            ''').replace('LIBRARY', repr(str(Path(retry.__file__).parent))).replace('MODE', repr(mode))
+        (root / "bin/harness").write_text(script)
+        args = ["--task-file", str(task), "--workdir", str(source), "--model", "temporary:fixture",
+                "--first-output-timeout", "10", "--idle-output-timeout", "10",
+                "--timeout", "30", "--attempt-timeout", "0.12", "--max-retries", "3",
+                "--max-turns", "20", "--retry-id", "fixture", *extra]
+        sleeps = []
+        cancel_sent = False
+        real_sleep = retry.time.sleep
+        def backoff(delay):
+            nonlocal cancel_sent
+            state = retry.read(root / ".state/retries/fixture/controller.json")
+            if state["state"] != "backoff":
+                if mode == "delayed_stream" and state["state"] == "closing":
+                    run_id = state["attempts"][-1]["run_id"]
+                    binding = retry.read(root / ".state/retries/fixture/binding.json")
+                    snapshot = liveness_store.snapshot(run_id, binding["nonce"], root=root)
+                    activity = liveness_store.RequestActivity(run_id, binding["nonce"], "fixture-request", root,
+                                                              snapshot["requests"][0]["admitted_monotonic"])
+                    activity.write({"stage": "closed", "terminal": True, "local_stream_closed": True})
+                if mode == "cancel" and not cancel_sent and (root / "cancel-ready").exists():
+                    cancel_sent = True
+                    os.kill(os.getpid(), signal.SIGTERM)
+                return real_sleep(delay)
+            sleeps.append((delay, state))
+            if cooldown:
+                cooldown(root)
+        with mock.patch.object(retry, "runtime_snapshot", return_value={"fixture": "hash"}), \
+             mock.patch.object(retry.model_policy, "select_model", return_value=self.selection()), \
+             mock.patch.object(retry.model_policy.temporary, "verify_binding",
+                               return_value={"context_length": 1000, "max_completion_tokens": 100}), \
+             mock.patch.object(retry.time, "sleep", side_effect=backoff), redirect_stdout(io.StringIO()):
+            code = retry.main(args, root=root)
+        state = retry.read(root / ".state/retries/fixture/controller.json")
+        commands = [retry.read(path)["argv"] for path in sorted((root / ".state/retries/fixture").glob("*-command.json"))]
+        return code, state, commands, sleeps
+
+    def test_four_real_child_attempts_preserve_deadline_budget_and_route(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            code, state, commands, sleeps = self.exercise_real_children(Path(temporary).resolve())
+        self.assertEqual(code, 0)
+        self.assertEqual(state["state"], "completed")
+        self.assertEqual(len(commands), 4)
+        self.assertEqual(len(sleeps), 3)
+        self.assertEqual(state["budget"]["used"]["dispatches"], 4)
+        self.assertEqual(state["budget"]["limits"]["dispatches"], 20)
+        self.assertEqual(state["budget"]["used"]["reserved_tokens"], 4400)
+        self.assertEqual(state["last_timeout_reason"], "wall_clock")
+        self.assertFalse(state["independently_accepted"])
+        self.assertIsNone(state["next_retry_at"])
+        for number, (command, attempt) in enumerate(zip(commands, state["attempts"]), 1):
+            self.assertEqual(attempt["attempt_number"], number)
+            self.assertEqual(attempt["deadline_kind"], "attempt")
+            self.assertEqual(command[command.index("--timeout") + 1], "0.12")
+            self.assertEqual(command[command.index("--max-turns") + 1], "5")
+            self.assertEqual(command[command.index("--model") + 1], "custom_fixture/model")
+            self.assertLess(attempt["deadline"], state["worker_deadline"])
+            if number < 4:
+                self.assertTrue(attempt["attempt_timeout_verified"])
+                self.assertTrue(attempt["retry_eligible"])
+        for delay, waiting in sleeps:
+            self.assertEqual(waiting["phase"], "backoff")
+            self.assertEqual(waiting["backoff_seconds"], delay)
+            self.assertGreater(waiting["next_retry_at"], waiting["updated_at"])
+
+    def test_failed_closure_receipt_scope_or_budget_never_replays_real_child(self):
+        cases = (("open_stream", (), "local_stream_closure_unverified"),
+                 ("open_group", (), "worker_group_closure_unverified"),
+                 ("unknown_tool", (), "unexpected_tool"),
+                 ("bad_receipt", (), "attempt_timeout_unverified"),
+                 ("timeout", ("--max-dispatches", "1"), "shared_budget_exhausted:dispatches"),
+                 ("timeout", ("--timeout", "15.4", "--attempt-timeout", "1"), "total_deadline"))
+        for mode, extra, reason in cases:
+            with self.subTest(mode=mode, extra=extra), tempfile.TemporaryDirectory() as temporary:
+                code, state, commands, _ = self.exercise_real_children(Path(temporary).resolve(), mode=mode, extra=extra)
+                self.assertEqual(code, 2)
+                self.assertEqual(len(commands), 1)
+                self.assertEqual(state["stop_reason"], reason)
+
+    def test_backoff_cancellation_has_verified_local_closure(self):
+        def cancel(_):
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+        with tempfile.TemporaryDirectory() as temporary:
+            code, state, commands, _ = self.exercise_real_children(Path(temporary).resolve(), cooldown=cancel)
+        self.assertEqual(code, 130)
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(state["state"], "cancelled")
+        self.assertTrue(state["local_closure_verified"])
+
+    def test_active_child_signal_cancellation_has_verified_closure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            code, state, commands, _ = self.exercise_real_children(Path(temporary).resolve(), mode="cancel",
+                                                                  extra=("--attempt-timeout", "3"))
+        self.assertEqual(code, 130)
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(state["state"], "cancelled")
+        self.assertEqual(state["attempts"][0]["status"], "cancelled")
+        self.assertTrue(state["local_closure_verified"])
+        self.assertGreaterEqual(state["finished_at"], state["started_at"])
+
+    def test_mutated_source_or_receipt_during_backoff_never_replays(self):
+        for kind in ("source", "receipt"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                def mutate(root):
+                    target = root / "source/readme" if kind == "source" else next((root / ".runs").glob("*/stdout.jsonl"))
+                    target.write_text("changed\n")
+                if kind == "source":
+                    with self.assertRaisesRegex(ValueError, "Frozen retry inputs changed"):
+                        self.exercise_real_children(root, cooldown=mutate)
+                    state = retry.read(root / ".state/retries/fixture/controller.json")
+                    self.assertEqual(state["stop_reason"], "frozen_inputs_changed")
+                else:
+                    code, state, _, _ = self.exercise_real_children(root, cooldown=mutate)
+                    self.assertEqual(code, 2)
+                    self.assertEqual(state["stop_reason"], "prior_attempt_changed_during_backoff")
+                self.assertEqual(len(state["attempts"]), 1)
+
+    def test_late_proxy_ack_allows_real_retry_without_rewriting_runner_receipts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            code, state, commands, _ = self.exercise_real_children(root, mode="delayed_stream")
+            self.assertEqual(code, 0)
+            self.assertEqual(len(commands), 4)
+            for attempt in state["attempts"][:3]:
+                receipt = attempt["closure_reconciliation"]
+                self.assertTrue(receipt["all_closed"])
+                self.assertGreater(receipt["final_sequence"], receipt["initial_sequence"])
+                self.assertGreater(receipt["waited_seconds"], 0)
+                self.assertLess(receipt["waited_seconds"], retry.STREAM_RECONCILIATION_SECONDS)
+                self.assertTrue(attempt["retry_eligible"])
+                run = root / ".runs" / attempt["run_id"]
+                for name, sha256 in attempt["receipt_hashes"].items():
+                    self.assertEqual(retry.digest_file(run / name)[0], sha256)
+                self.assertEqual(retry.read(run / "result.json")["status"], "timeout")
+
+    def test_closure_reconciliation_wait_is_bounded_by_shared_deadline(self):
+        for budget in (0.04, 0.12, 10):
+            with self.subTest(budget=budget), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                clock = [0.0]
+                activity = {"sealed": True, "all_closed": False, "sequence": 1,
+                            "requests": [{"terminal": False, "close_error": False,
+                                          "local_stream_closed": False}]}
+                def advance(seconds):
+                    clock[0] += seconds
+                with mock.patch.object(retry.time, "monotonic", side_effect=lambda: clock[0]), \
+                     mock.patch.object(retry.time, "sleep", side_effect=advance), \
+                     mock.patch.object(retry.liveness_store, "snapshot", return_value=activity) as snapshot:
+                    observed, receipt = retry.reconcile_stream_closure("fixture", "nonce", self.result(),
+                        {"status": "timeout"}, activity, remaining=lambda: budget - clock[0], root=root)
+                self.assertFalse(observed["all_closed"])
+                self.assertAlmostEqual(receipt["waited_seconds"], min(budget, 3))
+                self.assertLessEqual(snapshot.call_count, 61)
+                if budget < 0.05:
+                    snapshot.assert_not_called()
+                for call in snapshot.call_args_list:
+                    self.assertGreater(call.kwargs["lock_timeout"], 0)
+                    self.assertLessEqual(call.kwargs["lock_timeout"], min(1, budget))
+
+    def test_failed_reconciliation_read_stops_uncertain_without_replay(self):
+        for error in (liveness_store.LivenessError("held lock"), FileNotFoundError("missing receipt")):
+            with self.subTest(error=type(error).__name__), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                original_snapshot = liveness_store.snapshot
+                def failed_read(*args, **kwargs):
+                    if "lock_timeout" in kwargs:
+                        raise error
+                    return original_snapshot(*args, **kwargs)
+                with mock.patch.object(liveness_store, "snapshot", side_effect=failed_read), \
+                     self.assertRaises(type(error)):
+                    self.exercise_real_children(root, mode="delayed_stream")
+                state = retry.read(root / ".state/retries/fixture/controller.json")
+                self.assertEqual(state["state"], "uncertain")
+                self.assertEqual(len(state["attempts"]), 1)
+
+    def test_closure_reconciliation_never_polls_unsafe_or_terminal_failure(self):
+        base = {"sealed": True, "all_closed": False, "sequence": 1,
+                "requests": [{"terminal": False, "close_error": False, "local_stream_closed": False}]}
+        cases = [({**base, "sealed": False}, self.result(), {}),
+                 (base, {**self.result(), "cleanup": {}}, {}),
+                 (base, {**self.result(), "worker_report": {}}, {}),
+                 (base, self.result(), {"tool_names": ("Write",)}),
+                 (base, self.result(), {"report_exists": True}),
+                 ({**base, "requests": [{"terminal": True, "close_error": True,
+                                         "local_stream_closed": False}]}, self.result(), {}),
+                 ({**base, "requests": [{"terminal": True, "close_error": False,
+                                         "local_stream_closed": False}]}, self.result(), {})]
+        for activity, result, options in cases:
+            with self.subTest(activity=activity, options=options), \
+                 mock.patch.object(retry.time, "sleep") as sleep, \
+                 mock.patch.object(retry.liveness_store, "snapshot") as snapshot:
+                observed, _ = retry.reconcile_stream_closure("fixture", "nonce", result,
+                    {"status": "timeout"}, activity, remaining=lambda: 30, **options)
+                self.assertIs(observed, activity)
+                sleep.assert_not_called()
+                snapshot.assert_not_called()
 
 
 if __name__ == "__main__":

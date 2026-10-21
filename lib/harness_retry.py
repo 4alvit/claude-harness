@@ -1,10 +1,11 @@
-"""One optional fresh retry of a frozen, locally closed read-only task."""
+"""Bounded fresh retries of a frozen, locally closed read-only task."""
 from __future__ import annotations
 
 import argparse
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import random
@@ -28,6 +29,8 @@ EVIDENCE = tuple("mcp__evidence__" + name for name in ("evidence_index", "eviden
 REPORT = "mcp__reporting__report_result"
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
 CLEANUP_RESERVE_SECONDS = 15
+RUNNER_CLEANUP_SECONDS = 12
+STREAM_RECONCILIATION_SECONDS = 3
 
 
 def write(path, value):
@@ -151,7 +154,7 @@ def runtime_snapshot(root, profile):
     return {str(p): digest_file(p, limit=512 * 1024 * 1024)[0] for p in sorted(set(paths))}
 
 
-def eligible(result, status, activity, *, report_exists=False, tool_names=()):
+def eligible(result, status, activity, *, report_exists=False, tool_names=(), allow_wall_clock=False):
     """Uncertain closure, accepted output or any unknown tool forbids replay."""
     if report_exists or result.get("worker_report") is not None:
         return False, "report_already_present"
@@ -170,17 +173,90 @@ def eligible(result, status, activity, *, report_exists=False, tool_names=()):
                 or not isinstance(verification.get("sources"), list)):
             return False, "invalid_report_or_evidence"
     liveness, cleanup = result.get("liveness"), result.get("cleanup")
+    timeout_reasons = {"first_output_timeout", "output_idle_timeout"}
+    if allow_wall_clock:
+        timeout_reasons.add("wall_clock")
     if (result.get("status") != "timeout" or status.get("status") != "timeout"
-            or not isinstance(liveness, dict) or liveness.get("timeout_reason") not in
-            {"first_output_timeout", "output_idle_timeout"}):
+            or not isinstance(liveness, dict) or liveness.get("timeout_reason") not in timeout_reasons):
         return False, "not_a_liveness_timeout"
     if not isinstance(cleanup, dict) or cleanup.get("owned_group_stopped") is not True:
         return False, "worker_group_closure_unverified"
-    if activity.get("sealed") is not True or activity.get("all_closed") is not True:
-        return False, "local_stream_closure_unverified"
     if any(name not in {*EVIDENCE, REPORT} for name in tool_names):
         return False, "unexpected_tool"
+    if activity.get("sealed") is not True or activity.get("all_closed") is not True:
+        return False, "local_stream_closure_unverified"
     return True, "eligible_read_only_retry"
+
+
+def reconcile_stream_closure(run_id, nonce, result, status, activity, *, remaining,
+                             report_exists=False, tool_names=(), allow_wall_clock=False,
+                             on_wait=None, root=ROOT):
+    """Allow the separate proxy to publish a late close acknowledgement.
+
+    Only a sealed, otherwise retry-eligible attempt can wait. Terminal stream
+    receipts are immutable: a close failure is final, never something to poll
+    away. Historical runner receipts are not rewritten by reconciliation.
+    """
+    _, reason = eligible(result, status, activity, report_exists=report_exists,
+                         tool_names=tool_names, allow_wall_clock=allow_wall_clock)
+    if reason != "local_stream_closure_unverified" or activity.get("sealed") is not True:
+        return activity, None
+    started = time.monotonic()
+    limit = min(STREAM_RECONCILIATION_SECONDS, max(0, remaining()))
+    initial_sequence = activity.get("sequence")
+    waiting = False
+    while not activity["all_closed"]:
+        rows = activity.get("requests", [])
+        if (not rows or any(row.get("close_error") is True
+                          or row.get("terminal") is True and row.get("local_stream_closed") is not True
+                          for row in rows)):
+            break
+        delay = min(limit - (time.monotonic() - started), remaining(), 0.05)
+        if delay <= 0 or (root / ".runs" / run_id / "worker-report.json").exists():
+            break
+        if not waiting:
+            waiting = True
+            if on_wait is not None:
+                on_wait()
+        time.sleep(delay)
+        read_budget = min(1, limit - (time.monotonic() - started), remaining())
+        if read_budget <= 0:
+            break
+        activity = liveness_store.snapshot(run_id, nonce, root=root, lock_timeout=read_budget)
+        if activity.get("sealed") is not True:
+            break
+    receipt = {"waited_seconds": time.monotonic() - started, "limit_seconds": limit,
+               "initial_sequence": initial_sequence, "final_sequence": activity.get("sequence"),
+               "all_closed": activity.get("all_closed") is True,
+               "activity_sha256": hashlib.sha256(json.dumps(activity, sort_keys=True,
+                                                             allow_nan=False).encode()).hexdigest()}
+    return activity, receipt
+
+
+def observed_attempt_timeout(status, record, *, remaining):
+    """Require a real capped worker timeout, never merely a caller's retry flag.
+
+    The controller's monotonic elapsed time corroborates the retained runner
+    receipt. A timeout at the shared deadline has no fresh-attempt authority.
+    """
+    worker_timeout = status.get("worker_timeout_seconds")
+    liveness = status.get("liveness")
+    return (record.get("deadline_kind") == "attempt" and remaining > 0
+            and record.get("returncode") == 124 and status.get("exit_code") == 124
+            and isinstance(liveness, dict) and liveness.get("timeout_reason") == "wall_clock"
+            and status.get("timeout_seconds") == record.get("timeout_seconds")
+            and status.get("dispatch_deadline") == record.get("deadline")
+            and type(worker_timeout) in (int, float) and math.isfinite(worker_timeout)
+            and 0 < worker_timeout <= record["timeout_seconds"]
+            and record.get("elapsed_seconds", 0) >= record["timeout_seconds"] - 0.05)
+
+
+def exhausted_budget(budget):
+    """Do not launch a fresh worker when its shared admission is exhausted."""
+    for name in ("dispatches", "tool_calls", "tool_output_bytes"):
+        if budget["used"][name] >= budget["limits"][name]:
+            return name
+    return None
 
 
 def transcript_tools(path):
@@ -222,10 +298,12 @@ def parser():
     p.add_argument("--only-tools", default=",".join(EVIDENCE))
     p.add_argument("--proxy-port", type=int, default=18082)
     p.add_argument("--timeout", type=run_liveness.duration, default=1200)
+    p.add_argument("--attempt-timeout", type=run_liveness.duration,
+                   help="Optional cap per attempt within the conserved total deadline")
     p.add_argument("--first-output-timeout", type=run_liveness.duration, required=True)
     p.add_argument("--idle-output-timeout", type=run_liveness.duration, required=True)
     p.add_argument("--max-turns", type=positive, default=20, help="Conserved total, split between attempts")
-    p.add_argument("--max-retries", type=int, choices=(0, 1), default=0)
+    p.add_argument("--max-retries", type=int, choices=range(4), default=0)
     p.add_argument("--max-dispatches", type=positive, default=20)
     p.add_argument("--max-tool-calls", type=positive, default=20)
     p.add_argument("--max-tool-output-bytes", type=positive, default=65536)
@@ -296,7 +374,10 @@ def main(argv=None, *, root=ROOT):
         max_tool_output_bytes=args.max_tool_output_bytes, root=root)
     binding_file = directory / "binding.json"
     write(binding_file, {"nonce": nonce, "controller_binding": binding})
-    state = {"version": 1, "retry_id": identity, "state": "prepared", "deadline": deadline,
+    state = {"version": 1, "retry_id": identity, "state": "prepared", "phase": "prepared", "deadline": deadline,
+             "started_at": started, "updated_at": time.time(), "controller_pid": os.getpid(),
+             "total_timeout_seconds": args.timeout, "attempt_timeout_seconds": args.attempt_timeout,
+             "backoff_seconds": None, "next_retry_at": None, "last_timeout_reason": None,
              "worker_deadline": worker_deadline, "cleanup_reserve_seconds": CLEANUP_RESERVE_SECONDS,
              "model": selection["fcc_model"], "lease": lease_binding,
              "capacity": {"context_length": lease["context_length"],
@@ -306,16 +387,22 @@ def main(argv=None, *, root=ROOT):
              "tools": selected, "max_retries": args.max_retries, "max_turns": args.max_turns,
              "turns_reserved_per_attempt": per_attempt_turns, "attempts": [],
              "remote_completion_verified": False, "independently_accepted": False}
-    write(directory / "controller.json", state)
+    def persist():
+        state.update(phase=state["state"], updated_at=time.time())
+        write(directory / "controller.json", state)
+
+    persist()
     current = None
     previous_term = signal.getsignal(signal.SIGTERM)
+    previous_int = None
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     try:
         for index in range(attempt_count):
-            if remaining_worker() <= 0:
+            if remaining_worker() < 0.1:
                 state.update(state="deadline", stop_reason="total_deadline")
                 break
             if source_snapshot(workdir) != source or runtime_snapshot(root, args.profile) != runtime or read_bytes(task, 1_000_000) != raw:
+                state["stop_reason"] = "frozen_inputs_changed"
                 raise ValueError("Frozen retry inputs changed")
             model_policy.temporary.verify_binding(lease_binding)
             if index:
@@ -327,20 +414,29 @@ def main(argv=None, *, root=ROOT):
                                state["attempts"][-1]["receipt_hashes"].items())):
                     state.update(state="stopped", stop_reason="prior_attempt_changed_during_backoff")
                     break
+            state["budget"] = liveness_store.budget_snapshot(binding, root=root)
+            exhausted = exhausted_budget(state["budget"])
+            if exhausted:
+                state.update(state="stopped", stop_reason="shared_budget_exhausted:" + exhausted)
+                break
             run_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
             record = {"run_id": run_id, "parent_run_id": state["attempts"][-1]["run_id"] if index else None,
-                      "state": "reserved", "turns_reserved": per_attempt_turns}
+                      "attempt_number": index + 1, "state": "reserved", "turns_reserved": per_attempt_turns}
             state["attempts"].append(record)
-            state["state"] = "running"
-            write(directory / "controller.json", state)  # uncertain launch is never replayed
+            state.update(state="running", backoff_seconds=None, next_retry_at=None)
+            persist()  # uncertain launch is never replayed
             remaining = remaining_worker()
-            if remaining <= 0:
+            if remaining < 0.1:
                 state.update(state="deadline", stop_reason="total_deadline")
                 break
-            child_deadline = min(worker_deadline, time.time() + remaining)
+            attempt_timeout = min(remaining, args.attempt_timeout or remaining)
+            child_deadline = min(worker_deadline, time.time() + attempt_timeout)
+            record.update(timeout_seconds=attempt_timeout, deadline=child_deadline,
+                          deadline_kind="attempt" if args.attempt_timeout is not None
+                          and args.attempt_timeout < remaining and child_deadline < worker_deadline else "total")
             command = [sys.executable, str(root / "bin/harness"), "run", "--backend", "fcc",
                        "--run-id", run_id, "--profile", args.profile, "--model", selection["fcc_model"],
-                       "--workdir", str(workdir), "--task-file", str(task), "--timeout", str(remaining),
+                       "--workdir", str(workdir), "--task-file", str(task), "--timeout", str(attempt_timeout),
                        "--deadline", str(child_deadline), "--max-turns", str(per_attempt_turns),
                        "--proxy-port", str(args.proxy_port), "--first-output-timeout", str(args.first_output_timeout),
                        "--idle-output-timeout", str(args.idle_output_timeout),
@@ -348,63 +444,132 @@ def main(argv=None, *, root=ROOT):
             command += ["--report-only"] if args.report_only else ["--only-tools", ",".join(selected)]
             write(directory / f"attempt-{index + 1}-command.json", {"argv": command})
             with (directory / f"attempt-{index + 1}.log").open("wb") as log:
+                attempt_started = time.monotonic()
+                record["started_at"] = time.time()
+                persist()
                 current = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
                                            start_new_session=True, env=child_environment)
                 record.update(state="started", launcher_pid=current.pid)
-                write(directory / "controller.json", state)
+                persist()
                 try:
-                    current.wait(timeout=max(0.1, min(deadline - time.time(),
-                                                      monotonic_deadline - time.monotonic())))
+                    current.wait(timeout=max(0.1, min(deadline - time.time() - RUNNER_CLEANUP_SECONDS,
+                        monotonic_deadline - time.monotonic() - RUNNER_CLEANUP_SECONDS,
+                        attempt_timeout + RUNNER_CLEANUP_SECONDS)))
                 except subprocess.TimeoutExpired:
-                    current.terminate()
-                    current.wait(timeout=8)
+                    state["stop_reason"] = "runner_closure_deadline"
                     raise ValueError("Controller deadline reached before verified runner closure")
-            record.update(state="finished", returncode=current.returncode)
+            record.update(state="finished", returncode=current.returncode, finished_at=time.time(),
+                          elapsed_seconds=time.monotonic() - attempt_started)
             current = None
             run = root / ".runs" / run_id
             result, status = read(run / "result.json"), read(run / "status.json")
             if status.get("run_id") != run_id or result.get("run_id") != run_id:
                 raise ValueError("Retained run identity differs")
-            if (status.get("model") != selection["fcc_model"] or result.get("model") != selection["fcc_model"]
+            if (not isinstance(result.get("status"), str)
+                    or status.get("model") != selection["fcc_model"] or result.get("model") != selection["fcc_model"]
                     or status.get("status") != result.get("status")):
                 raise ValueError("Retained run model or status differs")
             activity = liveness_store.snapshot(run_id, nonce, root=root)
+            wall_clock_observed = observed_attempt_timeout(status, record, remaining=remaining_worker())
+            tool_names = transcript_tools(run / "stdout.jsonl")
+            receipt_hashes = {name: digest_file(run / name)[0] for name in
+                              ("result.json", "status.json", "stdout.jsonl")}
+            if index + 1 < attempt_count:
+                def waiting_for_stream():
+                    state["state"] = "closing"
+                    record["state"] = "closing"
+                    persist()
+                activity, reconciliation = reconcile_stream_closure(
+                    run_id, nonce, result, status, activity, remaining=remaining_worker,
+                    report_exists=(run / "worker-report.json").exists(), tool_names=tool_names,
+                    allow_wall_clock=wall_clock_observed, on_wait=waiting_for_stream, root=root)
+                if reconciliation is not None:
+                    record["closure_reconciliation"] = reconciliation
+                    if any(digest_file(run / name)[0] != digest for name, digest in receipt_hashes.items()):
+                        state["stop_reason"] = "attempt_receipts_changed"
+                        raise ValueError("Runner receipts changed during stream closure reconciliation")
+                state["state"], record["state"] = "running", "finished"
             permitted, reason = eligible(result, status, activity,
                 report_exists=(run / "worker-report.json").exists(),
-                tool_names=transcript_tools(run / "stdout.jsonl"))
+                tool_names=tool_names, allow_wall_clock=wall_clock_observed)
+            timeout_reason = (result["liveness"].get("timeout_reason")
+                              if isinstance(result.get("liveness"), dict) else None)
+            if timeout_reason == "wall_clock" and not wall_clock_observed and reason == "not_a_liveness_timeout":
+                reason = "total_deadline" if record["deadline_kind"] == "total" or remaining_worker() <= 0 else "attempt_timeout_unverified"
+            if timeout_reason:
+                state["last_timeout_reason"] = timeout_reason
             record.update(status=result["status"], retry_eligible=permitted, retry_reason=reason,
+                          timeout_reason=timeout_reason, attempt_timeout_verified=wall_clock_observed,
                           local_streams_closed=activity["all_closed"],
-                          receipt_hashes={name: digest_file(run / name)[0] for name in
-                                         ("result.json", "status.json", "stdout.jsonl")})
+                          receipt_hashes=receipt_hashes)
             state["budget"] = liveness_store.budget_snapshot(binding, root=root)
-            write(directory / "controller.json", state)
+            persist()
             if result["status"] == "completed":
                 state.update(state="completed", stop_reason="runner_completed_not_independent_acceptance")
                 break
             if not permitted or index + 1 == attempt_count:
-                state.update(state="stopped", stop_reason=reason if not permitted else "retry_limit")
+                state.update(state="deadline" if reason == "total_deadline" else "stopped",
+                             stop_reason=reason if not permitted else "retry_limit")
                 break
-            delay = args.backoff + random.SystemRandom().uniform(0, min(1, args.backoff / 2))
+            exhausted = exhausted_budget(state["budget"])
+            if exhausted:
+                state.update(state="stopped", stop_reason="shared_budget_exhausted:" + exhausted)
+                break
+            delay = min(30, args.backoff * (2 ** index) + random.SystemRandom().uniform(0, min(1, args.backoff / 2)))
             if delay >= remaining_worker():
                 state.update(state="deadline", stop_reason="backoff_exceeds_total_deadline")
                 break
             record["backoff_seconds"] = delay
-            write(directory / "controller.json", state)
+            state.update(state="backoff", backoff_seconds=delay, next_retry_at=time.time() + delay)
+            persist()
             time.sleep(delay)
     except (KeyboardInterrupt, OSError, ValueError, subprocess.SubprocessError) as error:
+        cancelled = isinstance(error, KeyboardInterrupt)
+        # Repeated Ctrl-C/SIGTERM must not interrupt the only cleanup attempt.
+        previous_int = signal.getsignal(signal.SIGINT)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        if cancelled:
+            state.update(state="cancelling", stop_reason="cancellation_requested")
+            persist()
         if current is not None and current.poll() is None:
-            current.terminate()
             try:
-                current.wait(timeout=8)
-            except subprocess.TimeoutExpired:
+                current.terminate()
+                current.wait(timeout=max(0.01, min(RUNNER_CLEANUP_SECONDS,
+                    deadline - time.time(), monotonic_deadline - time.monotonic())))
+            except (OSError, subprocess.TimeoutExpired):
                 # Keep uncertain evidence: never launch another child.
                 pass
-        state.update(state="uncertain", stop_reason=type(error).__name__)
-        write(directory / "controller.json", state)
-        raise
+        closure_verified = not state["attempts"]
+        try:
+            if state["attempts"] and (current is None or current.poll() is not None):
+                last = state["attempts"][-1]
+                run = root / ".runs" / last["run_id"]
+                terminal = read(run / "result.json")
+                activity = liveness_store.snapshot(last["run_id"], nonce, root=root)
+                closure_verified = (terminal.get("run_id") == last["run_id"]
+                    and terminal.get("model") == selection["fcc_model"]
+                    and terminal.get("cleanup", {}).get("owned_group_stopped") is True
+                    and activity["sealed"] is True and activity["all_closed"] is True)
+                if closure_verified:
+                    last.update(state="finished", status=terminal.get("status"),
+                                finished_at=time.time(), local_streams_closed=True)
+        except (OSError, ValueError, AttributeError):
+            closure_verified = False
+        state.update(state="cancelled" if cancelled and closure_verified else "uncertain",
+                     stop_reason=state.get("stop_reason", type(error).__name__),
+                     local_closure_verified=closure_verified)
+        persist()
+        if not cancelled:
+            raise
     finally:
-        signal.signal(signal.SIGTERM, previous_term)
-        write(directory / "controller.json", state)
+        try:
+            state.update(backoff_seconds=None, next_retry_at=None, finished_at=time.time())
+            persist()
+        finally:
+            signal.signal(signal.SIGTERM, previous_term)
+            if previous_int is not None:
+                signal.signal(signal.SIGINT, previous_int)
     print(json.dumps({"retry_id": identity, "state": state["state"], "attempts": state["attempts"],
                       "path": str(directory), "independently_accepted": False}))
-    return 0 if state["state"] == "completed" else 2
+    return 0 if state["state"] == "completed" else 130 if state["state"] == "cancelled" else 2
