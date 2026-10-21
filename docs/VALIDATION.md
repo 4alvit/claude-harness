@@ -1,5 +1,38 @@
 # Validation records
 
+## 2026-10-20 — on-demand REA guided prompts
+
+The optional REA package is pinned to **6.7.0**, upstream skill version **42**
+and **207** operations. All six official guided prompts are available through
+`rea_prompt` and the standard MCP prompt/completion methods. Catalog and
+runtime-source hashes are checked before use; the installer checks both the
+static and extended adapters. No new JavaScript source is added to the harness.
+The four wrapper schemas total **3,209 UTF-8 bytes**; ordinary profiles do not
+include REA. This measures schema text, not the complete model request.
+
+Validation on Apple Silicon macOS:
+
+- The native core suite completed **572 tests: 563 passed and nine optional
+  skips**, in 75.468 seconds (`bash scripts/test-native.sh -q`).
+- The installed-REA adapter/transport/integration/static lane passed **73 tests**
+  in 26.079 seconds with `HARNESS_TEST_REA=1`.
+- After moving runtime-source verification ahead of process creation, all **31
+  prompt/extended tests** passed in 7.673 seconds. A final prompt-only check,
+  including malformed-response retention, passed **11 tests** in 2.374 seconds.
+  These focused counts overlap; they are not additional unique tests.
+- All six prompts rendered from the actual package without opening a target.
+  Cold completion returned an empty list. Native stdio discovery, retrieval and
+  completion also passed. Exact retention, Unicode paging, argument validation,
+  catalog/source tampering, quotas and failure without replay were exercised.
+- The existing static JavaScript fixture path passed with the upgraded package;
+  it did not execute the fixture application. The maintained skill validated,
+  Markdown links checked without issues, and `git diff --check` passed.
+
+These checks establish the prompt integration and the tested adapter paths.
+They do not certify every operation, external analysis engine, live device,
+paid application or model's interpretation of the guidance. See
+[the prompt guide](REA_PROMPTS.md) for installation, examples and limitations.
+
 ## 2026-10-20 — bounded liveness observation and one read-only retry
 
 The opt-in [output watchdogs and retry controller](RUN_LIVENESS.md) passed a

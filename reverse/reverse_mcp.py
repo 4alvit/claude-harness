@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 from operation_contracts import dumps, parse_json, validate
 
-VERSION = "6.4.0"
+VERSION = "6.7.0"
 MAX_FILES, MAX_TREE, MAX_RESULT = 2000, 16 * 1024**2, 32 * 1024**2
 MAX_OPERATIONS, MAX_RESPONSE, MAX_TOTAL_OUTPUT = 8, 16384, 256 * 1024
 TIMEOUT = 90
@@ -158,8 +158,8 @@ def runtime():
     lock = parse_json(read_regular(ROOT / "reverse/package-lock.json", 1024**2))
     pin = lock["packages"]["node_modules/rea-agents"]
     if metadata.get("version") != VERSION or pin.get("version") != VERSION or pin.get("integrity") != (
-            "sha512-Vj1zWfSlna5bphGoaoI/TcVBuYvze9u+OyPC3Shz8YkBqaCTqB4COnnRoX7XDwMpwI24ZlFEel2yEj0k8LTWEQ=="):
-        raise ValueError("REA installation or lock does not match reviewed 6.4.0; use npm ci in reverse/")
+            "sha512-yhIx2ioJYYT1C/tONfYeitC6LhnKmCh+ZwRUOgYuhSc733lGhkkt73zhug9WmLgxoMdKuqIYGCoBfD4fXkOhFw=="):
+        raise ValueError("REA installation or lock does not match reviewed 6.7.0; use npm ci in reverse/")
     node = shutil.which("node")
     if not node:
         raise ValueError("Node.js is required")
