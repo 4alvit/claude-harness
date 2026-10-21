@@ -8,6 +8,13 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 
 ## Unreleased — terminal console and bounded retry attempts
 
+- Reserve part of the existing time, turn and dispatch budget for one report-only
+  completion from verified source reads. Keep the original failure immutable,
+  validate citations independently, and display a separate `reported` outcome
+  without promoting it to task acceptance.
+- Track cancellation before response headers and non-success HTTP cleanup using
+  per-request owned temporary transports. Await local cleanup before sealing its
+  receipt; preserve uncertainty after close failure or interruption.
 - Add a live terminal console for read-only FCC tasks and observation of existing
   native/FCC runs. Show attempts, remaining time, content-free activity, reports
   and stop reasons; keep model output separate from independent acceptance.

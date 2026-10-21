@@ -7,6 +7,7 @@ from contextvars import ContextVar
 import json
 import time
 
+import anyio
 import httpx2
 
 import temporary_model_policy as policy
@@ -14,6 +15,7 @@ import temporary_model_policy as policy
 _CURRENT = ContextVar("temporary_model_request", default=None)
 BASE_URLS = {"ollama_cloud": "https://ollama.com/v1", "open_router": "https://openrouter.ai/api/v1"}
 MAX_REQUEST_BYTES = 24 * 1024 * 1024
+CLOSE_TIMEOUT_SECONDS = 3
 OPENROUTER_ROUTING = {"allow_fallbacks": False, "require_parameters": True,
                       "max_price": {"prompt": 0, "completion": 0, "request": 0, "image": 0}}
 
@@ -72,8 +74,10 @@ def enforce_reasoning_policy(value, route):
 
 
 class _ExpiringStream(httpx2.AsyncByteStream):
-    def __init__(self, stream, binding, *, metrics=None, activity_callback=None):
+    def __init__(self, stream, binding, *, metrics=None, activity_callback=None,
+                 owned_transport=None, on_closed=None):
         self.stream, self.binding = stream, binding
+        self.owned_transport, self.on_closed = owned_transport, on_closed
         self.metrics = metrics if metrics is not None else {}
         self.activity_callback = activity_callback
         self._close_finished = self._close_failed = False
@@ -98,31 +102,62 @@ class _ExpiringStream(httpx2.AsyncByteStream):
             await self.aclose()
 
     async def aclose(self):
-        async with self._close_lock:
-            if self._close_finished:
-                return
-            try:
-                await self.stream.aclose()
-            except BaseException:
-                self._close_failed = True
-                self.metrics["temporary_local_stream_close_error"] = True
-                raise
-            else:
-                self._close_finished = True
-                self.metrics["temporary_local_stream_closed"] = not self._close_failed
-            finally:
-                if self.activity_callback is not None:
-                    self.activity_callback()
+        if self._close_finished:
+            return
+        resources = [value for value in (self.stream, self.owned_transport) if value is not None]
+        if not resources:
+            # A borrowed transport cancelled before headers has no owned
+            # resource to close. Its caller must retain unknown closure.
+            if self.on_closed is not None:
+                self.on_closed(self)
+            return
+        try:
+            # ASGI disconnect cancellation must allow this same task to finish
+            # bounded cleanup before middleware records a terminal receipt.
+            # No detached shield task may change that receipt afterwards.
+            with anyio.CancelScope(shield=True):
+                async with asyncio.timeout(CLOSE_TIMEOUT_SECONDS):
+                    async with self._close_lock:
+                        if self._close_finished:
+                            return
+                        failure = None
+                        for resource in resources:
+                            try:
+                                await resource.aclose()
+                            except BaseException as error:
+                                failure = failure or error
+                                if isinstance(error, asyncio.CancelledError):
+                                    break
+                        if failure is not None:
+                            raise failure
+                        self._close_finished = True
+                        self.metrics["temporary_local_stream_closed"] = not self._close_failed
+                        if self.on_closed is not None:
+                            self.on_closed(self)
+        except BaseException:
+            self._close_failed = True
+            self.metrics.update(temporary_local_stream_close_error=True, temporary_local_stream_closed=False)
+            raise
+        finally:
+            if self.activity_callback is not None:
+                self.activity_callback()
 
 
 class TemporaryTransport(httpx2.AsyncBaseTransport):
-    def __init__(self, lease, *, transport=None):
+    def __init__(self, lease, *, transport=None, transport_factory=None):
+        if transport is not None and transport_factory is not None:
+            raise ValueError("Choose a borrowed transport or an owned transport factory")
         self.lease = lease
-        self.transport = transport if transport is not None else httpx2.AsyncHTTPTransport(trust_env=False, retries=0)
+        self.transport = transport
+        # Temporary routes trade cross-request TLS/pool reuse for explicit
+        # ownership even when cancellation happens before response headers.
+        self._transport_factory = transport_factory or (lambda: httpx2.AsyncHTTPTransport(trust_env=False, retries=0))
+        self._active = set()
+        self._closed = False
 
     async def handle_async_request(self, request):
         current = _CURRENT.get()
-        if current is None or current["binding"]["lease_id"] != self.lease["lease_id"]:
+        if self._closed or current is None or current["binding"]["lease_id"] != self.lease["lease_id"]:
             return _failure()
         metrics = current["metrics"]
         if metrics["temporary_attempt_count"]:
@@ -165,25 +200,42 @@ class TemporaryTransport(httpx2.AsyncBaseTransport):
         headers = [(key, value) for key, value in request.headers.multi_items()
                    if key.lower() not in {"content-length", "transfer-encoding", "cookie"}]
         request = httpx2.Request(request.method, request.url, headers=headers, content=bytes(raw), extensions=request.extensions)
+        transport = self.transport if self.transport is not None else self._transport_factory()
+        resources = _ExpiringStream(None, current["binding"], metrics=metrics,
+                                    activity_callback=current["activity_callback"],
+                                    owned_transport=transport if self.transport is None else None,
+                                    on_closed=self._active.discard)
+        self._active.add(resources)
         metrics.update(temporary_attempt_count=1, temporary_dispatch_observed=True, temporary_transport_status="dispatched")
         if policy.requested_reasoning_effort(lease) is not None:
             metrics["temporary_wire_reasoning_effort"] = value["reasoning_effort"]
-        if current["activity_callback"] is not None:
-            current["activity_callback"]()
         try:
+            if current["activity_callback"] is not None:
+                current["activity_callback"]()
             async with asyncio.timeout(min(policy.header_timeout_seconds(lease), remaining)):
-                response = await self.transport.handle_async_request(request)
-        except (httpx2.HTTPError, TimeoutError):
-            metrics["temporary_transport_status"] = "network_error"
-            return _failure()
+                response = await transport.handle_async_request(request)
+        except BaseException as error:
+            if isinstance(error, (httpx2.HTTPError, TimeoutError)):
+                metrics["temporary_transport_status"] = "network_error"
+            try:
+                await resources.aclose()
+            except BaseException as cleanup_error:
+                if isinstance(cleanup_error, asyncio.CancelledError) and not isinstance(error, asyncio.CancelledError):
+                    raise
+            if isinstance(error, (httpx2.HTTPError, TimeoutError)):
+                return _failure()
+            raise
+        resources.stream = response.stream
         metrics["temporary_http_status"] = response.status_code
         if not 200 <= response.status_code < 300:
             metrics["temporary_transport_status"] = "http_error"
-            await response.aclose()
+            await resources.aclose()
             return _failure()
         metrics["temporary_transport_status"] = "response_headers"
-        response.stream = _ExpiringStream(response.stream, current["binding"],
-                                          metrics=metrics, activity_callback=current["activity_callback"])
+        if response.is_closed:
+            await resources.aclose()
+            return response
+        response.stream = resources
         try:
             if current["activity_callback"] is not None:
                 current["activity_callback"]()
@@ -199,7 +251,20 @@ class TemporaryTransport(httpx2.AsyncBaseTransport):
         return response
 
     async def aclose(self):
-        await self.transport.aclose()
+        self._closed = True
+        failure = None
+        for resources in tuple(self._active):
+            try:
+                await resources.aclose()
+            except BaseException as error:
+                failure = failure or error
+        if self.transport is not None:
+            try:
+                await self.transport.aclose()
+            except BaseException as error:
+                failure = failure or error
+        if failure is not None:
+            raise failure
 
 
 def runtime_factory(settings, registry, *, leases=None):

@@ -80,6 +80,20 @@ class InstalledClaudeCatalogTests(unittest.TestCase):
             self.assertTrue(call["appended_system_prompt_present"], result)
             self.assertNotIn("evidence_contract", call["reporting_schemas"][0]["properties"])
 
+    def test_report_completion_uses_only_reporting_then_acknowledgement(self):
+        payload = {"outcome": "partial", "summary": "Synthetic frozen source review; no new actions.",
+                   "evidence": ['{"source_id":"source-fixture","byte_start":0,"byte_end":8}'],
+                   "changes": [], "blockers": ["Original task timed out; review remains independent."]}
+        result = self.check([], bare=True, isolated_context=True,
+                            reporting_evidence=False, reporting_payload=payload)
+        self.assertEqual(result["init_tools"], ["mcp__reporting__report_result"])
+        self.assertEqual(len(result["provider_calls"]), 2, result)
+        self.assertEqual(len(result["tool_results"]), 1, result)
+        self.assertFalse(result["tool_results"][0]["is_error"], result)
+        self.assertFalse(result["write_created"], result)
+        self.assertIsNotNone(result["stored_report"], result)
+        self.assertEqual(result["stored_report"]["report"]["summary"], payload["summary"])
+
     def test_reviewed_bare_mode_omits_write_even_when_explicitly_selected(self):
         # This detects the installed release's behavior that originally escaped
         # mocked runner checks. A future CLI fix requires reviewing this contract.

@@ -243,6 +243,19 @@ class RunnerTests(unittest.TestCase):
                 self.assertNotEqual(rejected.returncode, 0)
                 self.assertIn("report-only requires", json.loads(rejected.stdout)["error"])
 
+    def test_evidence_report_only_preserves_profile_with_zero_task_tools(self):
+        process, result = self.run_task("structured", "--profile", "evidence", "--report-only", "--max-turns", "3")
+        self.assertEqual(process.returncode, 0, result)
+        self.assertEqual(result["profile"], "evidence")
+        self.assertEqual(result["permitted_tools"], [])
+        self.assertTrue(result["report_only"])
+        self.assertFalse(result["independently_accepted"])
+        config = json.loads((Path(result["artifacts"]) / "mcp.run.json").read_text())
+        self.assertEqual(set(config["mcpServers"]), {"reporting"})
+        args = json.loads((self.root / "received.json").read_text())["argv"]
+        self.assertEqual(args[args.index("--tools") + 1], "")
+        self.assertEqual(args[args.index("--allowedTools") + 1], "mcp__reporting__report_result")
+
     def test_narrow_full_starts_only_required_servers_and_accepts_text_model(self):
         process, result = self.run_task("success", "--profile", "full", "--only-tools", "Read", "--model", "north")
         self.assertEqual(process.returncode, 0)

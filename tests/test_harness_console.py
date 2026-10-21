@@ -123,6 +123,14 @@ class ConsoleTests(unittest.TestCase):
         self.assertIn("independent acceptance: not established", console.render(view))
         self.assertNotIn("SECRET_RESULT", console.render(view))
 
+    def test_completion_unavailable_has_safe_actionable_reason(self):
+        self.controller(completion={"state": "unavailable", "reason": "context_budget_exceeded"})
+        self.assertIn("exceeds the report context budget", console.render(self.view()))
+        self.controller(completion={"state": "unavailable", "reason": "SECRET_PROVIDER_MESSAGE"})
+        rendered = console.render(self.view())
+        self.assertIn("see retained receipt", rendered)
+        self.assertNotIn("SECRET_PROVIDER_MESSAGE", rendered)
+
     def test_no_private_bodies_or_metadata_leak(self):
         self.controller(source={"PRIVATE_FILENAME": "SECRET_HASH"}, task="SECRET_TASK",
                         stop_reason="SECRET_REASON", model="https://user:password@bad.example/key")
@@ -243,6 +251,28 @@ class ConsoleTests(unittest.TestCase):
         args.max_turns = 1
         with self.assertRaises(ValueError):
             console.retry_command(args, self.root, self.retry_id)
+
+    def test_completion_reserve_is_visible_and_short_tasks_do_not_enable_it(self):
+        args = console.parser().parse_args(self.run_args())
+        command = console.retry_command(args, self.root, self.retry_id)
+        self.assertEqual(command[command.index("--report-reserve-timeout") + 1], "90")
+        for extra in (("--timeout", "45"), ("--no-report-completion",), ("--report-only",)):
+            args = console.parser().parse_args(self.run_args(*extra))
+            self.assertNotIn("--report-reserve-timeout", console.retry_command(args, self.root, self.retry_id))
+        args = console.parser().parse_args(self.run_args("--max-retries", "3"))
+        with self.assertRaises(ValueError):
+            console.retry_command(args, self.root, self.retry_id)
+        self.controller(state="reporting", report_reserve_seconds=60)
+        value = self.view()
+        self.assertEqual(value["max_attempts"], 4)
+        self.assertIn("report-only synthesis", value["phase"])
+        self.assertIn("Report-only reserve:", console.render(value))
+        self.controller(state="reported", report_reserve_seconds=60,
+                        stop_reason="report_synthesis_completed_original_failed")
+        value = self.view()
+        self.assertTrue(value["terminal"])
+        self.assertIn("original task failure retained", value["phase"])
+        self.assertFalse(value["independently_accepted"])
         args.model = "paid-provider/model"
         with self.assertRaises(ValueError):
             console.retry_command(args, self.root, self.retry_id)
