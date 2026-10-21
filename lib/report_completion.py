@@ -79,6 +79,7 @@ def retained(root, run_id, nonce):
             or result.get("worker_report") is not None or result.get("report_error") is not None
             or status.get("report_error") is not None or result.get("model") != status.get("model")
             or not isinstance(result.get("cleanup"), dict)
+            or result["cleanup"].get("cleanup_complete", True) is not True
             or result["cleanup"].get("owned_group_stopped") is not True):
         raise ValueError("Completion requires a closed read-only evidence run without a report")
     transcript = checked_transcript(source, allowed)
@@ -190,6 +191,7 @@ def record(root, nonce, directory, receipt, completion_run_id):
                  and status.get("exit_code", 0) == 0 and result.get("report_error") is None
                  and status.get("report_error") is None
                  and isinstance(result.get("cleanup"), dict)
+                 and result["cleanup"].get("cleanup_complete", True) is True
                  and result["cleanup"].get("owned_group_stopped") is True
                  and activity["sealed"] is True and activity["all_closed"] is True)
     if completed and isinstance(report, dict):

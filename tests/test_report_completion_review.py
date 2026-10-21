@@ -107,6 +107,33 @@ class CompletionIndependentReviewTests(unittest.TestCase):
             completion.prepare(root, run_id, nonce, directory)
         self.assertFalse(directory.exists())
 
+    def test_explicit_unverified_source_cleanup_refuses_completion(self):
+        for cleanup_complete in (False, None, "true"):
+            with self.subTest(cleanup_complete=cleanup_complete):
+                root, run, run_id, _, nonce, _, _, result = self.fixture()
+                result["cleanup"]["cleanup_complete"] = cleanup_complete
+                (run / "result.json").write_text(json.dumps(result))
+                directory = root / "completion"
+                with self.assertRaisesRegex(ValueError, "closed read-only evidence run"):
+                    completion.prepare(root, run_id, nonce, directory)
+                self.assertFalse(directory.exists())
+
+    def test_explicit_unverified_child_cleanup_never_completes_report(self):
+        for cleanup_complete in (False, None, "true"):
+            with self.subTest(cleanup_complete=cleanup_complete):
+                fixture = self.fixture()
+                root, _, run_id, child_id, nonce, *_ = fixture
+                directory = root / "completion"
+                receipt = completion.prepare(root, run_id, nonce, directory)
+                child, _, result = self.child(fixture, directory, receipt)
+                result["cleanup"]["cleanup_complete"] = cleanup_complete
+                (child / "result.json").write_text(json.dumps(result))
+                recorded = completion.record(root, nonce, directory, receipt, child_id)
+                self.assertTrue(recorded["report_received"])
+                self.assertFalse(recorded["report_completed"])
+                self.assertFalse(recorded["citation_verification"]["claims_verified"])
+                self.assertFalse(recorded["independently_accepted"])
+
     def test_existing_report_and_mutated_retained_input_refuse_completion(self):
         root, run, run_id, _, nonce, *_ = self.fixture()
         directory = root / "completion"

@@ -214,10 +214,13 @@ class RetryTests(unittest.TestCase):
                                                 retry.RUNNER_CLEANUP_SECONDS)
 
     def test_failed_runner_cleanup_reports_ownership_uncertainty_without_retry(self):
-        result = {**self.result(), "status": "failed",
-                  "cleanup": {"cleanup_complete": False, "owned_group_stopped": False}}
-        self.assertEqual(retry.eligible(result, {"status": "failed"}, {"sealed": True, "all_closed": True}),
-                         (False, "worker_group_closure_unverified"))
+        for complete in (False, None, "true", 1):
+            for stopped in (False, True):
+                with self.subTest(cleanup_complete=complete, owned_group_stopped=stopped):
+                    result = {**self.result(), "status": "failed",
+                              "cleanup": {"cleanup_complete": complete, "owned_group_stopped": stopped}}
+                    self.assertEqual(retry.eligible(result, {"status": "failed"}, {"sealed": True, "all_closed": True}),
+                                     (False, "worker_group_closure_unverified"))
 
     def test_two_fresh_attempts_share_deadline_and_finite_budget(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -19,6 +19,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 import urllib.request
@@ -443,6 +444,11 @@ def inspect_processes(command, *, timeout=2):
 @contextmanager
 def cleanup_signals():
     """One bounded cleanup must not be interrupted into a second cleanup."""
+    if threading.current_thread() is not threading.main_thread():
+        # Library callers own the main thread's handlers; Python only delivers
+        # and permits changes to process signal handlers on that main thread.
+        yield
+        return
     previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
         for sig in previous:
