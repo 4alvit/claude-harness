@@ -71,6 +71,24 @@ adapter now rejects it. Six source/child completion subcases also reject
 explicit false, null or string cleanup flags. Independent review verified these
 failure paths and the new frozen implementation before repeating the full lanes.
 
+At signed runtime commit `2fcd134d0f861749089aaa7de609db67bba96424`, the complete
+native lane passed **640 tests: 631 passed and nine optional skips**, in
+**90.942 seconds**, using Homebrew Python 3.14.7 without FCC installed in that
+interpreter. This includes the previously failing evaluator cases. Independent
+review approved the compatibility change and verified that the installed
+runtime remained unchanged.
+
+The complete FCC fixture lane at the same signed runtime commit passed
+**2,032 tests: 2,023 passed and nine optional skips**, in **465.135 seconds**.
+The lane included Claude CLI **2.1.267** against inert loopback fixtures and
+the FCC converter, with the Python non-loopback network guard enabled. All
+106 files in the frozen runtime manifest still matched after both suites.
+The native and FCC counts overlap and must not be added together. A final
+independent documentation review found no blocking inaccuracies; the local
+documentation checker passed all 132 Markdown files. These results qualify
+the source change, not a newly installed runtime or a successful live model
+review. The historical microreview above remains unsuccessful.
+
 ## 2026-10-21 — owned cleanup and reserved report completion
 
 The follow-up closes a measured gap in the earlier console candidate: cancellation
