@@ -195,8 +195,37 @@ send**. Header, body and output timestamps are not raw provider arrival times
 or measured token-generation latency. `delivered_bytes` counts successful
 returns from the local ASGI send call, not acknowledgment that Claude consumed
 those bytes. Empty deltas and signatures do not count as model output.
-`local_stream_closed` requires the underlying temporary transport's awaited
-`aclose` to return; `remote_completion_verified` remains false.
+`local_stream_closed` requires successful awaited cleanup of the owned temporary
+request transport and, when present, its response stream;
+`remote_completion_verified` remains false. Each temporary-route request owns
+its transport, so cancellation while waiting for headers can close that request
+without closing another request's connection. Non-success HTTP responses use the
+same cleanup accounting. Cleanup failure or interruption remains unverified;
+the receipt is not made successful merely because a task was cancelled.
+
+## Optional completion from frozen evidence
+
+The lower-level controller enables this only with `--report-reserve-timeout SEC`.
+The [console](CONSOLE.md#finish-a-report-from-evidence-already-read) chooses a
+reserve automatically for ordinary evidence reviews. The reserve is subtracted
+from the shared task deadline. Three turns and two dispatches are reserved for
+one additional reporting run, using the same pinned model, evidence profile,
+lineage and overall deadline. At most three task attempts plus one completion
+run are allowed; enabling completion together with three retries is rejected.
+
+Verified source text from one safely closed failed attempt is replayed into a
+bounded, immutable snapshot. The completion worker receives no task tools and
+no earlier assistant narrative. Inputs are checked again before launch and
+acceptance. An existing or invalid report, changed inputs, unknown closure or
+insufficient budget prevents completion. The controller never retries this
+completion stage. The original failure and its artifacts remain unchanged.
+
+The separate completion receipt checks citation JSON against the original
+source receipts, not against invented reads in the new run. A completed, cleanly
+closed report with validated source citations is represented as `reported`,
+with controller exit code 2 and independent
+acceptance still false. These structural checks establish provenance, not
+correctness, exhaustive review or reproduction of a historical incident.
 
 ## Troubleshooting and interpretation
 

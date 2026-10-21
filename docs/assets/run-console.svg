@@ -1,27 +1,33 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="310" viewBox="0 0 1040 310" role="img" aria-labelledby="title desc">
-  <title id="title">Visible, bounded read-only task execution</title>
-  <desc id="desc">A frozen task enters preflight then a capped attempt. The run outcome and any retained report enter independent review. An eligible timeout requires confirmed local closure before a limited retry, with one shared overall budget.</desc>
-  <rect width="1040" height="310" rx="20" fill="#0f172a"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="400" viewBox="0 0 1040 400" role="img" aria-labelledby="title desc">
+  <title id="title">Visible execution with reserved report completion</title>
+  <desc id="desc">A frozen task enters preflight, a capped attempt and verified local cleanup. An eligible timeout can retry within the shared budget. Verified source reads can instead enter one reserved reporting stage with no task tools. Both paths require independent review and preserve the original outcome.</desc>
+  <rect width="1040" height="400" rx="20" fill="#0f172a"/>
+  <defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8" fill="#94a3b8"/></marker></defs>
   <g font-family="system-ui,sans-serif" fill="#f8fafc">
-    <text x="30" y="40" font-size="23" font-weight="700">See the work. Bound the retries. Verify the result.</text>
-    <text x="30" y="67" font-size="15" fill="#cbd5e1">One frozen task · one model route · one shared time and tool budget</text>
+    <text x="30" y="40" font-size="23" font-weight="700">Visible progress. Reserved report time. Separate acceptance.</text>
+    <text x="30" y="67" font-size="15" fill="#cbd5e1">One frozen task · one model route · one shared time and dispatch budget</text>
     <g stroke-width="2">
       <rect x="30" y="100" width="190" height="85" rx="12" fill="#164e63" stroke="#22d3ee"/>
       <rect x="270" y="100" width="210" height="85" rx="12" fill="#312e81" stroke="#a5b4fc"/>
       <rect x="530" y="100" width="220" height="85" rx="12" fill="#78350f" stroke="#fbbf24"/>
       <rect x="800" y="100" width="210" height="85" rx="12" fill="#064e3b" stroke="#34d399"/>
-      <path d="M220 142h45m215 0h45m225 0h45" stroke="#94a3b8"/>
-      <path d="M640 185v48H375v-42" fill="none" stroke="#fbbf24"/>
+      <rect x="530" y="250" width="310" height="85" rx="12" fill="#4a044e" stroke="#e879f9"/>
+      <path d="M220 142H263M480 142H523M750 142H793" stroke="#94a3b8" marker-end="url(#arrow)"/>
+      <path d="M585 185V217H375V191" fill="none" stroke="#94a3b8" marker-end="url(#arrow)"/>
+      <path d="M685 185V243M840 290H906V192" fill="none" stroke="#94a3b8" marker-end="url(#arrow)"/>
     </g>
     <g font-size="18" font-weight="650">
       <text x="48" y="131">Preflight</text><text x="288" y="131">Bounded attempt</text>
-      <text x="548" y="131">Closure + outcome</text><text x="818" y="131">Review evidence</text>
+      <text x="548" y="131">Verified cleanup</text><text x="818" y="131">Review evidence</text>
+      <text x="548" y="280">One report-only completion</text>
     </g>
     <g font-size="14" fill="#e2e8f0">
       <text x="48" y="158">Source and route hashes</text><text x="288" y="158">Activity is visible</text>
-      <text x="548" y="158">No report? Check retry.</text><text x="818" y="158">Acceptance is separate</text>
-      <text x="393" y="224" fill="#fde68a">Eligible timeout only</text>
-      <text x="30" y="278">Default: 20 min total · 5 min per attempt · up to 2 retries · Ctrl-C requests cleanup</text>
+      <text x="548" y="158">Uncertainty stops work</text><text x="818" y="158">Acceptance is separate</text>
+      <text x="300" y="241" fill="#fde68a">Eligible retry only</text>
+      <text x="706" y="226" fill="#f5d0fe">Verified reads</text>
+      <text x="548" y="307">Frozen bytes · zero task tools</text>
+      <text x="30" y="365">Default: 20 min total · 5 min attempt cap · 90 sec reserved for reporting · Ctrl-C requests cleanup</text>
     </g>
   </g>
 </svg>

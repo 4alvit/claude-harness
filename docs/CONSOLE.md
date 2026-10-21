@@ -28,6 +28,13 @@ not production application code. The expected finding is described in the
 answer. Running it makes a real request to the selected provider. Model
 availability and free-promotion expiry remain separate from the test result.
 
+For a real source review, use the [multi-file task template](examples/console-review/multi-file-task.txt).
+Replace both uppercase placeholders before dispatch. Freeze only the relevant
+files at known Git commits, retain their hashes, and put the task outside that
+snapshot. One index call selects one file; reading a file larger than 8,192 bytes
+requires several pages. A full read establishes source coverage, not a complete
+diagnosis or proof that a previously reported runtime incident is resolved.
+
 Use `--proxy-port PORT` for an already configured, owned proxy on another port.
 The console does not create providers, install dependencies, change billing,
 start services, or silently switch models. `run` currently requires the FCC
@@ -47,7 +54,8 @@ metadata are filtered. Large private transcripts are never replayed into the
 display. Finished output points to the retained result and controller files.
 
 The stages distinguish preflight, waiting for the provider, model activity,
-local-stream closure, waiting for the runner, retry backoff and final status.
+local-stream closure, waiting for the runner, retry backoff, reserved report
+completion and final status.
 An output timer does not label a running local tool as a stalled model. A
 received self-report and a completed process are displayed separately from
 independent acceptance, which this console cannot grant.
@@ -58,7 +66,9 @@ independent acceptance, which this console cannot grant.
 90 seconds before first model output, 120 seconds of output inactivity, and
 two retries (at most three attempts). It reserves 24 turns across attempts,
 24 model dispatches, 24 evidence-tool calls and 65,536 serialized tool-output
-bytes. Startup, backoff and cleanup consume the overall allowance too.
+bytes. Startup, backoff and cleanup consume the overall allowance too. For an
+ordinary evidence review, 90 of those seconds, three turns and two dispatches
+are reserved for one possible report-completion stage. They are not extra quota.
 
 ```bash
 bin/harness-console run \
@@ -79,7 +89,10 @@ to 10,000 files and 64 MiB. That is an admission ceiling, not a recommended
 prompt size. Start with one question and a few files; split a broad audit into
 separate tasks before retrying it.
 
-The retry range is zero through three. The lower-level `bin/harness-retry`
+The retry range is zero through three; the default report reserve allows at
+most two retries, leaving room for one completion run. To request three retries,
+explicitly disable completion with `--no-report-completion`.
+The lower-level `bin/harness-retry`
 retains its opt-in default of zero retries. Only the new console chooses two by
 default. Read [liveness and retry rules](RUN_LIVENESS.md) for exact eligibility.
 
@@ -88,7 +101,9 @@ that reached its wall-clock deadline, followed by positive local worker and
 stream-closure evidence. No existing report may be present, and all recorded
 tools must remain in the rooted evidence/reporting set. Unknown closure,
 changed inputs, invalid reports, provider errors, expired offers and exhausted
-budgets stop the controller. A completed but wrong answer needs review, not an
+budgets prevent automatic task replay. A safely closed provider failure with
+verified source text may still permit the separate completion stage below.
+A completed but wrong answer needs review, not an
 automatic replay. Existing attempts and their outcomes remain intact.
 
 After an eligible timeout, the controller can wait up to three seconds within
@@ -100,6 +115,35 @@ The cap prevents active but unproductive reasoning from using all available
 time. It does not guarantee that the next attempt will reason better. The route,
 task and permission scope remain fixed; no paid fallback or broader tools are
 introduced. Local closure does not prove remote cancellation or zero billing.
+
+## Finish a report from evidence already read
+
+After a safely closed failed attempt has retained verified source reads, the
+controller prefers one bounded report-completion stage over starting the same
+review again. It gives a fresh worker the original question and only the source
+bytes proven by that attempt's source-text receipts. It does not include the previous
+model's reasoning or unfinished answer. The new worker has the reporting tool
+only: it cannot read more files, run commands or edit the project.
+
+The reserve is `min(90, total_timeout / 3)` seconds for reviews with an overall
+allowance of at least 90 seconds. Shorter runs and standalone report-only
+fixtures do not enable it automatically. Set `--report-reserve-timeout 120` to
+choose a larger reserve inside the same overall allowance, or use
+`--no-report-completion` to disable it. `--report-context-bytes` defaults to
+65,536 UTF-8 bytes and accepts 4,096 through 98,304; this is the frozen completion
+input size, not a tokenizer measurement or the complete provider request size.
+Oversized inputs are refused rather than silently truncated. An already
+received or invalid report is never replaced.
+
+The console's `reported` outcome means that a separate completion run returned
+a report whose source references passed structural checks. It does **not** mean
+the original attempt succeeded, that the diagnosis is correct, or that tests
+ran. The controller keeps exit code 2 and preserves the original failure. Its
+completion receipt records the cited source ranges and distinguishes complete
+from partial reading; a person or independent reviewer still judges the answer.
+Missing or unsuitable evidence skips completion; ordinary task retry eligibility
+still applies. Uncertain cleanup or an exhausted deadline stops the controller.
+The reason is shown on screen.
 
 ## Watch and cancel
 

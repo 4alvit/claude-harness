@@ -55,6 +55,14 @@ ask one concrete question with a concise structured answer. Raising the timeout
 alone does not repair a nonconverging task. Keep failed run IDs for diagnosis.
 Do not turn an expired promotion or provider failure into a paid fallback.
 
+For MiniMax M3.1, an output limit also includes reasoning. The official
+[MiniMax API reference](https://platform.minimax.io/docs/api-reference/text-openai-api)
+explains that exhausting this allowance can produce a length-limited response
+without answer text. The model does not support disabling thinking. A requested
+low effort is not a guarantee that the answer will fit; do not infer the exact
+cause of an old run unless its retained response records establish it. Preserve
+both the source-reading evidence and the missing-report outcome.
+
 
 ## A temporary model is missing, expired or ignored
 

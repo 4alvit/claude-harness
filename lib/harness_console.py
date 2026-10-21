@@ -26,10 +26,20 @@ from run_liveness import duration
 ROOT = Path(__file__).resolve().parents[1]
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\Z")
 TERMINAL = {"completed", "stopped", "deadline", "uncertain", "cancelled", "failed", "timeout", "dry_run",
-            "blocked", "invalid_output", "interrupted", "interactive_closed"}
-STATES = TERMINAL | {"prepared", "starting", "running", "backoff", "cancelling", "closing", "reserved", "finished"}
+            "blocked", "invalid_output", "interrupted", "interactive_closed", "reported"}
+STATES = TERMINAL | {"prepared", "starting", "running", "backoff", "cancelling", "closing", "reserved", "finished", "reporting"}
 OUTCOMES = {"succeeded", "partial", "blocked", "needs_input", "unverified"}
 TOOLS = ",".join("mcp__evidence__" + name for name in ("evidence_index", "evidence_read", "evidence_search"))
+COMPLETION_REASONS = {
+    "report_already_present": "a report already exists and cannot be replaced",
+    "source_run_ineligible": "the original run does not satisfy the closed read-only contract",
+    "local_stream_closure_unverified": "local stream closure remains unverified",
+    "source_not_read": "no usable source reads, or an indexed source was never read",
+    "context_budget_exceeded": "the complete retained evidence exceeds the report context budget",
+    "frozen_inputs_changed": "the frozen task, source or runtime changed",
+    "unexpected_tool": "an unexpected task tool was observed",
+    "evidence_unavailable_or_invalid": "retained evidence is unavailable or failed verification",
+}
 
 
 def identifier(value):
@@ -188,14 +198,16 @@ def snapshot(root, kind, identity, *, now=None, previous=None):
             phase = ("local streams closed; waiting for runner" if locally_closed
                      else "local stream closure unverified; waiting for runner")
     activity_phase = phase
-    if state == "closing":
+    if state == "reporting":
+        phase = "report-only synthesis from retained evidence; no task actions"
+    elif state == "closing":
         phase = "local stream closure pending; waiting for retained receipts"
     elif state == "cancelling":
         phase = "cleanup pending; waiting for owned processes and local streams to close"
     elif state == "backoff":
         phase = "backoff; next read-only attempt pending"
     elif state in TERMINAL:
-        phase = "finished" if state == "completed" else "stopped; inspect retained result"
+        phase = "finished" if state == "completed" else "synthesis ready; original task failure retained" if state == "reported" else "stopped; inspect retained result"
     report, reported_outcome = report_presence(root, run_id)
     outcome = choice(status.get("task_outcome"), OUTCOMES, reported_outcome)
     if status.get("report_error") is not None:
@@ -206,7 +218,8 @@ def snapshot(root, kind, identity, *, now=None, previous=None):
               "state": state, "phase": phase, "activity_phase": activity_phase,
               "model": model_label(controller.get("model", status.get("model"))),
               "attempt": len(attempts) if kind == "retry" else 1,
-              "max_attempts": min(4, int(number(controller.get("max_retries"), 0)) + 1) if kind == "retry" else 1,
+              "max_attempts": min(4, int(number(controller.get("max_retries"), 0)) + 1 + int(bool(controller.get("report_reserve_seconds")))) if kind == "retry" else 1,
+              "report_reserve": number(controller.get("report_reserve_seconds")),
               "elapsed": max(0, (end or now) - start) if start is not None else None,
               "remaining": max(0, deadline - now) if deadline is not None else None,
               "attempt_remaining": max(0, stamp(attempt.get("deadline")) - now) if stamp(attempt.get("deadline")) else None,
@@ -225,10 +238,14 @@ def snapshot(root, kind, identity, *, now=None, previous=None):
                "prior_attempt_changed_during_backoff", "attempt_receipts_changed", "runner_completed_not_independent_acceptance",
                "frozen_inputs_changed", "runner_closure_deadline", "attempt_timeout_unverified",
                "cancellation_requested", "shared_budget_exhausted:dispatches",
-               "shared_budget_exhausted:tool_calls", "shared_budget_exhausted:tool_output_bytes"}
+               "shared_budget_exhausted:tool_calls", "shared_budget_exhausted:tool_output_bytes",
+               "report_synthesis_completed_original_failed", "completion_failed", "completion_deadline", "completion_citations_invalid"}
     liveness = status.get("liveness") if isinstance(status.get("liveness"), dict) else {}
     reason = controller.get("stop_reason") or attempt.get("retry_reason") or liveness.get("timeout_reason") or status.get("reason")
     result["reason"] = choice(reason, reasons, "see retained receipt" if reason else "none")
+    completion = controller.get("completion")
+    result["completion_unavailable"] = (COMPLETION_REASONS.get(completion.get("reason"), "see retained receipt")
+        if isinstance(completion, dict) and completion.get("state") == "unavailable" else None)
     return result
 
 
@@ -251,6 +268,10 @@ def render(value):
         lines.append("Model active or waiting; no final report yet. Activity is not verified progress.")
     if value["backoff_remaining"] is not None:
         lines.append(f"Next attempt in: {seconds(value['backoff_remaining'])}")
+    if value.get("report_reserve") is not None:
+        lines.append(f"Report-only reserve: {seconds(value['report_reserve'])}; one completion stage, two provider requests maximum")
+    if value.get("completion_unavailable"):
+        lines.append(f"Report-only completion unavailable: {value['completion_unavailable']}")
     if value["terminal"]:
         lines.append(f"Stop reason: {value['reason']}")
         if value["result_path"]:
@@ -317,6 +338,9 @@ def parser():
     run.add_argument("--max-tool-output-bytes", type=bounded_int, default=65536)
     run.add_argument("--backoff", type=duration, default=2)
     run.add_argument("--report-only", action="store_true", help="No task tools; synthetic/report qualification only")
+    run.add_argument("--report-reserve-timeout", type=duration, help="Reserved completion seconds; default:min(90,total/3) when total>=90")
+    run.add_argument("--report-context-bytes", type=bounded_int, default=65536)
+    run.add_argument("--no-report-completion", action="store_true", help="Disable the separate retained-evidence completion stage")
     watch = commands.add_parser("watch", help="Observe an existing run; Ctrl-C stops watching without cancelling it")
     target = watch.add_mutually_exclusive_group(required=True)
     target.add_argument("--retry", type=identifier)
@@ -339,6 +363,15 @@ def retry_command(args, root, identity):
                  "max_retries", "max_turns", "max_dispatches", "max_tool_calls", "max_tool_output_bytes", "backoff"):
         command += ["--" + name.replace("_", "-"), str(getattr(args, name))]
     command += ["--profile", "workspace", "--report-only"] if args.report_only else ["--profile", "evidence", "--only-tools", TOOLS]
+    reserve = args.report_reserve_timeout
+    if reserve is None and not args.no_report_completion and not args.report_only and args.timeout >= 90:
+        reserve = min(90, args.timeout / 3)
+    if reserve is not None:
+        if args.no_report_completion or args.report_only or args.max_retries > 2:
+            raise ValueError("Report completion requires evidence mode, at most two retries and no disable flag")
+        if args.max_turns < args.max_retries + 1 + 3:
+            raise ValueError("Completion reserves three turns in addition to at least one per task attempt")
+        command += ["--report-reserve-timeout", str(reserve), "--report-context-bytes", str(args.report_context_bytes)]
     return command
 
 

@@ -174,7 +174,7 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
                                 json={'model': lease['model_id'], 'max_tokens': lease['max_completion_tokens']}))
                             self.assertEqual(response.status_code, 200)
                             await response.aclose()
-                        self.assertEqual(waits[-1], wait)
+                        self.assertEqual(waits[-2:], [wait, runtime.CLOSE_TIMEOUT_SECONDS])
                 self.clock.return_value = policy._timestamp(binding['effective_cutoff'])
                 with runtime.request_scope({'temporary_runtime': binding}):
                     response = await transport.handle_async_request(httpx2.Request(
