@@ -22,6 +22,7 @@ import liveness_store
 import model_policy
 import run_liveness
 import report_completion
+import report_recovery
 import worker_config
 from nofollow import open_directory_component
 
@@ -174,6 +175,9 @@ def eligible(result, status, activity, *, report_exists=False, tool_names=(), al
                 or not isinstance(verification.get("sources"), list)):
             return False, "invalid_report_or_evidence"
     liveness, cleanup = result.get("liveness"), result.get("cleanup")
+    if (isinstance(cleanup, dict) and cleanup.get("cleanup_complete") is False
+            and cleanup.get("owned_group_stopped") is False):
+        return False, "worker_group_closure_unverified"
     timeout_reasons = {"first_output_timeout", "output_idle_timeout"}
     if allow_wall_clock:
         timeout_reasons.add("wall_clock")
@@ -581,10 +585,18 @@ def main(argv=None, *, root=ROOT):
                         completion_record.update(state="started", started_at=time.time(), launcher_pid=current.pid)
                         state["completion"]["state"] = "running"
                         persist()
-                        current.wait(timeout=max(0.1, min(remaining_worker() + CLEANUP_RESERVE_SECONDS,
-                                                         timeout + RUNNER_CLEANUP_SECONDS)))
+                        try:
+                            # Preserve the same cooperative drain window as a
+                            # primary attempt, even on a tight total budget.
+                            current.wait(timeout=max(0.1, min(deadline - time.time() - RUNNER_CLEANUP_SECONDS,
+                                monotonic_deadline - time.monotonic() - RUNNER_CLEANUP_SECONDS,
+                                timeout + RUNNER_CLEANUP_SECONDS)))
+                        except subprocess.TimeoutExpired:
+                            state["stop_reason"] = "completion_runner_closure_deadline"
+                            raise ValueError("Completion runner exceeded its reserved closure deadline")
                     completion_record.update(state="finished", returncode=current.returncode, finished_at=time.time())
                     current = None
+                    state["stop_reason"] = "completion_finalization_unverified"
                     receipt = report_completion.record(root, nonce, completion_dir, prepared, completion_id)
                     state["completion"].update(state="finished", receipt=receipt)
                     state["budget"] = liveness_store.budget_snapshot(binding, root=root)
@@ -632,9 +644,13 @@ def main(argv=None, *, root=ROOT):
                 last = state["attempts"][-1]
                 run = root / ".runs" / last["run_id"]
                 terminal = read(run / "result.json")
-                activity = liveness_store.snapshot(last["run_id"], nonce, root=root)
+                activity = liveness_store.snapshot(last["run_id"], nonce, root=root,
+                    lock_timeout=max(0, min(1, deadline - time.time(), monotonic_deadline - time.monotonic())))
                 closure_verified = (terminal.get("run_id") == last["run_id"]
                     and terminal.get("model") == selection["fcc_model"]
+                    and isinstance(terminal.get("status"), str)
+                    and terminal.get("status") in report_recovery.TERMINAL
+                    and terminal.get("cleanup", {}).get("cleanup_complete", True) is True
                     and terminal.get("cleanup", {}).get("owned_group_stopped") is True
                     and activity["sealed"] is True and activity["all_closed"] is True)
                 if closure_verified:
@@ -642,6 +658,20 @@ def main(argv=None, *, root=ROOT):
                                 finished_at=time.time(), local_streams_closed=True)
         except (OSError, ValueError, AttributeError):
             closure_verified = False
+        if state["attempts"]:
+            last = state["attempts"][-1]
+            if not closure_verified:
+                last.update(state="uncertain", local_closure_verified=False)
+            if last.get("kind") == "report_completion":
+                state["completion"].update(state="finished" if closure_verified else "uncertain",
+                    local_closure_verified=closure_verified, finalized_at=time.time())
+        state["budget_refreshed_after_cleanup"] = False
+        if min(deadline - time.time(), monotonic_deadline - time.monotonic()) >= 1:
+            try:
+                state["budget"] = liveness_store.budget_snapshot(binding, root=root)
+                state["budget_refreshed_after_cleanup"] = True
+            except (OSError, ValueError):
+                pass  # A stale counter cannot authorize another attempt.
         state.update(state="cancelled" if cancelled and closure_verified else "uncertain",
                      stop_reason=state.get("stop_reason", type(error).__name__),
                      local_closure_verified=closure_verified)

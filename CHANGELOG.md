@@ -8,6 +8,10 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 
 ## Unreleased — terminal console and bounded retry attempts
 
+- Preserve failed cleanup as an unverified terminal outcome, bound local
+  process inspection, and leave time for the report worker to stop. Show
+  missing or inconsistent final results explicitly in the console with existing
+  diagnostic paths, including historical runs that never wrote a result.
 - Reserve part of the existing time, turn and dispatch budget for one report-only
   completion from verified source reads. Keep the original failure immutable,
   validate citations independently, and display a separate `reported` outcome

@@ -82,6 +82,143 @@ class RetryTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 retry.source_snapshot(root)
 
+    def test_completion_preserves_drain_reserve_and_finalizes_nested_state(self):
+        for mode in ("deadline_closed", "deadline_open", "record_missing", "cancel_closed", "clock_rollback",
+                     "nonterminal_receipt", "missing_status", "list_status", "dict_status",
+                     "cleanup_incomplete", "cleanup_null", "cleanup_string", "legacy_cleanup"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                source = root / "source"
+                source.mkdir()
+                (source / "sample").write_text("synthetic source")
+                task = root / "task.md"
+                task.write_text("Review the synthetic source")
+                selection = self.selection()
+                clock, processes, commands, waits, originals = [0.0], [], [], [], {}
+
+                def prepare(_root, _run, _nonce, destination, **_):
+                    destination.mkdir()
+                    (destination / "task.md").write_text("Summarize retained synthetic evidence")
+                    return {"synthetic": True}
+
+                def launch(command, **_):
+                    commands.append(command)
+                    run_id = command[command.index("--run-id") + 1]
+                    binding = retry.read(Path(command[command.index("--liveness-binding-file") + 1]))
+                    run = root / ".runs" / run_id
+                    run.mkdir(parents=True)
+                    liveness_store.prepare_run(run, run_id, binding["nonce"],
+                        binding["controller_binding"], model=selection["fcc_model"], root=root)
+                    liveness_store.seal_run(run_id, binding["nonce"], root=root)
+                    completion = "--report-only" in command
+                    status = {"run_id": run_id, "model": selection["fcc_model"],
+                              "status": "running" if completion else "timeout"}
+                    retry.write(run / "status.json", status)
+                    (run / "stdout.jsonl").write_text("")
+                    if not completion:
+                        retry.write(run / "result.json", {**self.result(), **status})
+                        originals.update({run / name: (run / name).read_bytes()
+                                          for name in ("status.json", "result.json", "stdout.jsonl")})
+                    process = mock.Mock(pid=12345 + len(commands), returncode=None if completion else 124)
+                    process.poll.side_effect = lambda: process.returncode
+                    calls = [0]
+
+                    def wait(timeout):
+                        calls[0] += 1
+                        waits.append((completion, calls[0], clock[0], timeout))
+                        if not completion:
+                            clock[0] = 55.0  # 100 total - 15 cleanup - 30 reporting.
+                            return process.returncode
+                        if calls[0] == 1:
+                            if mode == "record_missing":
+                                clock[0] += 1
+                                process.returncode = 0
+                                return 0
+                            if mode == "cancel_closed":
+                                clock[0] += 1
+                                raise KeyboardInterrupt
+                            clock[0] += timeout
+                            raise retry.subprocess.TimeoutExpired(command, timeout)
+                        if mode == "deadline_open":
+                            clock[0] += timeout
+                            raise retry.subprocess.TimeoutExpired(command, timeout)
+                        # A real runner's owned cleanup is covered separately;
+                        # model its bounded final receipt, not model success.
+                        clock[0] += min(8, timeout)
+                        process.returncode = 1
+                        result = {**status, "status": "failed", "worker_report": None,
+                                  "cleanup": {"owned_group_stopped": True, "cleanup_complete": True}}
+                        if mode == "nonterminal_receipt":
+                            result["status"] = "running"
+                        elif mode == "missing_status":
+                            result.pop("status")
+                        elif mode == "list_status":
+                            result["status"] = ["failed"]
+                        elif mode == "dict_status":
+                            result["status"] = {"state": "failed"}
+                        elif mode == "cleanup_incomplete":
+                            result["cleanup"]["cleanup_complete"] = False
+                        elif mode == "cleanup_null":
+                            result["cleanup"]["cleanup_complete"] = None
+                        elif mode == "cleanup_string":
+                            result["cleanup"]["cleanup_complete"] = "true"
+                        elif mode == "legacy_cleanup":
+                            result["cleanup"].pop("cleanup_complete")
+                        retry.write(run / "result.json", result)
+                        retry.write(run / "status.json", result)
+                        return 1
+
+                    process.wait.side_effect = wait
+                    processes.append(process)
+                    return process
+
+                argv = ["--task-file", str(task), "--workdir", str(source), "--model", "temporary:fixture",
+                        "--first-output-timeout", "10", "--idle-output-timeout", "10",
+                        "--timeout", "100", "--attempt-timeout", "60", "--report-reserve-timeout", "30",
+                        "--max-retries", "0", "--retry-id", "completion-drain"]
+                wall = lambda: 1000 + (0 if mode == "clock_rollback" and len(commands) > 1 else clock[0])
+                with mock.patch.object(retry, "runtime_snapshot", return_value={"fixture": "hash"}), \
+                     mock.patch.object(retry.model_policy, "select_model", return_value=selection), \
+                     mock.patch.object(retry.model_policy.temporary, "verify_binding",
+                                       return_value={"context_length": 1000, "max_completion_tokens": 100}), \
+                     mock.patch.object(retry.report_completion, "prepare", side_effect=prepare), \
+                     mock.patch.object(retry.report_completion, "recheck"), \
+                     mock.patch.object(retry.report_completion, "record", side_effect=FileNotFoundError("synthetic missing result")), \
+                     mock.patch.object(retry.subprocess, "Popen", side_effect=launch), \
+                     mock.patch.object(retry.time, "time", side_effect=wall), \
+                     mock.patch.object(retry.time, "monotonic", side_effect=lambda: clock[0]), \
+                     redirect_stdout(io.StringIO()):
+                    if mode == "cancel_closed":
+                        self.assertEqual(retry.main(argv, root=root), 130)
+                    else:
+                        with self.assertRaises((ValueError, FileNotFoundError)):
+                            retry.main(argv, root=root)
+                state = retry.read(root / ".state/retries/completion-drain/controller.json")
+                self.assertEqual(len(commands), 2)
+                closed = mode in {"deadline_closed", "cancel_closed", "clock_rollback", "legacy_cleanup"}
+                self.assertEqual(state["completion"]["state"], "finished" if closed else "uncertain")
+                self.assertEqual(state["attempts"][-1]["state"], "finished" if closed else "uncertain")
+                self.assertEqual(state["completion"]["local_closure_verified"], closed)
+                self.assertFalse(state["independently_accepted"])
+                self.assertLessEqual(clock[0], 100)
+                self.assertEqual(originals, {path: path.read_bytes() for path in originals})
+                if mode == "record_missing":
+                    self.assertEqual(state["stop_reason"], "completion_finalization_unverified")
+                    processes[-1].terminate.assert_not_called()
+                else:
+                    processes[-1].terminate.assert_called_once()
+                    if mode != "cancel_closed":
+                        self.assertEqual(state["stop_reason"], "completion_runner_closure_deadline")
+                        completion_wait = next(item for item in waits if item[0])
+                        self.assertGreaterEqual(100 - completion_wait[2] - completion_wait[3],
+                                                retry.RUNNER_CLEANUP_SECONDS)
+
+    def test_failed_runner_cleanup_reports_ownership_uncertainty_without_retry(self):
+        result = {**self.result(), "status": "failed",
+                  "cleanup": {"cleanup_complete": False, "owned_group_stopped": False}}
+        self.assertEqual(retry.eligible(result, {"status": "failed"}, {"sealed": True, "all_closed": True}),
+                         (False, "worker_group_closure_unverified"))
+
     def test_two_fresh_attempts_share_deadline_and_finite_budget(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

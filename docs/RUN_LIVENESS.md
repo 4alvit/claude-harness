@@ -90,6 +90,22 @@ The controller clips that deadline to the lease cutoff and reserves 15 seconds
 inside it for local cleanup. Each worker receives the earlier deadline; a
 second attempt does not receive a new 1,200-second allowance.
 
+Both task and report-completion launchers leave up to 12 seconds inside that
+overall deadline for controller-directed cleanup. The runner's own group
+cleanup has an eight-second monotonic limit, including process inspection and
+reaping. An unavailable process table or an unkillable process is an unverified
+cleanup outcome, not permission to retry. The runner records a failed result
+when it can finish publication; abrupt termination and storage failures can
+still prevent publication. Historical missing results are never reconstructed
+as successful cleanup.
+
+New cleanup receipts distinguish `cleanup_complete`, `leader_reaped` and
+`owned_group_stopped`. Only verified group closure can authorize a task retry;
+reaping the leader alone is insufficient. `cleanup_complete: false` produces
+a failed runner result with a bounded diagnostic code while retaining the
+original liveness timeout reason. Older receipts may omit the new field;
+they still need their original positive closure evidence.
+
 Token reservations use the configured input and output ceilings per dispatch.
 They are conservative exposure bounds, not measured model usage or an invoice.
 Reservations are not refunded after uncertain failures. Tool calls are reserved

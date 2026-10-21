@@ -1011,8 +1011,10 @@ class RunnerTests(unittest.TestCase):
         with mock.patch("os.killpg") as send:
             terminate(SimpleNamespace(pid=12345, returncode=0))
             send.assert_not_called()
-            with mock.patch("os.waitid", side_effect=ChildProcessError), self.assertRaisesRegex(ValueError, "already reaped"):
-                terminate(SimpleNamespace(pid=12345, returncode=None))
+            with mock.patch("os.waitid", side_effect=ChildProcessError):
+                receipt = terminate(SimpleNamespace(pid=12345, returncode=None))
+                self.assertFalse(receipt["cleanup_complete"])
+                self.assertEqual(receipt["reason"], "worker_already_reaped")
             send.assert_not_called()
 
     def test_large_task_is_fully_delivered_with_nonblocking_stdin(self):

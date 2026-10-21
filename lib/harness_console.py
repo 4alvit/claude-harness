@@ -144,6 +144,46 @@ def report_presence(root, run_id):
     return "present; validation pending", report["outcome"]
 
 
+def result_presence(root, run_id, status):
+    """Advertise only a readable result belonging to this terminal run."""
+    if run_id is None:
+        return "missing", None
+    parts = (".runs", run_id, "result.json")
+    try:
+        record = read_record(root, parts)
+    except (OSError, ValueError, RecursionError):
+        return "invalid or unavailable", None
+    if record is None:
+        return "missing", None
+    finished = {"completed", "failed", "blocked", "invalid_output", "timeout", "interrupted",
+                "cancelled", "interactive_closed", "dry_run"}
+    # Ordinary/native runner results predate the optional liveness identity.
+    # Their same-directory terminal status must supply the missing identity.
+    identity_matches = (record["run_id"] == run_id if "run_id" in record else
+                        status.get("run_id") == run_id and choice(status.get("status"), finished) != "unavailable")
+    if (not identity_matches or choice(record.get("status"), finished) == "unavailable"
+            or status.get("status") is not None and record["status"] != status["status"]
+            or record.get("model") is not None and status.get("model") is not None
+            and record["model"] != status["model"]):
+        return "invalid or unavailable", None
+    return "present", str(Path(root).joinpath(*parts))
+
+
+def existing_regular_path(root, parts):
+    """Locate a private diagnostic without reading its possibly sensitive text."""
+    try:
+        with directory(root, parts[:-1]) as folder:
+            fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    return None
+            finally:
+                os.close(fd)
+    except (OSError, ValueError):
+        return None
+    return str(Path(root).joinpath(*parts))
+
+
 def snapshot(root, kind, identity, *, now=None, previous=None):
     """Project only typed, content-free fields from fixed local record paths."""
     identifier(identity)
@@ -206,14 +246,22 @@ def snapshot(root, kind, identity, *, now=None, previous=None):
         phase = "cleanup pending; waiting for owned processes and local streams to close"
     elif state == "backoff":
         phase = "backoff; next read-only attempt pending"
+    elif state == "uncertain":
+        phase = "finalization or closure unverified; inspect retained evidence"
     elif state in TERMINAL:
-        phase = "finished" if state == "completed" else "synthesis ready; original task failure retained" if state == "reported" else "stopped; inspect retained result"
+        phase = "finished" if state == "completed" else "synthesis ready; original task failure retained" if state == "reported" else "stopped; inspect retained evidence"
     report, reported_outcome = report_presence(root, run_id)
     outcome = choice(status.get("task_outcome"), OUTCOMES, reported_outcome)
     if status.get("report_error") is not None:
         report = "invalid"
     elif status.get("report_source"):
         report = "received"
+    final_result, result_path = result_presence(root, run_id, status)
+    launcher_log = None
+    if kind == "retry" and attempt:
+        log_parts = (("completion", "launcher.log") if attempt.get("kind") == "report_completion"
+                     else (f"attempt-{len(attempts)}.log",))
+        launcher_log = existing_regular_path(root, (".state", "retries", identity, *log_parts))
     result = {"kind": kind, "id": identity, "run_id": run_id,
               "state": state, "phase": phase, "activity_phase": activity_phase,
               "model": model_label(controller.get("model", status.get("model"))),
@@ -227,19 +275,24 @@ def snapshot(root, kind, identity, *, now=None, previous=None):
               "counts": counts, "requests": len(rows), "active_requests": len(active),
               "report": report, "outcome": outcome, "terminal": state in TERMINAL,
               "independently_accepted": False,
-              "result_path": str(Path(root) / ".runs" / run_id / "result.json") if run_id else None,
+              "final_result": final_result, "result_path": result_path,
+              "status_path": str(Path(root) / ".runs" / run_id / "status.json") if status else None,
+              "launcher_log_path": launcher_log,
+              "stderr_path": existing_regular_path(root, (".runs", run_id, "stderr.log")) if run_id else None,
+              "controller_log_path": existing_regular_path(root, (".state", "console", identity, "controller.log")) if kind == "retry" else None,
               "report_path": str(Path(root) / ".runs" / run_id / "worker-report.json") if run_id and report in {"received", "present; validation pending"} else None,
-              "controller_path": str(Path(root) / ".state/retries" / identity / "controller.json") if kind == "retry" else None}
+              "controller_path": str(Path(root) / ".state/retries" / identity / "controller.json") if controller else None}
     # No arbitrary stop-reason prose can cross into the terminal.
     reasons = {"retry_limit", "total_deadline", "backoff_exceeds_total_deadline", "first_output_timeout",
-               "output_idle_timeout", "wall_clock", "cancelled", "KeyboardInterrupt", "ValueError",
+               "output_idle_timeout", "wall_clock", "cancelled", "KeyboardInterrupt", "ValueError", "TimeoutExpired",
                "not_a_liveness_timeout", "worker_group_closure_unverified", "local_stream_closure_unverified",
                "report_already_present", "invalid_report_or_evidence", "unexpected_tool",
                "prior_attempt_changed_during_backoff", "attempt_receipts_changed", "runner_completed_not_independent_acceptance",
                "frozen_inputs_changed", "runner_closure_deadline", "attempt_timeout_unverified",
                "cancellation_requested", "shared_budget_exhausted:dispatches",
                "shared_budget_exhausted:tool_calls", "shared_budget_exhausted:tool_output_bytes",
-               "report_synthesis_completed_original_failed", "completion_failed", "completion_deadline", "completion_citations_invalid"}
+               "report_synthesis_completed_original_failed", "completion_failed", "completion_deadline", "completion_citations_invalid",
+               "completion_runner_closure_deadline", "completion_finalization_unverified"}
     liveness = status.get("liveness") if isinstance(status.get("liveness"), dict) else {}
     reason = controller.get("stop_reason") or attempt.get("retry_reason") or liveness.get("timeout_reason") or status.get("reason")
     result["reason"] = choice(reason, reasons, "see retained receipt" if reason else "none")
@@ -285,8 +338,20 @@ def render(value):
         lines.append(f"Report-only completion unavailable: {value['completion_unavailable']}")
     if value["terminal"]:
         lines.append(f"Stop reason: {value['reason']}")
+        if value["reason"] == "TimeoutExpired":
+            lines.append("A controller subprocess exceeded its deadline; inspect retained logs.")
+        elif value["reason"] == "completion_runner_closure_deadline":
+            lines.append("The report-only runner did not finish within its reserved shutdown time.")
+        elif value["reason"] == "completion_finalization_unverified":
+            lines.append("The report-only runner exited, but its final receipts could not be verified.")
         if value["result_path"]:
             lines.append(f"Result: {value['result_path']}")
+        else:
+            lines.append(f"Final result is {value.get('final_result', 'missing')}; runner finalization is unverified. Preserve this run before any new attempt.")
+            for key, label in (("status_path", "Retained status"), ("launcher_log_path", "Private launcher log"),
+                               ("stderr_path", "Private runner log"), ("controller_log_path", "Private controller log")):
+                if value.get(key):
+                    lines.append(f"{label}: {value[key]}")
         if value["report_path"]:
             lines.append(f"Worker report: {value['report_path']}")
     if value["controller_path"]:
