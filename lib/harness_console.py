@@ -243,6 +243,13 @@ def snapshot(root, kind, identity, *, now=None, previous=None):
     liveness = status.get("liveness") if isinstance(status.get("liveness"), dict) else {}
     reason = controller.get("stop_reason") or attempt.get("retry_reason") or liveness.get("timeout_reason") or status.get("reason")
     result["reason"] = choice(reason, reasons, "see retained receipt" if reason else "none")
+    # A completion run has its own live status. Explain the transition using
+    # its exact parent attempt, not a possibly stale controller-wide timeout.
+    parent = {}
+    if state == "reporting" and attempt.get("parent_run_id"):
+        parent = next((item for item in attempts if item.get("run_id") == attempt["parent_run_id"]), {})
+    origin_reason = parent.get("timeout_reason") or parent.get("retry_reason")
+    result["report_origin_reason"] = choice(origin_reason, reasons, "see retained receipt")
     completion = controller.get("completion")
     result["completion_unavailable"] = (COMPLETION_REASONS.get(completion.get("reason"), "see retained receipt")
         if isinstance(completion, dict) and completion.get("state") == "unavailable" else None)
@@ -268,6 +275,10 @@ def render(value):
         lines.append("Model active or waiting; no final report yet. Activity is not verified progress.")
     if value["backoff_remaining"] is not None:
         lines.append(f"Next attempt in: {seconds(value['backoff_remaining'])}")
+    if value["state"] == "backoff":
+        lines.append(f"Retry reason: {value['reason']}")
+    elif value["state"] == "reporting":
+        lines.append(f"Original attempt reason: {value.get('report_origin_reason', 'see retained receipt')}")
     if value.get("report_reserve") is not None:
         lines.append(f"Report-only reserve: {seconds(value['report_reserve'])}; one completion stage, two provider requests maximum")
     if value.get("completion_unavailable"):
