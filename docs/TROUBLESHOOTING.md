@@ -63,6 +63,17 @@ low effort is not a guarantee that the answer will fit; do not infer the exact
 cause of an old run unless its retained response records establish it. Preserve
 both the source-reading evidence and the missing-report outcome.
 
+If the console stops with `completion_failed`, open the result path it prints.
+That file describes the separate report-only attempt; the controller retains
+the original attempt too. For example, `status: timeout` and
+`liveness.timeout_reason: wall_clock` mean the reserved report stage also ran
+out of time. A successful cleanup is not a recovered answer. Preserve both runs,
+narrow the next question or explicitly select another eligible model, and start
+a new task only after inspecting the failure. The controller deliberately does
+not repeat a failed completion stage indefinitely. The
+[October 21 live record](VALIDATION.md#installed-candidate-and-bounded-live-outcome)
+demonstrates this outcome and its verified resource cleanup.
+
 
 ## A temporary model is missing, expired or ignored
 
