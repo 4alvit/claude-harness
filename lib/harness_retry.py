@@ -175,8 +175,7 @@ def eligible(result, status, activity, *, report_exists=False, tool_names=(), al
                 or not isinstance(verification.get("sources"), list)):
             return False, "invalid_report_or_evidence"
     liveness, cleanup = result.get("liveness"), result.get("cleanup")
-    if (isinstance(cleanup, dict) and cleanup.get("cleanup_complete") is False
-            and cleanup.get("owned_group_stopped") is False):
+    if isinstance(cleanup, dict) and cleanup.get("cleanup_complete", True) is not True:
         return False, "worker_group_closure_unverified"
     timeout_reasons = {"first_output_timeout", "output_idle_timeout"}
     if allow_wall_clock:

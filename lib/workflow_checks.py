@@ -121,8 +121,19 @@ def _verify(directory, candidate, callback):
 def _cleanup():
     # Reuse the runner's pinned, unreaped-PID cleanup contract; never poll/wait
     # before its last group signal, which could target a reused process group.
-    return runpy.run_path(str(Path(__file__).resolve().parents[1] / "bin" / "harness"),
-                          run_name="workflow_check_cleanup")["terminate_group"]
+    terminate = runpy.run_path(str(Path(__file__).resolve().parents[1] / "bin" / "harness"),
+                              run_name="workflow_check_cleanup")["terminate_group"]
+
+    def cleanup(process):
+        receipt = terminate(process)
+        # The runner retains failures as receipts. Verification callers retain
+        # their exception contract so failed cleanup cannot become a passed check.
+        if (not isinstance(receipt, dict) or receipt.get("cleanup_complete") is not True
+                or receipt.get("leader_reaped") is not True):
+            raise ValueError("owned_process_cleanup_unverified")
+        return receipt
+
+    return cleanup
 
 
 def _execute(check, cwd, log_path, timeout, allowance, cancelled, lease_fd, *, deadline=None):
@@ -186,11 +197,13 @@ def _execute(check, cwd, log_path, timeout, allowance, cancelled, lease_fd, *, d
             raise
         finally:
             if process is not None:
-                _cleanup()(process)
-                while not truncated and read_chunk():
-                    pass
-                result["returncode"] = process.returncode
-                process.stdout.close()
+                try:
+                    _cleanup()(process)
+                    while not truncated and read_chunk():
+                        pass
+                    result["returncode"] = process.returncode
+                finally:
+                    process.stdout.close()
             output.flush()
             os.fsync(output.fileno())
     result.update(elapsed_seconds=round(time.monotonic() - started, 6),

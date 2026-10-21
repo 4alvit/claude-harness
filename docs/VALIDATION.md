@@ -50,6 +50,27 @@ An independent reviewer exercised all 13 subcases in the two new controller
 tests, reran the 27 console tests, checked the owned-process boundary and
 approved the frozen seven-file implementation/test snapshot.
 
+The first full native lane at `61bc34c90384af8d0f6eae17bea390c6a85628b7`
+completed 634 tests in 157.350 seconds with two failures, one error and nine
+optional skips. Delivery-evaluator fixtures expected the former cleanup
+exception API, fixed three-second reap timeout and `subprocess.run` inspector.
+The broader check also exposed an integration requirement: host workflow checks
+must turn an unverified cleanup receipt into failure, and library calls from a
+background thread must retain caller-owned signal handling. The compatibility
+follow-up preserves those contracts rather than treating this failed suite as
+a passing qualification. The follow-up also applies explicit cleanup failure
+to retry and report-completion admission, including a failed admission seal
+after an otherwise stopped worker group. Legacy receipts may omit the new
+field; a present invalid value cannot authorize recovery.
+
+Compatibility checks passed 48 delivery/workflow tests, 22 retry tests and
+18 completion tests. Separate real-process checks covered background-thread
+cleanup and repeated signals. Counterfactual tests reproduced an incorrectly
+accepted evaluator result when cleanup returned an unverified receipt; the
+adapter now rejects it. Six source/child completion subcases also reject
+explicit false, null or string cleanup flags. Independent review verified these
+failure paths and the new frozen implementation before repeating the full lanes.
+
 ## 2026-10-21 — owned cleanup and reserved report completion
 
 The follow-up closes a measured gap in the earlier console candidate: cancellation

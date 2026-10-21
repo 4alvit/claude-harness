@@ -108,7 +108,7 @@ def wait_for_exit(process, timeout, *, termination=None):
 def stop_controller(process):
     """Allow the harness to clean its separately grouped worker before reaping.
 
-    Its worker cleanup can take two three-second waits. The controller therefore
+    Its worker cleanup has an eight-second bound. The controller therefore
     receives a longer, bounded cooperative grace before final group cleanup.
     """
     if process.returncode is not None:

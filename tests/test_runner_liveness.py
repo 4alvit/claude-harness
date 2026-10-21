@@ -6,6 +6,7 @@ import runpy
 import signal
 import subprocess
 import sys
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -98,6 +99,35 @@ time.sleep(60)
         self.assertLess(time.monotonic() - started, 2)
         self.assertEqual(len(children), 1)
         self.assertIsNotNone(children[0].returncode)
+
+    def test_background_thread_cleanup_preserves_main_signal_handlers(self):
+        terminate = runpy.run_path(str(self.runner))["terminate_group"]
+        handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+        receipts, errors = [], []
+        def cleanup_child():
+            try:
+                receipts.append(terminate(child, verify=True))
+            except Exception as error:
+                errors.append(error)
+        thread = threading.Thread(target=cleanup_child, daemon=True)
+        try:
+            thread.start()
+            thread.join(timeout=12)
+            self.assertFalse(thread.is_alive(), "background cleanup exceeded its bounded deadline")
+            self.assertEqual(errors, [])
+            self.assertEqual(len(receipts), 1)
+            self.assertTrue(receipts[0]["cleanup_complete"])
+            self.assertTrue(receipts[0]["owned_group_stopped"])
+            self.assertTrue(receipts[0]["leader_reaped"])
+            self.assertIsNotNone(child.returncode)
+            self.assertEqual(handlers, {sig: signal.getsignal(sig) for sig in handlers})
+        finally:
+            if child.returncode is None:
+                child.kill()
+                child.wait(timeout=3)
 
     def test_unkillable_inspector_never_uses_an_unbounded_reap(self):
         inspect = runpy.run_path(str(self.runner))["inspect_processes"]
