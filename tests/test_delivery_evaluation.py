@@ -1,5 +1,6 @@
 """Evaluation receipts include failed/incomplete runs without grading by a model."""
 import importlib.util
+from contextlib import contextmanager
 import io
 import json
 import os
@@ -204,9 +205,10 @@ print(json.dumps(vars(a)))
         self.assertFalse((self.root / ".state").exists())
 
     def test_cleanup_is_bounded_and_preserves_unreaped_identity(self):
-        process = mock.Mock(pid=12345, args=["fixture"], returncode=None)
+        process = mock.Mock(pid=12345, args=["fixture"], returncode=None, _harness_cleanup_receipt=None)
         def reap(*, timeout):
-            self.assertEqual(timeout, 3)
+            self.assertGreater(timeout, 0)
+            self.assertLessEqual(timeout, 8)
             process.returncode = 0
             return 0
         process.wait.side_effect = reap
@@ -217,35 +219,115 @@ print(json.dumps(vars(a)))
                 mock.patch.object(os, "killpg") as kill:
             result = evaluation.run_case("billing-day", "north", timeout=1)
         process.poll.assert_not_called()
-        process.wait.assert_called_once_with(timeout=3)
+        process.wait.assert_called_once()
         self.assertTrue(all(call.args[2] & os.WNOWAIT for call in observe.call_args_list))
         self.assertEqual(kill.call_args_list, [mock.call(12345, signal.SIGTERM), mock.call(12345, signal.SIGKILL)])
         self.assertEqual(result["exit_code"], 0)
 
     def test_cleanup_timeout_is_a_retained_failure_without_unbounded_wait(self):
-        process = mock.Mock(pid=12345, args=["fixture"], returncode=None)
+        process = mock.Mock(pid=12345, args=["fixture"], returncode=None, _harness_cleanup_receipt=None)
         process.wait.side_effect = subprocess.TimeoutExpired(process.args, 3)
         evaluation.workflow_checks._cleanup()
         with mock.patch.object(evaluation.subprocess, "Popen", return_value=process), \
                 mock.patch.object(os, "waitid", return_value=object()), mock.patch.object(os, "killpg"):
             result = evaluation.run_case("billing-day", "north", timeout=1)
-        process.wait.assert_called_once_with(timeout=3)
+        process.wait.assert_called_once()
+        self.assertGreater(process.wait.call_args.kwargs["timeout"], 0)
+        self.assertLessEqual(process.wait.call_args.kwargs["timeout"], 8)
         self.assertEqual(result["error"], "ValueError")
         self.assertFalse(result["passed"])
         self.assertTrue((Path(result["evidence_directory"]) / "result.json").exists())
 
     def test_unsignalable_live_child_records_failure_without_unbounded_wait(self):
-        process = mock.Mock(pid=12345, args=["fixture"], returncode=None)
-        evaluation.workflow_checks._cleanup()
-        with mock.patch.object(evaluation.subprocess, "Popen", return_value=process), \
+        process = mock.Mock(pid=12345, args=["fixture"], returncode=None, _harness_cleanup_receipt=None)
+        process.wait.side_effect = subprocess.TimeoutExpired(process.args, 8)
+        checks = evaluation.workflow_checks
+        namespace = checks.runpy.run_path(str(MODULE_PATH.parents[2] / "bin/harness"))
+        inspect = mock.Mock(return_value="12345 12345 S\n")
+        checks._cleanup.cache_clear()
+        self.addCleanup(checks._cleanup.cache_clear)
+        with mock.patch.object(checks.runpy, "run_path", return_value=namespace), \
+                mock.patch.dict(namespace["terminate_group"].__globals__, inspect_processes=inspect), \
+                mock.patch.object(evaluation.subprocess, "Popen", return_value=process), \
                 mock.patch.object(os, "waitid", return_value=object()), \
-                mock.patch.object(os, "killpg", side_effect=PermissionError), \
-                mock.patch.object(evaluation.subprocess, "run", return_value=mock.Mock(stdout="12345 12345 S\n")) as inspect:
+                mock.patch.object(os, "killpg", side_effect=PermissionError):
             result = evaluation.run_case("billing-day", "north", timeout=1)
-        process.wait.assert_not_called()
-        self.assertEqual(inspect.call_args.kwargs["timeout"], 2)
+        process.wait.assert_called_once()
+        self.assertGreater(process.wait.call_args.kwargs["timeout"], 0)
+        self.assertLessEqual(process.wait.call_args.kwargs["timeout"], 8)
+        self.assertGreater(inspect.call_args.kwargs["timeout"], 0)
+        self.assertLessEqual(inspect.call_args.kwargs["timeout"], 2)
         self.assertEqual(result["error"], "ValueError")
         self.assertFalse(result["passed"])
+
+    def test_cleanup_adapter_rejects_missing_or_unverified_receipts(self):
+        checks = evaluation.workflow_checks
+        self.addCleanup(checks._cleanup.cache_clear)
+        for receipt in (None, {}, {"cleanup_complete": True},
+                        {"cleanup_complete": False, "leader_reaped": True},
+                        {"cleanup_complete": True, "leader_reaped": False},
+                        {"cleanup_complete": "true", "leader_reaped": True},
+                        {"cleanup_complete": True, "leader_reaped": 1}):
+            with self.subTest(receipt=receipt):
+                checks._cleanup.cache_clear()
+                terminate = mock.Mock(return_value=receipt)
+                with mock.patch.object(checks.runpy, "run_path", return_value={"terminate_group": terminate}):
+                    cleanup = checks._cleanup()
+                with self.assertRaisesRegex(ValueError, "^owned_process_cleanup_unverified$"):
+                    cleanup(object())
+                terminate.assert_called_once()
+
+    @contextmanager
+    def cleanup_with_unverified_receipt(self):
+        """Actually reap each real child, then inject an unverified receipt."""
+        checks = evaluation.workflow_checks
+        terminate = checks.runpy.run_path(str(MODULE_PATH.parents[2] / "bin/harness"))["terminate_group"]
+        processes = []
+        def unverified(process):
+            receipt = terminate(process)
+            processes.append(process)
+            self.assertTrue(receipt["cleanup_complete"])
+            self.assertTrue(receipt["leader_reaped"])
+            return {**receipt, "cleanup_complete": False}
+        checks._cleanup.cache_clear()
+        try:
+            with mock.patch.object(checks.runpy, "run_path", return_value={"terminate_group": unverified}):
+                yield processes
+        finally:
+            checks._cleanup.cache_clear()
+
+    def test_real_evaluator_rejects_success_when_cleanup_is_unverified(self):
+        frozen, _ = evaluation.corpus()
+        case = next(item for item in frozen if item["id"] == "billing-day")
+        report = {"outcome": "succeeded", "summary": evaluation.facts.canonical({
+            "facts": [{key: claim[key] for key in ("id", "source", "quote", "value")}
+                      for claim in case["contract"]["claims"]]}),
+            "evidence": ["Fixture"], "changes": [], "blockers": []}
+        self.assertTrue(evaluation.facts.evaluate(report, case["contract"], case["sources"])["contract_passed"])
+        payload = json.dumps({"status": "completed", "worker_report": report})
+        (self.root / "bin/harness").write_text(f'''import pathlib,sys
+root=pathlib.Path(__file__).resolve().parents[1]
+run=root/'.runs'/sys.argv[sys.argv.index('--run-id')+1];run.mkdir(parents=True)
+(run/'result.json').write_text({payload!r})
+''')
+        with self.cleanup_with_unverified_receipt() as processes:
+            result = evaluation.run_case("billing-day", "north", timeout=1)
+        self.assertEqual(len(processes), 1)
+        self.assertEqual(processes[0].returncode, 0)
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["error"], "ValueError")
+        saved = json.loads((Path(result["evidence_directory"]) / "result.json").read_text())
+        self.assertFalse(saved["passed"])
+
+    def test_real_workflow_check_rejects_success_when_cleanup_is_unverified(self):
+        checks = evaluation.workflow_checks
+        with (self.root / "lease").open("wb") as lease, self.cleanup_with_unverified_receipt() as processes:
+            with self.assertRaisesRegex(ValueError, "^owned_process_cleanup_unverified$"):
+                checks._execute({"argv": [sys.executable, "-c", "print('verified')"]}, self.root,
+                                self.root / "workflow.log", 5, 1024, None, lease.fileno())
+        self.assertEqual(len(processes), 1)
+        self.assertEqual(processes[0].returncode, 0)
+        self.assertTrue(processes[0].stdout.closed)
 
     def test_already_reaped_child_is_never_signalled(self):
         process = mock.Mock(pid=12345, args=["fixture"], returncode=0)

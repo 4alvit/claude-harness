@@ -105,6 +105,11 @@ reaping the leader alone is insufficient. `cleanup_complete: false` produces
 a failed runner result with a bounded diagnostic code while retaining the
 original liveness timeout reason. Older receipts may omit the new field;
 they still need their original positive closure evidence.
+Host workflow checks and delivery evaluation retain their exception-based
+failure contract: an unverified cleanup receipt cannot make a check pass.
+Main-thread cleanup defers repeated interrupt/termination signals within its
+bounded section. Library callers in background threads keep their caller-owned
+signal handling; the helper does not install process-wide handlers there.
 
 Token reservations use the configured input and output ceilings per dispatch.
 They are conservative exposure bounds, not measured model usage or an invoice.
