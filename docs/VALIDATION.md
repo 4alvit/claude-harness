@@ -1,5 +1,79 @@
 # Validation records
 
+## 2026-10-21 — terminal console and bounded retry recovery
+
+The tested executable candidate was local signed commit
+`5a757239789935fe04fabe055263b0f17c716496`. Publication changed only author/committer
+email metadata to GitHub noreply and re-signed it as
+`c787bd7811012fa62e399d781239d202a5d2300d`; both commits have the identical source
+tree `0eb4cdd1eff8a8ccfcd8d9d7ce124a3e022a9da3`. The [terminal console](CONSOLE.md)
+adds finite read-only retries, an explicit attempt cap, bounded cancellation
+and a view of local activity. An independent review covered the retry,
+stream-closure reconciliation and display changes. It found no remaining
+blocking issue in that scope. No JavaScript source or dependency was added.
+
+The final guarded full suite passed **1,986 tests: 1,977 passed and nine
+optional skips**, in **412.321 seconds**, with the installed Claude 2.1.267
+loopback fixtures enabled:
+
+```bash
+HARNESS_TEST_CLAUDE_CLI=/absolute/path/to/claude bash scripts/test.sh -v
+```
+
+The skips were three LibreOffice, five installed-REA and one Serena integration
+fixture. They are not acceptance of those optional live integrations. Runtime
+source stayed at the candidate above throughout this run. Validation prose and
+an SVG description were updated separately from the tested runtime.
+
+The native-only lane on Homebrew Python **3.14.7**, with no FCC package
+installed in that interpreter, passed **604 tests: 595 passed and nine optional
+skips**, in **80.844 seconds** (`bash scripts/test-native.sh -q`).
+
+The final focused lane passed **74 tests** in **13.043 seconds**. This includes
+real disposable child processes for repeated capped timeouts, cancellation and
+a delayed proxy acknowledgement, plus shared-budget conservation, immutable
+receipt checks and refusal after unsafe/uncertain outcomes. A held-lock fixture
+checks that closure reconciliation does not inherit an extra one-second lock
+wait after its budget expires. Terminal fixtures cover ordinary and redirected
+output, report receipt, cancellation, closure uncertainty and content filtering.
+An independent isolated-copy lane passed 68 overlapping tests; these counts
+are not additive.
+
+The final live MiniMax trial used controller `20261021T135825Z-c8596dec` and run
+`20261021T135826Z-491ea23a`, with the committed
+[small source-review example](examples/console-review/README.md). The runner
+completed in **29.475 seconds**; controller startup through completion took
+**30.706 seconds**. Independent review accepted the Boolean diagnosis,
+counterexample, proposed correction, exact citations and task compliance.
+The 708-character summary had two evidence entries. The worker used one index,
+one read and one report call, with no search, edits, code execution or claim
+that it ran tests. Its report was accepted on the first submission.
+
+All four local provider requests closed, admission was sealed and the owned
+worker group stopped. The shared ledger recorded four dispatches, two evidence
+calls and 1,723 serialized evidence bytes. The source was 155 bytes. Activity
+events and reserved token capacity are not measured token consumption or cost.
+This trial completed on its first attempt; **it did not exercise a live timeout
+followed by a retry**. Retry transitions have deterministic fixture coverage,
+not a claim of universal provider recovery or remote cancellation.
+
+An earlier live trial (`20261021T135240Z-9efd8711`) completed in 51.706 seconds
+and produced a correct diagnosis after correcting an invalid citation. It
+used two unnecessary permitted searches and three evidence entries where the
+task requested fewer than three. Its semantic result was accepted, but full
+prompt compliance was not. The example prompt was then clarified; the later
+trial above is separately retained. Neither historical result was rewritten.
+
+Private validation evidence is retained in
+`analysis/harness-reliable-console-validation-20261021` beside the checkout.
+The final full-suite log SHA-256 is
+`2c8d7f3abb3c41ec4d6317c9edaef2e32b05a199fb2749431cdf5b8f5e37efe5`.
+The final independent live-review SHA-256 is
+`a3eac867b5c1437a76d7af5a4caf6c194a140383f5631ec2b018cabfa0c740bb`.
+The native macOS Terminal window was opened, but its pixels were not verified:
+the Computer Use tool disallowed access to that application. This is separate
+from the tested TTY rendering and the captured live console output.
+
 ## 2026-10-20 — on-demand REA guided prompts
 
 The optional REA package is pinned to **6.7.0**, upstream skill version **42**
