@@ -55,7 +55,8 @@ display. Finished output points to the retained result and controller files.
 
 The stages distinguish preflight, waiting for the provider, model activity,
 local-stream closure, waiting for the runner, retry backoff, reserved report
-completion and final status.
+completion and final status. Backoff includes the reason for the retry;
+report-only completion identifies the source attempt's failure reason.
 An output timer does not label a running local tool as a stalled model. A
 received self-report and a completed process are displayed separately from
 independent acceptance, which this console cannot grant.

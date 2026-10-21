@@ -131,6 +131,38 @@ class ConsoleTests(unittest.TestCase):
         self.assertIn("see retained receipt", rendered)
         self.assertNotIn("SECRET_PROVIDER_MESSAGE", rendered)
 
+    def test_retry_and_report_transition_reasons_are_visible_without_private_prose(self):
+        self.status()
+        self.controller(state="backoff", next_retry_at=1064, attempts=[{
+            "run_id": self.run_id, "deadline": 1050, "retry_reason": "output_idle_timeout"}])
+        rendered = console.render(self.view())
+        self.assertIn("Next attempt in: 0m 04s", rendered)
+        self.assertIn("Retry reason: output_idle_timeout", rendered)
+        child = "20261021T123100Z-abcdef12"
+        self.controller(state="reporting", last_timeout_reason="output_idle_timeout", attempts=[
+            {"run_id": self.run_id, "timeout_reason": "wall_clock", "retry_reason": "wall_clock",
+             "private_reason": "CANARY_ORIGINAL_REASON"},
+            {"run_id": child, "parent_run_id": self.run_id, "kind": "report_completion", "deadline": 1150}])
+        rendered = console.render(self.view())
+        self.assertIn("Original attempt reason: wall_clock", rendered)
+        self.assertNotIn("output_idle_timeout", rendered)
+        self.assertNotIn("CANARY", rendered)
+        # Neither an unrecognized reason nor a missing parent permits raw
+        # provider prose or a stale timeout to be displayed as the cause.
+        for parent_id in (self.run_id, "missing-parent"):
+            self.controller(state="reporting", last_timeout_reason="output_idle_timeout", attempts=[
+                {"run_id": self.run_id, "timeout_reason": "CANARY_PROVIDER_REASON"},
+                {"run_id": child, "parent_run_id": parent_id, "kind": "report_completion"}])
+            rendered = console.render(self.view())
+            self.assertIn("Original attempt reason: see retained receipt", rendered)
+            self.assertNotIn("CANARY", rendered)
+            self.assertNotIn("output_idle_timeout", rendered)
+        self.controller(state="backoff", attempts=[{
+            "run_id": self.run_id, "retry_reason": "CANARY_PROVIDER_REASON"}])
+        rendered = console.render(self.view())
+        self.assertIn("Retry reason: see retained receipt", rendered)
+        self.assertNotIn("CANARY", rendered)
+
     def test_no_private_bodies_or_metadata_leak(self):
         self.controller(source={"PRIVATE_FILENAME": "SECRET_HASH"}, task="SECRET_TASK",
                         stop_reason="SECRET_REASON", model="https://user:password@bad.example/key")

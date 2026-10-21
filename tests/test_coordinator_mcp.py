@@ -246,11 +246,16 @@ class ProtocolTests(unittest.TestCase):
             with MCPClient(command, timeout=5) as client:
                 client.initialize()
 
+                def send_frame(frame):
+                    # Initialization leaves stdin nonblocking. Direct FileIO
+                    # writes may return None under pressure and lose a frame.
+                    client._send(frame, deadline=time.monotonic() + client.timeout,
+                                 method="saturation fixture")
+
                 def send(identity, method="tools/call", **params):
-                    client.process.stdin.write(json.dumps({
+                    send_frame(json.dumps({
                         "jsonrpc": "2.0", "id": identity, "method": method, "params": params,
-                    }).encode() + b"\n")
-                    client.process.stdin.flush()
+                    }))
 
                 def receive(identities):
                     pending = set(identities)
@@ -306,10 +311,9 @@ class ProtocolTests(unittest.TestCase):
                 send("bad-params", arguments={}, name="harness_wait")
                 # Envelope errors must remain protocol errors during saturation;
                 # invalid IDs must not be copied into an overload response.
-                client.process.stdin.write(b'{"jsonrpc":"2.0","id":true,"method":"tools/call"}\n')
-                client.process.stdin.write(b'{"jsonrpc":"2.0","id":"bad-envelope","method":"tools/call","params":[]}\n')
-                client.process.stdin.write(b'{"jsonrpc":"2.0","method":"tools/call","params":{"name":"harness_wait"}}\n')
-                client.process.stdin.flush()
+                send_frame('{"jsonrpc":"2.0","id":true,"method":"tools/call"}')
+                send_frame('{"jsonrpc":"2.0","id":"bad-envelope","method":"tools/call","params":[]}')
+                send_frame('{"jsonrpc":"2.0","method":"tools/call","params":{"name":"harness_wait"}}')
                 responses = receive(["excess-control", "excess-wait-again", "list", "bad-params", None, "bad-envelope"])
                 self.assertEqual(responses["excess-control"]["error"]["code"], -32000)
                 self.assertIn("2 control", responses["excess-control"]["error"]["message"])
