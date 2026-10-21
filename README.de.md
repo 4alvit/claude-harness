@@ -196,6 +196,8 @@ Modellantworten, Aufgaben und API-Kennungen werden nicht automatisch übersetzt.
 
 ## Optionale Modelle und Integrationen
 
+[Sechs REA-Workflows auf Abruf](docs/REA_PROMPTS.md) (englische Anleitung).
+
 - [Lokales Modell](docs/LOCAL_MODELS.md): Apple-Silicon-Ollama, Metal-Prüfung,
   `install`/`start`/`stop`/`uninstall` und ausdrücklich FCC `--model local`.
 - [Routen und OmniRoute-Pilot](docs/MODEL_ROUTING.md): begrenzte Transportnachweise,

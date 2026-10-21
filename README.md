@@ -209,6 +209,8 @@ CLI/API names, evidence and commands keep their original meaning in every locale
 
 ## Optional models and integrations
 
+[Six on-demand REA workflows](docs/REA_PROMPTS.md).
+
 - [Offline local model](docs/LOCAL_MODELS.md): pinned Apple Silicon Ollama and
   model installation, `install`/`start`/`stop`/`uninstall`, Metal checks and explicit
   FCC `--model local` selection. Nothing starts merely by reading this guide.
