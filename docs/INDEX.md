@@ -41,6 +41,9 @@ remain the worker's default guidance.
 
 ## Install, operate and publish
 
+- [Terminal console and automatic retries](CONSOLE.md): live stages, bounded
+  attempts, cancellation and a small review example.
+
 - [Source beta releases](RELEASES.md): reproducible archives, integrity checking,
   explicit prerelease publication and the distinction from qualified releases.
 

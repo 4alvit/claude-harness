@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Observe or launch bounded harness tasks in a content-free terminal console."""
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from harness_console import main
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (ValueError, OSError, RecursionError):
+        # Exceptions can contain private file names or malicious metadata.
+        print("Console could not read or launch this task safely. Check the retained records and arguments.", file=sys.stderr)
+        raise SystemExit(2)

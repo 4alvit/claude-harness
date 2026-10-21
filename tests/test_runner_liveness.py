@@ -61,6 +61,16 @@ time.sleep(60)
         self.assertIn("matching owned proxy", process.stdout)
         self.assertFalse((self.root / "received.json").exists())
 
+    def test_total_deadline_is_distinct_from_output_watchdog(self):
+        self.enable_protocol()
+        process, result = self.run_task("timeout", "--profile", "workspace",
+            "--first-output-timeout", "10", "--timeout", "0.3")
+        self.assertEqual(process.returncode, 124)
+        self.assertEqual(result["liveness"]["timeout_reason"], "wall_clock")
+        self.assertTrue(result["cleanup"]["owned_group_stopped"])
+        self.assertTrue(result["liveness"]["sealed"])
+        self.assertTrue(result["liveness"]["all_closed"])
+
     def test_native_watchdog_is_explicitly_unsupported(self):
         process = subprocess.run(self.command("unused", "--backend", "claude-native",
             "--profile", "workspace", "--first-output-timeout", "1"),

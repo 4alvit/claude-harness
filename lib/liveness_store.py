@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HEADER = "X-Harness-Liveness"
 MAX_BYTES = 256 * 1024
 MAX_REQUESTS = 128
-MAX_RUNS = 2
+MAX_RUNS = 4  # One initial attempt and at most three explicitly permitted retries.
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\Z")
 _NONCE = re.compile(r"[0-9a-f]{32}\Z")
 CLOCKS = frozenset(name + "_monotonic" for name in (
@@ -120,13 +120,16 @@ def _directory(path, *, create=False):
 
 
 @contextmanager
-def _locked(path, *, create=False):
+def _locked(path, *, create=False, lock_timeout=1):
+    if (type(lock_timeout) not in (int, float) or not math.isfinite(lock_timeout)
+            or not 0 <= lock_timeout <= 1):
+        raise LivenessError("Liveness lock timeout must be between 0 and 1 seconds")
+    end = time.monotonic() + lock_timeout
     with _directory(path, create=create) as directory:
         fd = os.open("liveness.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
                      0o600, dir_fd=directory)
         try:
             _safe_file(fd)
-            end = time.monotonic() + 1
             while True:
                 try:
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -134,7 +137,7 @@ def _locked(path, *, create=False):
                 except BlockingIOError:
                     if time.monotonic() >= end:
                         raise LivenessError("Liveness lock did not become available")
-                    time.sleep(0.01)
+                    time.sleep(min(0.01, max(0, end - time.monotonic())))
             yield directory
         finally:
             os.close(fd)
@@ -269,7 +272,7 @@ def _check_run(value, run_id, nonce):
 
 def prepare_lineage(lineage_id, nonce, model, *, max_dispatches, input_tokens, output_tokens,
                     max_tool_calls, max_tool_output_bytes, root=ROOT):
-    """Reserve a finite budget shared by at most two fresh runs, never refunded."""
+    """Reserve a finite budget shared by at most four fresh runs, never refunded."""
     binding = {"lineage_id": _identifier(lineage_id), "nonce": _nonce(nonce), "model": _model(model)}
     limits = {"dispatches": max_dispatches, "input_tokens_per_dispatch": input_tokens,
               "output_tokens_per_dispatch": output_tokens, "tool_calls": max_tool_calls,
@@ -368,9 +371,9 @@ def _validate_update(value, old, *, full=False):
         raise LivenessError("Incomplete request activity receipt")
 
 
-def snapshot(run_id, nonce, *, root=ROOT):
+def snapshot(run_id, nonce, *, root=ROOT, lock_timeout=1):
     _nonce(nonce)
-    with _locked(_run_path(run_id, root)) as directory:
+    with _locked(_run_path(run_id, root), lock_timeout=lock_timeout) as directory:
         value = _read(directory)
         _check_run(value, run_id, nonce)
     return {**value, "all_closed": value["sealed"] and all(

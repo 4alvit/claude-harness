@@ -1,11 +1,13 @@
 """Conserved replay budgets and owned request closure, using local fixtures."""
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util
+import fcntl
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -58,6 +60,26 @@ class LivenessStoreTests(unittest.TestCase):
         with self.assertRaises(store.LivenessError):
             store.open_request_activity("run-1", NONCE, "req", model="other/model", root=self.root)
         self.assertEqual(self.snapshot()["requests"], [])
+
+    def test_snapshot_lock_wait_respects_callers_shorter_budget(self):
+        self.prepare()
+        with (self.run / "liveness.lock").open("rb") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            started = time.monotonic()
+            with self.assertRaisesRegex(store.LivenessError, "lock did not become available"):
+                store.snapshot("run-1", NONCE, root=self.root, lock_timeout=0.05)
+            elapsed = time.monotonic() - started
+            self.assertGreaterEqual(elapsed, 0.04)
+            self.assertLess(elapsed, 0.5)  # Scheduling tolerance, far below the old fixed second.
+            with self.assertRaises(store.LivenessError):
+                store.snapshot("run-1", NONCE, root=self.root, lock_timeout=0)
+        self.assertEqual(store.snapshot("run-1", NONCE, root=self.root, lock_timeout=0)["requests"], [])
+
+    def test_snapshot_lock_wait_rejects_invalid_budgets(self):
+        self.prepare()
+        for value in (-1, 1.01, float("nan"), float("inf"), True, None, "0.1"):
+            with self.subTest(value=value), self.assertRaises(store.LivenessError):
+                store.snapshot("run-1", NONCE, root=self.root, lock_timeout=value)
 
     def test_path_traversal_and_wrong_run_directory_rejected(self):
         for run_id in ("../outside", "a/b", ".", ".."):
@@ -177,12 +199,20 @@ class LivenessStoreTests(unittest.TestCase):
         with self.assertRaises(store.LivenessError):
             self.open("again")
 
-    def test_at_most_two_attempts_and_no_replacing_lineage(self):
+    def test_at_most_four_attempts_without_resetting_shared_budget(self):
         binding = self.lineage()
-        self.prepare(binding)
-        self.prepare(binding, run_id="run-2", nonce=SECOND_NONCE)
+        for index in range(1, 5):
+            run_id = f"run-{index}"
+            self.prepare(binding, run_id=run_id)
+            self.open(f"request-{index}", run_id=run_id)
         with self.assertRaises(store.LivenessError):
-            self.prepare(binding, run_id="run-3")
+            self.prepare(binding, run_id="run-5")
+        with self.assertRaises(store.LivenessError):
+            self.open("exhausted", run_id="run-4")
+        budget = store.budget_snapshot(binding, root=self.root)
+        self.assertEqual(budget["runs"], [f"run-{index}" for index in range(1, 5)])
+        self.assertEqual(budget["used"]["dispatches"], 4)
+        self.assertEqual(budget["used"]["reserved_tokens"], 4400)
         with self.assertRaises(store.LivenessError):
             self.lineage()
 

@@ -1114,6 +1114,8 @@ def run_task(args: argparse.Namespace) -> int:
                 return finish("cancelled", 130, "cancellation requested; owned worker process group terminated")
             except subprocess.TimeoutExpired:
                 cleanup()
+                if liveness_enabled:
+                    metadata["liveness"]["timeout_reason"] = "wall_clock"
                 metadata["process_exit_code"] = process.returncode
                 return finish("timeout", 124, "wall-clock timeout reached; process group terminated")
             except KeyboardInterrupt:
