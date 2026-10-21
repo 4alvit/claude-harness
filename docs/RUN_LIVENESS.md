@@ -2,15 +2,19 @@
 
 The harness can distinguish an open connection, model output and useful task
 evidence. Opt-in watchdogs stop a worker that produces no model output for the
-configured interval. A separate controller can start **at most one fresh
-attempt**, and only after proving that the previous local worker and its local
-streams have stopped.
+configured interval. A separate controller permits **at most three fresh
+retries (four attempts in total)**, and only after proving that the previous
+local worker and its local streams have stopped.
 
 These controls do not establish that a model is correct. A thinking delta shows
 activity; a heartbeat shows a connection; a verified citation shows which bytes
 were read. Independent review still decides whether a proposed change is valid.
 
-![A shared budget permits one new attempt only after verified local closure; uncertainty stops the controller](assets/run-liveness.svg)
+![A shared budget permits up to three retries only after verified local closure; uncertainty stops the controller](assets/run-liveness.svg)
+
+For a live terminal display and simpler launch defaults, use
+[the console guide](CONSOLE.md). The lower-level commands below preserve
+explicit retry opt-in.
 
 ## Three different deadlines
 
@@ -51,7 +55,7 @@ The proxy's response-header deadline remains separate. For example, the
 MiniMax reasoning-capacity lease has a 90-second header limit. A 300-second
 first-output timer or a 1,200-second task allowance does not increase it.
 
-## A fresh attempt with a conserved budget
+## Fresh attempts with one conserved budget
 
 `bin/harness-retry` is a deliberately narrow controller for a frozen read-only
 task. It currently requires an explicitly selected active temporary FCC route.
@@ -71,13 +75,14 @@ bin/harness-retry \
 ```
 
 The default `--max-retries 0` observes one attempt without automatically starting
-another. Setting it to `1` permits two attempts in total, not two retries.
+another. Setting it to `1` permits two attempts in total, not two retries. Values `0`
+through `3` are accepted; the maximum is four attempts.
 Only the exact evidence tool names shown above, or a nonempty subset, are
 accepted for the evidence profile. No skills, historical context, alternative
 tools or substitute worker command can enlarge that permission.
 
 The total time, dispatch, token-reservation, tool-call and tool-output allowances
-cover both attempts. `--max-turns` is divided evenly using integer division:
+cover every attempt. `--max-turns` is divided evenly using integer division:
 20 with one retry reserves 10 turns for each attempt; 10 reserves 5 each.
 Unused capacity in one attempt does not silently enlarge the other. Backoff,
 input verification and cleanup also consume the shared deadline.
@@ -95,19 +100,34 @@ Before launching, the controller records the task bytes, the source tree,
 selected model/lease, tool subset and relevant harness/configuration/interpreter
 identities. These include the worker contract, selected evidence/reporting
 entry points, Claude executable and FCC package Python source. It checks them
-again before a second launch. Use a bounded,
+again before every later launch. Use a bounded,
 scrubbed source snapshot: the current source limit is 10,000 files and 64 MiB,
 with symlinks rejected. Keep mutable harness state outside the source tree.
 These checks do not freeze every external dependency or make the same-user
 filesystem an adversarial security boundary.
 
-## Conditions for a second attempt
+### Reserve time for a later attempt
+
+Pass `--attempt-timeout 300` to cap each individual attempt while retaining
+`--timeout 1200` as the shared overall allowance. Without the attempt flag the
+legacy behavior remains: a continuously active worker can consume all the
+remaining time, leaving no opportunity to retry. The controller verifies the
+actual retained run deadline and positive local closure before treating a
+wall-clock timeout as eligible. An explicit cap cannot extend the shared budget
+or the promotional cutoff. `--max-retries 3` permits four attempts at most.
+
+The controller records attempt numbers, deadlines, start/finish times and
+backoff state for the terminal console. An exhausted retry budget remains a
+failure even if intermediate model activity looked promising.
+
+## Conditions for another attempt
 
 All of the following must hold:
 
-1. The first attempt ended specifically with `first_output_timeout` or
-   `output_idle_timeout`; a generic timeout, provider error or invalid report
-   is not enough.
+1. The preceding attempt ended with `first_output_timeout` or
+   `output_idle_timeout`, or an explicit `--attempt-timeout` cap produced a
+   verified `wall_clock` timeout. A generic wall timeout without that cap,
+   provider error or invalid report is not enough.
 2. No worker report is already present. A later failed farewell does not
    justify repeating task actions.
 3. The runner positively confirmed that its owned process group stopped.
@@ -117,6 +137,15 @@ All of the following must hold:
    reporting tool.
 6. The frozen inputs, route and shared remaining allowances still permit the
    new attempt.
+
+When an otherwise eligible, sealed run has stopped but its separate proxy is
+still publishing a close receipt, the controller allows up to three seconds
+of reconciliation within the shared worker deadline. Receipt-lock waits use
+that same remaining allowance. The console displays `closing`; no new worker
+starts until closure is positively confirmed. Terminal close errors, missing
+or invalid receipts and changed runner evidence stop recovery. The controller
+records the elapsed wait, receipt sequence and activity hash without rewriting
+the failed attempt's result, status or transcript.
 
 Every attempt has a fresh run ID and private evidence. The controller never
 rewrites a former failure into success, resumes an uncertain dispatch or

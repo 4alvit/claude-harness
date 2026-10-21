@@ -41,6 +41,21 @@ and [coordinator setup](COORDINATOR.md#install-for-a-coordinator). The
 execution contract, see [maintenance](MAINTENANCE.md),
 [result semantics](RESULTS.md) and [known capability gaps](CONTROL_GAPS.md).
 
+## A model keeps thinking or a task repeatedly times out
+
+Use [the terminal console](CONSOLE.md) to distinguish waiting for a provider,
+model activity, a retained report and runner completion. Active thinking/text
+is not proof of useful progress. `harness-console run` caps individual attempts
+inside one total budget and permits only bounded, verified read-only retries.
+It stops on uncertain cleanup, existing reports, changed inputs, invalid
+reports or ineligible failures instead of replaying task actions.
+
+If every attempt emits long text without a report, reduce the source subset and
+ask one concrete question with a concise structured answer. Raising the timeout
+alone does not repair a nonconverging task. Keep failed run IDs for diagnosis.
+Do not turn an expired promotion or provider failure into a paid fallback.
+
+
 ## A temporary model is missing, expired or ignored
 
 Run `python3 bin/temporary-model status` from the correct installation and use

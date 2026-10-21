@@ -6,6 +6,19 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — terminal console and bounded retry attempts
+
+- Add a live terminal console for read-only FCC tasks and observation of existing
+  native/FCC runs. Show attempts, remaining time, content-free activity, reports
+  and stop reasons; keep model output separate from independent acceptance.
+- Add an explicit per-attempt timeout and up to three retries within one shared
+  time/tool/model budget. Verify local closure and frozen inputs before retrying
+  an eligible timeout. Preserve the low-level controller's zero-retry default.
+- Record wall-clock timeout provenance, preserve failed-attempt evidence, and
+  document cancellation, concise task design and a synthetic review example.
+- Reconcile delayed local close receipts within the existing deadline; show
+  closure pending separately from confirmed closure and cancellation.
+
 ## Unreleased — temporary model routes
 
 - Add finite, profile-scoped FCC route preferences for the reviewed Ollama

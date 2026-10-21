@@ -25,6 +25,8 @@ L’[intégration facultative ARTEMIS pour Android](docs/ARTEMIS.md) ajoute `mob
 
 ## Pour commencer
 
+- **Voir la progression et les tentatives limitées ?** Utilisez la [console des tâches](docs/CONSOLE.md) (guide en anglais).
+
 - [Installation en français](docs/i18n/fr/INSTALLATION.md) et [exploitation et dépannage](docs/i18n/fr/OPERATIONS.md).
 - [Guide natif complet](docs/NATIVE_CLAUDE.md), [installation FCC](docs/INSTALLATION.md) et [campagnes de maintenance](docs/REPOSITORY_MAINTENANCE.md).
 - [Architecture](docs/ARCHITECTURE.md), [sources du wiki](docs/wiki/Home-fr.md) et [index](docs/INDEX.md).

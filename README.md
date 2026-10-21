@@ -25,6 +25,8 @@ Optional [ARTEMIS Android tools](docs/ARTEMIS.md) add scoped device observation 
 
 ## Start here
 
+- **Want to see progress and bounded retries?** Use the [terminal console](docs/CONSOLE.md).
+
 - **Only Claude Code installed?** Follow the [native operator guide](docs/NATIVE_CLAUDE.md).
 - **Installing FCC or updating this Mac?** Use [installation and upgrades](docs/INSTALLATION.md).
 - **Want workers to maintain a repository?** Start with the [campaign guide and prompts](docs/REPOSITORY_MAINTENANCE.md).

@@ -877,3 +877,13 @@ text task's requirements; selecting a broad profile alone does not imply that a
 narrow task needs every optional backend. `doctor` continues to report the
 existing profile diagnostics separately. Full-profile readiness without a tool
 subset includes the new optional backend requirements.
+
+## Terminal task console
+
+The source checkout includes `bin/harness-console`; it needs no JavaScript
+bundle or separate terminal package. `watch` can inspect native or FCC runs.
+The read-only `run` workflow needs the FCC evidence profile, a current explicit
+temporary-model lease and a matching running proxy. See [console setup and
+examples](CONSOLE.md). For existing installations, install the runner, console,
+retry controller and liveness store from one tested revision using the normal
+upgrade procedure; copying only the launcher is insufficient.

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="440" viewBox="0 0 1120 440" role="img" aria-labelledby="title desc">
   <title id="title">Bounded read-only liveness and retry</title>
-  <desc id="desc">A single shared deadline and budget covers the original attempt and at most one fresh attempt. A liveness timeout may lead to a new attempt only after the owned worker stops, admission is sealed and every local stream closes. Uncertainty stops the controller. Every result requires independent review.</desc>
+  <desc id="desc">A single shared deadline and budget covers the original attempt and at most three fresh retries. An eligible timeout may lead to a new attempt only after the owned worker stops, admission is sealed and every local stream closes. Uncertainty stops the controller. Every result requires independent review.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10Z" fill="#36556f"/></marker>
   </defs>
@@ -19,7 +19,7 @@
     <text x="355" y="205" font-size="16">Local streams closed · no report · budget left</text>
     <path d="M740 177H789" stroke="#36556f" stroke-width="3" marker-end="url(#arrow)"/>
     <rect x="800" y="116" width="280" height="126" rx="12" fill="#ece5ff" stroke="#8973b5"/>
-    <text x="820" y="150" font-size="20" font-weight="700">At most one fresh retry</text>
+    <text x="820" y="150" font-size="20" font-weight="700">Up to three fresh retries</text>
     <text x="820" y="179" font-size="16">New run ID, same inputs</text>
     <text x="820" y="205" font-size="16">Remaining shared allowance</text>
     <path d="M537 242V281" stroke="#36556f" stroke-width="3" marker-end="url(#arrow)"/>
