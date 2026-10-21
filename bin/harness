@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import datetime as dt
 import fcntl
 import hashlib
@@ -414,14 +415,51 @@ def acquire_lock(path: Path, run_id: str):
     return stream
 
 
+def inspect_processes(command, *, timeout=2):
+    """Bound inspection and reaping separately; run() can wait forever after kill."""
+    deadline = time.monotonic() + timeout
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, text=True)
+    try:
+        output, _ = process.communicate(timeout=max(0, deadline - time.monotonic() - 0.1))
+        if process.returncode != 0 or len(output) > 4 * 1024 * 1024:
+            raise ValueError("process_inspection_unavailable")
+        return output
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError("process_inspection_unavailable") from None
+    finally:
+        if process.returncode is None:
+            try:
+                process.kill()
+            except OSError:
+                pass
+            try:
+                process.wait(timeout=max(0, deadline - time.monotonic()))
+            except (OSError, subprocess.SubprocessError):
+                pass  # An unkillable inspector cannot extend the caller's deadline.
+        process.stdout.close()
+
+
+@contextmanager
+def cleanup_signals():
+    """One bounded cleanup must not be interrupted into a second cleanup."""
+    previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        for sig in previous:
+            signal.signal(sig, signal.SIG_IGN)
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
 def process_identity(pid: int) -> dict | None:
     """Record process identity without recording argv, which may contain a task."""
     if not isinstance(pid, int) or pid < 2:
         return None
     try:
-        observed = subprocess.run(["/bin/ps", "-ww", "-p", str(pid), "-o", "lstart=", "-o", "command="],
-                                  capture_output=True, text=True, timeout=2, check=True).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
+        observed = inspect_processes(["/bin/ps", "-ww", "-p", str(pid), "-o", "lstart=", "-o", "command="]).strip()
+    except (OSError, ValueError):
         return None
     return {"pid": pid, "start_and_command_sha256": hashlib.sha256(observed.encode()).hexdigest()} if observed else None
 
@@ -535,58 +573,84 @@ def terminate_group(process: subprocess.Popen, *, verify=False):
     # The leader remains our unreaped child, even after normal exit. Its reserved
     # PID prevents this PGID from being reassigned before the final group signal.
     # Never send a group signal after wait()/poll()/communicate() has reaped it.
-    if process.returncode is not None:
-        return {"owned_group_stopped": False, "reason": "worker_already_reaped"}
-    try:
-        os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-    except ChildProcessError as error:
-        raise ValueError("worker was already reaped; refusing to signal a potentially reused process group") from error
+    cached = getattr(process, "_harness_cleanup_receipt", None)
+    if cached is not None:
+        return cached
+    receipt = {"cleanup_complete": False, "owned_group_stopped": False,
+               "leader_reaped": process.returncode is not None, "remote_completion_verified": False}
+    process._harness_cleanup_receipt = receipt
+    deadline = time.monotonic() + 8
+    owned = final_signal = False
+
+    def live_members():
+        remaining = deadline - time.monotonic() - 0.25
+        if remaining <= 0:
+            raise ValueError("worker_cleanup_deadline")
+        listing = inspect_processes(["/bin/ps", "-axo", "pid=,pgid=,stat="], timeout=min(2, remaining))
+        members, leader_seen = [], False
+        for row in listing.splitlines():
+            fields = row.split()
+            if len(fields) != 3 or not all(field.isdigit() for field in fields[:2]):
+                raise ValueError("process_inspection_unavailable")
+            if int(fields[0]) == process.pid:
+                leader_seen = True
+            if int(fields[1]) == process.pid and not fields[2].startswith("Z"):
+                members.append(fields[0])
+        if not leader_seen:
+            raise ValueError("process_inspection_unavailable")
+        return members
+
     def signal_owned_group(number):
         try:
             os.killpg(process.pid, number)
         except ProcessLookupError:
             pass
         except PermissionError:
-            # Darwin reports EPERM for an all-zombie process group, including
-            # our pinned leader. Ignore it only after verifying no live member
-            # remains. A genuinely unsignalable live child must remain an error.
-            listing = subprocess.run(["/bin/ps", "-axo", "pid=,pgid=,stat="],
-                                     capture_output=True, text=True, timeout=2, check=True).stdout
-            for row in listing.splitlines():
-                fields = row.split()
-                if len(fields) == 3 and fields[1].isdigit() and int(fields[1]) == process.pid and not fields[2].startswith("Z"):
-                    raise ValueError("cannot terminate a live member of the owned worker group")
+            # Darwin can return EPERM for a group containing only zombies.
+            if live_members():
+                raise ValueError("worker_group_permission_denied")
 
-    signal_owned_group(signal.SIGTERM)
-    deadline = time.monotonic() + 3
-    while os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
-        if time.monotonic() >= deadline:
-            break
-        time.sleep(0.025)
-    signal_owned_group(signal.SIGKILL)
-    if verify:
-        # Keep the leader unreaped while checking its group. No signal or group
-        # lookup is permitted after the PID becomes reusable.
-        deadline = time.monotonic() + 3
-        while True:
-            listing = subprocess.run(["/bin/ps", "-axo", "pid=,pgid=,stat="],
-                                     capture_output=True, text=True, timeout=2, check=True).stdout
-            live = []
-            for row in listing.splitlines():
-                fields = row.split()
-                if len(fields) == 3 and fields[1].isdigit() and int(fields[1]) == process.pid and not fields[2].startswith("Z"):
-                    live.append(fields[0])
-            if not live:
-                break
-            if time.monotonic() >= deadline:
-                raise ValueError("owned worker group still has live members; replay is not permitted")
-            time.sleep(0.025)
-    try:
-        process.wait(timeout=3)
-    except subprocess.TimeoutExpired as error:
-        raise ValueError("owned worker did not exit after SIGKILL within the cleanup deadline") from error
-    return {"owned_group_stopped": bool(verify), "leader_reaped": True,
-            "remote_completion_verified": False}
+    with cleanup_signals():
+        try:
+            if process.returncode is not None:
+                raise ValueError("worker_already_reaped")
+            try:
+                os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            except ChildProcessError:
+                raise ValueError("worker_already_reaped") from None
+            owned = True
+            signal_owned_group(signal.SIGTERM)
+            grace = min(deadline - 0.25, time.monotonic() + 3)
+            while os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+                if time.monotonic() >= grace:
+                    break
+                time.sleep(0.025)
+            final_signal = True
+            signal_owned_group(signal.SIGKILL)
+            if verify:
+                while live_members():
+                    if time.monotonic() >= deadline - 0.25:
+                        raise ValueError("worker_cleanup_deadline")
+                    time.sleep(0.025)
+            receipt.update(cleanup_complete=True, owned_group_stopped=bool(verify))
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            codes = {"worker_already_reaped", "process_inspection_unavailable",
+                     "worker_cleanup_deadline", "worker_group_permission_denied"}
+            receipt["reason"] = str(error) if str(error) in codes else "worker_cleanup_failed"
+        finally:
+            if owned:
+                if not final_signal:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                try:
+                    process.wait(timeout=max(0, deadline - time.monotonic()))
+                    receipt["leader_reaped"] = True
+                except (OSError, subprocess.SubprocessError):
+                    receipt.update(cleanup_complete=False, owned_group_stopped=False,
+                                   reason="worker_reap_timeout")
+    return receipt
 
 
 def extract_result(path: Path) -> dict | None:
@@ -921,6 +985,10 @@ def run_task(args: argparse.Namespace) -> int:
                                 "remote_completion_verified": False}
 
     def finish(status: str, exit_code: int, reason: str, event=None) -> int:
+        cleanup_failed = metadata.get("cleanup", {}).get("cleanup_complete") is False
+        if cleanup_failed:
+            status, exit_code = "failed", 1
+            reason = "worker cleanup unverified: " + metadata["cleanup"].get("reason", "worker_cleanup_failed")
         if liveness_nonce is not None:
             try:
                 liveness_store.seal_run(run_id, liveness_nonce, root=ROOT)
@@ -980,9 +1048,9 @@ def run_task(args: argparse.Namespace) -> int:
             if outcome == "succeeded" and not contract_passed:
                 outcome = "unverified"
         diagnostic = run_reports.result_diagnostic(status, event, report, report_error)
-        if diagnostic and diagnostic["code"] == "context_budget_exceeded":
+        if not cleanup_failed and diagnostic and diagnostic["code"] == "context_budget_exceeded":
             reason = "harness context admission rejected accumulated input; inspect evidence and narrow the next task"
-        elif diagnostic and diagnostic["code"] == "missing_worker_report":
+        elif not cleanup_failed and diagnostic and diagnostic["code"] == "missing_worker_report":
             reason = "Claude finished without a valid structured report; task outcome remains unverified"
         transport = None
         if not native:
@@ -1003,9 +1071,9 @@ def run_task(args: argparse.Namespace) -> int:
                                                "diagnostic": diagnostic,
                                                "evidence_verification": verification,
                                                "transport_observations": transport,
+                                               **({"cleanup": metadata["cleanup"]} if "cleanup" in metadata else {}),
                                                **({"run_id": run_id, "model": args.model_ref,
-                                                   "liveness": metadata["liveness"],
-                                                   "cleanup": metadata.get("cleanup")} if liveness_enabled else {}),
+                                                   "liveness": metadata["liveness"]} if liveness_enabled else {}),
                                                **contract_fields,
                                                "independently_accepted": False})
         emit(metadata)
@@ -1025,6 +1093,20 @@ def run_task(args: argparse.Namespace) -> int:
 
     def interrupted(_signum, _frame):
         raise KeyboardInterrupt
+
+    def cleanup():
+        if process is None or "cleanup" in metadata:
+            return
+        with cleanup_signals():
+            seal_failed = False
+            if liveness_nonce is not None:
+                try:
+                    liveness_store.seal_run(run_id, liveness_nonce, root=ROOT)
+                except (OSError, ValueError):
+                    seal_failed = True
+            metadata["cleanup"] = terminate_group(process, verify=liveness_enabled)
+            if seal_failed:
+                metadata["cleanup"].update(cleanup_complete=False, reason="liveness_seal_failed")
 
     signal.signal(signal.SIGTERM, interrupted)
     try:
@@ -1093,19 +1175,13 @@ def run_task(args: argparse.Namespace) -> int:
                         return  # Fresh observed activity won the cancellation race.
                     raise
 
-            def cleanup():
-                if liveness_nonce is not None:
-                    liveness_store.seal_run(run_id, liveness_nonce, root=ROOT)
-                receipt = terminate_group(process, verify=liveness_enabled)
-                if liveness_enabled:
-                    metadata["cleanup"] = receipt
             try:
                 remaining = worker_timeout if dispatch_deadline is None else min(worker_timeout, max(0, dispatch_deadline - time.time()))
                 wait_for_worker(process, remaining, control, input_text.encode("utf-8"),
                                 observe=observe if watchdog is not None else None)
             except run_liveness.LivenessTimeout as error:
-                cleanup()
                 metadata["liveness"].update(timeout_reason=error.code, observation=error.observation)
+                cleanup()
                 metadata["process_exit_code"] = process.returncode
                 return finish("timeout", 124, error.code + "; owned worker process group terminated")
             except Cancelled:
@@ -1113,9 +1189,9 @@ def run_task(args: argparse.Namespace) -> int:
                 metadata["process_exit_code"] = process.returncode
                 return finish("cancelled", 130, "cancellation requested; owned worker process group terminated")
             except subprocess.TimeoutExpired:
-                cleanup()
                 if liveness_enabled:
                     metadata["liveness"]["timeout_reason"] = "wall_clock"
+                cleanup()
                 metadata["process_exit_code"] = process.returncode
                 return finish("timeout", 124, "wall-clock timeout reached; process group terminated")
             except KeyboardInterrupt:
@@ -1131,12 +1207,12 @@ def run_task(args: argparse.Namespace) -> int:
         return finish(status, code, reason, event)
     except KeyboardInterrupt:
         if process is not None:
-            terminate_group(process)
+            cleanup()
             metadata["process_exit_code"] = process.returncode
         return finish("interrupted", 130, "run interrupted")
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         if process is not None and process.returncode is None:
-            terminate_group(process)
+            cleanup()
         if process is not None:
             metadata["process_exit_code"] = process.returncode
         return finish("failed", 1, str(error))
@@ -1175,25 +1251,25 @@ def run_interactive(command, workdir, environment, directory, metadata, timeout,
         try:
             wait_for_worker(process, timeout, control)
         except Cancelled:
-            terminate_group(process)
+            metadata["cleanup"] = terminate_group(process)
             metadata["process_exit_code"] = process.returncode
             return finish("cancelled", 130, "cancellation requested; owned interactive process group terminated")
         except subprocess.TimeoutExpired:
-            terminate_group(process)
+            metadata["cleanup"] = terminate_group(process)
             metadata["process_exit_code"] = process.returncode
             return finish("timeout", 124, "interactive timeout reached; process group terminated")
         except KeyboardInterrupt:
-            terminate_group(process)
+            metadata["cleanup"] = terminate_group(process)
             metadata["process_exit_code"] = process.returncode
             return finish("interrupted", 130, "interactive run interrupted; process group terminated")
-        terminate_group(process)
+        metadata["cleanup"] = terminate_group(process)
         metadata["process_exit_code"] = process.returncode
         if process.returncode:
             return finish("failed", 1, f"interactive Claude worker exited with code {process.returncode}")
         return finish("interactive_closed", 0, "interactive session ended; task outcomes and terminal transcript are not captured by the harness")
     finally:
         if process is not None and process.returncode is None:
-            terminate_group(process)
+            metadata["cleanup"] = terminate_group(process)
         os.tcsetpgrp(terminal, original_foreground)
         signal.signal(signal.SIGTTOU, previous_ttou)
 

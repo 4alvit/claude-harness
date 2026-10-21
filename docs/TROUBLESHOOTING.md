@@ -74,6 +74,30 @@ not repeat a failed completion stage indefinitely. The
 [October 21 live record](VALIDATION.md#installed-candidate-and-bounded-live-outcome)
 demonstrates this outcome and its verified resource cleanup.
 
+If the console instead says **finalization is unverified**, a terminal result
+is missing, unreadable or inconsistent with its retained run status. Follow the
+existing status, launcher and controller log paths shown by the console. A
+historical `TimeoutExpired` may mean the controller's wait for runner cleanup
+expired; it does not identify a provider outage. Process inspection can fail or
+time out independently of the model request.
+
+1. Keep the original controller, run directory and logs intact. Do not change
+   `running` to `completed` by hand or copy another run's result.
+2. Use `bin/harness status RUN_ID` and, if the authenticated owner is still
+   active, `bin/harness stop RUN_ID --wait 30`. Replace `RUN_ID` with the retained
+   ID. `stop_pending` is an acknowledgement of the request, not proof of cleanup.
+3. Check the network and worker cleanup evidence separately. Closed streams or
+   an absent leader PID do not prove that every owned child stopped. Avoid
+   signalling a stale PID from a log; it may have been reused.
+4. Keep the run unaccepted when cleanup cannot be established. Fix or diagnose
+   the local finalization error before deliberately starting a new task. A
+   failed completion stage must not trigger an unlimited model retry loop.
+
+New runner cleanup failures retain a failed result and explicit unverified
+cleanup evidence when that evidence can be written. This does not repair an
+older missing receipt, and abrupt process termination or disk errors can still
+prevent a final file from being written.
+
 
 ## A temporary model is missing, expired or ignored
 

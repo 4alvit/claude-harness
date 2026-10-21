@@ -51,7 +51,10 @@ text or thinking while making no useful progress.
 An interactive terminal refreshes in place. Redirected output becomes readable
 plain-text updates, with a heartbeat every ten seconds. Terminal controls in
 metadata are filtered. Large private transcripts are never replayed into the
-display. Finished output points to the retained result and controller files.
+display. Finished output links to an available, matching terminal result. If
+the runner did not write a result, the console explicitly says that finalization
+is unverified and points to the retained status and existing private diagnostic
+logs. A printed path is not a substitute for a completed result.
 
 The stages distinguish preflight, waiting for the provider, model activity,
 local-stream closure, waiting for the runner, retry backoff, reserved report
@@ -177,6 +180,12 @@ bin/harness stop RUN_ID --wait 30
 The console does not resume a controller after an uncertain launch or a crash.
 Inspect its retained state before starting another job. Restarting `watch` is
 safe: it only reopens the view.
+
+A closed network stream does not establish that the local worker and its
+children stopped. A runner can fail while checking process cleanup. In that
+case keep the failed or uncertain outcome, inspect the cleanup receipt and
+existing private launcher log, and do not start an automatic replacement. The
+console does not overwrite an old `running` record to manufacture a result.
 
 ## When timeouts continue
 

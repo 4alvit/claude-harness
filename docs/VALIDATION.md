@@ -1,5 +1,55 @@
 # Validation records
 
+## 2026-10-21 — short completion deadline and missing finalization
+
+A separate read-only microreview on installed revision
+`985f36820706f0a027004b68ea80fd677566a74b` exposed a local finalization failure.
+The 1,239-byte Swift source was read completely. The requested limits were
+100 seconds overall, 60 seconds for the primary attempt, a 30-second report
+reserve and zero task retries. After shared reservations the effective primary
+allowance was 54.413 seconds; the completion allowance was 29.301 seconds.
+Neither attempt produced a report. The surrounding command returned exit 2
+after 101.379 seconds, including console startup and shutdown.
+
+All four local HTTP streams were sealed and positively closed. Shared use was
+four of eight dispatches, two of four tool calls and 2,870 of 8,192 tool-output
+bytes. The primary runner retained its timeout and verified cleanup. The
+completion runner did not write a final result: the controller ended
+`uncertain` with `TimeoutExpired` and the completion status remained `running`.
+
+The private launcher traceback identified a process-cleanup failure. A group
+signal returned `EPERM`; the fallback process-table inspection timed out, and
+`subprocess.run` waited while reaping that inspection child. The controller's
+termination signal interrupted cleanup, after which another cleanup attempt
+also raised. An authenticated stop subsequently returned `stop_pending`.
+A later read-only check found neither retained leader PID nor members of the
+candidate process groups. That observation does not replace the missing
+authenticated cleanup receipt, and the model task remains unaccepted.
+
+The follow-up addresses bounded process inspection, retained cleanup failure,
+the controller's completion cleanup reserve and the misleading console link
+to a missing result. It does not rerun the model, rewrite the historical
+failure, install a new runtime or change CI infrastructure. The earlier full
+suite and live results below qualify their stated revisions, not this follow-up.
+
+Before the full-suite checkpoint, 15 focused runner tests passed in 20.158
+seconds, 38 retry/completion tests passed in 11.718 seconds, and 27 console
+tests passed. These groups overlap the later full suite and are not additive.
+The same real subprocess test with a deliberately stalled process inspector
+and repeated termination signals failed on the previous runner: it exited on
+SIGTERM instead of preserving a failed result. The repaired runner returned
+exit 1 with the original timeout reason, an unverified-cleanup receipt and no
+second cleanup attempt.
+
+Controlled-clock regressions cover the short 100/60/30-second budget, exhausted
+cleanup, cancellation, missing results, wall-clock rollback and malformed
+terminal-status/cleanup fields. The old controller left a nested `running`
+state and only three seconds to drain; the repaired controller retains its
+12-second drain reserve and ends the nested stage as finished or uncertain.
+An independent reviewer exercised all 13 subcases in the two new controller
+tests, reran the 27 console tests, checked the owned-process boundary and
+approved the frozen seven-file implementation/test snapshot.
+
 ## 2026-10-21 — owned cleanup and reserved report completion
 
 The follow-up closes a measured gap in the earlier console candidate: cancellation
