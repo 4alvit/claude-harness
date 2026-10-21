@@ -4,7 +4,7 @@ For the broader upstream catalog, including native binaries, APKs and runtime
 workflows, see the separate opt-in [reverse-extended profile](REA_EXTENDED.md).
 This static profile retains its captured-input boundary and four-tool catalog.
 
-The optional `reverse` profile connects harness workers to **REA 6.4.0** for static
+The optional `reverse` profile connects harness workers to **REA 6.7.0** for static
 JavaScript/Electron directory and ASAR analysis. Four reviewed operations
 analyze captured inputs, inspect saved results, trace features and compare
 versions. It does not launch applications, browsers, native decompilers,
@@ -53,7 +53,7 @@ not live model acceptance or an audit of every installed file. npm verifies
 package integrity during installation. The expected REA tarball integrity is
 `sha512-Vj1zWfSlna5bphGoaoI/TcVBuYvze9u+OyPC3Shz8YkBqaCTqB4COnnRoX7XDwMpwI24ZlFEel2yEj0k8LTWEQ==`.
 REA is MIT-licensed; external tools and dependencies retain their own licenses.
-See the [reviewed release](https://github.com/morluto/rea/releases/tag/rea-agents-6.4.0).
+See the [reviewed release](https://github.com/morluto/rea/releases/tag/rea-agents-6.7.0).
 
 ## Architecture and limits
 

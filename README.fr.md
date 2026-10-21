@@ -194,6 +194,8 @@ traduits. [Politique linguistique](docs/INTERNATIONALIZATION.md).
 
 ## Modèles et intégrations facultatifs
 
+[Six workflows REA à la demande](docs/REA_PROMPTS.md) (guide en anglais).
+
 - [Modèle local](docs/LOCAL_MODELS.md) : Ollama pour Apple Silicon, vérification
   Metal, `install`/`start`/`stop`/`uninstall` et sélection explicite FCC `--model local`.
 - [Routage et pilote OmniRoute](docs/MODEL_ROUTING.md) : preuves de transport,

@@ -16,7 +16,7 @@ READ_NAMES = {
     "web": {"web_fetch", "web_search"},
     "semantic": {"semantic_outline", "semantic_definition", "semantic_references"},
     "rea": {"rea_analyze", "rea_read_result", "rea_trace", "rea_compare"},
-    "rea_extended": {"rea_catalog", "rea_result"},
+    "rea_extended": {"rea_catalog", "rea_result", "rea_prompt"},
     "evidence": {"evidence_index", "evidence_search", "evidence_read"},
     "headless": {"headless_snapshot"},
     "artemis": {"take_screenshot", "get_ui_hierarchy"},

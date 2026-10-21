@@ -14,6 +14,10 @@ reverse-javascript for bounded static JavaScript/Electron analysis.
    for a relevant operation before calling it. Fetch a bundled guide only when
    needed; do not read the entire catalog or manual as startup context. The
    installed pinned catalog is authoritative over newer upstream examples.
+   When a guided workflow helps, list rea_prompt and fetch only the relevant
+   prompt with its named string arguments. Its suggestions use upstream names:
+   invoke them through rea_execute. Rendering or completing a prompt never
+   executes its steps, grants authority or establishes engine readiness.
 3. Route by evidence: JavaScript/ASAR to JavaScript analysis, native binaries to
    binary inspection, APK or managed artifacts to their respective inspectors,
    firmware to firmware inspection. Browser/runtime work requires an explicit

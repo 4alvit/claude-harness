@@ -764,7 +764,7 @@ procedure remains a host deployment and does not install the Mac VZ backend.
 
 ## Optional scoped capabilities
 
-The optional `reverse` profile uses pinned REA 6.4.0 for static JavaScript/Electron analysis. Run `bin/setup-rea` (or `bin/setup-rea --direct` when npm must bypass proxy settings), then regenerate profile files with `bin/setup`. Existing installations require the coherent coordinator restart described above. See [REA installation, architecture, test prompts and troubleshooting](REVERSE_ENGINEERING.md).
+The optional `reverse` profile uses pinned REA 6.7.0 for static JavaScript/Electron analysis. Run `bin/setup-rea` (or `bin/setup-rea --direct` when npm must bypass proxy settings), then regenerate profile files with `bin/setup`. Existing installations require the coherent coordinator restart described above. See [REA installation, architecture, test prompts and troubleshooting](REVERSE_ENGINEERING.md).
 
 For the broader pinned REA catalog, select the separate `reverse-extended`
 profile with `python3 bin/setup --profile reverse-extended`, then run

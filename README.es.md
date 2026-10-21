@@ -194,6 +194,8 @@ ni identificadores API. [Política de idiomas](docs/INTERNATIONALIZATION.md).
 
 ## Modelos e integraciones opcionales
 
+[Seis flujos REA bajo demanda](docs/REA_PROMPTS.md) (guía en inglés).
+
 - [Modelo local](docs/LOCAL_MODELS.md): Ollama para Apple Silicon, comprobación
   Metal, `install`/`start`/`stop`/`uninstall` y selección explícita FCC `--model local`.
 - [Rutas y piloto OmniRoute](docs/MODEL_ROUTING.md): evidencias de transporte,

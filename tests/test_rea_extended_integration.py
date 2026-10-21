@@ -26,7 +26,8 @@ SERVER = "rea_extended"
 CATALOG = "mcp__rea_extended__rea_catalog"
 EXECUTE = "mcp__rea_extended__rea_execute"
 RESULT = "mcp__rea_extended__rea_result"
-TOOLS = (CATALOG, EXECUTE, RESULT)
+PROMPT = "mcp__rea_extended__rea_prompt"
+TOOLS = (CATALOG, EXECUTE, RESULT, PROMPT)
 SKILL = "reverse-engineer-anything"
 
 
@@ -42,7 +43,7 @@ class ExtendedCapabilityTests(unittest.TestCase):
                 self.assertFalse(set(TOOLS).intersection(runner["permitted_tools"](profile)), profile)
 
     def test_execution_requires_act_and_desktop_lock_but_discovery_does_not(self):
-        for selected in ((CATALOG,), (RESULT,), (CATALOG, RESULT)):
+        for selected in ((CATALOG,), (RESULT,), (PROMPT,), (CATALOG, RESULT, PROMPT)):
             with self.subTest(selected=selected):
                 requirements = tool_capabilities.requirements(PROFILE, selected)
                 self.assertEqual(requirements["mcp_servers"], [SERVER])

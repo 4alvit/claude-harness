@@ -6,6 +6,12 @@ import hashlib
 import json
 
 RECIPES = {
+    "reverse-prompts": {
+        "description": "Discover or render one of the six pinned REA workflows without executing its investigation steps.",
+        "profile": "reverse-extended", "mode": "read",
+        "only_tools": ["mcp__rea_extended__rea_prompt", "mcp__rea_extended__rea_result"],
+        "skills": [], "timeout": 180, "max_turns": 8,
+        "acceptance": "Return the selected workflow and its source/version; distinguish prompt guidance from available engines and completed analysis. Do not execute suggested operations."},
     "reverse-capabilities": {
         "description": "Inspect the pinned REA catalog and selected workflow guidance without opening a target or invoking an engine.",
         "profile": "reverse-extended", "mode": "read",
@@ -15,7 +21,7 @@ RECIPES = {
     "reverse-engineer-anything": {
         "description": "Investigate an explicitly authorized application or artifact with on-demand REA schemas and retained evidence.",
         "profile": "reverse-extended", "mode": "act",
-        "only_tools": ["mcp__rea_extended__rea_catalog", "mcp__rea_extended__rea_execute", "mcp__rea_extended__rea_result"],
+        "only_tools": ["mcp__rea_extended__rea_catalog", "mcp__rea_extended__rea_execute", "mcp__rea_extended__rea_result", "mcp__rea_extended__rea_prompt"],
         "skills": ["reverse-engineer-anything"], "timeout": 600, "max_turns": 20,
         "acceptance": "Stay within the declared targets and actions; cite retained hashes and evidence, distinguish observations from inferences, disclose missing engines and coverage, and leave independent acceptance to the host."},
     "reverse-javascript": {

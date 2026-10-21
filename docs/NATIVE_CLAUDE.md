@@ -742,3 +742,10 @@ and open/update a PR. Follow [the publishing procedure](DEVELOPMENT.md), includi
 verification of the signature and checks on the exact pushed revision. A push
 or merge does not update this machine's running installation; use the upgrade
 sequence above when that deployment is intended.
+
+## On-demand REA workflows
+
+The optional `reverse-prompts` recipe renders the [six official REA workflows](REA_PROMPTS.md)
+through a Claude-native worker with only prompt/result tools. The optional Node/REA
+runtime is required; FCC, OpenCode and agy remain unnecessary. Fetching guidance
+does not run its suggested analyses or install any target-specific engines.

@@ -34,6 +34,7 @@ class GatewayTests(unittest.TestCase):
             "explanation": {"description": "large schema explanation " * 1000}}
         self.guide = ("# Upstream reference\n" + "Evidence café 日本語.\n" * 600).encode()
         self.pin = {"version": rea.VERSION, "skill_version": 37,
+                    "prompt_sources": {},
                     "catalog_sha256": rea.digest(rea.dumps(self.catalog).encode()),
                     "tool_names": [item["name"] for item in self.catalog["tools"]],
                     "guides": {"SKILL.md": rea.digest(self.guide)}}
@@ -324,15 +325,15 @@ class GatewayTests(unittest.TestCase):
 class ExtendedPublishedContractTests(unittest.TestCase):
     def test_published_contract_and_gateway_remain_bounded(self):
         pin = json.loads((ROOT / "reverse/extended-contract.json").read_text())
-        self.assertEqual(pin["version"], "6.4.0")
-        self.assertEqual(len(pin["tool_names"]), 170)
-        self.assertEqual(len(set(pin["tool_names"])), 170)
+        self.assertEqual(pin["version"], "6.7.0")
+        self.assertEqual(len(pin["tool_names"]), 207)
+        self.assertEqual(len(set(pin["tool_names"])), 207)
         self.assertEqual(len(pin["catalog_sha256"]), 64)
         self.assertIn("SKILL.md", pin["guides"])
         self.assertIn("binary_session", pin["tool_names"])
         self.assertIn("inspect_managed_artifact", pin["tool_names"])
         self.assertLess(len(rea.dumps(rea.TOOLS).encode()), 6000)
-        self.assertEqual(len(rea.TOOLS), 3)
+        self.assertEqual(len(rea.TOOLS), 4)
         for tool in rea.TOOLS:
             self.assertEqual(tool["annotations"]["readOnlyHint"], tool["name"] != "rea_execute")
 
@@ -345,7 +346,7 @@ class ExtendedPublishedContractTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         replies = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual([tool["name"] for tool in replies[1]["result"]["tools"]],
-                         ["rea_catalog", "rea_execute", "rea_result"])
+                         ["rea_catalog", "rea_execute", "rea_result", "rea_prompt"])
 
 
 @unittest.skipUnless(os.environ.get("HARNESS_TEST_REA") == "1", "optional installed REA gateway fixture")
@@ -360,8 +361,8 @@ class RealExtendedTests(unittest.TestCase):
             session = rea.Session(str(root), str(artifacts))
             self.addCleanup(session.close)
             catalog = session.call("rea_catalog", {})
-            self.assertEqual(catalog["total_matches"], 170)
-            self.assertEqual(len(session.upstream), 170)
+            self.assertEqual(catalog["total_matches"], 207)
+            self.assertEqual(len(session.upstream), 207)
             status = session.call("rea_execute", {"tool": "binary_session", "arguments": {}})
             self.assertTrue(status["ok"], status)
             decoded = json.loads(Path(status["path"]).read_text())["decoded_content"]
