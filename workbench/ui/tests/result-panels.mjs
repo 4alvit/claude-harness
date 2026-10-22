@@ -145,6 +145,7 @@ async function fixture(t, setup = {}) {
   });
   await context.routeWebSocket('**/*', (route) => { errors.push('Unexpected WebSocket'); route.close(); });
   const page = await context.newPage(); page.on('pageerror', (error) => errors.push(error.message));
+  if (setup.clock) await page.clock.install({ time: new Date('2026-10-21T12:00:00Z') });
   if (setup.websocket) await page.routeWebSocket('**/api/terminals/**/ws?*', (route) => {
     assert.equal(new URL(route.url()).origin, origin.replace('http:', 'ws:'));
     return setup.websocket(route);
@@ -713,5 +714,116 @@ test('detail started before a host disconnect cannot restore assured progress af
   f.state.failState = false;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await page.locator('#job-progress-panel .task-phase').getByText('Executing', { exact: true }).waitFor();
+  assert.deepEqual(f.mutations, []);
+});
+
+test('browser offline immediately withdraws guidance and rejects an earlier detail response', async (t) => {
+  const f = await fixture(t), { page } = f;
+  const job = f.jobs.find((item) => item.id === 'job-running');
+  job.status = 'queued';
+  job.observation = { guidance: { schema_version: 1, phase: 'queued', next_action: 'wait', related_job_id: 'job-a' } };
+  await page.locator('#job-list [data-card-key="job-running"]').click();
+  await page.locator('#job-progress-panel .task-phase').getByText('Queued', { exact: true }).waitFor();
+  await page.waitForLoadState('networkidle');
+  f.held.set('detail:job-running', null);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  for (let tries = 0; typeof f.held.get('detail:job-running') !== 'function' && tries < 100; tries++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(typeof f.held.get('detail:job-running'), 'function');
+  await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+  assert.equal(await page.locator('#host-status').textContent(), 'Host disconnected');
+  assert.equal(await page.locator('#job-progress-panel .task-phase').textContent(), 'Observation unavailable');
+  assert.equal(await page.getByRole('button', { name: 'Open blocking job', exact: true }).count(), 0);
+  await Promise.all([page.waitForResponse((response) => new URL(response.url()).pathname === '/api/jobs/job-running'),
+    f.release('detail:job-running')]);
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.locator('#job-progress-panel .task-phase').textContent(), 'Observation unavailable');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.locator('#job-progress-panel .task-phase').getByText('Queued', { exact: true }).waitFor();
+  assert.deepEqual(f.mutations, []);
+});
+
+test('a state read started before browser offline cannot reconnect the view', async (t) => {
+  const f = await fixture(t), { page } = f;
+  const job = f.jobs.find((item) => item.id === 'job-running');
+  job.observation = { guidance: { schema_version: 1, phase: 'executing', next_action: 'wait' } };
+  await page.locator('#job-list [data-card-key="job-running"]').click();
+  await page.locator('#job-progress-panel .task-phase').getByText('Executing', { exact: true }).waitFor();
+  await page.waitForLoadState('networkidle');
+  let release, captured;
+  const gate = new Promise((resolve) => { release = resolve; }), arrived = new Promise((resolve) => { captured = resolve; });
+  await page.route('**/api/state', async (route) => { const response = await route.fetch(); captured(); await gate; await route.fulfill({ response }); });
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await arrived;
+  const reads = f.requests.filter((path) => path === '/api/jobs/job-running').length;
+  await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+  await Promise.all([page.waitForResponse((response) => new URL(response.url()).pathname === '/api/state'), Promise.resolve().then(release)]);
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.locator('#host-status').textContent(), 'Host disconnected');
+  assert.equal(await page.locator('#job-progress-panel .task-phase').textContent(), 'Observation unavailable');
+  assert.equal(f.requests.filter((path) => path === '/api/jobs/job-running').length, reads);
+  await page.unroute('**/api/state');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.locator('#job-progress-panel .task-phase').getByText('Executing', { exact: true }).waitFor();
+  assert.deepEqual(f.mutations, []);
+});
+
+test('opening a retained task during host failure waits for fresh detail before asserting progress', async (t) => {
+  const job = observedJob('job-running', 'queued', 'workspace', {
+    observation: { guidance: { schema_version: 1, phase: 'queued', next_action: 'wait', related_job_id: 'job-a' } },
+  });
+  const f = await fixture(t, { jobs: [job] }), { page } = f;
+  f.state.failState = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.locator('#host-status').getByText('Host disconnected', { exact: true }).waitFor();
+  f.held.set('detail:job-running', null);
+  await page.locator('#job-list [data-card-key="job-running"]').click();
+  await page.locator('#job-progress-panel .task-phase').getByText('Observation unavailable', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Open blocking job', exact: true }).count(), 0);
+  await f.release('detail:job-running');
+  await page.locator('#job-progress-panel .task-phase').getByText('Queued', { exact: true }).waitFor();
+  assert.deepEqual(f.mutations, []);
+});
+
+test('scheduler integration follows idle, active, retry and visibility cadence', async (t) => {
+  const f = await fixture(t, { jobs: [], clock: true }), { page } = f;
+  await page.clock.pauseAt(new Date('2026-10-21T12:01:00Z'));
+  await page.waitForLoadState('networkidle');
+  const tick = async (ms, expectRead = false) => {
+    const response = expectRead ? page.waitForResponse((item) => new URL(item.url()).pathname === '/api/state') : null;
+    await page.clock.runFor(ms);
+    if (response) { await (await response).finished(); await page.waitForLoadState('networkidle'); }
+  };
+  const count = () => f.requests.filter((path) => path === '/api/state').length;
+  const refresh = async () => {
+    await Promise.all([page.waitForResponse((response) => new URL(response.url()).pathname === '/api/state'),
+      page.evaluate(() => window.dispatchEvent(new Event('online')))]);
+    await page.waitForLoadState('networkidle');
+  };
+  await refresh(); let before = count();
+  await tick(14999); assert.equal(count(), before, 'idle stays quiet before 15s');
+  await tick(1, true); assert.equal(count(), before + 1, 'idle refreshes at 15s');
+  f.jobs.push({ id: 'job-running', task: 'Active fixture', status: 'running', project_id: 'workspace', provider_id: 'fcc' });
+  await refresh(); before = count();
+  await tick(2999); assert.equal(count(), before, 'active waits 3s');
+  await tick(1, true); assert.equal(count(), before + 1, 'active refreshes at 3s');
+  f.state.failState = true; await refresh(); before = count();
+  await tick(5999); assert.equal(count(), before, 'first error backs off 6s');
+  await tick(1, true); assert.equal(count(), before + 1);
+  before = count(); await tick(11999); assert.equal(count(), before, 'second error backs off 12s');
+  await tick(1, true); assert.equal(count(), before + 1);
+  f.state.failState = false; await refresh(); before = count();
+  await tick(3000, true); assert.equal(count(), before + 1, 'success restores active cadence');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  before = count(); await tick(60000); assert.equal(count(), before, 'hidden view cancels scheduled polling');
+  await Promise.all([page.waitForResponse((response) => new URL(response.url()).pathname === '/api/state'),
+    page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    })]);
+  await page.waitForLoadState('networkidle');
+  assert.equal(count(), before + 1, 'visible refreshes immediately');
   assert.deepEqual(f.mutations, []);
 });

@@ -19,12 +19,13 @@ export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, 
     $('job-deliveries').replaceChildren(); $('job-related').disabled = true;
   }
   function close() { clear(); dialog.close(); $('resolve-dialog').close(); }
-  function open(job) {
+  function open(job, { initiallyUnavailable = false } = {}) {
     clear();
     session = { id: job.id, auth: getAuthGeneration(), busy: false, action: false, signature: '', progressSignature: '', observationGeneration: 0, preview: 0, urls: new Set() };
     panel.append(el('p', 'result-status', t('Loading report and artifacts…')));
     $('job-raw-details').open = false; renderJob(job);
     if (!dialog.open) dialog.showModal();
+    if (initiallyUnavailable) markUnavailable();
     refresh();
   }
   function renderJob(job) {

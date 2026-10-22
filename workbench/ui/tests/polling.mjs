@@ -10,13 +10,21 @@ test('hidden and signed-out views do not schedule background reads', () => {
   }
 });
 test('work in any workspace or an open inspector retains a responsive cadence', () => {
-  for (const key of ['jobs', 'plans', 'environments']) {
+  for (const key of ['jobs', 'plans']) {
     for (const status of ['queued', 'running', 'creating', 'cancelling']) {
       assert.equal(stateRefreshDelay({ ...ready, state: { [key]: [{ project_id: 'another-workspace', status }] } }), 3000);
     }
   }
   assert.equal(stateRefreshDelay({ ...ready, inspecting: true }), 3000);
   assert.equal(stateRefreshDelay({ ...ready, state: { terminals: [{ state: 'starting' }] } }), 3000);
+});
+test('an idle running VM does not force active polling; provisioning and jobs do', () => {
+  const environments = [{ status: 'running', provisioned: true }];
+  assert.equal(stateRefreshDelay({ ...ready, state: { environments } }), 15000);
+  assert.equal(stateRefreshDelay({ ...ready, state: { environments, jobs: [{ status: 'running' }] } }), 3000);
+  for (const status of ['creating', 'starting', 'stopping']) {
+    assert.equal(stateRefreshDelay({ ...ready, state: { environments: [{ status }] } }), 3000);
+  }
 });
 test('retained terminal outcomes do not make an idle overview poll rapidly', () => {
   const jobs = ['accepted', 'completed', 'uncertain', 'failed', 'cancelled', 'timed_out'].map((status) => ({ status }));
