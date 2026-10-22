@@ -26,6 +26,7 @@ La [integración opcional de ARTEMIS para Android](docs/ARTEMIS.md) añade `mobi
 ## Por dónde empezar
 
 - **¿Quiere ver el progreso y los reintentos limitados?** Use la [consola de tareas](docs/CONSOLE.md) (guía en inglés).
+- **¿Qué ocurre con una tarea de Workbench?** La [vista de progreso](docs/WORKBENCH_TASK_FLOW.md) muestra la etapa observada, los bloqueos y el siguiente paso de revisión (guía en inglés).
 
 - [Instalación en español](docs/i18n/es/INSTALLATION.md) y [operación y diagnóstico](docs/i18n/es/OPERATIONS.md).
 - [Guía nativa completa](docs/NATIVE_CLAUDE.md), [instalación FCC](docs/INSTALLATION.md) y [campañas de mantenimiento](docs/REPOSITORY_MAINTENANCE.md).

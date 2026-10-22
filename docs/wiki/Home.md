@@ -26,3 +26,5 @@ on the repository website. The canonical technical manuals remain in `docs/`.
 See [wiki maintenance and export](../WIKI.md) before publishing a separate copy.
 
 - [Terminal console and bounded retries](../CONSOLE.md): visible task execution, cancellation and examples.
+- [Task progress and next actions](../WORKBENCH_TASK_FLOW.md): observed stages,
+  quiet browser refreshes, linked blockers and independent result review.

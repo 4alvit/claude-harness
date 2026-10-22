@@ -41,6 +41,9 @@ remain the worker's default guidance.
 
 ## Install, operate and publish
 
+- [Task progress and next actions](WORKBENCH_TASK_FLOW.md): host-derived stages,
+  quiet observation, explicit review and the Harness Studio source assessment.
+
 - [Terminal console and automatic retries](CONSOLE.md): live stages, bounded
   attempts, cancellation and a small review example.
 

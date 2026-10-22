@@ -1,4 +1,5 @@
 import { t, getLocale, initializeLanguage, onLocaleChange } from './i18n.js';
+import { stateRefreshDelay } from './polling.js';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -20,6 +21,7 @@ let selectedPlan = null, planDetailBusy = false, planActionBusy = false, planAtt
 let fileEnvironmentId = null;
 let attentionPage = 0, attentionProject = null;
 let authGeneration = 0, accessGeneration = 0, accessData = null, accessLoading = false, accessActionBusy = false, accessConfirmation = null;
+let stateRefreshTimer = null, stateRefreshFailures = 0;
 const environmentActions = new Set();
 const selectedTerminals = new Map();
 const taskEncoder = new TextEncoder();
@@ -187,18 +189,21 @@ function connectionHealth(connected) {
   if (!connected) $('connection-banner').textContent = t('Connection interrupted. Reconnecting to the host; existing sessions may still be running.');
 }
 function showLogin(message = '') {
+  clearTimeout(stateRefreshTimer);
   authGeneration++; jobOpenGeneration++; jobPanel?.close(); comparisonPanel?.close(); jobOrigin = null; state.csrf_token = ''; accessData = null;
   authenticated = false; disposeTerminal(); $('app').hidden = true; $('boot-screen').hidden = true; $('login-screen').hidden = false;
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   formError('login-error', message); setTimeout(() => $('login-token').focus(), 0);
 }
 async function refreshState() {
+  clearTimeout(stateRefreshTimer);
   if (refreshing) { refreshAgain = true; return; } refreshing = true;
   const generation = authGeneration;
   try {
     const data = await api('/api/state');
     if (generation !== authGeneration) return;
     for (const key of ['projects', 'providers', 'terminals', 'jobs', 'commands', 'plans', 'environments']) state[key] = Array.isArray(data[key]) ? data[key] : [];
+    stateRefreshFailures = 0;
     state.environment_capability = data.environment_capability || {};
     state.csrf_token = data.csrf_token || ''; state.version = data.version || ''; authenticated = true;
     $('app').hidden = false; $('boot-screen').hidden = true; $('login-screen').hidden = true; connectionHealth(true);
@@ -206,11 +211,24 @@ async function refreshState() {
     render(); jobPanel?.refresh();
     if ($('plan-detail-dialog').open && selectedPlan) refreshPlanDetail();
   } catch (error) {
+    if (generation !== authGeneration) return;
+    stateRefreshFailures++;
     if (error.status !== 401) {
+      jobPanel?.markUnavailable();
       connectionHealth(false);
       if (!authenticated) { showLogin(); formError('login-error', t("{error} You can enter your token and try again.", { error: error.message })); }
     }
-  } finally { refreshing = false; if (refreshAgain) { refreshAgain = false; queueMicrotask(refreshState); } }
+  } finally {
+    refreshing = false;
+    if (refreshAgain) { refreshAgain = false; queueMicrotask(refreshState); }
+    else scheduleStateRefresh();
+  }
+}
+function scheduleStateRefresh() {
+  clearTimeout(stateRefreshTimer);
+  const delay = stateRefreshDelay({ authenticated, visible: document.visibilityState === 'visible',
+    failures: stateRefreshFailures, inspecting: $('job-detail-dialog').open || $('plan-detail-dialog').open, state });
+  if (delay !== null) stateRefreshTimer = setTimeout(refreshState, delay);
 }
 function render() {
   const current = project(), terminals = projectTerminals(), jobs = projectJobs(), name = current?.name || t('No workspace configured');
@@ -335,7 +353,7 @@ function renderPlans() {
   if (!cards.length) cards.push(el('p', 'workflow-empty', t('Start with an objective. The planner proposes a dependency map; you decide when the workers begin.')));
   $('plan-list').replaceChildren(...cards);
 }
-function openPlan(plan) { selectedPlan = plan.id || plan.plan_id; formError('plan-detail-error', ''); renderPlanDetail(plan); $('plan-detail-dialog').showModal(); refreshPlanDetail(); }
+function openPlan(plan) { selectedPlan = plan.id || plan.plan_id; formError('plan-detail-error', ''); renderPlanDetail(plan); $('plan-detail-dialog').showModal(); refreshPlanDetail(); scheduleStateRefresh(); }
 async function refreshPlanDetail() {
   if (planDetailBusy || !selectedPlan) return; const id = selectedPlan; planDetailBusy = true;
   try { const payload = await api(`/api/plans/${encodeURIComponent(id)}`); if (selectedPlan === id && $('plan-detail-dialog').open) renderPlanDetail(payload.plan || payload); }
@@ -552,6 +570,7 @@ async function openJob(job) {
       runningJobStates, completeJobStates, copyText, toast, refreshState, getAuthGeneration: () => authGeneration,
       openRelated: (origin) => { jobPanel.close(); openJobForm(origin); }, openJob });
     jobPanel.open(job);
+    scheduleStateRefresh();
   } catch (error) { if (generation === authGeneration && request === jobOpenGeneration) toast(t('Could not load the result view. Refresh the page and try again.'), true); }
 }
 async function copyText(text, success) {
@@ -773,7 +792,8 @@ $('terminal-paste').addEventListener('click', async () => {
 });
 $('terminal-interrupt').addEventListener('click', () => sendInput('\u0003')); $('terminal-reconnect').addEventListener('click', () => { retryCount = 0; connectTerminal(); });
 for (const button of $('terminal-keyboard').querySelectorAll('button')) button.addEventListener('click', () => sendInput(button.dataset.key.replace(/\\u001b/g, '\u001b').replace(/\\u0003/g, '\u0003').replace(/\\u0004/g, '\u0004').replace(/\\t/g, '\t')));
-$('plan-detail-dialog').addEventListener('close', () => { selectedPlan = null; });
+$('plan-detail-dialog').addEventListener('close', () => { selectedPlan = null; scheduleStateRefresh(); });
+$('job-detail-dialog').addEventListener('close', scheduleStateRefresh);
 for (const action of ['run', 'cancel', 'accept']) $(`plan-${action}`).addEventListener('click', async () => {
   if (!selectedPlan || planActionBusy) return; const id = selectedPlan; planActionBusy = true;
   for (const name of ['run', 'cancel', 'accept']) $(`plan-${name}`).disabled = true; formError('plan-detail-error', '');
@@ -786,10 +806,9 @@ for (const action of ['run', 'cancel', 'accept']) $(`plan-${action}`).addEventLi
 window.addEventListener('online', () => { refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); });
 window.addEventListener('offline', () => { connectionHealth(false); setTerminalStatus('Offline · waiting to reconnect', 'amber'); });
 window.addEventListener('pageshow', (event) => { if (event.persisted) { refreshState(); if (terminal) connectTerminal(); } });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && authenticated) { refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); fitTerminal(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && authenticated) { refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); fitTerminal(); } else clearTimeout(stateRefreshTimer); });
 window.visualViewport?.addEventListener('resize', fitTerminal); window.addEventListener('resize', fitTerminal);
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape') setSidebar(false); });
-setInterval(() => { if (authenticated && document.visibilityState === 'visible') refreshState(); }, 3000);
 async function connectOnOpen() {
   let ticket = initialTicket ?? new URLSearchParams(location.hash.slice(1)).get('connect');
   initialTicket = null;

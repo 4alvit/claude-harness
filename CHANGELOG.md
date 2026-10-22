@@ -6,6 +6,17 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — Workbench task progress and quiet observation
+
+- Add a lazy task progress panel with host-derived stages, next actions and
+  links to blocking jobs, while keeping reports separate from owner acceptance.
+- Replace premature review badges on jobs without a report with their actual
+  report availability. Withdraw guidance when current observations fail.
+- Refresh active work and open inspectors responsively, back off idle or
+  disconnected views, and pause hidden-tab polling without replaying tasks.
+- Keep guidance in all five interface languages and document the independent
+  adaptation of Harness Studio's task cards and quiet-observation principles.
+
 ## Unreleased — terminal console and bounded retry attempts
 
 - Preserve failed cleanup as an unverified terminal outcome, bound local

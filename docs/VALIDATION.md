@@ -1,5 +1,47 @@
 # Validation records
 
+## 2026-10-21 — Workbench task progress and quiet observation
+
+The Harness Studio source review used commit
+`c5bce41966303b010a97fc88ecf677ee2893e20f`; the implementation starts from our
+console baseline `c6958a2c7d6c007303d3fd8a2696165f4684e786`. The upstream app was
+not installed or executed. The [task-flow guide](WORKBENCH_TASK_FLOW.md) records
+the adopted ideas and the boundaries intentionally retained.
+
+Independent review passed all **12 Workbench observation tests**, including
+real subprocess output, cancellation, queue blockers, malformed historical
+receipts and explicit host acceptance. The UI check passed **20 tests**:
+16 localization checks and four polling-policy tests. Browser acceptance passed
+**30 Chromium scenarios in 14.908 seconds**, including ten new task-view
+scenarios. These cover all five languages on a 390-pixel viewport, literal
+untrusted evidence, blocker navigation and keyboard focus, unknown guidance,
+state/detail failures, and a delayed pre-disconnect response that must not
+restore current guidance. These are synthetic loopback fixtures, not real
+provider or model acceptance.
+
+The browser captures of the desktop task view and Russian mobile view were
+visually checked, alongside the process SVG. New logic remains in the lazy
+result panel except for the small polling helper. With Node 26.8.2 and unchanged
+locked dependencies, the initial static JavaScript graph grows by **782 bytes
+(0.23%)**, or **263 bytes** with same-runtime gzip level 9. The total across all
+lazy languages and panels grows by 12,456 bytes; see
+[the complete size method](UI_PERFORMANCE.md).
+
+Independent review corrected two issues before this checkpoint: persistent
+idle terminals must not keep metadata polling at the active rate, and a late
+detail response from before a disconnect must not undo the unavailable state.
+The documentation also distinguishes retained raw output from verified reports
+for unsuccessful jobs. No worker startup instructions, dependency pins,
+installed services, model routes or CI infrastructure changed.
+
+The complete FCC fixture suite passed **2,033 tests: 2,024 passed and nine
+optional skips**, in **479.365 seconds**, including Claude CLI **2.1.267**
+loopback fixtures. All 361 captured source/test hashes still matched after the
+run. The independent observation checks overlap this suite and are not added
+to its count. Documentation validation passed **133 Markdown files**, with no
+issues. The installed checkout was not replaced; these are source and fixture
+results, not deployment or remote CI acceptance.
+
 ## 2026-10-21 — short completion deadline and missing finalization
 
 A separate read-only microreview on installed revision
