@@ -1,5 +1,29 @@
 # Workbench payload and localization measurements
 
+## Task progress view — 21 October 2026
+
+Against console baseline `c6958a2c7d6c007303d3fd8a2696165f4684e786`, the
+[task progress view](WORKBENCH_TASK_FLOW.md) increases the English initial
+static JavaScript graph from **342,328 to 343,110 bytes**: **782 bytes (0.23%)**.
+Gzip level 9 with the same Node zlib runtime changes from **89,000 to 89,263
+bytes**: **263 bytes**. The existing pinned dependencies and build options are
+identical. These gzip figures are a separate measurement from the historical
+Python gzip figures below.
+
+All generated JavaScript together, including every optional language and panel,
+changes from **541,868 to 554,324 bytes**: **12,456 bytes (2.30%)**. Their gzip
+sum changes from **155,300 to 159,096 bytes**. A normal page does not fetch all
+these optional chunks; the larger total includes four translated catalogs and
+the lazy task panel. No dependency or worker-startup text was added.
+
+The measurement traverses esbuild's output imports from `app.js`, excluding
+dynamic imports, and sums each asset once. The full total sums every JavaScript
+output. This measures generated file sizes, not model tokens, memory use or
+observed network latency. Source and final verification are recorded in
+[validation](VALIDATION.md).
+
+## Five-language interface — 15 October 2026
+
 ![Measured initial JavaScript gzip size before and after localization](assets/bundle-size.svg)
 
 On 15 October 2026, the English/Russian/German/Spanish/French interface increased

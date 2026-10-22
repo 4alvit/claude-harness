@@ -913,6 +913,14 @@ and job processes. Guest files are not automatically copied to the host.
 
 ## Workbench reports no recent output or old work needing attention
 
+Open the [task progress view](WORKBENCH_TASK_FLOW.md) for the host-observed
+stage and next action. An unavailable observation means the displayed state
+cannot be treated as current. A quiet overview refreshes every fifteen seconds;
+active work and open inspectors use three seconds after a completed state read.
+Hidden tabs pause polling, and failed reads back off up to thirty seconds.
+Returning to the tab requests fresh state without replaying a job. A persistent
+terminal streams through its WebSocket and does not force rapid state polling.
+
 The [Attention panel](WORKBENCH_ATTENTION.md) reports host observations. A quiet
 provider may buffer its output; silence does not establish a hung process or a
 failed task. Inspect the queue reason, raw output and retained run evidence.

@@ -26,6 +26,7 @@ Optional [ARTEMIS Android tools](docs/ARTEMIS.md) add scoped device observation 
 ## Start here
 
 - **Want to see progress and bounded retries?** Use the [terminal console](docs/CONSOLE.md).
+- **What is a Workbench task doing next?** Open its [task progress view](docs/WORKBENCH_TASK_FLOW.md) for observed stages, blockers and review actions.
 
 - **Only Claude Code installed?** Follow the [native operator guide](docs/NATIVE_CLAUDE.md).
 - **Installing FCC or updating this Mac?** Use [installation and upgrades](docs/INSTALLATION.md).
