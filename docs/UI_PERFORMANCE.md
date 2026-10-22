@@ -2,6 +2,14 @@
 
 ## Task progress view — 21 October 2026
 
+The follow-up review of `8c3ec33` adds offline-state protection and stops rapid
+polling for idle running VMs. With the same measurement method, initial static
+JavaScript is **343,280 bytes** (**89,323 bytes gzip**): a further **170 bytes**
+uncompressed and **60 bytes gzip**. All JavaScript together is **554,532 bytes**
+(**159,177 bytes gzip**), a further 208 and 81 bytes respectively. Against the
+console baseline below, the final initial growth is **952 bytes (0.28%)**, or
+323 bytes gzip. The earlier measurement remains below for traceability.
+
 Against console baseline `c6958a2c7d6c007303d3fd8a2696165f4684e786`, the
 [task progress view](WORKBENCH_TASK_FLOW.md) increases the English initial
 static JavaScript graph from **342,328 to 343,110 bytes**: **782 bytes (0.23%)**.

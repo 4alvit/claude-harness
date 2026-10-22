@@ -14,6 +14,10 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   report availability. Withdraw guidance when current observations fail.
 - Refresh active work and open inspectors responsively, back off idle or
   disconnected views, and pause hidden-tab polling without replaying tasks.
+- Withdraw guidance immediately on browser offline events, reject responses
+  started before the disconnect, and require fresh detail before showing
+  guidance for a cached task opened while disconnected. Treat idle running
+  VMs like idle terminals instead of forcing active-rate metadata polling.
 - Keep guidance in all five interface languages and document the independent
   adaptation of Harness Studio's task cards and quiet-observation principles.
 

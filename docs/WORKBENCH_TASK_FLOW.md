@@ -34,9 +34,11 @@ No-report jobs no longer carry a premature independent-review badge. The report
 area distinguishes waiting, unavailable evidence, a received report and actual
 owner acceptance. Retained raw output from an unsuccessful run remains available
 for inspection without erasing that outcome; it does not become a verified report.
-On a failed detail refresh, the
-panel explicitly marks its observation unavailable instead of presenting an old
-next step as current.
+On a failed detail refresh or a browser offline event, the panel immediately
+marks its observation unavailable instead of presenting an old next step as
+current. A state or detail response started before that offline event cannot
+restore the old guidance. Opening a cached task while the host is disconnected
+also starts with unavailable guidance until a fresh detail response succeeds.
 
 The blocker button and parent/child links only open another retained job.
 They do not run commands, wake agents or grant approval. **Background follow-up**
@@ -48,15 +50,17 @@ and inspect child evidence before accepting the parent result.
 ## Quiet observation, responsive active work
 
 The browser reads state without model requests. It refreshes approximately
-three seconds after the previous state request completes while jobs, plans or
-environments are active, a terminal is starting, or a job/plan inspector is open. An idle
+three seconds after the previous state request completes while jobs or plans
+are active, an environment reports `creating`, `starting` or `stopping`, a terminal is
+starting, or a job/plan inspector is open. An idle
 overview waits fifteen seconds. Failed reads back off through six, twelve and
 twenty-four seconds, capped at thirty seconds; a successful read restores the
 normal interval. Hidden tabs stop scheduling reads and refresh immediately when
 visible again. Already-issued requests can finish while the tab is hidden.
 
-An established terminal does not keep metadata polling busy; its content uses
-the existing WebSocket. These intervals are not new execution deadlines. Browser throttling and network
+An established terminal or an idle running VM does not keep metadata polling
+busy; terminal content uses the existing WebSocket. Jobs running in that VM
+still select the active cadence. These intervals are not new execution deadlines. Browser throttling and network
 latency can delay observations. Reconnection reads state; it never resubmits a job whose result was
 lost. See [terminal retries](CONSOLE.md) for the separate, opt-in bounded
 read-only recovery mechanism.
