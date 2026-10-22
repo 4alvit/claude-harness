@@ -41,7 +41,7 @@ async function fixture(t, setup = {}) {
   const jobs = setup.jobs || ['a', 'b', 'running', 'uncertain'].map((id) => ({ id: `job-${id}`, project_id: 'workspace', provider_id: 'fcc',
     task: `Task ${id.toUpperCase()}`, status: ['running', 'uncertain'].includes(id) ? id : 'completed',
     output: `RAW-${id.toUpperCase()}`, created_at: '2026-10-09T12:00:00Z', exit_code: 0 }));
-  const state = { authenticated: true, failResult: false, failArtifact: false, jobs, requests, held, errors, mutations,
+  const state = { authenticated: true, failResult: false, failArtifact: false, failDetail: false, failState: false, jobs, requests, held, errors, mutations,
     projects: setup.projects || [{ id: 'workspace', name: setup.projectName || 'Fixture workspace', path: '/fixture', isolation: 'host' }],
     providers: setup.providers || [{ id: 'fcc', name: 'FCC', available: true, cost_class: 'fixture' }], plans: setup.plans || [],
     comparisons: [], deliveries: [], comparisonRequests: [], failNextComparisonResponse: false };
@@ -97,6 +97,7 @@ async function fixture(t, setup = {}) {
       }
       return send(response, comparison);
     }
+    if (url.pathname === '/api/state' && state.failState) return send(response, { error: 'Host state unavailable' }, 503);
     if (url.pathname === '/api/state') return send(response, { csrf_token: 'fixture-csrf', projects: state.projects,
       providers: state.providers, jobs, terminals: setup.terminals || [], commands: setup.commands || [], plans: state.plans, environments: [], environment_capability: { available: false } });
     if (url.pathname.startsWith('/api/plans/')) {
@@ -110,6 +111,7 @@ async function fixture(t, setup = {}) {
       const key = `${match[2] || 'detail'}:${match[1]}${match[3] ? ':' + match[3] : ''}`;
       const complete = (status) => {
         if (status) return send(response, { error: 'Session expired' }, status);
+        if (!match[2] && state.failDetail) return send(response, { error: 'Current detail fixture unavailable' }, 503);
         if (match[2] === 'result') return send(response, state.failResult ? { error: 'Result fixture temporarily unavailable' } : result(job), state.failResult ? 503 : 200);
         if (match[2] === 'artifacts') {
           const file = files.find((item) => item.id === match[3]);
@@ -166,7 +168,7 @@ async function fixture(t, setup = {}) {
     for (let retry = 0; typeof held.get(key) !== 'function' && retry < 100; retry++) await new Promise((resolve) => setTimeout(resolve, 10));
     assert.equal(typeof held.get(key), 'function'); const done = held.get(key); held.delete(key); done(status);
   };
-  const screenshot = async (name) => { if (process.env.WORKBENCH_UI_TEST_ARTIFACTS) { await fs.mkdir(process.env.WORKBENCH_UI_TEST_ARTIFACTS, { recursive: true, mode: 0o700 }); await page.locator('#job-detail-dialog').evaluate((node) => { node.scrollTop = 0; }); await page.screenshot({ path: path.join(process.env.WORKBENCH_UI_TEST_ARTIFACTS, name) }); } };
+  const screenshot = async (name) => { const directory = process.env.WORKBENCH_TASK_SCREENSHOT_DIR || process.env.WORKBENCH_UI_TEST_ARTIFACTS; if (directory) { await fs.mkdir(directory, { recursive: true, mode: 0o700 }); await page.locator('#job-detail-dialog').evaluate((node) => { node.scrollTop = 0; }); await page.screenshot({ path: path.join(directory, name) }); } };
   return { ...state, state, page, open, close, release, result, screenshot };
 }
 
@@ -595,3 +597,121 @@ for (const [locale, browserLocale] of [['de', 'de-CH'], ['es', 'es-MX'], ['fr', 
     assert.deepEqual(await page.locator('#login-token-help code').allTextContents(), ['bin/workbench open', 'bin/workbench token', '127.0.0.1']);
   });
 }
+
+
+test('task progress follows host guidance, preserves blocker focus, and never calls output task progress', async (t) => {
+  const f = await fixture(t), { page } = f;
+  const job = f.jobs.find((item) => item.id === 'job-running');
+  job.status = 'queued'; job.timeout_seconds = 600;
+  job.observation = { reason_code: 'workspace_busy', reason: 'Another workspace job is running.', output_bytes: 0,
+    guidance: { schema_version: 1, phase: 'queued', next_action: 'wait', related_job_id: 'job-a' } };
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.locator('#job-list [data-card-key="job-running"]').click();
+  await page.locator('#job-progress-panel .task-phase').getByText('Queued', { exact: true }).waitFor();
+  await page.locator('.result-review').getByText('Awaiting a report', { exact: true }).waitFor();
+  assert.match(await page.locator('#job-progress-panel').textContent(), /600 seconds/);
+  assert.equal(await page.locator('#job-progress-panel [role="progressbar"]').count(), 0);
+  const blocker = page.getByRole('button', { name: 'Open blocking job', exact: true });
+  await blocker.focus();
+  const detailRequests = f.requests.filter((path) => path === '/api/jobs/job-running').length;
+  await Promise.all([page.waitForResponse((response) => new URL(response.url()).pathname === '/api/jobs/job-running'),
+    page.evaluate(() => window.dispatchEvent(new Event('online')))]);
+  assert.ok(f.requests.filter((path) => path === '/api/jobs/job-running').length > detailRequests);
+  assert.equal(await blocker.evaluate((node) => node === document.activeElement), true);
+  await f.screenshot('task-workspace-queued-desktop.png');
+  await blocker.click();
+  await page.locator('#job-detail-task').getByText('Task A', { exact: true }).waitFor();
+  assert.deepEqual(f.mutations, []);
+});
+
+test('task progress withdraws current guidance on detail failure and rejects unknown guidance versions', async (t) => {
+  const f = await fixture(t), { page } = f;
+  const job = f.jobs.find((item) => item.id === 'job-running');
+  job.observation = { output_bytes: 12, guidance: { schema_version: 1, phase: 'executing', next_action: 'wait' } };
+  await page.locator('#job-list [data-card-key="job-running"]').click();
+  await page.locator('#job-progress-panel .task-phase').getByText('Executing', { exact: true }).waitFor();
+  f.state.failDetail = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.locator('#job-progress-panel .task-phase').getByText('Observation unavailable', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Open blocking job', exact: true }).count(), 0);
+  f.state.failDetail = false;
+  job.observation.guidance = { schema_version: 99, phase: 'finished', next_action: 'none' };
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.locator('#job-progress-panel .task-phase').getByText('State not confirmed', { exact: true }).waitFor();
+  assert.equal(await page.locator('#job-progress-panel').textContent().then((text) => text.includes('No further action')), false);
+  delete job.observation.guidance;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.locator('#job-progress-panel .task-phase').getByText('State not confirmed', { exact: true }).waitFor();
+  assert.deepEqual(f.mutations, []);
+});
+
+for (const locale of ['en', 'ru', 'de', 'es', 'fr']) test(`${locale}: task workspace localizes guidance while preserving evidence on mobile`, async (t) => {
+  const messages = locale === 'en' ? {} : (await import(`../src/locales/${locale}.js`)).default;
+  const label = (value) => messages[value] || value;
+  const f = await fixture(t, { locale }), { page } = f;
+  const job = f.jobs.find((item) => item.id === 'job-running');
+  job.task = 'Inspect literal source: <img src=x onerror="window.unsafe=true">';
+  job.observation = { output_bytes: 0, guidance: { schema_version: 1, phase: 'stopping', next_action: 'wait' } };
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#mobile-jobs-tab').click();
+  await page.locator('#job-list [data-card-key="job-running"]').click();
+  await page.locator('#job-progress-panel .task-phase').getByText(label('Stopping'), { exact: true }).waitFor();
+  assert.equal(await page.locator('#job-detail-dialog .eyebrow').textContent(), label('TASK WORKSPACE'));
+  assert.equal(await page.locator('#job-progress-panel h4').textContent(), label('Next step'));
+  assert.equal(await page.locator('#job-detail-task').textContent(), job.task);
+  assert.equal(await page.evaluate(() => window.unsafe), undefined);
+  assert.equal(await page.locator('#job-detail-dialog').evaluate((node) => node.scrollWidth <= node.clientWidth + 1), true);
+  await f.screenshot(`task-workspace-${locale}-mobile.png`);
+  assert.deepEqual(f.mutations, []);
+});
+
+
+test('a host state failure withdraws visible guidance until a current detail succeeds', async (t) => {
+  const f = await fixture(t), { page } = f;
+  const job = f.jobs.find((item) => item.id === 'job-running');
+  job.observation = { guidance: { schema_version: 1, phase: 'executing', next_action: 'wait' } };
+  await page.locator('#job-list [data-card-key="job-running"]').click();
+  await page.locator('#job-progress-panel .task-phase').getByText('Executing', { exact: true }).waitFor();
+  f.state.failState = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.locator('#job-progress-panel .task-phase').getByText('Observation unavailable', { exact: true }).waitFor();
+  assert.equal(await page.locator('#job-progress-panel').textContent().then((text) => text.includes('while the job continues')), false);
+  f.state.failState = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.locator('#job-progress-panel .task-phase').getByText('Executing', { exact: true }).waitFor();
+  assert.deepEqual(f.mutations, []);
+});
+
+test('a report response determines availability even before the delayed current detail arrives', async (t) => {
+  const f = await fixture(t, { jobs: [{ id: 'job-running', task: 'Task RUNNING', status: 'completed', project_id: 'workspace', provider_id: 'fcc' }] });
+  f.held.set('detail:job-running', null); f.jobs[0].status = 'running';
+  await f.open('RUNNING');
+  await f.page.locator('.result-review').getByText('Awaiting a report', { exact: true }).waitFor();
+  await f.release('detail:job-running');
+  assert.deepEqual(f.mutations, []);
+});
+
+
+test('detail started before a host disconnect cannot restore assured progress after it arrives late', async (t) => {
+  const f = await fixture(t), { page } = f;
+  const job = f.jobs.find((item) => item.id === 'job-running');
+  job.observation = { guidance: { schema_version: 1, phase: 'executing', next_action: 'wait' } };
+  await page.locator('#job-list [data-card-key="job-running"]').click();
+  await page.locator('#job-progress-panel .task-phase').getByText('Executing', { exact: true }).waitFor();
+  await page.waitForLoadState('networkidle');
+  f.held.set('detail:job-running', null);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  for (let tries = 0; typeof f.held.get('detail:job-running') !== 'function' && tries < 100; tries++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(typeof f.held.get('detail:job-running'), 'function');
+  f.state.failState = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.locator('#job-progress-panel .task-phase').getByText('Observation unavailable', { exact: true }).waitFor();
+  await Promise.all([page.waitForResponse((response) => new URL(response.url()).pathname === '/api/jobs/job-running'),
+    f.release('detail:job-running')]);
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.locator('#job-progress-panel .task-phase').textContent(), 'Observation unavailable');
+  f.state.failState = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.locator('#job-progress-panel .task-phase').getByText('Executing', { exact: true }).waitFor();
+  assert.deepEqual(f.mutations, []);
+});

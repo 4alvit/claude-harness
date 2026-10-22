@@ -4,7 +4,7 @@ export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, 
   runningJobStates, completeJobStates, copyText, toast, refreshState, getAuthGeneration, openRelated, openJob }) {
   const stylesheet = el('link'); stylesheet.rel = 'stylesheet';
   stylesheet.href = new URL('./job-detail.css', import.meta.url).href; document.head.append(stylesheet);
-  const dialog = $('job-detail-dialog'), panel = $('job-result-panel');
+  const dialog = $('job-detail-dialog'), panel = $('job-result-panel'), progress = $('job-progress-panel');
   let session = null;
   const alive = (value) => session === value && value?.auth === getAuthGeneration() && dialog.open;
   const endpoint = (value) => `/api/jobs/${encodeURIComponent(value.id)}`;
@@ -13,7 +13,7 @@ export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, 
   };
   function clear() {
     if (session) for (const url of session.urls) URL.revokeObjectURL(url);
-    session = null; panel.replaceChildren();
+    session = null; panel.replaceChildren(); progress.replaceChildren();
     for (const id of ['job-detail-output', 'job-detail-task', 'job-detail-meta', 'job-detail-note', 'job-detail-observation']) $(id).replaceChildren();
     $('job-output-copy').disabled = true; formError('job-detail-error', '');
     $('job-deliveries').replaceChildren(); $('job-related').disabled = true;
@@ -21,7 +21,7 @@ export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, 
   function close() { clear(); dialog.close(); $('resolve-dialog').close(); }
   function open(job) {
     clear();
-    session = { id: job.id, auth: getAuthGeneration(), busy: false, action: false, signature: '', preview: 0, urls: new Set() };
+    session = { id: job.id, auth: getAuthGeneration(), busy: false, action: false, signature: '', progressSignature: '', observationGeneration: 0, preview: 0, urls: new Set() };
     panel.append(el('p', 'result-status', t('Loading report and artifacts…')));
     $('job-raw-details').open = false; renderJob(job);
     if (!dialog.open) dialog.showModal();
@@ -29,6 +29,7 @@ export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, 
   }
   function renderJob(job) {
     session.job = job;
+    renderProgress(session, job);
     $('job-related').disabled = !job.project_id;
     renderOrigin(session);
     const status = jobStatus(job), meta = [statusBadge(status), el('span', '', providerName(job.provider_id)), el('span', '', timestamp(job.created_at)?.toLocaleString(getLocale()) || '')];
@@ -52,14 +53,62 @@ export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, 
     $('job-detail-note').textContent = `${note}${reviewed}${truncated ? t(' Output is truncated to the host’s display limit.') : ''}`;
     formError('job-detail-error', ['failed', 'error', 'timed_out', 'timeout', 'uncertain'].includes(status) ? (job.error || job.reason) : '');
   }
+  function renderProgress(value, job, unavailable = false) {
+    const guidance = job?.observation?.guidance;
+    const phases = {
+      queued: t('Queued'), executing: t('Executing'), stopping: t('Stopping'),
+      review: t('Ready for review'), inspection: t('Inspection needed'),
+      finished: t('Finished'), unknown: t('State not confirmed'),
+    };
+    const actions = {
+      wait: t('Wait for the next host update. You can close this view while the job continues.'),
+      inspect_output: t('Inspect the output and host state. Quiet output alone does not prove that a job is stuck.'),
+      review_result: t('Review the objective, evidence and output before accepting the result.'),
+      inspect_effects: t('Inspect process state and workspace changes before submitting another job.'),
+      review_failure: t('Review the failure and any effects before starting another job.'),
+      none: t('No further action is requested by the recorded job state.'),
+    };
+    const valid = !unavailable && guidance?.schema_version === 1 &&
+      Object.hasOwn(phases, guidance.phase) && Object.hasOwn(actions, guidance.next_action);
+    const phase = valid ? guidance.phase : 'unknown';
+    const next = valid ? actions[guidance.next_action] : t('Refresh to obtain host guidance. Inspect the retained evidence before taking action.');
+    const limit = job?.timeout_seconds, bytes = job?.observation?.output_bytes;
+    const related = valid && typeof guidance.related_job_id === 'string' &&
+      /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(guidance.related_job_id) && guidance.related_job_id !== value.id
+      ? guidance.related_job_id : null;
+    const signature = JSON.stringify([getLocale(), phase, next, unavailable, limit, bytes, related]);
+    if (value.progressSignature === signature) return;
+    value.progressSignature = signature;
+    const restoreFocus = progress.contains(document.activeElement) && document.activeElement.dataset.progressAction;
+    const heading = el('div', 'task-progress-heading'), badge = el('span', `task-phase task-phase-${phase}`, unavailable ? t('Observation unavailable') : phases[phase]);
+    heading.append(el('h3', '', t('Task progress')), badge);
+    const action = el('div', 'task-next-step');
+    action.append(el('h4', '', t('Next step')), el('p', '', next));
+    progress.replaceChildren(heading, action);
+    const facts = el('dl', 'task-progress-facts');
+    if (typeof limit === 'number' && Number.isFinite(limit) && limit > 0) {
+      const fact = el('div'); fact.append(el('dt', '', t('Execution limit')), el('dd', '', t('{count} seconds', { count: new Intl.NumberFormat(getLocale()).format(limit) }))); facts.append(fact);
+    }
+    if (typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes >= 0) {
+      const fact = el('div'); fact.append(el('dt', '', t('Output received')), el('dd', '', formatBytes(bytes))); facts.append(fact);
+    }
+    if (facts.childElementCount) progress.append(facts);
+    progress.append(el('p', 'task-progress-help', t('Host observations describe execution, not task quality or a completion percentage.')));
+    if (related) {
+      const link = button(t('Open blocking job'), () => openJob({ id: related, task: t('Loading job…') }), 'text-button');
+      link.dataset.progressAction = 'blocker'; progress.append(link);
+      if (restoreFocus === 'blocker') link.focus({ preventScroll: true });
+    }
+  }
   async function refresh() {
     const value = session;
     if (!alive(value) || value.busy) return;
     value.busy = true;
+    const observationGeneration = value.observationGeneration;
     try {
       await Promise.all([
-        api(endpoint(value)).then((payload) => { if (alive(value)) renderJob(payload.job || payload); })
-          .catch((error) => { if (alive(value)) { $('job-detail-observation').textContent = t('Current observation unavailable. Refresh to check this job.'); formError('job-detail-error', error); } }),
+        api(endpoint(value)).then((payload) => { if (alive(value) && observationGeneration === value.observationGeneration) renderJob(payload.job || payload); })
+          .catch((error) => { if (alive(value) && observationGeneration === value.observationGeneration) { renderProgress(value, value.job, true); $('job-detail-observation').textContent = t('Current observation unavailable. Refresh to check this job.'); formError('job-detail-error', error); } }),
         api(`${endpoint(value)}/result`).then((payload) => {
           if (!alive(value)) return;
           if (String(payload.job_id) !== String(value.id)) throw new Error(t('The host returned a result for another job. Refresh before reviewing.'));
@@ -122,8 +171,11 @@ export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, 
     value.preview++;
     panel.replaceChildren();
     const heading = el('div', 'result-heading'); heading.append(el('h3', '', t('Result')));
-    heading.append(el('span', `result-review${result.independently_accepted ? ' accepted' : ''}`, result.independently_accepted ? t('Accepted by owner') : t('Needs independent review')));
-    panel.append(heading, el('p', 'result-status', result.independently_accepted ? t('Owner acceptance is recorded separately from the worker report.') : t('A worker report and process completion do not establish that the task succeeded.')));
+    const accepted = result.independently_accepted === true;
+    const label = accepted ? t('Accepted by owner') : result.report ? t('Needs independent review') :
+      runningJobStates.has(jobStatus(result)) ? t('Awaiting a report') : t('No report retained');
+    heading.append(el('span', `result-review${accepted ? ' accepted' : ''}`, label));
+    panel.append(heading, el('p', 'result-status', accepted ? t('Owner acceptance is recorded separately from the worker report.') : t('A worker report and process completion do not establish that the task succeeded.')));
     for (const notice of result.notices || []) panel.append(el('p', 'result-notice', notice));
     if (result.report) {
       const report = result.report, card = el('section', 'result-report');
@@ -228,6 +280,12 @@ export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, 
     if (!alive(session) || !['resolve', 'acknowledge'].includes(session.inspection)) return;
     submit.disabled = true; try { await act(session.inspection, { note }); } finally { submit.disabled = false; }
   });
+  function markUnavailable() {
+    if (!alive(session)) return;
+    session.observationGeneration++;
+    renderProgress(session, session.job, true);
+    $('job-detail-observation').textContent = t('Current observation unavailable. Refresh to check this job.');
+  }
   dialog.addEventListener('close', clear);
-  return { open, close, refresh };
+  return { open, close, refresh, markUnavailable };
 }

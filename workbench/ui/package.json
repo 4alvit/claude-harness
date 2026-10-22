@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "check": "node --check src/app.js && node --check src/job-detail.js && node --check src/comparisons.js && node --check build.mjs && node --check src/i18n.js && node --check src/locales/ru.js && node --check src/locales/de.js && node --check src/locales/es.js && node --check src/locales/fr.js && node --test tests/i18n.mjs",
+    "check": "node --check src/app.js && node --check src/job-detail.js && node --check src/comparisons.js && node --check src/polling.js && node --check build.mjs && node --check src/i18n.js && node --check src/locales/ru.js && node --check src/locales/de.js && node --check src/locales/es.js && node --check src/locales/fr.js && node --test tests/i18n.mjs tests/polling.mjs",
     "test:browser": "node --test tests/result-panels.mjs"
   },
   "dependencies": {

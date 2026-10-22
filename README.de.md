@@ -26,6 +26,7 @@ Die optionale [ARTEMIS-Integration für Android](docs/ARTEMIS.md) ergänzt `mobi
 ## Einstieg
 
 - **Fortschritt und begrenzte Wiederholungen sehen?** Nutzen Sie die [Aufgabenkonsole](docs/CONSOLE.md) (englische Anleitung).
+- **Was passiert mit einer Workbench-Aufgabe?** Die [Fortschrittsansicht](docs/WORKBENCH_TASK_FLOW.md) zeigt den beobachteten Stand, Blockaden und nächste Prüfschritte (englische Anleitung).
 
 - [Installation auf Deutsch](docs/i18n/de/INSTALLATION.md) und [Betrieb und Fehlerbehebung](docs/i18n/de/OPERATIONS.md).
 - [Vollständige native Anleitung](docs/NATIVE_CLAUDE.md), [FCC-Installation](docs/INSTALLATION.md) und [Wartungskampagnen](docs/REPOSITORY_MAINTENANCE.md).

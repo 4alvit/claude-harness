@@ -127,6 +127,13 @@ Only the selected mobile tools add schema and instruction context. `full`, works
 
 ## State and authority
 
+The [task progress view](WORKBENCH_TASK_FLOW.md) is a read-only projection of
+these boundaries. `JobManager._observation` computes versioned guidance from
+host state; the lazy job panel translates its phase/action codes and links to
+verified blocking job IDs. Guidance is not saved as state or interpreted as a
+command. The browser's adaptive polling reads state without waking a model.
+Missing or stale observations never grant acceptance or automatic replay.
+
 Tracked source includes implementation, public examples, tests and operator
 documentation. `.state`, `.runs`, `runs`, generated `mcp*.json`, credentials,
 downloaded tools and local evidence are private installation state. A clone is

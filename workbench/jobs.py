@@ -76,6 +76,43 @@ def _elapsed(start, end):
     return None if start is None or end is None else round(max(0, end - start), 3)
 
 
+def _guidance(row, code, blocking):
+    """Project host state into navigation hints, never worker claims or commands."""
+    phase, action = "unknown", "inspect_effects"
+    status = row.get("status")
+    if status == "queued":
+        phase, action = "queued", "inspect_effects" if code == "workspace_uncertain" else "wait"
+    elif status == "running":
+        if code == "cancellation_pending":
+            phase, action = "stopping", "wait"
+        else:
+            phase, action = "executing", "inspect_output" if code == "running_quiet" else "wait"
+    elif status == "completed":
+        phase, action = "review", "review_result"
+    elif status == "accepted":
+        if row.get("independently_accepted") is True and _timestamp(row.get("accepted_at")) is not None:
+            phase, action = "finished", "none"
+    elif status == "uncertain":
+        phase, action = "inspection", "inspect_effects"
+    elif status in {"failed", "timed_out"}:
+        phase, action = "inspection", "review_failure"
+        for timestamp, note in (("attention_acknowledged_at", "attention_note"),
+                                ("resolved_at", "resolution_note")):
+            text = row.get(note)
+            if (_timestamp(row.get(timestamp)) is not None and isinstance(text, str)
+                    and 10 <= len(text.strip()) <= 2000):
+                phase, action = "finished", "none"
+                break
+    elif status == "cancelled":
+        phase, action = "finished", "none"
+    result = {"schema_version": 1, "phase": phase, "next_action": action}
+    # The caller selects blockers from this workspace's retained host rows.
+    if (status == "queued" and isinstance(blocking, str)
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", blocking)):
+        result["related_job_id"] = blocking
+    return result
+
+
 def policy_hash(config):
     return hashlib.sha256(json.dumps(config, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
@@ -435,7 +472,8 @@ class JobManager:
         elif status == "completed":
             code, reason = "needs_review", "Process completed; independent inspection and explicit acceptance are still required."
         result = {"reason_code": code, "reason": reason, "elapsed_seconds": _elapsed(origin, end),
-                  "quiet_seconds": quiet, "last_output_at": last_output, "output_bytes": output_bytes}
+                  "quiet_seconds": quiet, "last_output_at": last_output, "output_bytes": output_bytes,
+                  "guidance": _guidance(row, code, blocking)}
         if blocking is not None:
             result["blocking_job_id"] = blocking
         return result
