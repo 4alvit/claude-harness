@@ -1,5 +1,35 @@
 # Validation records
 
+## 2026-10-21 — independent task-view review and recovery fixes
+
+Three reviewers examined backend guidance, UI lifecycle/races, and
+documentation/packaging at `8c3ec332a3e4955b8f183e75d936e8b6bd38a6b8`.
+The review reproduced stale guidance after a browser offline event and after
+opening a cached task during a host outage. The fix invalidates older state and
+detail requests and withholds cached guidance until fresh detail succeeds.
+An additional failing unit test showed that a persistent running VM forced the
+active polling rate without any task; only environment transitions now do so.
+These fixes do not change job dispatch, retry or acceptance authority.
+
+The final UI check passed **21/21 tests**. Browser acceptance passed **34/34
+Chromium scenarios in 15.027 seconds**, including three outage regressions and
+a controlled-clock test of actual state requests at 15/3 seconds, 6/12-second
+failure backoff, recovery, hidden-tab pause and immediate visible-tab refresh.
+These tests use synthetic loopback jobs, not public models or live services.
+
+The full FCC fixture suite ran **2,033 tests in 461.619 seconds: 2,024 passed
+and nine optional integrations were skipped**. It included the installed
+Claude CLI 2.1.267 against a synthetic loopback provider. All **361 frozen
+source/test hashes** matched after the run. The separately executed 12 backend
+observation tests overlap this suite and are not additional coverage.
+Documentation validation checked **133 Markdown files with no issues**.
+
+The fixes add **170 bytes** to the initial JavaScript graph compared with
+`8c3ec33`, or 60 bytes gzip, with unchanged dependencies; see
+[the size record](UI_PERFORMANCE.md). Source review and local fixture success
+are separate from remote CI completion and installation. No installed runtime,
+provider routes or CI infrastructure were changed by this review.
+
 ## 2026-10-21 — Workbench task progress and quiet observation
 
 The Harness Studio source review used commit

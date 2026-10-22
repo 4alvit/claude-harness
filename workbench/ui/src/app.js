@@ -22,6 +22,7 @@ let fileEnvironmentId = null;
 let attentionPage = 0, attentionProject = null;
 let authGeneration = 0, accessGeneration = 0, accessData = null, accessLoading = false, accessActionBusy = false, accessConfirmation = null;
 let stateRefreshTimer = null, stateRefreshFailures = 0;
+let hostObservationGeneration = 0, hostConnected = false;
 const environmentActions = new Set();
 const selectedTerminals = new Map();
 const taskEncoder = new TextEncoder();
@@ -183,6 +184,7 @@ async function api(path, options = {}) {
   } finally { clearTimeout(timeout); }
 }
 function connectionHealth(connected) {
+  hostConnected = connected;
   $('host-dot').className = `status-dot ${connected ? 'live' : 'amber'}`;
   $('host-status').textContent = connected ? t('Connected to host') : t('Host disconnected');
   $('connection-banner').hidden = connected;
@@ -198,10 +200,10 @@ function showLogin(message = '') {
 async function refreshState() {
   clearTimeout(stateRefreshTimer);
   if (refreshing) { refreshAgain = true; return; } refreshing = true;
-  const generation = authGeneration;
+  const generation = authGeneration, observationGeneration = hostObservationGeneration;
   try {
     const data = await api('/api/state');
-    if (generation !== authGeneration) return;
+    if (generation !== authGeneration || observationGeneration !== hostObservationGeneration) return;
     for (const key of ['projects', 'providers', 'terminals', 'jobs', 'commands', 'plans', 'environments']) state[key] = Array.isArray(data[key]) ? data[key] : [];
     stateRefreshFailures = 0;
     state.environment_capability = data.environment_capability || {};
@@ -211,7 +213,7 @@ async function refreshState() {
     render(); jobPanel?.refresh();
     if ($('plan-detail-dialog').open && selectedPlan) refreshPlanDetail();
   } catch (error) {
-    if (generation !== authGeneration) return;
+    if (generation !== authGeneration || observationGeneration !== hostObservationGeneration) return;
     stateRefreshFailures++;
     if (error.status !== 401) {
       jobPanel?.markUnavailable();
@@ -569,7 +571,7 @@ async function openJob(job) {
     jobPanel ||= module.createJobPanel({ $, el, api, formError, statusBadge, jobStatus, jobObservation, providerName, timestamp,
       runningJobStates, completeJobStates, copyText, toast, refreshState, getAuthGeneration: () => authGeneration,
       openRelated: (origin) => { jobPanel.close(); openJobForm(origin); }, openJob });
-    jobPanel.open(job);
+    jobPanel.open(job, { initiallyUnavailable: !hostConnected });
     scheduleStateRefresh();
   } catch (error) { if (generation === authGeneration && request === jobOpenGeneration) toast(t('Could not load the result view. Refresh the page and try again.'), true); }
 }
@@ -804,7 +806,7 @@ for (const action of ['run', 'cancel', 'accept']) $(`plan-${action}`).addEventLi
   finally { planActionBusy = false; for (const name of ['run', 'cancel', 'accept']) $(`plan-${name}`).disabled = false; }
 });
 window.addEventListener('online', () => { refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); });
-window.addEventListener('offline', () => { connectionHealth(false); setTerminalStatus('Offline · waiting to reconnect', 'amber'); });
+window.addEventListener('offline', () => { hostObservationGeneration++; connectionHealth(false); jobPanel?.markUnavailable(); setTerminalStatus('Offline · waiting to reconnect', 'amber'); });
 window.addEventListener('pageshow', (event) => { if (event.persisted) { refreshState(); if (terminal) connectTerminal(); } });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && authenticated) { refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); fitTerminal(); } else clearTimeout(stateRefreshTimer); });
 window.visualViewport?.addEventListener('resize', fitTerminal); window.addEventListener('resize', fitTerminal);
