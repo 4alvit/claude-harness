@@ -25,6 +25,8 @@ L’[intégration facultative ARTEMIS pour Android](docs/ARTEMIS.md) ajoute `mob
 
 [Bêtas du code source et contrôle d’intégrité](docs/RELEASES.md) : contenu de l’aperçu et validations restant à effectuer (en anglais).
 
+[Observations compactes et validation des actions du navigateur](docs/BROWSER_EFFICIENCY.md) : identité du DOM, disponibilité et vérification indépendante (référence en anglais).
+
 ## Pour commencer
 
 - **Voir la progression et les tentatives limitées ?** Utilisez la [console des tâches](docs/CONSOLE.md) (guide en anglais).

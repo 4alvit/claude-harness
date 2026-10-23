@@ -118,7 +118,7 @@ for local development with the headless fixture runtime.
 ## Extension
 
 The [extension acceptance guide](../browser/README.md#browser-acceptance) describes
-its ten scenarios and synthetic native messaging transport. The full inventory
+its 21 scenarios and synthetic native messaging transport. The full inventory
 requires current bundled Chromium on all three operating systems, or three
 pinned Chromium generations per system for extended acceptance: nine targets.
 Private Linux scope selects one current target, or three extended targets.

@@ -92,6 +92,70 @@ test('MCP cancellation removes a queued request before any dispatch',{timeout:10
 });
 
 const live=process.env.HARNESS_TEST_HEADLESS==='1';
+test('snapshot identity rejects identical replacements and same-URL documents before dispatch',{skip:!live,timeout:30000},async t=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'harness-headless-identity-'));
+  const fixture=http.createServer((request,response)=>{
+    response.setHeader('Content-Type','text/html');
+    response.setHeader('Connection','close');
+    response.end(`<!doctype html><button id="go" onclick="window.dispatches=(window.dispatches||0)+1">Apply</button>${request.url==='/frame' ? '' : '<iframe id="frame" src="/frame"></iframe>'}`);
+  });
+  const origin=await listen(fixture);
+  const session=new Session({CLAUDE_HARNESS_HEADLESS_ORIGINS:JSON.stringify([origin]),CLAUDE_HARNESS_WORKDIR:directory,CLAUDE_HARNESS_ARTIFACT_DIR:directory,CLAUDE_HARNESS_RUN_ID:'fixture-identity'});
+  const fresh=async(frame=[])=>{
+    success(await session.call('headless_open',{url:origin}));
+    const current=await session.frame(frame);await current.locator('#go').waitFor();
+    return success(await session.call('headless_snapshot',{frame}));
+  };
+  const rejected=async(snap,frame=[])=>{
+    const result=await session.call('headless_act',{snapshot_id:snap.snapshot_id,frame,selector:'#go',action:'click'});
+    assert.equal(data(result).error,'STALE_SNAPSHOT',JSON.stringify(result));
+    assert.equal(await (await session.frame(frame)).evaluate(()=>window.dispatches || 0),0,'A stale action must not dispatch.');
+  };
+  try {
+    await t.test('identical target clone before target resolution',async()=>{
+      const snap=await fresh();
+      await session.page.locator('#go').evaluate(node=>node.replaceWith(node.cloneNode(true)));
+      await rejected(snap);
+    });
+    await t.test('same URL main-document reload',async()=>{
+      const snap=await fresh();await session.page.reload();await rejected(snap);
+    });
+    await t.test('same URL iframe-document reload',async()=>{
+      const snap=await fresh(['#frame']);
+      const frame=await session.frame(['#frame']);await frame.goto(origin+'/frame');
+      await rejected(snap,['#frame']);
+    });
+    await t.test('identical iframe replacement',async()=>{
+      const snap=await fresh(['#frame']);
+      await session.page.locator('#frame').evaluate(node=>node.replaceWith(node.cloneNode(true)));
+      await (await session.frame(['#frame'])).locator('#go').waitFor();
+      await rejected(snap,['#frame']);
+    });
+    await t.test('unrelated DOM changes retain the original target',async()=>{
+      const snap=await fresh();
+      await session.page.evaluate(()=>document.body.appendChild(document.createElement('p')).textContent='Unrelated update');
+      success(await session.call('headless_act',{snapshot_id:snap.snapshot_id,selector:'#go',action:'click'}));
+      assert.equal(await session.page.evaluate(()=>window.dispatches),1);
+    });
+    await t.test('private snapshot handles are released on replacement, consumption and close',async()=>{
+      await fresh();const replaced=session.snapshot.identity;
+      const snap=success(await session.call('headless_snapshot',{}));
+      await assert.rejects(replaced.evaluate(()=>true));
+      assert.equal(session.page.isClosed(),false);
+      const consumed=session.snapshot.identity;
+      const next=success(await session.call('headless_act',{snapshot_id:snap.snapshot_id,selector:'#go',action:'click'}));
+      await assert.rejects(consumed.evaluate(()=>true));
+      assert.notEqual(next.snapshot_id,snap.snapshot_id);
+      assert.equal(await session.page.evaluate(()=>window.dispatches),1);
+      assert.equal(data(await session.call('headless_act',{snapshot_id:snap.snapshot_id,selector:'#go',action:'click'})).error,'STALE_SNAPSHOT');
+      assert.equal(await session.page.evaluate(()=>window.dispatches),1,'A consumed snapshot must not repeat its action.');
+      const closed=session.snapshot.identity;await session.close();
+      await assert.rejects(closed.evaluate(()=>true));
+      assert.equal(session.snapshot,null);
+    });
+  } finally {await session.close();await stop(fixture);fs.rmSync(directory,{recursive:true,force:true});}
+});
+
 test('real isolated browser: frames, upload, dialogs, redirect guard, stale targets and cancellation',{skip:!live,timeout:90000},async()=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'harness-headless-live-'));const artifacts=path.join(directory,'artifacts');fs.mkdirSync(artifacts);fs.writeFileSync(path.join(directory,'fixture.txt'),'upload evidence');
   let deniedHits=0;const denied=http.createServer((_q,r)=>{deniedHits++;r.end('outside');});const deniedOrigin=await listen(denied);

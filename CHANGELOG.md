@@ -6,6 +6,19 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — compact browser observations and stronger action identity
+
+- Bind headless actions to the exact observed document and DOM nodes. Reject
+  identical replacements and same-URL document/frame reloads before dispatch;
+  release retained references when observations are replaced or consumed.
+- Add an optional interactive viewport snapshot to the Chrome extension, with
+  explicit operation choices and bounded text while retaining full-mode reading.
+- Check target context and occlusion before browser actions; observe bounded
+  combobox readiness without replaying input or treating a timeout as success.
+- Keep independent task acceptance, exact site scope and normal model routing.
+  No new runtime dependencies or Workbench JavaScript are introduced. See
+  [browser efficiency](docs/BROWSER_EFFICIENCY.md) for usage and measured limits.
+
 ## Unreleased — local GGUF replacement and focused upstream adoption
 
 - Add a pinned local GGUF import with progress output, exact artifact and template

@@ -131,6 +131,23 @@ retained evidence. See [context budgets](CONTEXT_BUDGET.md) and
 The [measured UI payload comparison](UI_PERFORMANCE.md) records the initial
 bundle cost separately from the optional locale catalog.
 
+## Browser observation and action identity
+
+The Chrome extension offers full reading and an optional compact viewport view
+through the same snapshot tool. Operation-compatible targets and local context
+checks narrow the next action without expanding site permission or task scope.
+A bounded combobox observation wait can avoid asking a model to choose before
+suggestions exist; readiness and timeout remain observations, not acceptance.
+
+The headless adapter retains exact document and node references alongside its
+semantic bindings. An identical DOM replacement or same-URL reload cannot
+inherit a prior snapshot. These references remain inside the owned browser
+session and are released on replacement, consumption and close. The worker still
+uses bounded snapshots and observed selectors; no arbitrary evaluation is exposed.
+
+See [browser efficiency and action guards](BROWSER_EFFICIENCY.md) for the
+Jev-inspired design assessment, contract, test method and remaining limits.
+
 ## Optional Android adapter
 
 [ARTEMIS](ARTEMIS.md) runs in a separate, explicitly installed Python environment. The `mobile-observe` and `mobile` profiles start a stdio adapter for one configured Android target. A session lock, repeated identity checks and a bound ADB transport connect both helper HTTP and screenshots to that target. The adapter does not use upstream discovery, automatic helper repair, global rules or the autonomous planner.

@@ -33,3 +33,5 @@ See [wiki maintenance and export](../WIKI.md) before publishing a separate copy.
 - [dsh-pet assessment](../DSH_PET.md): optional companion and status mapping.
 - [scrcpy mirroring](../ANDROID_MIRRORING.md): pinned installation and bounded Android sessions.
 - [Local GGUF import and rollback](../LOCAL_MODELS.md): exact artifact selection and separate model verification.
+
+- [Browser efficiency](../BROWSER_EFFICIENCY.md): compact snapshots, exact DOM identity and bounded readiness.
