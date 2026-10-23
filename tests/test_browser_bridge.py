@@ -39,6 +39,18 @@ class BrowserPolicyTests(unittest.TestCase):
             with self.subTest(method=method), self.assertRaises(ValueError):
                 bridge.validate(method, args, "run-1", "control")
 
+    def test_snapshot_modes_remain_read_only_and_reject_internal_arguments(self):
+        for profile in ("observe", "control"):
+            for mode in (None, "full", "interactive"):
+                arguments = {"tabId": 4}
+                if mode is not None:
+                    arguments["mode"] = mode
+                bridge.validate("browser_snapshot", arguments, "run-1", profile)
+        for extra in ({"mode": "all"}, {"mode": False}, {"mode": []},
+                      {"_readinessToken": "forged"}, {"_readinessTimeout": True}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                bridge.validate("browser_snapshot", {"tabId": 4, **extra}, "run-1", "observe")
+
     def test_new_browser_tools_are_bounded_and_control_only(self):
         common = {"tabId": 4, "snapshotId": "observed", "elementId": "e1"}
         cases = {

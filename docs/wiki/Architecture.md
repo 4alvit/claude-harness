@@ -24,6 +24,7 @@ without Mermaid support.
 - [Delivery and review loop](../assets/delivery-cycle.svg)
 - [Illustrative context budget](../assets/context-budget.svg)
 - [Measured UI payload comparison](../UI_PERFORMANCE.md)
+- [Browser observation and action guards](../BROWSER_EFFICIENCY.md)
 - [Exact coordinator contracts](../COORDINATOR_API.md)
 - [Runtime identity and operation registry](../OPERATIONS_AND_RUNTIME.md)
 - [Model routing and observation limits](../MODEL_ROUTING.md)

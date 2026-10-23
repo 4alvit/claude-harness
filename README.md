@@ -25,6 +25,8 @@ Optional [ARTEMIS Android tools](docs/ARTEMIS.md) add scoped device observation 
 
 [Source beta previews and integrity checks](docs/RELEASES.md) describe what a preview includes and what still needs release qualification.
 
+[Browser efficiency and action guards](docs/BROWSER_EFFICIENCY.md): compact observations, exact DOM identity, readiness and independent verification.
+
 ## Start here
 
 - **Want to see progress and bounded retries?** Use the [terminal console](docs/CONSOLE.md).

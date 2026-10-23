@@ -25,6 +25,8 @@ Die optionale [ARTEMIS-Integration für Android](docs/ARTEMIS.md) ergänzt `mobi
 
 [Quellcode-Betas und Integritätsprüfung](docs/RELEASES.md) erläutern den Inhalt der Vorschau und die noch ausstehende Release-Qualifizierung (auf Englisch).
 
+[Kompakte Browseransichten und Aktionsprüfungen](docs/BROWSER_EFFICIENCY.md): DOM-Identität, Bereitschaft und unabhängige Ergebnisprüfung (englische Referenz).
+
 ## Einstieg
 
 - **Fortschritt und begrenzte Wiederholungen sehen?** Nutzen Sie die [Aufgabenkonsole](docs/CONSOLE.md) (englische Anleitung).

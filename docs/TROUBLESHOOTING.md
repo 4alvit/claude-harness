@@ -802,6 +802,27 @@ Projection failures are sanitized because their original exception may contain
 request content. Inspect structure and local compatibility rather than logging
 entire private payloads.
 
+## Browser target changed, covered or not ready
+
+A matching URL or CSS selector does not prove that the observed element survived.
+Headless actions reject identical node replacements and same-URL document/frame
+reloads; observe the current frame again and reassess the intended target.
+Chrome additionally checks relevant local context and whether a target is
+covered or offscreen. Inspect an overlay or scroll within the authorized task,
+then take a fresh snapshot. Do not bypass the guard through arbitrary script.
+
+An interactive snapshot is a bounded viewport view, not proof that the entire
+page was reviewed. Use full reading or scoped headless pagination for broader
+evidence. If `contextTruncated` is true, refreshing the same oversized scope does not
+resolve it; report the limit or use an application-provided narrower view within
+the authorized workflow. A combobox readiness timeout means that suggestions were not observed
+within the bounded wait; inspect the returned state without repeating the fill
+or submission automatically. See [browser efficiency](BROWSER_EFFICIENCY.md).
+
+If `mode` is unsupported or capabilities are absent, check both the loaded
+extension version and MCP source. Reloading the extension and reconnecting a
+client are separate operations; see [Chrome setup](../browser/README.md).
+
 ## Browser, desktop, artifact or service readiness fails
 
 Use `bin/doctor --profile PROFILE --model ALIAS` for the actual selected profile

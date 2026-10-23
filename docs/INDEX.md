@@ -41,6 +41,8 @@ remain the worker's default guidance.
 
 ## Install, operate and publish
 
+- [Browser efficiency and action guards](BROWSER_EFFICIENCY.md): compact interaction snapshots, exact DOM identity, bounded readiness and verification limits.
+
 - [DeepSeek Harness adoption](DEEPSEEK_ADOPTION.md): verified repetition diagnostics, existing overlap and explicit boundaries.
 - [Optional dsh-pet companion](DSH_PET.md): source assessment, status semantics and a separately reviewed bridge proposal.
 - [Android mirroring with scrcpy](ANDROID_MIRRORING.md): pinned optional installation, explicit device selection, viewing and control.

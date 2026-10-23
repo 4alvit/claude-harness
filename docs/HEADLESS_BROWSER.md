@@ -106,9 +106,11 @@ are available in the profile:
 - `mcp__headless__headless_close`: close the owned session.
 
 Start with `headless_open`. Use returned `selector` and `snapshot_id` values for
-an action; the adapter requires a unique observed node and checks its fingerprint
-again before dispatch. A changed target, frame or navigation invalidates the
-snapshot. Snapshot IDs are local to one session, not transferable between jobs.
+an action; the adapter requires the exact observed document and DOM node, a
+unique selector, and an unchanged semantic fingerprint before dispatch. An
+identical replacement, same-URL reload, changed target or replaced frame
+invalidates the snapshot. Retained references are released when a snapshot is
+replaced, consumed or the session closes. Snapshot IDs are local to one session, not transferable between jobs.
 After each action use the new snapshot ID. Each call is bounded by 20 seconds;
 a timeout may occur after the app already received an action.
 
