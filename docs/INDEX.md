@@ -41,6 +41,10 @@ remain the worker's default guidance.
 
 ## Install, operate and publish
 
+- [DeepSeek Harness adoption](DEEPSEEK_ADOPTION.md): verified repetition diagnostics, existing overlap and explicit boundaries.
+- [Optional dsh-pet companion](DSH_PET.md): source assessment, status semantics and a separately reviewed bridge proposal.
+- [Android mirroring with scrcpy](ANDROID_MIRRORING.md): pinned optional installation, explicit device selection, viewing and control.
+
 - [Task progress and next actions](WORKBENCH_TASK_FLOW.md): host-derived stages,
   quiet observation, explicit review and the Harness Studio source assessment.
 
@@ -67,7 +71,7 @@ remain the worker's default guidance.
   deterministic protocol probes and troubleshooting without default-route changes.
 
 - [Optional local FCC model](LOCAL_MODELS.md): pinned Apple Silicon Ollama,
-  Qwen3-Coder installation, Metal verification, offline routing, context limits,
+  registry installation or pinned local GGUF import/rollback, Metal verification, offline routing, context limits,
   model selection and troubleshooting.
 - [FCC configuration migration for local models](LOCAL_MODEL_FCC_MIGRATION.md):
   explicit schema 1 to 2 recovery, private backup, unchanged settings checks and

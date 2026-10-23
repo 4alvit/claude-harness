@@ -242,6 +242,8 @@ def _verified(artifact_dir):
                 searches = []
                 output_bytes = 0
                 response_counts = {}
+                previous_response, response_run = None, 0
+                repeated_responses, longest_response_run = 0, 0
                 for sequence in range(1, head["sequence"] + 1):
                     raw, record = _read(session, f"{sequence:04}.json")
                     total += len(raw)
@@ -297,6 +299,14 @@ def _verified(artifact_dir):
                             or len(encoded({"jsonrpc": "2.0", "id": None, "result": adapter.tool_result(result)})) > adapter.MAX_RESPONSE):
                         reject()
                     response_counts[name] = response_counts.get(name, 0) + 1
+                    # Scope is admitted receipts, not all attempted calls. A
+                    # changed result/source resets the chain even when the
+                    # caller repeats exactly the same JSON arguments.
+                    response_key = (name, digest(encoded(args)), source_id, record["result_sha256"])
+                    response_run = response_run + 1 if response_key == previous_response else 1
+                    repeated_responses += int(response_run > 1)
+                    longest_response_run = max(longest_response_run, response_run)
+                    previous_response = response_key
                     replay.coverage[source_id] = pending
                     sources[source_id] = {**replay.provenance(source_id, header), "session_id": session_id,
                                           "coverage": result["coverage"]}
@@ -314,7 +324,9 @@ def _verified(artifact_dir):
                                "ranges": replay.coverage, "searches": searches,
                                "usage": {"admitted_responses": head["sequence"],
                                          "responses_by_tool": response_counts,
-                                         "canonical_payload_utf8_bytes": output_bytes}})
+                                         "canonical_payload_utf8_bytes": output_bytes,
+                                         "repeated_responses": repeated_responses,
+                                         "longest_response_run": longest_response_run}})
             finally:
                 os.close(session)
         if sorted(os.listdir(root)) != names:
@@ -334,10 +346,13 @@ def _usage(states):
     single-session coverage required when validating a worker's claims.
     """
     calls, payload_bytes, counts, ranges = 0, 0, {}, {}
+    repeats, longest_run = 0, 0
     for state in states:
         usage = state["usage"]
         calls += usage["admitted_responses"]
         payload_bytes += usage["canonical_payload_utf8_bytes"]
+        repeats += usage["repeated_responses"]
+        longest_run = max(longest_run, usage["longest_response_run"])
         for name, count in usage["responses_by_tool"].items():
             counts[name] = counts.get(name, 0) + count
         for source_id, coverage in state["ranges"].items():
@@ -353,6 +368,11 @@ def _usage(states):
             "canonical_payload_utf8_bytes": payload_bytes,
             "unique_returned_source_bytes": source_bytes,
             "source_identity_count": len(ranges), "session_count": len(states),
+            "repetition": {"scope": "consecutive_admitted_responses_per_session",
+                           "repeated_response_count": repeats,
+                           "longest_identical_run": longest_run,
+                           "advisory": "inspect_repeated_evidence" if longest_run >= 3 else None,
+                           "task_progress_inferred": False},
             "delivery_acknowledged": False, "model_tokens_measured": False}
 
 

@@ -4,6 +4,8 @@
 prompt, responses, reasoning, tool arguments or credentials. Its `run` command
 starts a bounded, read-only review with automatic retries. Its `watch` command
 observes an existing run or retry controller, including native Claude runs.
+Its optional `evidence` command inspects retained evidence usage once without
+launching a worker.
 
 ![A task moves through preflight, a bounded attempt, closure checks and either a report or a limited retry](assets/run-console.svg)
 
@@ -158,12 +160,28 @@ installation:
 bin/harness-console watch --retry RETRY_ID
 bin/harness-console watch --run RUN_ID
 bin/harness-console watch --run RUN_ID --once
+bin/harness-console evidence --run RUN_ID
 ```
 
 Replace the uppercase IDs with real retained IDs, never file paths. `watch` is
 read-only and can observe ordinary runs without liveness telemetry; it then
-reports that telemetry is unavailable instead of inventing activity. Closing
-`watch` with Ctrl-C merely detaches the viewer.
+reports that telemetry is unavailable instead of inventing activity or zero
+request/event counts. A running task without a liveness receipt is shown as
+running, not as preflight. This also applies to local FCC runs started without
+explicit liveness deadlines and native Claude runs. A present, empty receipt
+still reports its observed zero requests. Closing `watch` with Ctrl-C merely
+detaches the viewer.
+
+`evidence` separately replays bounded, verified receipts and shows payload bytes,
+unique source bytes and consecutive identical-response counts. Three identical
+admitted responses in one evidence session produce an advisory to inspect earlier
+evidence. This is not a stalled-work detector or an automatic retry trigger:
+failed attempts and other tools are not observed, and repeated evidence can be
+useful. It never prints the underlying source text or arguments, and it does not
+change task status. Exit 0 means usable evidence was inspected, not task success;
+exit 2 means usage could not be verified. See [metric definitions and limits](EVIDENCE_EFFICIENCY.md).
+The ordinary live viewer does not perform this potentially larger replay on each
+refresh.
 
 Ctrl-C during `run` asks its owned controller to stop and waits for cleanup.
 An interrupted/uncertain outcome is not rewritten as successful cancellation.

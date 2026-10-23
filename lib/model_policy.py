@@ -81,10 +81,11 @@ def resolve_alias(value: str) -> tuple[str, dict]:
         return "gateway:" + alias, REGISTRY[alias]
     if is_local_model(value):
         if __package__:
-            from .local_model_runtime import MODEL
+            from . import local_model_runtime as runtime
         else:
-            from local_model_runtime import MODEL
-        return "local", {"id": MODEL, "image": False, "role": "Explicit offline Ollama text and tool tasks"}
+            import local_model_runtime as runtime
+        model = runtime.configured_model_name(ROOT) if value == "local" else value.removeprefix("ollama/")
+        return "local", {"id": model, "image": False, "role": "Explicit offline Ollama text and tool tasks"}
     catalog_id = value.removeprefix("open_router/")
     for alias, entry in REGISTRY.items():
         if value == alias or catalog_id == entry["id"]:
@@ -108,10 +109,10 @@ def is_local_model(value: str | None) -> bool:
     if not isinstance(value, str) or not value.startswith("ollama/"):
         return False
     if __package__:
-        from .local_model_runtime import MODEL
+        from .local_model_runtime import MODEL, IMPORTED_MODEL
     else:
-        from local_model_runtime import MODEL
-    return value == "ollama/" + MODEL
+        from local_model_runtime import MODEL, IMPORTED_MODEL
+    return value in {"ollama/" + MODEL, "ollama/" + IMPORTED_MODEL}
 
 
 def local_config_fingerprint(config: dict) -> str:

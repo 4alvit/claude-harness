@@ -2,6 +2,8 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
+[DeepSeek ideas and evidence diagnostics](docs/DEEPSEEK_ADOPTION.md) · [Optional dsh-pet companion](docs/DSH_PET.md) · [scrcpy Android mirror](docs/ANDROID_MIRRORING.md) · [Import a local GGUF and roll back](docs/LOCAL_MODELS.md).
+
 ![Workbench task form in perspective, with fictional workspaces and provider state.](docs/screenshots/workbench-hero.png)
 
 Actual Workbench UI · synthetic demo state · [Flat screenshot](docs/screenshots/workbench-task.jpg) · [Capture recipe](docs/screenshots/README.md)
