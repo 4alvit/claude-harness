@@ -8,9 +8,13 @@ class Element extends EventTarget {
     Object.assign(this, {tagName: tag, type, disabled: false, readOnly: false, isConnected: true, innerText: "", labels: [], attrs: {}, willValidate: false, parentElement: null, clickCount: 0});
   }
   getAttribute(name) { return name === "type" ? this.type : this.attrs[name] ?? null; }
-  getBoundingClientRect() { return {width: 100, height: 20}; }
+  getBoundingClientRect() { const top = Math.max(0, nodes.indexOf(this)) * 30; return this.rect || {left:0,top,right:100,bottom:top+20,width:100,height:20}; }
   matches() { return Boolean(this.disabledAncestor); }
-  closest() { return this.inertAncestor || null; }
+  closest(selector) {
+    if (selector.includes('[contenteditable]') && this.attrs.contenteditable !== undefined) return this;
+    return selector.includes('[inert]') ? this.inertAncestor || null : selector.startsWith('form,dialog') ? this.scope || null : null;
+  }
+  contains(other) { return other === this; }
   click() { this.clickCount++; }
 }
 class Input extends Element {
@@ -54,7 +58,12 @@ globalThis.innerWidth = 800; globalThis.innerHeight = 600;
 globalThis.scrollBy = ({left,top}) => {globalThis.scrollX = Math.max(0,globalThis.scrollX+left); globalThis.scrollY = Math.max(0,globalThis.scrollY+top);};
 globalThis.getComputedStyle = el => ({display:el.display || "block",visibility:el.visibility || "visible",overflowX:el.overflowX || "visible",overflowY:el.overflowY || "visible"});
 let nodes = [];
-globalThis.document = {title:"Local fixture",body:{innerText:"Public form text"},documentElement:{scrollWidth:1200,scrollHeight:3000},querySelectorAll:()=>nodes};
+globalThis.document = {
+  title:"Local fixture",body:{innerText:"Public form text"},documentElement:{scrollWidth:1200,scrollHeight:3000},querySelectorAll:()=>nodes,
+  createTreeWalker: root => {let index = 0; return {nextNode: () => (root.textNodes || [])[index++] || null};},
+  createRange: () => {let node; return {selectNodeContents: value => {node = value;}, getClientRects: () => [node.rect || node.parentElement.getBoundingClientRect()]};},
+  elementFromPoint: (x, y) => nodes.find(el => {const r = el.getBoundingClientRect(); return x >= r.left && x < r.right && y >= r.top && y < r.bottom;}),
+};
 const snapshot = () => pageOperation("browser_snapshot", {});
 function action(method, element, extra = {}) {
   const snap = snapshot();
@@ -111,7 +120,7 @@ input.labels = [{innerText:"Name"}];
 
 assert.equal(action("browser_fill", input, {value:"ordinary text"}).valueMatchesInput, true);
 assert.equal(input.value, "ordinary text");
-assert.match(action("browser_fill", secret, {value:"new"}).error, /password/);
+assert.match(action("browser_fill", secret, {value:"new"}).error, /not supported/);
 let changes = 0;
 select.addEventListener("change", () => changes++);
 assert.equal(action("browser_select", select, {value:"access"}).valueMatchesInput, true);
@@ -121,7 +130,7 @@ assert.equal(changes, 1, "idempotent selection must not fire another action");
 assert.match(action("browser_select", select, {value:"disabled"}).error, /enabled/);
 assert.match(action("browser_select", select, {value:"unknown"}).error, /not exposed/);
 select.multiple = true;
-assert.match(action("browser_select", select, {value:"direct"}).error, /single-select/);
+assert.match(action("browser_select", select, {value:"direct"}).error, /not supported/);
 select.multiple = false;
 const staleOptions = snapshot();
 select.options[0].label = "A different option";
@@ -151,9 +160,9 @@ Object.assign(container, {scrollWidth:200,clientWidth:200,scrollHeight:500,clien
 input.parentElement = container;
 assert.equal(action("browser_scroll", input, {direction:"down",amount:50}).after.y, 50);
 input.parentElement = null;
-assert.match(action("browser_scroll", input, {direction:"down"}).error, /No scrollable container/);
+assert.match(action("browser_scroll", input, {direction:"down"}).error, /not supported/);
 
-assert.match(action("browser_submit", input).error, /no associated form/);
+assert.match(action("browser_submit", input).error, /not supported/);
 const form = new Form(); input.form = form;
 const button = new Element("BUTTON", "submit"); button.form = form; button.innerText = "Save";
 nodes.push(button);
@@ -190,4 +199,83 @@ const link = new Element("A"); link.attrs.href = "./next"; link.href = "https://
 const relativeLink = snapshot(); link.href = "https://different.test/next";
 assert.match(pageOperation("browser_click", {snapshotId:relativeLink.snapshotId,elementId:"e7"}).error, /changed/, "a changed resolved URL must invalidate an unchanged href attribute");
 assert.match(pageOperation("browser_snapshot", {}, Date.now()+1000, "https://wrong.test/").error, /changed during dispatch/);
+
+// Type-compatible operations remain tied to this snapshot, not model claims.
+let current = snapshot();
+assert(current.elements[0].supportedOperations.includes("browser_fill"));
+assert(!current.elements[1].supportedOperations.includes("browser_fill"));
+assert(!current.elements[3].supportedOperations.includes("browser_fill"));
+assert(current.elements[3].supportedOperations.includes("browser_check"));
+input.readOnly = true;
+assert.match(pageOperation("browser_fill", {snapshotId:current.snapshotId,elementId:"e1",value:"wrong"}).error, /changed/);
+assert(!snapshot().elements[0].supportedOperations.includes("browser_fill"));
+input.readOnly = false;
+
+// A full snapshot may inspect an offscreen control but cannot activate it.
+link.rect = {left:0,top:900,right:100,bottom:920,width:100,height:20};
+current = snapshot();
+assert(current.elements.some(row => row.elementId === "e7"));
+assert.match(pageOperation("browser_click", {snapshotId:current.snapshotId,elementId:"e7"}).error, /outside the viewport/);
+assert(!pageOperation("browser_snapshot", {mode:"interactive"}).elements.some(row => row.elementId === "e7"));
+delete link.rect;
+const hitTest = document.elementFromPoint;
+current = snapshot();
+document.elementFromPoint = () => new Element("DIV");
+assert.match(pageOperation("browser_click", {snapshotId:current.snapshotId,elementId:"e7"}).error, /covered/);
+document.elementFromPoint = hitTest;
+
+// Nearby context changes invalidate the target without exporting private text.
+const scope = new Element("FORM"), contextText = {textContent:"Account Alice",parentElement:scope};
+scope.textNodes = [contextText]; input.scope = scope;
+current = snapshot(); contextText.textContent = "Account Bob";
+assert.match(pageOperation("browser_fill", {snapshotId:current.snapshotId,elementId:"e1",value:"wrong"}).error, /context changed/);
+assert.equal(JSON.stringify(snapshot()).includes("Account Bob"), false);
+input.scope = null;
+
+scope.textNodes[0].textContent = "x".repeat(21000); input.scope = scope;
+current = snapshot();
+assert.equal(current.elements[0].contextTruncated, true);
+assert.deepEqual(current.elements[0].supportedOperations, []);
+assert.match(pageOperation("browser_fill", {snapshotId:current.snapshotId,elementId:"e1",value:"wrong"}).error, /context is too large/);
+scope.textNodes[0].textContent = "Complete context";
+current = snapshot();
+const createWalker = document.createTreeWalker, now = Date.now;
+const deadline = now() + 1000; let clock = deadline - 100;
+Date.now = () => clock;
+document.createTreeWalker = root => {clock = deadline + 1; return createWalker(root);};
+try {
+  assert.match(pageOperation("browser_fill", {snapshotId:current.snapshotId,elementId:"e1",value:"wrong"}, deadline).error, /expired before input/);
+} finally { Date.now = now; document.createTreeWalker = createWalker; }
+input.scope = null;
+
+// Compact text is bounded; full reading keeps the original page text.
+const visibleParagraph = new Element("P"), offscreenParagraph = new Element("P");
+offscreenParagraph.rect = {left:0,top:900,right:100,bottom:920,width:100,height:20};
+document.body.textNodes = [{textContent:"Visible copy",parentElement:visibleParagraph},{textContent:"Offscreen copy",parentElement:offscreenParagraph}];
+assert.equal(pageOperation("browser_snapshot", {mode:"interactive"}).text, "Visible copy");
+assert.equal(snapshot().text, "Public form text");
+document.body.textNodes[0].textContent = "x".repeat(7000);
+const compact = pageOperation("browser_snapshot", {mode:"interactive"});
+assert.equal(compact.text.length, 6000); assert.equal(compact.textTruncated, true);
+assert.match(pageOperation("browser_snapshot", {mode:"unexpected"}).error, /mode/);
+
+const editable = new Element("DIV"); editable.attrs.contenteditable = "true"; editable.innerText = "PRIVATE_EDITABLE_CANARY";
+nodes.push(editable);
+document.body.textNodes = [{textContent:editable.innerText,parentElement:editable}];
+assert.equal(JSON.stringify(pageOperation("browser_snapshot", {mode:"interactive"})).includes(editable.innerText), false, "editable contents must not leak through a target name");
+const editorRegion = new Element("DIV"); editorRegion.attrs.role = "region";
+editorRegion.innerText = `Editor ${editable.innerText}`; editorRegion.querySelector = () => editable;
+editorRegion.textNodes = [{textContent:"Editor",parentElement:editorRegion}, {textContent:editable.innerText,parentElement:editable}];
+nodes.push(editorRegion);
+assert.equal(JSON.stringify(pageOperation("browser_snapshot", {mode:"interactive"})).includes(editable.innerText), false, "editable contents must not leak through an ancestor target name");
+assert.equal(pageOperation("browser_snapshot", {mode:"interactive"}).elements.at(-1).name, "Editor");
+
+const unavailableSelect = new Select(); unavailableSelect.options = [{value:"x",label:"Unavailable",disabled:true}];
+nodes.push(unavailableSelect);
+assert(!snapshot().elements.at(-1).supportedOperations.includes("browser_select"));
+unavailableSelect.options = [{value:"x",label:"Duplicate A"},{value:"x",label:"Duplicate B"}];
+assert(!snapshot().elements.at(-1).supportedOperations.includes("browser_select"));
+unavailableSelect.options = [];
+assert(!snapshot().elements.at(-1).supportedOperations.includes("browser_select"));
+
 console.log("DOM action contracts: select, check, scroll, form submission, navigation and stale/secret guards passed");

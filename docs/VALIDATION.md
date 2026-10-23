@@ -1,5 +1,64 @@
 # Validation records
 
+## 2026-10-23 — Jev-inspired browser observations and identity guards
+
+Three agents reviewed `browser-use/jev-ultrafast` at
+`1231850a0bf1a0c0341fe408ef1668dbbfdfac46` and compared it with harness baseline
+`1a7fb208`. The resulting changes use the existing browser/headless adapters;
+the upstream agent, TypeSafe API and text helper were not installed or called.
+See [the design, usage and size record](BROWSER_EFFICIENCY.md).
+
+Four real headless counterexamples failed against the baseline and passed after
+the identity fix: identical target replacement before resolution, same-URL main
+document reload, same-URL iframe reload and identical iframe replacement. The
+new tests also check unchanged targets, handle disposal and prevention of
+consumed-snapshot replay. The focused Node suite passed **33 tests with zero
+skips**; the seven focused Python tests include that Node invocation and are
+not an additional 33 cases. A separate reviewer reran all seven cases in the
+identity group successfully.
+
+Real MV3 acceptance passed **21/21 scenarios on each of two installed engines**:
+Playwright 1.62.1 / Chromium 151.0.7922.34 and Playwright 1.64.0 /
+Chromium 156.0.8078.4, on Apple Silicon macOS with Node 26.8.2. Each run used
+a disposable browser profile, loopback-only fixture permission and synthetic
+native messaging. Both recorded the same final `core.mjs` SHA-256:
+`a95df791e5aa2105ee583732faae54652b62644c50765965c1ff27e034e31811`.
+These runs do not qualify Linux/Windows, a personal Chrome profile, the installed
+native host or real model completion.
+
+The extension scenarios check legacy/full and interactive views, operation
+compatibility, actual candidate truncation, readonly changes, covered/offscreen
+controls, unchanged and replaced nodes, relevant/irrelevant context changes,
+oversized context, one-time dispatch and autocomplete ready/timeout/replacement
+observations. Controller fixtures separately exercise cancellation and navigation
+during readiness observation. Independent review reproduced and fixed two
+additional defects: changes hidden beyond a truncated context and editable text
+leaking through an ancestor's name. Tests now require explicit incomplete-context
+rejection and absence of direct/nested editable canaries in compact output.
+
+Both real extension runs measured the same synthetic long page: **22,930 bytes
+for full and 2,946 bytes for interactive**, with 11 and 10 targets respectively.
+This is **87.2% less UTF-8 JSON**, not a token count or task-speed measurement.
+The [size record](BROWSER_EFFICIENCY.md#local-measurements-on-23-october-2026)
+also discloses extension/headless source growth and the 69-byte Chrome catalog
+increase. Worker instruction files, Workbench source and dependency locks are
+unchanged. The accessible process SVG was rendered and visually inspected.
+
+The final full FCC fixture suite ran **2,076 tests in 452.979 seconds**, with
+**2,067 passed and nine optional integrations skipped**. It enabled the installed
+headless browser and Claude CLI loopback fixtures. Skips cover three real
+LibreOffice conversions, five installed REA checks and the live Serena fixture;
+these integrations are not qualified by this run. All 409 recorded source/test
+file hashes matched before and after the suite. Evidence and logs are retained
+under the development checkout's ignored `output/jev-browser/` directory.
+
+An earlier full run failed two five-second subprocess checks for nonregular
+instruction files. Six fresh discovery-plus-test probes subsequently passed,
+as did that test in the final full run without concurrent test jobs. The exact
+cause remains unproven; no timeout, file guard or assertion was weakened. The
+failed log is retained separately. A still earlier run was interrupted after
+review found a source defect and is not counted as successful validation.
+
 ## 2026-10-23 — local GGUF, scrcpy and focused DeepSeek adoption
 
 Reviewed DeepSeek Harness at `687f282e8625c6b8d11ff58211a90524be2e4317`
