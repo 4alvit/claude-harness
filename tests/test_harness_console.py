@@ -1,5 +1,6 @@
 """Content-free console projection, containment, budgets and cancellation."""
 import io
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,12 @@ import unittest
 from unittest import mock
 
 import harness_console as console
+import evidence_receipts
+
+_evidence_spec = importlib.util.spec_from_file_location(
+    "console_evidence_test", Path(__file__).resolve().parents[1] / "evidence/evidence_mcp.py")
+evidence = importlib.util.module_from_spec(_evidence_spec)
+_evidence_spec.loader.exec_module(evidence)
 
 
 class ConsoleTests(unittest.TestCase):
@@ -63,6 +70,50 @@ class ConsoleTests(unittest.TestCase):
         tools = self.view(previous=text)
         self.assertEqual(tools["phase"], "tool activity")
         self.assertIn("no final report yet", console.render(tools))
+
+    def test_missing_telemetry_never_claims_preflight_or_zero_activity(self):
+        for backend, model in (("fcc", "ollama/harness-qwen3.8:27b-q4km-64k"),
+                               ("claude-native", "sonnet")):
+            with self.subTest(backend=backend):
+                self.status(backend=backend, model=model)
+                value = console.snapshot(self.root, "run", self.run_id)
+                self.assertEqual(value["phase"], "running; activity telemetry unavailable")
+                self.assertFalse(value["telemetry_available"])
+                for key in ("counts", "requests", "active_requests"):
+                    self.assertIsNone(value[key])
+                rendered = console.render(value)
+                self.assertIn("Activity: unavailable", rendered)
+                self.assertNotIn("preflight", rendered)
+                self.assertNotIn("0 requests", rendered)
+                self.assertNotIn("0 events", rendered)
+
+    def test_telemetry_appears_and_disappears_without_stale_counts(self):
+        self.status()
+        absent = console.snapshot(self.root, "run", self.run_id)
+        self.activity(first_output_monotonic=5, tool_events=3)
+        present = console.snapshot(self.root, "run", self.run_id, previous=absent)
+        self.assertTrue(present["telemetry_available"])
+        self.assertEqual(present["phase"], "tool activity")
+        self.assertIn("tools 3 events", console.render(present))
+        (self.root / ".runs" / self.run_id / "liveness.json").unlink()
+        missing = console.snapshot(self.root, "run", self.run_id, previous=present)
+        self.assertEqual(missing["phase"], "running; activity telemetry unavailable")
+        self.assertIsNone(missing["counts"])
+        self.assertNotIn("tools 3 events", console.render(missing))
+        self.status(status="completed")
+        finished = console.snapshot(self.root, "run", self.run_id, previous=missing)
+        self.assertEqual(finished["phase"], "finished")
+        self.assertIn("Activity: unavailable", console.render(finished))
+
+    def test_present_empty_telemetry_retains_observed_zero_counts(self):
+        self.status()
+        self.save((".runs", self.run_id, "liveness.json"), {
+            "run_id": self.run_id, "requests": []})
+        value = console.snapshot(self.root, "run", self.run_id)
+        self.assertTrue(value["telemetry_available"])
+        self.assertEqual(value["phase"], "waiting for request")
+        self.assertEqual(value["requests"], 0)
+        self.assertIn("Activity: 0 requests", console.render(value))
 
     def test_cancelling_controller_stays_watchable_with_cleanup_pending(self):
         self.controller(state="cancelling")
@@ -322,6 +373,79 @@ class ConsoleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "No retained"):
                 console.main(["watch", "--run", self.run_id, "--once"], root=self.root, stream=io.StringIO())
             launch.assert_not_called()
+
+    def retained_evidence(self):
+        status = self.status(status="timeout")
+        work = self.root / "PRIVATE_SOURCE_PATH"
+        work.mkdir()
+        (work / "private.txt").write_text("PRIVATE_EVIDENCE_CONTENT\n")
+        artifacts = status.parent / "artifacts"
+        artifacts.mkdir(mode=0o700)
+        session = evidence.Session(work, artifacts)
+        indexed = session.call("evidence_index", {"path": "private.txt"})
+        for _ in range(3):
+            session.call("evidence_read", {"source_id": indexed["source_id"]})
+        return status, artifacts, session
+
+    def test_evidence_command_recomputes_counters_without_content_or_mutation(self):
+        status, artifacts, session = self.retained_evidence()
+        self.save((".runs", self.run_id, "result.json"), {
+            "run_id": self.run_id, "status": "timeout", "evidence_verification": {
+                "usage": {"admitted_responses": 999999, "repetition": {"longest_identical_run": 999999}}}})
+        before = {path: path.read_bytes() for path in status.parent.rglob("*") if path.is_file()}
+        output = io.StringIO()
+        with mock.patch.object(console.subprocess, "Popen") as launch:
+            self.assertEqual(console.main(["evidence", "--run", self.run_id],
+                                         root=self.root, stream=output), 0)
+            launch.assert_not_called()
+        rendered = output.getvalue()
+        self.assertIn("Evidence receipts: verified", rendered)
+        self.assertIn("Admitted responses: 4", rendered)
+        self.assertIn("Repeated identical responses: 2 | longest consecutive admitted run: 3", rendered)
+        self.assertIn("Inspect earlier evidence", rendered)
+        self.assertIn("Repetition does not prove stalled work", rendered)
+        self.assertIn("independent acceptance are not established", rendered)
+        for hidden in ("PRIVATE", "private.txt", str(artifacts), session.receipt_session, "999999"):
+            self.assertNotIn(hidden, rendered)
+        self.assertEqual(before, {path: path.read_bytes() for path in status.parent.rglob("*") if path.is_file()})
+
+    def test_evidence_command_distinguishes_invalid_unavailable_and_unsafe_records(self):
+        status, artifacts, session = self.retained_evidence()
+        record = artifacts / evidence_receipts.RECEIPT_DIRECTORY / session.receipt_session / "0001.json"
+        record.chmod(0o600)
+        record.write_text('{"corrupted":"PRIVATE_CORRUPT_RECORD"}')
+        output = io.StringIO()
+        self.assertEqual(console.main(["evidence", "--run", self.run_id],
+                                     root=self.root, stream=output), 2)
+        self.assertIn("Evidence receipts: invalid", output.getvalue())
+        self.assertNotIn("PRIVATE", output.getvalue())
+        self.assertNotIn("Admitted responses:", output.getvalue())
+        retained = artifacts.with_name("PRIVATE_RETAINED_ARTIFACTS")
+        artifacts.rename(retained)
+        artifacts.mkdir(mode=0o700)
+        output = io.StringIO()
+        self.assertEqual(console.main(["evidence", "--run", self.run_id],
+                                     root=self.root, stream=output), 2)
+        self.assertIn("Evidence receipts: unavailable", output.getvalue())
+        artifacts.rmdir()
+        artifacts.symlink_to(retained, target_is_directory=True)
+        output = io.StringIO()
+        self.assertEqual(console.main(["evidence", "--run", self.run_id],
+                                     root=self.root, stream=output), 2)
+        self.assertIn("Evidence receipts: invalid", output.getvalue())
+        self.assertNotIn("PRIVATE", output.getvalue())
+
+    def test_evidence_command_requires_matching_run_and_watch_does_not_replay(self):
+        with mock.patch.object(evidence_receipts, "inspect_evidence") as replay:
+            for args in ({}, {"run_id": "different"}):
+                if args:
+                    self.status(**args)
+                with self.assertRaisesRegex(ValueError, "retained status"):
+                    console.main(["evidence", "--run", self.run_id], root=self.root, stream=io.StringIO())
+            self.status(status="completed")
+            self.assertEqual(console.main(["watch", "--run", self.run_id, "--once"],
+                                         root=self.root, stream=io.StringIO()), 0)
+            replay.assert_not_called()
 
     def test_nontty_heartbeat_and_tty_restoration(self):
         self.controller()

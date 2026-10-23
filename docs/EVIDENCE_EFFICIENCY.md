@@ -26,6 +26,15 @@ verified usage. No new MCP tool or worker startup instruction is required.
 - `source_identity_count` and `session_count`: scope of the verified observations.
   Cross-session usage aggregation does not combine their claim-verification
   authority. Claims still require one valid evidence session.
+- `repetition`: consecutive admitted responses with the same tool, canonical
+  saved JSON arguments (including normalized defaults), immutable source identity
+  and verified result digest.
+  `repeated_response_count` excludes the first response in each chain;
+  `longest_identical_run` includes it. A chain of three or more sets
+  `advisory: "inspect_repeated_evidence"`. Different arguments, sources or results
+  break the chain, as does any other admitted evidence call. Sessions never join
+  a chain. Failed/unpersisted attempts and non-evidence tools are outside this
+  observation and neither increment nor reset it.
 - `delivery_acknowledged: false` and `model_tokens_measured: false`: this is
   admitted payload accounting, not proof the client/model consumed a response.
 
@@ -38,6 +47,32 @@ These numbers exclude JSON-RPC framing, error responses, other tools, system
 instructions, provider history replay, images and model tokenization. They are
 neither total context usage nor billing. Use [context admission](CONTEXT_BUDGET.md)
 for the separate whole-request guard.
+
+## Inspect repeated evidence in the terminal
+
+From the installation that owns a retained run:
+
+```bash
+bin/harness-console evidence --run RUN_ID
+```
+
+Replace `RUN_ID` with its retained ID, not a directory path. This opt-in command
+recomputes the counters from verified receipts and prints a bounded summary.
+It does not print source text, queries, arguments or source paths. It ignores
+claimed counters in saved result JSON. Normal `watch` refreshes do not replay
+the evidence store, and the command does not launch a model or retry a task.
+
+An advisory invites a parent or operator to inspect earlier evidence and decide
+whether a narrower follow-up would help. Repeated results can be legitimate;
+`task_progress_inferred` is always false. No response is suppressed, no task is
+cancelled, and no model receives an automatic reminder. A nonrepeating run can
+still be unproductive. Missing/invalid receipts remain unavailable/invalid, not
+zero usage; the inspection exits 2 when verified usage is unavailable. Exit 0
+means this inspection succeeded, not that the reviewed task passed.
+
+This diagnostic adapts one small idea from DeepSeek Harness. The
+[pinned-source assessment](DEEPSEEK_ADOPTION.md) explains its intentionally
+narrower scope and the existing features we kept.
 
 ## Reproduce the offline comparison
 

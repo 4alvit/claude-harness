@@ -2,6 +2,8 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
+[Идеи DeepSeek и диагностика повторов](docs/DEEPSEEK_ADOPTION.md) · [Необязательный компаньон dsh-pet](docs/DSH_PET.md) · [Экран Android через scrcpy](docs/ANDROID_MIRRORING.md) · [Импорт локального GGUF и откат](docs/LOCAL_MODELS.md). Подробные руководства — на английском.
+
 ![Форма задания Workbench в перспективе с вымышленными рабочими областями.](docs/screenshots/workbench-hero.png)
 
 Настоящий интерфейс Workbench · демонстрационные данные · [Исходный кадр](docs/screenshots/workbench-task.jpg) · [Как повторить съёмку](docs/screenshots/README.md)

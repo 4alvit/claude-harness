@@ -40,6 +40,11 @@ PORT = 11435
 SOURCE_MODEL = "qwen3-coder:30b"
 SOURCE_DIGEST = "06c1097efce0431c2045fe7b2e5108366e43bee1b4603a7aded8f21689e90bca"
 MODEL = "harness-qwen3-coder:30b-64k"
+IMPORTED_MODEL = "harness-qwen3.8:27b-q4km-64k"
+IMPORTED_SOURCE_MODEL = "harness-qwen3.8:27b-q4km-source"
+IMPORTED_GGUF_SHA256 = "bc7a6cf2bcc78d1190aaf04d1ab1c5cb845b6ff23aa0e7d24fe0d2ea6d3a7c7c"
+IMPORTED_GGUF_BYTES = 18498573856
+IMPORTED_TEMPLATE_SHA256 = "514d5304fcac63bda60e6faf860d5657010cf43cbc4c633c8bf678ee184e7a37"
 CONTEXT_LENGTH = 65536
 MAX_COMPLETION_TOKENS = 4096
 MAX_JSON_BYTES = 4 * 1024 * 1024
@@ -111,20 +116,41 @@ def _read_json(path: Path, *, optional: bool = False) -> dict | None:
         raise LocalModelError("Cannot read valid local runtime state") from None
 
 
-def load_config(root: Path = ROOT) -> dict:
-    """Read only; does not contact a server or install/pull a missing model."""
-    value = _read_json(state_dir(root) / "config.json")
+def validate_config(value: dict) -> dict:
+    """Accept only the legacy registry pin or the separately reviewed GGUF pin."""
+    if not isinstance(value, dict):
+        raise LocalModelError("Invalid local model configuration")
     fixed = {"schema_version": 1, "provider": "ollama", "base_url": BASE_URL,
              "model": MODEL, "source_model": SOURCE_MODEL, "source_digest": SOURCE_DIGEST,
              "context_length": CONTEXT_LENGTH, "max_completion_tokens": MAX_COMPLETION_TOKENS,
              "ollama_version": VERSION, "archive_url": ARCHIVE_URL, "archive_sha256": ARCHIVE_SHA256}
+    dynamic = {"model_digest"}
+    if value.get("schema_version") == 2:
+        fixed.update(schema_version=2, model=IMPORTED_MODEL,
+                     source_model=IMPORTED_SOURCE_MODEL, source_kind="local_gguf",
+                     gguf_sha256=IMPORTED_GGUF_SHA256, gguf_bytes=IMPORTED_GGUF_BYTES)
+        fixed.pop("source_digest")
+        dynamic.add("source_digest")
     if any(type(value.get(key)) is not type(expected) or value.get(key) != expected for key, expected in fixed.items()):
         raise LocalModelError("Local model configuration does not match this reviewed runtime")
-    if not isinstance(value.get("model_digest"), str) or not re.fullmatch(r"[0-9a-f]{64}", value["model_digest"]):
+    if any(not isinstance(value.get(key), str) or not re.fullmatch(r"[0-9a-f]{64}", value[key]) for key in dynamic):
         raise LocalModelError("Local model configuration has no valid model digest")
-    if set(value) != set(fixed) | {"model_digest"}:
+    if set(value) != set(fixed) | dynamic:
         raise LocalModelError("Local model configuration contains unsupported fields")
     return value
+
+
+def load_config(root: Path = ROOT) -> dict:
+    """Read only; does not contact a server or install/pull a missing model."""
+    return validate_config(_read_json(state_dir(root) / "config.json"))
+
+
+def configured_model_name(root: Path = ROOT) -> str:
+    """Display hint only; selection still requires the full verified config."""
+    try:
+        return load_config(root)["model"]
+    except LocalModelError:
+        return MODEL
 
 
 def runtime_environment(root: Path = ROOT) -> dict[str, str]:
@@ -247,11 +273,73 @@ def _check_model_info(info: dict) -> None:
 def verify_config(root: Path = ROOT) -> dict:
     """Fresh local metadata + ownership evidence; neither inference nor download."""
     config = load_config(root)
-    _require_server(root)
-    if _tag_digest(MODEL) != config["model_digest"] or _tag_digest(SOURCE_MODEL) != SOURCE_DIGEST:
-        raise LocalModelError("Local model digest changed; refusing the unreviewed model")
-    _check_model_info(_api("/api/show", {"model": MODEL}))
+    verify_record(config, root)
     return {**config, "verified_at": _now()}
+
+
+def verify_record(config: dict, root: Path = ROOT) -> None:
+    """Verify an explicit record before activating or rolling back to it."""
+    validate_config(config)
+    _require_server(root)
+    if _tag_digest(config["model"]) != config["model_digest"] or _tag_digest(config["source_model"]) != config["source_digest"]:
+        raise LocalModelError("Local model digest changed; refusing the unreviewed model")
+    info = _api("/api/show", {"model": config["model"]})
+    _check_model_info(info)
+    if config["schema_version"] == 2:
+        for name, digest in ((config["model"], config["model_digest"]),
+                             (config["source_model"], config["source_digest"])):
+            _verify_imported_manifest(name, digest, root)
+        model_info, details = info.get("model_info"), info.get("details")
+        if (not isinstance(model_info, dict) or not isinstance(details, dict)
+                or model_info.get("general.architecture") != "qwen35"
+                or details.get("quantization_level") != "Q4_K_M"):
+            raise LocalModelError("Imported local model architecture or quantization changed")
+        if re.findall(r"(?m)^draft_num_predict\s+(\d+)\s*$", info["parameters"]) != ["0"]:
+            raise LocalModelError("Imported local model speculative decoding must remain disabled")
+
+
+def _verify_imported_manifest(name: str, digest: str, root: Path) -> None:
+    """Bind API identity to a bounded local manifest and the reviewed GGUF layer."""
+    if name not in {IMPORTED_MODEL, IMPORTED_SOURCE_MODEL}:
+        raise LocalModelError("Unreviewed imported model tag")
+    model, tag = name.split(":")
+    folder = state_dir(root) / "models"
+    # Ollama 0.40.3 stores local tags as controlled relative symlinks to
+    # content-addressed manifest blobs. Do not follow arbitrary tag links.
+    tag_path = folder / "manifests-v2" / "ollama.com" / "library" / model / tag
+    path = folder / "blobs" / ("sha256-" + digest)
+    target = "../../../../blobs/sha256-" + digest
+    try:
+        if any(parent.is_symlink() for item in (path, tag_path) for parent in item.parents
+               if parent != root and parent.is_relative_to(root)):
+            raise ValueError()
+        if not stat.S_ISLNK(tag_path.lstat().st_mode) or os.readlink(tag_path) != target:
+            raise ValueError()
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_JSON_BYTES:
+                raise ValueError()
+            body = stream.read(MAX_JSON_BYTES + 1)
+        if len(body) > MAX_JSON_BYTES or hashlib.sha256(body).hexdigest() != digest:
+            raise ValueError()
+        manifest = json.loads(body)
+        layers = manifest.get("layers") if isinstance(manifest, dict) else None
+        if not isinstance(layers, list) or not all(isinstance(layer, dict) for layer in layers):
+            raise ValueError()
+        models = [layer for layer in layers if layer.get("mediaType") == "application/vnd.ollama.image.model"]
+        if (len(models) != 1 or models[0].get("digest") != "sha256:" + IMPORTED_GGUF_SHA256
+                or type(models[0].get("size")) is not int or models[0]["size"] != IMPORTED_GGUF_BYTES
+                or any(layer.get("mediaType") in {"application/vnd.ollama.image.adapter",
+                    "application/vnd.ollama.image.projector"} for layer in layers)):
+            raise ValueError()
+        blob = folder / "blobs" / ("sha256-" + IMPORTED_GGUF_SHA256)
+        if blob.parent.is_symlink() or not stat.S_ISREG(blob.lstat().st_mode) or blob.stat().st_size != IMPORTED_GGUF_BYTES:
+            raise ValueError()
+        if os.readlink(tag_path) != target:
+            raise ValueError()
+    except (OSError, ValueError):
+        raise LocalModelError("Imported model manifest is not bound to the reviewed local GGUF") from None
 
 
 def _hash_file(path: Path) -> str:
@@ -562,9 +650,13 @@ def download_model(root: Path = ROOT) -> dict:
     """Explicit network operation; only this entry point can pull model weights."""
     _require_server(root)
     if (state_dir(root) / "config.json").exists():
+        saved = _read_json(state_dir(root) / "config.json")
         try:
             verified = verify_config(root)
         except LocalModelError:
+            if saved.get("schema_version") == 2:
+                raise LocalModelError("Imported model verification failed; repair with local-model import. "
+                                      "The registry model was not downloaded or selected") from None
             # This explicit download command may repair missing/changed local
             # assets; ordinary verification and inference never take this path.
             pass
@@ -643,8 +735,11 @@ def _lock(root: Path):
 def main(argv=None, *, setup: bool = False) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("install", "download") if setup else
-        ("install", "uninstall", "start", "stop", "status", "serve", "check", "verify"))
+        ("install", "uninstall", "start", "stop", "status", "serve", "check", "verify", "import", "rollback"))
+    parser.add_argument("gguf", nargs="?", type=Path, help="Reviewed GGUF path; required only for import")
     args = parser.parse_args(argv)
+    if (args.action == "import") != (args.gguf is not None):
+        parser.error("Only import requires a GGUF path")
     actions = {"install": install, "download": download_model, "serve": serve,
                "stop": stop, "status": status, "check": _check_install, "verify": verify_config}
     if not setup:
@@ -655,6 +750,12 @@ def main(argv=None, *, setup: bool = False) -> int:
         actions.update(install=local_model_lifecycle.install,
                        start=local_model_lifecycle.start,
                        uninstall=local_model_lifecycle.uninstall)
+        if __package__:
+            from . import local_model_import
+        else:
+            import local_model_import
+        actions.update({"import": lambda: local_model_import.import_model(args.gguf),
+                        "rollback": local_model_import.rollback})
     try:
         os.umask(0o077)
         if args.action in {"status", "check", "verify"}:

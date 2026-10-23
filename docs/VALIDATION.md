@@ -1,5 +1,68 @@
 # Validation records
 
+## 2026-10-23 — local GGUF, scrcpy and focused DeepSeek adoption
+
+Reviewed DeepSeek Harness at `687f282e8625c6b8d11ff58211a90524be2e4317`
+and dsh-pet at `2fa04a5133988a1ca901558e9a18f55845128b41`.
+The [adoption record](DEEPSEEK_ADOPTION.md) separates the implemented receipt
+repetition diagnostic from already-covered capabilities and rejected duplication.
+The [dsh-pet assessment](DSH_PET.md) is a proposal for an optional companion;
+its Electron app and status bridge were not installed or implemented.
+
+On this Apple Silicon Mac, the official scrcpy 5.0.1 `macos-aarch64` archive
+passed its pinned SHA-256 and executable architecture checks. Installation into
+the stable checkout and `scrcpy --version` succeeded. No Android device session
+was opened, so device display/input support is not qualified by this test.
+Independent review found and fixed an early-exit descendant leak; a real fork
+regression confirms cleanup. Non-object installation receipts now fail cleanly.
+
+The exact user-supplied 18,498,573,856-byte GGUF passed SHA-256
+`bc7a6cf2bcc78d1190aaf04d1ab1c5cb845b6ff23aa0e7d24fe0d2ea6d3a7c7c`.
+Metadata reports `qwen35`, 27,320,697,856 tensor parameters and mixed Q4_K_M
+quantization. Its internal model name differs from the filename; no additional
+claim about training provenance is made. APFS cloning preserved the download
+and the old model weights without a full-size duplicate allocation.
+
+The first live import correctly refused activation because our fixture assumed
+Ollama's old manifest directory. We fixed verification to use the pinned
+0.40.3 runtime's exact v2 tag links and content-addressed manifest blobs, added
+regressions and reran import. Both new tag digests were
+`4095b1b558d11fd98fefc652f047575d4e1fe71be9da549663a3c8114e869c60`.
+The old managed tag was present in the v2 directory, although the first
+inspection looked only at the legacy directory. Recreating its alias from the
+retained source was idempotent: its digest matched the saved old configuration. Actual rollback and return to the new selection
+both passed verification, without model downloads.
+
+The local FCC protocol probe `probe-e5a127743f8b2d73` passed a tool roundtrip in
+15.079 seconds. Run `20261023T130624Z-7c44d351` then completed a synthetic
+Read → Write → Read → report task in about 61 seconds. Independent host checks
+compared the exact two-field JSON, random nonce and eight doubled integers with
+an expected file outside the worker directory. Those assertions passed. The
+model's report inaccurately called the input eight lines; the input contained
+one JSON data line with eight numbers. Correct output does not make every
+narrative assertion correct. The runner's independent acceptance flag remained
+false; host checks are separate evidence, not a rewritten model report.
+
+Runtime logs confirmed Metal on Apple M5 Pro and **66/66 layers offloaded**.
+Ollama reported 20,209,362,533 bytes for the loaded model and GPU allocation,
+with a 65,536-token context. Logs recorded a 2,176 MiB Q8 KV cache and 149.62 MiB
+recurrent state. The host was already using swap; these observations do not
+establish spare memory, universal task quality or comparative throughput.
+MTP draft decoding stayed disabled. Only text/tool use was tested; no vision
+projector was installed. The isolated route had no cloud fallbacks.
+
+The full FCC fixture suite ran **2,072 tests in 504.146 seconds: 2,063 passed
+and nine optional integrations skipped**. Source hashes were unchanged during
+that accepted run. An earlier run was interrupted after a source correction
+invalidated its loaded-code checks; it is not counted as validation. After the
+full run, a final console-only fix changed missing telemetry from fabricated
+zero counters/preflight to an explicit unavailable state. All **33 console
+tests** then passed with standard Python, including three new regressions.
+The 12 scrcpy regressions and local import tests are included in the full total,
+not additional coverage. Documentation validation checked **136 Markdown files
+with no issues**. No browser JavaScript, dependency lock or worker startup
+instructions changed in this patch.
+
 ## 2026-10-21 — independent task-view review and recovery fixes
 
 Three reviewers examined backend guidance, UI lifecycle/races, and

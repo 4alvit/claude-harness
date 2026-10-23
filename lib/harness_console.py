@@ -218,9 +218,13 @@ def snapshot(root, kind, identity, *, now=None, previous=None):
               for name in ("thinking_events", "text_events", "tool_events")}
     active = [row for row in rows if row.get("terminal") is not True]
     latest = rows[-1] if rows else {}
-    phase = "waiting for provider" if active else "waiting for request" if live else "preflight / telemetry pending"
+    telemetry_available = live is not None
+    phase = ("waiting for provider" if active else "waiting for request" if telemetry_available
+             else "running; activity telemetry unavailable" if state == "running"
+             else "activity telemetry unavailable")
     prior = previous if previous and previous.get("run_id") == run_id else {}
-    changed = [name for name in counts if counts[name] > prior.get("counts", {}).get(name, 0)]
+    prior_counts = prior.get("counts") or {}
+    changed = [name for name in counts if counts[name] > prior_counts.get(name, 0)]
     if active or rows:
         if "tool_events" in changed:
             phase = "tool activity"
@@ -272,7 +276,10 @@ def snapshot(root, kind, identity, *, now=None, previous=None):
               "remaining": max(0, deadline - now) if deadline is not None else None,
               "attempt_remaining": max(0, stamp(attempt.get("deadline")) - now) if stamp(attempt.get("deadline")) else None,
               "backoff_remaining": max(0, stamp(controller.get("next_retry_at")) - now) if stamp(controller.get("next_retry_at")) else None,
-              "counts": counts, "requests": len(rows), "active_requests": len(active),
+              "telemetry_available": telemetry_available,
+              "counts": counts if telemetry_available else None,
+              "requests": len(rows) if telemetry_available else None,
+              "active_requests": len(active) if telemetry_available else None,
               "report": report, "outcome": outcome, "terminal": state in TERMINAL,
               "independently_accepted": False,
               "final_result": final_result, "result_path": result_path,
@@ -316,13 +323,43 @@ def seconds(value):
     return f"{value // 60}m {value % 60:02d}s"
 
 
+def inspect_evidence_usage(root, run_id, stream):
+    """Explicitly replay retained evidence once; print counters, never content."""
+    import evidence_receipts
+
+    identifier(run_id)
+    status = read_record(root, (".runs", run_id, "status.json"))
+    if status is None or status.get("run_id") != run_id:
+        raise ValueError("Evidence inspection requires this run's retained status")
+    inspection = evidence_receipts.inspect_evidence(Path(root) / ".runs" / run_id / "artifacts")
+    state = choice(inspection.get("status"), {"verified", "unavailable", "invalid"})
+    lines = [f"Evidence for run {run_id}", f"Evidence receipts: {state}"]
+    usage = inspection.get("usage")
+    if state != "verified" or not isinstance(usage, dict):
+        lines.append("No verified evidence usage available. Inspect retained records without replaying task actions.")
+        stream.write("\n".join(lines) + "\n")
+        return 2
+    repetition = usage["repetition"]
+    lines += [f"Admitted responses: {usage['admitted_responses']} | canonical payload: {usage['canonical_payload_utf8_bytes']} bytes",
+              f"Unique returned source bytes: {usage['unique_returned_source_bytes']} | evidence sessions: {usage['session_count']}",
+              f"Repeated identical responses: {repetition['repeated_response_count']} | longest consecutive admitted run: {repetition['longest_identical_run']}"]
+    if repetition["advisory"] == "inspect_repeated_evidence":
+        lines.append("Inspect earlier evidence before repeating the same request; consider a focused follow-up if needed.")
+    lines += ["Counts cover admitted evidence responses only; failed attempts and other tools are excluded.",
+              "Repetition does not prove stalled work. Tokens, delivery and independent acceptance are not established."]
+    stream.write("\n".join(terminal_text(line, 500) for line in lines) + "\n")
+    return 0
+
+
 def render(value):
+    activity = (f"Activity: {value['requests']} requests ({value['active_requests']} active); "
+                f"thinking {value['counts']['thinking_events']}, text {value['counts']['text_events']}, tools {value['counts']['tool_events']} events"
+                if value.get("telemetry_available") else "Activity: unavailable; no liveness telemetry receipt")
     lines = [f"Harness {value['kind']} {value['id']}",
              f"Model: {value['model']} | attempt {value['attempt']}/{value['max_attempts']}",
              f"Stage: {value['state']} | {value['phase']}",
              f"Elapsed: {seconds(value['elapsed'])} | remaining: {seconds(value['remaining'])} | attempt remaining: {seconds(value['attempt_remaining'])}",
-             f"Activity: {value['requests']} requests ({value['active_requests']} active); "
-             f"thinking {value['counts']['thinking_events']}, text {value['counts']['text_events']}, tools {value['counts']['tool_events']} events",
+             activity,
              f"Report: {value['report']} | worker outcome: {value['outcome']} | independent acceptance: not established"]
     if not value["terminal"] and value["report"] == "not received" and number(value["elapsed"], 0) >= 30:
         lines.append("Model active or waiting; no final report yet. Activity is not verified progress.")
@@ -422,6 +459,8 @@ def parser():
     target.add_argument("--retry", type=identifier)
     target.add_argument("--run", type=identifier)
     watch.add_argument("--once", action="store_true", help="Show one snapshot and exit")
+    evidence = commands.add_parser("evidence", help="Recompute retained evidence usage and identical-response diagnostics once")
+    evidence.add_argument("--run", type=identifier, required=True)
     return result
 
 
@@ -552,6 +591,8 @@ def main(argv=None, *, root=ROOT, stream=None):
     root = Path(root).resolve(strict=True)
     if args.command == "run":
         return run_console(args, root, stream)
+    if args.command == "evidence":
+        return inspect_evidence_usage(root, args.run, stream)
     kind, identity = ("retry", args.retry) if args.retry else ("run", args.run)
     display = Display(stream)
     value = None
