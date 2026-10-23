@@ -63,6 +63,18 @@ not additional coverage. Documentation validation checked **136 Markdown files
 with no issues**. No browser JavaScript, dependency lock or worker startup
 instructions changed in this patch.
 
+The reviewed code revision `be7abbb5588efa43c7d39bafe42d87041d360325`
+was installed at the stable `~/victron/claude-harness` path after stopping the
+Workbench service, confirming the parent MCP entry was disabled and backing
+up stopped state. The old installation branch and original model store were
+preserved. The stable installation's fresh probe `probe-b303f99f3c63b470`
+passed a tool roundtrip in 13.874 seconds, and workspace Read/Write readiness
+passed. Existing FCC endpoint registration already matched; no provider
+credentials or default model changed. The local proxy/model server were then
+stopped to preserve their initial operating state. Start them explicitly using
+the commands in [Local models](LOCAL_MODELS.md). This is a reviewed feature
+installation: PR #49 is stacked on PR #46 and remote CI remains separate.
+
 ## 2026-10-21 — independent task-view review and recovery fixes
 
 Three reviewers examined backend guidance, UI lifecycle/races, and
