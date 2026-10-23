@@ -6,6 +6,22 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — local GGUF replacement and focused upstream adoption
+
+- Add a pinned local GGUF import with progress output, exact artifact and template
+  checks, atomic model selection and a verified rollback record. Keep the
+  `--model local` route explicit and preserve the original model weights.
+- Diagnose consecutive identical evidence responses using verified receipts;
+  show the counters with `bin/harness-console evidence --run RUN_ID` without
+  changing task acceptance, automatic retries or worker context.
+- Add an optional pinned scrcpy installer and bounded `view`/`control` commands
+  with explicit device selection. Document DeepSeek Harness adoption and the
+  separate, optional dsh-pet companion assessment.
+- Show unavailable telemetry explicitly instead of false zero activity in the
+  terminal console when a run has no liveness receipt.
+- Add no JavaScript or default worker tools. A dsh-pet bridge is a documented
+  proposal, not an installed or implemented integration.
+
 ## Unreleased — Workbench task progress and quiet observation
 
 - Add a lazy task progress panel with host-derived stages, next actions and

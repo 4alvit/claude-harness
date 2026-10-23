@@ -43,11 +43,11 @@ def _routes(*, configuration_status=None) -> tuple[dict, dict]:
     if __package__:
         from .model_policy import REGISTRY
         from .gateway_policy import REVIEWED_MODELS, gateway_ref
-        from .local_model_runtime import MODEL
+        from .local_model_runtime import MODEL, IMPORTED_MODEL
     else:
         from model_policy import REGISTRY
         from gateway_policy import REVIEWED_MODELS, gateway_ref
-        from local_model_runtime import MODEL
+        from local_model_runtime import MODEL, IMPORTED_MODEL
     selectors = {}
     models = {}
     for alias, entry in REGISTRY.items():
@@ -75,8 +75,9 @@ def _routes(*, configuration_status=None) -> tuple[dict, dict]:
         route = temporary.selector(lease)
         models[route] = lease["model_id"]
         selectors[route] = selectors[temporary.fcc_model(lease)] = route
-    models["local"] = MODEL
-    selectors["local"] = selectors["ollama/" + MODEL] = "local"
+    # The active configuration cannot identify a historical local observation.
+    models["local"] = None
+    selectors["local"] = selectors["ollama/" + MODEL] = selectors["ollama/" + IMPORTED_MODEL] = "local"
     return selectors, models
 
 
@@ -122,6 +123,13 @@ def _safe_record(value: object, *, now: float, selectors: dict, models: dict) ->
     catalog_id = value.get("catalog_id")
     if isinstance(catalog_id, str) and catalog_id in selectors and models.get(route) != catalog_id:
         return None
+    requested_model = models.get(route)
+    if route == "local":
+        reference = value.get("fcc_model")
+        if isinstance(reference, str) and reference.startswith("ollama/") and selectors.get(reference) == "local":
+            requested_model = reference.removeprefix("ollama/")
+            if catalog_id is not None and catalog_id != requested_model:
+                return None
     observation_id = value.get("request_observation_id")
     observation_id = observation_id if isinstance(observation_id, str) and _OBSERVATION_ID.fullmatch(observation_id) else None
     request_kind = value.get("request_kind")
@@ -149,7 +157,7 @@ def _safe_record(value: object, *, now: float, selectors: dict, models: dict) ->
         "run_id": run_id, "request_observation_id": observation_id,
         "observation_unit": "request" if observation_id else "legacy_record",
         "kind": value["kind"], "request_kind": request_kind, "route": route,
-        "requested_model": models.get(route), "status": status, "http_status": http_status,
+        "requested_model": requested_model, "status": status, "http_status": http_status,
         "response_state": response_state,
         "response_body_complete": _boolean(value.get("response_body_complete")),
         "response_terminal_observed": _boolean(value.get("response_terminal_observed")),
@@ -330,7 +338,8 @@ def summarize_health(path: str | Path, *, run_id: str | None = None, model: str 
     routes = []
     for route, items in grouped.items():
         latest = next((item for item in items if item["request_kind"] in {"inference", "admission"}), None)
-        routes.append({"route": route, "requested_model": models.get(route),
+        requested = {item["requested_model"] for item in items}
+        routes.append({"route": route, "requested_model": next(iter(requested)) if len(requested) == 1 else None,
                        "current_status_inference": _route_status(latest),
                        "latest_inference_observation": latest,
                        "inference_observations": sum(item["request_kind"] == "inference" for item in items),

@@ -51,6 +51,9 @@ class EvidenceUsageTests(unittest.TestCase):
             "canonical_payload_utf8_bytes": payload_size(indexed),
             "unique_returned_source_bytes": 0, "source_identity_count": 1,
             "session_count": 1, "delivery_acknowledged": False,
+            "repetition": {"scope": "consecutive_admitted_responses_per_session",
+                           "repeated_response_count": 0, "longest_identical_run": 1,
+                           "advisory": None, "task_progress_inferred": False},
             "model_tokens_measured": False,
         })
         # Accounting is host output; worker payloads and stored receipt v1 stay unchanged.
@@ -84,6 +87,92 @@ class EvidenceUsageTests(unittest.TestCase):
         self.assertEqual(usage["unique_returned_source_bytes"], 12)
         self.assertEqual(usage["canonical_payload_utf8_bytes"],
                          sum(map(payload_size, (indexed, first, repeated, overlap))))
+
+    def test_identical_read_chain_is_advisory_without_source_or_argument_text(self):
+        indexed = self.index()
+        arguments = {"source_id": indexed["source_id"], "max_bytes": 8}
+        for _ in range(4):
+            self.session.call("evidence_read", arguments)
+        repetition = self.usage()["repetition"]
+        self.assertEqual(repetition["repeated_response_count"], 3)
+        self.assertEqual(repetition["longest_identical_run"], 4)
+        self.assertEqual(repetition["advisory"], "inspect_repeated_evidence")
+        self.assertFalse(repetition["task_progress_inferred"])
+        self.assertNotIn(indexed["source_id"], json.dumps(repetition))
+        self.assertNotIn("01234567", json.dumps(repetition))
+        self.assertEqual(self.usage()["unique_returned_source_bytes"], 8)
+
+    def test_other_admitted_calls_break_chain_instead_of_cumulative_repetition(self):
+        indexed = self.index()
+        read = {"source_id": indexed["source_id"], "max_bytes": 8}
+        for _ in range(4):
+            self.session.call("evidence_read", read)
+            self.session.call("evidence_search", {"source_id": indexed["source_id"], "query": "89"})
+        repetition = self.usage()["repetition"]
+        self.assertEqual(repetition["repeated_response_count"], 0)
+        self.assertEqual(repetition["longest_identical_run"], 1)
+        self.assertIsNone(repetition["advisory"])
+
+    def test_json_argument_order_does_not_hide_identical_responses(self):
+        indexed = self.index()
+        for arguments in ({"source_id": indexed["source_id"], "max_bytes": 8},
+                          {"max_bytes": 8, "source_id": indexed["source_id"]},
+                          {"source_id": indexed["source_id"], "max_bytes": 8}):
+            self.session.call("evidence_read", arguments)
+        self.assertEqual(self.usage()["repetition"]["longest_identical_run"], 3)
+
+    def test_changed_snapshot_resets_same_argument_chain(self):
+        self.index()
+        self.index()
+        self.path.write_text("different source bytes\n", encoding="utf-8")
+        self.index()
+        self.index()
+        repetition = self.usage()["repetition"]
+        self.assertEqual(repetition["repeated_response_count"], 2)
+        self.assertEqual(repetition["longest_identical_run"], 2)
+        self.assertIsNone(repetition["advisory"])
+
+    def test_different_saved_arguments_break_chain_even_with_identical_results(self):
+        indexed = self.index()
+        responses = []
+        for maximum in (4096, 8192, 4096):
+            responses.append(self.session.call("evidence_read", {
+                "source_id": indexed["source_id"], "max_bytes": maximum}))
+        self.assertEqual(responses[0], responses[1])
+        self.assertEqual(responses[1], responses[2])
+        repetition = self.usage()["repetition"]
+        self.assertEqual(repetition["repeated_response_count"], 0)
+        self.assertEqual(repetition["longest_identical_run"], 1)
+
+    def test_explicit_default_and_omitted_default_have_same_saved_identity(self):
+        indexed = self.index()
+        for defaults in ({}, {"offset": 0, "max_bytes": 4096}, {}):
+            self.session.call("evidence_read", {"source_id": indexed["source_id"], **defaults})
+        repetition = self.usage()["repetition"]
+        self.assertEqual(repetition["repeated_response_count"], 2)
+        self.assertEqual(repetition["longest_identical_run"], 3)
+
+    def test_separate_sessions_never_join_identical_response_chains(self):
+        indexed = self.index()
+        other = evidence.Session(self.work, self.artifacts)
+        for session in (self.session, other):
+            for _ in range(2):
+                session.call("evidence_read", {"source_id": indexed["source_id"], "max_bytes": 8})
+        repetition = self.usage()["repetition"]
+        self.assertEqual(repetition["repeated_response_count"], 2)
+        self.assertEqual(repetition["longest_identical_run"], 2)
+        self.assertIsNone(repetition["advisory"])
+
+    def test_nonpersisted_failed_attempt_does_not_claim_a_break_in_admitted_chain(self):
+        indexed = self.index()
+        read = {"source_id": indexed["source_id"], "max_bytes": 8}
+        self.session.call("evidence_read", read)
+        with self.assertRaises(evidence.EvidenceError):
+            self.session.call("evidence_read", {**read, "max_bytes": 3})
+        self.session.call("evidence_read", read)
+        repetition = self.usage()["repetition"]
+        self.assertEqual(repetition["scope"], "consecutive_admitted_responses_per_session")
+        self.assertEqual(repetition["longest_identical_run"], 2)
 
     def test_search_excerpt_and_containing_line_are_deduplicated(self):
         indexed = self.index()

@@ -79,6 +79,17 @@ class LocalPolicyTests(unittest.TestCase):
             with self.assertRaisesRegex(policy.ModelPolicyError, "Model missing"):
                 policy.select_model("local", "workspace")
 
+    def test_imported_model_tracks_active_selection_and_rejects_old_explicit_ref(self):
+        imported = {**configuration(), "model": runtime.IMPORTED_MODEL, "model_digest": "b" * 64}
+        with patch.object(runtime, "verify_config", return_value=imported), \
+                patch.object(runtime, "load_config", return_value=imported):
+            self.assertEqual(policy.resolve_alias("local")[1]["id"], runtime.IMPORTED_MODEL)
+            self.assertTrue(policy.is_local_model("ollama/" + runtime.IMPORTED_MODEL))
+            result = policy.select_model("local", "workspace")
+            self.assertEqual(result["fcc_model"], "ollama/" + runtime.IMPORTED_MODEL)
+            with self.assertRaises(policy.ModelPolicyError):
+                policy.select_model("ollama/" + runtime.MODEL, "workspace")
+
     def test_images_and_catalog_overrides_fail_before_local_io(self):
         with patch.object(runtime, "verify_config", side_effect=AssertionError("No local IO")):
             for options in ({"require_image": True}, {"refresh": True}, {"snapshot": {}}, {"cache_path": Path("unused")}):

@@ -60,6 +60,13 @@ Routing observations retain bounded metadata, completion/error state and retry
 guidance; they do not record prompt bodies or certify model quality. See
 [model routing](MODEL_ROUTING.md) and [local models](LOCAL_MODELS.md).
 
+The local route resolves its active model from a verified installation record.
+`local_model_import` stages a pinned GGUF, checks its hash/template, creates
+Ollama tags and verifies the v2 manifests before atomically selecting them.
+The previous record and weights remain available for a verified rollback.
+`local_model_runtime` owns the server; `model_policy` binds each request to the
+selected configuration. Import is an operator action, not a worker tool.
+
 ## Dispatch, recovery and acceptance
 
 ![Bounded delivery loop and inspection after uncertain execution](assets/delivery-cycle.svg)
@@ -77,6 +84,11 @@ terminal states include `completed`, `failed`, `cancelled` and
 may have a failed task outcome or an invalid report. Report validation checks
 the retained run identity and evidence binding. Optional evidence contracts
 check specific pinned-source predicates. None proves arbitrary model prose.
+
+Receipt replay also computes the [DeepSeek-inspired repetition diagnostic](DEEPSEEK_ADOPTION.md).
+An exact tool/argument/source/result chain can suggest redundant reads, but
+does not infer stalled work, trigger retries or alter acceptance. The console
+replays it only on an explicit `evidence` command.
 
 Host checks execute against the retained candidate and record observable
 results. An independent reviewer inspects the code and those results. Only
@@ -124,6 +136,13 @@ bundle cost separately from the optional locale catalog.
 [ARTEMIS](ARTEMIS.md) runs in a separate, explicitly installed Python environment. The `mobile-observe` and `mobile` profiles start a stdio adapter for one configured Android target. A session lock, repeated identity checks and a bound ADB transport connect both helper HTTP and screenshots to that target. The adapter does not use upstream discovery, automatic helper repair, global rules or the autonomous planner.
 
 Only the selected mobile tools add schema and instruction context. `full`, workspace jobs, the five parent MCP tools and browser JavaScript gain no mobile payload. Device ownership is separate from the desktop lock; external ADB clients are outside this coordination boundary. See the operator guide for timeouts, evidence limits and private image handling.
+
+The optional [scrcpy operator window](ANDROID_MIRRORING.md) has a separate
+pinned runtime and explicit serial, view/control mode and lifetime. It shares
+an authorized ADB connection but does not acquire the ARTEMIS session lease;
+manual input must be coordinated with device workers. The [dsh-pet assessment](DSH_PET.md)
+proposes an external status companion, not another task authority or a loaded
+Workbench dependency.
 
 ## State and authority
 

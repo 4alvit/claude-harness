@@ -28,3 +28,8 @@ See [wiki maintenance and export](../WIKI.md) before publishing a separate copy.
 - [Terminal console and bounded retries](../CONSOLE.md): visible task execution, cancellation and examples.
 - [Task progress and next actions](../WORKBENCH_TASK_FLOW.md): observed stages,
   quiet browser refreshes, linked blockers and independent result review.
+
+- [DeepSeek adoption](../DEEPSEEK_ADOPTION.md): verified evidence repetition without changing acceptance.
+- [dsh-pet assessment](../DSH_PET.md): optional companion and status mapping.
+- [scrcpy mirroring](../ANDROID_MIRRORING.md): pinned installation and bounded Android sessions.
+- [Local GGUF import and rollback](../LOCAL_MODELS.md): exact artifact selection and separate model verification.
