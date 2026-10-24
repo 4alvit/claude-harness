@@ -139,6 +139,25 @@ automatically cover a personal-account repository. Confirm actual k3s node
 placement with the infrastructure owner: **`syn` is not permitted**. Labels
 alone cannot establish that exclusion or job isolation.
 
+For an ARC scale set, zero registered runners can be normal when
+`minRunners: 0` allows scaling to zero. Inspect the scale set and listener,
+not just GitHub's runner list. An explicit `maxRunners: 0` parks the pool;
+a healthy listener does not undo that hold or establish worker capacity.
+Have the infrastructure owner confirm why it was parked before changing it.
+Compare the desired and observed configuration, pending-pod scheduling
+conditions, namespace `ResourceQuota`, and node **resource requests**, including
+RuntimeClass overhead. Low measured CPU usage alone does not mean a pod fits.
+Other repositories' pending workers may already reserve shared quota, and
+serial placement rules still apply after CPU and memory become available.
+
+If a parked pool cannot fit, agree on a bounded capacity window with its owner
+and resolve existing reservations before enabling the exact approved pool.
+Do not delete another repository's jobs, reduce isolation, lower requests,
+raise quota or change node placement merely to make the queue move. A different
+automation pool will not consume jobs targeting the CI pool. After recovery,
+rerun cancelled or expired checks for the current commit; old queued summaries
+do not replace those checks, including checks on stacked PR dependencies.
+
 Do not repair queuing by adding `ubuntu-latest`, selecting an unapproved
 machine, changing to `CI_RUNNER_MODE=github`, or widening runner visibility.
 This workflow intentionally has no hosted fallback. After correcting approved

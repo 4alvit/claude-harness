@@ -5,6 +5,11 @@ labelled beta snapshot for inspection and isolated testing. A **qualified
 release** additionally requires the normal review, merge and CI gates. Publishing
 a preview neither merges its source nor qualifies an existing installation.
 
+The [0.1.0-beta.4 operator guide](releases/0.1.0-beta.4.md) covers the preview's
+useful changes, a separate checkout, offline catalog smoke checks, asset
+verification and upgrade/rollback boundaries. The final release record supplies
+its publication status, exact source and qualification evidence.
+
 The first supported packaging workflow produces a source archive, a per-file
 manifest and checksums. It uses Python's standard library and Git. It does not
 install dependencies, contact a model, change MCP connections, publish to GitHub
