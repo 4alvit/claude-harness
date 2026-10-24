@@ -94,16 +94,28 @@ test('MCP cancellation removes a queued request before any dispatch',{timeout:10
 const live=process.env.HARNESS_TEST_HEADLESS==='1';
 test('snapshot identity rejects identical replacements and same-URL documents before dispatch',{skip:!live,timeout:30000},async t=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'harness-headless-identity-'));
+  let holdFrameResponse;
   const fixture=http.createServer((request,response)=>{
     response.setHeader('Content-Type','text/html');
     response.setHeader('Connection','close');
-    response.end(`<!doctype html><button id="go" onclick="window.dispatches=(window.dispatches||0)+1">Apply</button>${request.url==='/frame' ? '' : '<iframe id="frame" src="/frame"></iframe>'}`);
+    const send=()=>response.end(`<!doctype html><button id="go" onclick="window.dispatches=(window.dispatches||0)+1">Apply</button>${request.url==='/frame' ? '' : '<iframe id="frame" src="/frame"></iframe>'}`);
+    if (request.url==='/frame' && holdFrameResponse) {
+      const hold=holdFrameResponse;holdFrameResponse=null;hold(send);
+    } else send();
   });
   const origin=await listen(fixture);
   const session=new Session({CLAUDE_HARNESS_HEADLESS_ORIGINS:JSON.stringify([origin]),CLAUDE_HARNESS_WORKDIR:directory,CLAUDE_HARNESS_ARTIFACT_DIR:directory,CLAUDE_HARNESS_RUN_ID:'fixture-identity'});
+  const readyFrame=async(frame=[])=>{
+    let scope=session.page;
+    for (const selector of frame) scope=scope.frameLocator(selector);
+    // Wait for fixture content before asking the production origin guard to
+    // inspect a newly attached frame whose navigation may not have committed.
+    await scope.locator('#go').waitFor({timeout:5000});
+    return session.frame(frame);
+  };
   const fresh=async(frame=[])=>{
     success(await session.call('headless_open',{url:origin}));
-    const current=await session.frame(frame);await current.locator('#go').waitFor();
+    await readyFrame(frame);
     return success(await session.call('headless_snapshot',{frame}));
   };
   const rejected=async(snap,frame=[])=>{
@@ -125,11 +137,18 @@ test('snapshot identity rejects identical replacements and same-URL documents be
       const frame=await session.frame(['#frame']);await frame.goto(origin+'/frame');
       await rejected(snap,['#frame']);
     });
-    await t.test('identical iframe replacement',async()=>{
+    await t.test('identical iframe replacement',async subtest=>{
       const snap=await fresh(['#frame']);
-      await session.page.locator('#frame').evaluate(node=>node.replaceWith(node.cloneNode(true)));
-      await (await session.frame(['#frame'])).locator('#go').waitFor();
-      await rejected(snap,['#frame']);
+      let releaseFrame;
+      const arrived=new Promise(resolve=>{holdFrameResponse=send=>{releaseFrame=send;resolve();};});
+      try {
+        await session.page.locator('#frame').evaluate(node=>node.replaceWith(node.cloneNode(true)));
+        await boundedWait(arrived,{signal:subtest.signal,timeoutMs:5000,label:'replacement iframe request'});
+        await assert.rejects(session.frame(['#frame']),{code:'ORIGIN_DENIED'});
+        releaseFrame();releaseFrame=null;
+        await readyFrame(['#frame']);
+        await rejected(snap,['#frame']);
+      } finally {holdFrameResponse=null;releaseFrame?.();}
     });
     await t.test('unrelated DOM changes retain the original target',async()=>{
       const snap=await fresh();
