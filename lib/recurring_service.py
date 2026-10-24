@@ -93,8 +93,13 @@ def call(args, required=True):
     return result
 
 
-def summarize_run(run):
+def summarize_run(run, label=None):
     result = run.get("result") or {}
+    if label is None and result.get("host_task_label_version") == 1:
+        label = result.get("host_task_label")
+    if (not isinstance(label, str) or not 1 <= len(label) <= 220
+            or any(ord(char) < 32 for char in label)):
+        label = run.get('job_id', 'task')
     text = result.get("notification_text") or result.get("summary")
     report = result.get("report")
     if isinstance(report, dict) and isinstance(report.get("summary"), str):
@@ -102,7 +107,7 @@ def summarize_run(run):
     if not isinstance(text, str):
         text = "Harness task finished; inspect local retained evidence."
     # Results are plain text, never Telegram Markdown/HTML or executable instructions.
-    return (f"Harness · {run.get('job_id', 'task')} · {run.get('state', 'unknown')}\n" + text)[:1700]
+    return (f"Harness · {label} · {run.get('state', 'unknown')}\n" + text)[:1700]
 
 
 def run_outcomes(run):
