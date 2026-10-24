@@ -27,6 +27,8 @@ La [integración opcional de ARTEMIS para Android](docs/ARTEMIS.md) añade `mobi
 
 [Observaciones compactas y validación de acciones del navegador](docs/BROWSER_EFFICIENCY.md): identidad del DOM, disponibilidad y verificación independiente (referencia en inglés).
 
+[Proveedores candidatos](docs/PROVIDER_CANDIDATES.md): catálogo sin conexión, actualizaciones con verificación de origen y evaluación antes de habilitar un modelo (guía en inglés).
+
 ## Por dónde empezar
 
 - **¿Quiere ver el progreso y los reintentos limitados?** Use la [consola de tareas](docs/CONSOLE.md) (guía en inglés).

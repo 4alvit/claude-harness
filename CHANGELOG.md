@@ -6,6 +6,18 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — provider candidate discovery
+
+- Add a standalone, standard-library provider candidate catalog with readable
+  terminal output, bounded JSON inspection and exact source provenance.
+- Keep imported entries separate from approved runtime routes. Catalog reads
+  require no account or model call; a candidate cannot change defaults, install
+  a temporary preference or authorize inference.
+- Bundle reviewed CC0 catalog data and support explicitly pinned updates with
+  a required SHA-256. Retain quota/capacity descriptions as unverified claims.
+- Document qualification, troubleshooting and source maintenance with generated
+  SVG diagrams and an inventory chart. See [provider candidates](docs/PROVIDER_CANDIDATES.md).
+
 ## Unreleased — compact browser observations and stronger action identity
 
 - Bind headless actions to the exact observed document and DOM nodes. Reject

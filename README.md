@@ -27,6 +27,8 @@ Optional [ARTEMIS Android tools](docs/ARTEMIS.md) add scoped device observation 
 
 [Browser efficiency and action guards](docs/BROWSER_EFFICIENCY.md): compact observations, exact DOM identity, readiness and independent verification.
 
+[Provider candidates](docs/PROVIDER_CANDIDATES.md): offline catalog, pinned source updates and qualification before model admission.
+
 ## Start here
 
 - **Want to see progress and bounded retries?** Use the [terminal console](docs/CONSOLE.md).

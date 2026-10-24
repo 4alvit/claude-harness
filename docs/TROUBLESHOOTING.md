@@ -802,6 +802,21 @@ Projection failures are sanitized because their original exception may contain
 request content. Inspect structure and local compatibility rather than logging
 entire private payloads.
 
+## A discovered provider cannot be selected as a worker model
+
+`provider-candidates` is a discovery command. A row marked `candidate_only`
+cannot be passed to the runner merely because it appears in that catalog.
+Check the [qualification steps](PROVIDER_CANDIDATES.md): exact protocol, account
+access, current pricing and quotas, tool handling and independently verified task
+results. A source-registry match is not a current availability check.
+
+If the bundled catalog fails its hash check, restore the matching data and source
+metadata from the same reviewed revision. Do not bypass the digest check or edit
+the digest to accept unexplained changes. For an intentional upstream update,
+follow the pinned-fetch procedure in the candidate guide. A stale source date is
+not repaired by changing a timestamp; review the affected provider's current
+official documentation and account limits.
+
 ## Browser target changed, covered or not ready
 
 A matching URL or CSS selector does not prove that the observed element survived.
