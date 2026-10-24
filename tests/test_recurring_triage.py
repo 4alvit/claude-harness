@@ -7,7 +7,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
-from recurring_analysis import compact_triage, sync_reviews
+from recurring_analysis import compact_triage, sync_reviews, _encoded_source
 import recurring_tasks
 import recurring_service
 import test_recurring_analysis as fixtures
@@ -71,6 +71,37 @@ class CompactTriageTests(unittest.TestCase):
         for invalid in ([], {'bad': 'not an object'}):
             source['evidence']['pulls'] = invalid
             with self.assertRaises(ValueError): compact_triage(source)
+
+    def test_bounded_mapping_rows_survive_canonical_source_roundtrip(self):
+        source = self.document()
+        keys = ['z', 'b', 'r', 'a', 'x', 'c', 'q']
+        rows = {key: {'id': number, 'number': number, 'status': 'completed',
+                      'conclusion': 'failure'} for number, key in enumerate(keys)}
+        for name in ('latest_runs', 'pulls', 'issues'):
+            source['evidence'][name] = copy.deepcopy(rows)
+        source['code_scanning'] = copy.deepcopy(rows)
+        source['observation_quality']['code_scanning_current'] = True
+        source['maintenance_actions'] = [{'number': number} for number in [6, 2, 5, 1, 4, 0, 3]]
+        source['observation_errors'] = [{'error': str(number)} for number in [6, 2, 5, 1, 4, 0, 3]]
+        events = [{'number': number} for number in [6, 2, 5, 1, 4, 0, 3]]
+        before = copy.deepcopy(source)
+        projection = compact_triage(source, events=events, baseline=True)
+        envelope = json.loads(_encoded_source({'document': source, 'events': events, 'baseline': True}))
+        rebuilt = compact_triage(envelope['document'], events=envelope['events'], baseline=envelope['baseline'])
+        self.assertEqual(projection, rebuilt)
+        self.assertEqual(_encoded_source(projection), _encoded_source(rebuilt))
+        expected = [rows[key]['number'] for key in sorted(keys)[:5]]
+        for group, field in [(projection['workflow_observations']['failed'], 'id'),
+                             (projection['open_pull_requests'], 'number'),
+                             (projection['issues'], 'number'),
+                             (projection['code_scanning']['retained_observations'], 'number')]:
+            self.assertEqual([row[field] for row in group['rows']], expected)
+            self.assertEqual(group['sample_count'], 7)
+            self.assertEqual(group['omitted_rows'], 2)
+        self.assertEqual([row['number'] for row in projection['observed_events']['rows']], [6, 2, 5, 1, 4])
+        self.assertEqual([row['number'] for row in projection['maintenance_actions']['rows']], [6, 2, 5, 1, 4])
+        self.assertEqual([row['error'] for row in projection['observation_errors']['rows']], ['6', '2', '5', '1', '4'])
+        self.assertEqual(source, before)
 
 
 class CompactTriageSyncTests(unittest.TestCase):

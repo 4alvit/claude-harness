@@ -30,6 +30,19 @@ metadata reads. A separate live free-model source-review attempt
 it remains unverified, not an accepted source audit. Preparation tests and
 process exit codes are not evidence of model review quality.
 
+The first compact live review (`20261024T225648Z-4d3b9e1e`) delivered a
+structured report on its first attempt in 31.2 seconds. It correctly separated
+four failures, ten cancellations and ten successes, and described scanning as
+unknown. Independent inspection withheld full acceptance: the model called
+some cancellations critical without evidence, described sampled rows as total
+workflows, and the host facts were absent. The last defect was reproducible:
+canonical archive serialization changed map insertion order before the top-five
+projection was recomputed. Stable key ordering fixes that mismatch while
+preserving ordered event/action/error lists. All 97 recurring tests passed in
+3.716 seconds; a second reviewer checked a seven-row end-to-end fixture and
+tampered-input rejection. Fresh occurrences use refreshed inputs; historical
+reports and their frozen sources are not rewritten.
+
 Telegram supersession tests cover actual API acknowledgement, recipient
 binding, all-or-nothing validation, idempotent repetition, no replay, and the
 preservation of original uncertain events. A replacement acknowledgement never
