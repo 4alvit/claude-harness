@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1166" role="img" aria-labelledby="title description">
+<title id="title">Pinned provider catalog: inventory of stored rows</title>
+<desc id="description">The pinned catalog contains 17 providers, 134 model-array rows, 128 rows with exact model IDs and 6 aggregate summary rows. The horizontal bars count stored rows, not verified availability, unique underlying models, quality, speed, or free tokens. Aion Labs: 4 candidate IDs, 0 summary rows; Cohere: 11 candidate IDs, 0 summary rows; Google Gemini: 11 candidate IDs, 0 summary rows; Mistral AI: 7 candidate IDs, 0 summary rows; Z AI (Zhipu AI): 3 candidate IDs, 0 summary rows; Cloudflare Workers AI: 7 candidate IDs, 1 summary rows; Gonka Broker: 4 candidate IDs, 0 summary rows; Groq: 3 candidate IDs, 0 summary rows; Hugging Face: 5 candidate IDs, 1 summary rows; Kilo Code: 18 candidate IDs, 0 summary rows; LLM7.io: 5 candidate IDs, 0 summary rows; ModelScope: 2 candidate IDs, 1 summary rows; NVIDIA NIM: 6 candidate IDs, 1 summary rows; Ollama Cloud: 9 candidate IDs, 1 summary rows; OpenRouter: 20 candidate IDs, 1 summary rows; OVHcloud AI Endpoints: 11 candidate IDs, 0 summary rows; SiliconFlow: 2 candidate IDs, 0 summary rows.</desc>
+<defs>
+  <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#53657a"/></marker>
+  <pattern id="summary-hatch" patternUnits="userSpaceOnUse" width="6" height="6"><rect width="6" height="6" fill="#f2b84b"/><path d="M-1 1L1 -1M0 6L6 0M5 7L7 5" stroke="#8b5000" stroke-width="1"/></pattern>
+</defs>
+<style>
+text{font-family:Arial,Helvetica,sans-serif;fill:#172b45}
+.title{font-size:32px;font-weight:700}.heading{font-size:22px;font-weight:700}
+.body{font-size:18px}.small{font-size:16px;fill:#41546b}.label{font-size:15px;font-weight:700;letter-spacing:.6px}
+.number{font-size:36px;font-weight:700}.count{font-size:18px;font-weight:700}
+.flow{fill:none;stroke:#53657a;stroke-width:2;marker-end:url(#arrow)}
+.later{fill:none;stroke:#53657a;stroke-width:2;stroke-dasharray:6 5;marker-end:url(#arrow)}
+</style>
+<rect x="0" y="0" width="1280" height="1166" rx="18" fill="#f7f9fe" stroke="none"/>
+<path d="M18 0H1262Q1280 0 1280 18V7H0V18Q0 0 18 0Z" fill="#3657d6"/>
+<text x="42" y="56" class="title" text-anchor="start">What is actually in the pinned catalog?</text>
+<text x="42" y="91" class="body" text-anchor="start">Inventory counts only — not an availability check, quality ranking or speed benchmark.</text>
+<rect x="42" y="121" width="269" height="101" rx="14" fill="#eaf0ff" stroke="none"/>
+<text x="60" y="168" class="number" text-anchor="start">17</text>
+<text x="60" y="201" class="label" text-anchor="start">PROVIDERS</text>
+<rect x="351" y="121" width="269" height="101" rx="14" fill="#f0eaff" stroke="none"/>
+<text x="369" y="168" class="number" text-anchor="start">134</text>
+<text x="369" y="201" class="label" text-anchor="start">MODEL-ARRAY ROWS</text>
+<rect x="660" y="121" width="269" height="101" rx="14" fill="#e3f5f0" stroke="none"/>
+<text x="678" y="168" class="number" text-anchor="start">128</text>
+<text x="678" y="201" class="label" text-anchor="start">EXACT-ID CANDIDATES</text>
+<rect x="969" y="121" width="269" height="101" rx="14" fill="#fff2d9" stroke="none"/>
+<text x="987" y="168" class="number" text-anchor="start">6</text>
+<text x="987" y="201" class="label" text-anchor="start">AGGREGATE-ONLY ROWS</text>
+<rect x="42" y="243" width="19" height="16" rx="2" fill="#3657d6" stroke="none"/>
+<text x="71" y="258" class="small" text-anchor="start">Rows with exact model IDs</text>
+<rect x="365" y="243" width="19" height="16" rx="2" fill="url(#summary-hatch)" stroke="none"/>
+<text x="394" y="258" class="small" text-anchor="start">Aggregate summaries (no model ID)</text>
+<text x="42" y="302" class="label" text-anchor="start">PROVIDER</text>
+<text x="978" y="302" class="label" text-anchor="middle">IDs</text>
+<text x="1088" y="302" class="label" text-anchor="middle">SUMMARIES</text>
+<text x="1203" y="302" class="label" text-anchor="middle">ROWS</text>
+<path d="M335 337V1019" stroke="#dbe3ef" stroke-width="1"/>
+<text x="335" y="326" class="small" text-anchor="middle">0</text>
+<path d="M470 337V1019" stroke="#dbe3ef" stroke-width="1"/>
+<text x="470" y="326" class="small" text-anchor="middle">5</text>
+<path d="M605 337V1019" stroke="#dbe3ef" stroke-width="1"/>
+<text x="605" y="326" class="small" text-anchor="middle">10</text>
+<path d="M740 337V1019" stroke="#dbe3ef" stroke-width="1"/>
+<text x="740" y="326" class="small" text-anchor="middle">15</text>
+<path d="M875 337V1019" stroke="#dbe3ef" stroke-width="1"/>
+<text x="875" y="326" class="small" text-anchor="middle">20</text>
+<rect x="32" y="336" width="1216" height="37" rx="4" fill="#ffffff" stroke="none"/>
+<text x="42" y="361" class="body" text-anchor="start">Aion Labs</text>
+<rect x="335" y="342" width="108" height="25" rx="2" fill="#3657d6" stroke="none"/>
+<text x="978" y="361" class="count" text-anchor="middle">4</text>
+<text x="1088" y="361" class="body" text-anchor="middle">0</text>
+<text x="1203" y="361" class="count" text-anchor="middle">4</text>
+<text x="42" y="401" class="body" text-anchor="start">Cohere</text>
+<rect x="335" y="382" width="297" height="25" rx="2" fill="#3657d6" stroke="none"/>
+<text x="978" y="401" class="count" text-anchor="middle">11</text>
+<text x="1088" y="401" class="body" text-anchor="middle">0</text>
+<text x="1203" y="401" class="count" text-anchor="middle">11</text>
+<rect x="32" y="416" width="1216" height="37" rx="4" fill="#ffffff" stroke="none"/>
+<text x="42" y="441" class="body" text-anchor="start">Google Gemini</text>
+<rect x="335" y="422" width="297" height="25" rx="2" fill="#3657d6" stroke="none"/>
+<text x="978" y="441" class="count" text-anchor="middle">11</text>
+<text x="1088" y="441" class="body" text-anchor="middle">0</text>
+<text x="1203" y="441" class="count" text-anchor="middle">11</text>
+<text x="42" y="481" class="body" text-anchor="start">Mistral AI</text>
+<rect x="335" y="462" width="189" height="25" rx="2" fill="#3657d6" stroke="none"/>
+<text x="978" y="481" class="count" text-anchor="middle">7</text>
+<text x="1088" y="481" class="body" text-anchor="middle">0</text>
+<text x="1203" y="481" class="count" text-anchor="middle">7</text>
+<rect x="32" y="496" width="1216" height="37" rx="4" fill="#ffffff" stroke="none"/>
+<text x="42" y="521" class="body" text-anchor="start">Z AI (Zhipu AI)</text>
+<rect x="335" y="502" width="81" height="25" rx="2" fill="#3657d6" stroke="none"/>
+<text x="978" y="521" class="count" text-anchor="middle">3</text>
+<text x="1088" y="521" class="body" text-anchor="middle">0</text>
+<text x="1203" y="521" class="count" text-anchor="middle">3</text>
+<text x="42" y="561" class="body" text-anchor="start">Cloudflare Workers AI</text>
+<rect x="335" y="542" width="189" height="25" rx="2" fill="#3657d6" stroke="none"/>
+<rect x="524" y="542" width="27" height="25" rx="0" fill="url(#summary-hatch)" stroke="none"/>
+<text x="978" y="561" class="count" text-anchor="middle">7</text>
+<text x="1088" y="561" class="body" text-anchor="middle">1</text>
+<text x="1203" y="561" class="count" text-anchor="middle">8</text>
+<rect x="32" y="576" width="1216" height="37" rx="4" fill="#ffffff" stroke="none"/>
+<text x="42" y="601" class="body" text-anchor="start">Gonka Broker</text>
+<rect x="335" y="582" width="108" height="25" rx="2" fill="#3657d6" stroke="none"/>
+<text x="978" y="601" class="count" text-anchor="middle">4</text>
+<text x="1088" y="601" class="body" text-anchor="middle">0</text>
+<text x="1203" y="601" class="count" text-anchor="middle">4</text>
+<text x="42" y="641" class="body" text-anchor="start">Groq</text>
+<rect x="335" y="622" width="81" height="25" rx="2" fill="#3657d6" stroke="none"/>
+<text x="978" y="641" class="count" text-anchor="middle">3</text>
+<text x="1088" y="641" class="body" text-anchor="middle">0</text>
+<text x="1203" y="641" class="count" text-anchor="middle">3</text>
+<rect x="32" y="656" width="1216" height="37" rx="4" fill="#ffffff" stroke="none"/>
+<text x="42" y="681" class="body" text-anchor="start">Hugging Face</text>
+<rect x="335" y="662" width="135" height="25" rx="2" fill="#3657d6" stroke="none"/>
+<rect x="470" y="662" width="27" height="25" rx="0" fill="url(#summary-hatch)" stroke="none"/>
+<text x="978" y="681" class="count" text-anchor="middle">5</text>
+<text x="1088" y="681" class="body" text-anchor="middle">1</text>
+<text x="1203" y="681" class="count" text-anchor="middle">6</text>
+<text x="42" y="721" class="body" text-anchor="start">Kilo Code</text>
+<rect x="335" y="702" width="486" height="25" rx="2" fill="#3657d6" stroke="none"/>
+<text x="978" y="721" class="count" text-anchor="middle">18</text>
+<text x="1088" y="721" class="body" text-anchor="middle">0</text>
+<text x="1203" y="721" class="count" text-anchor="middle">18</text>
+<rect x="32" y="736" width="1216" height="37" rx="4" fill="#ffffff" stroke="none"/>
+<text x="42" y="761" class="body" text-anchor="start">LLM7.io</text>
+<rect x="335" y="742" width="135" height="25" rx="2" fill="#3657d6" stroke="none"/>
+<text x="978" y="761" class="count" text-anchor="middle">5</text>
+<text x="1088" y="761" class="body" text-anchor="middle">0</text>
+<text x="1203" y="761" class="count" text-anchor="middle">5</text>
+<text x="42" y="801" class="body" text-anchor="start">ModelScope</text>
+<rect x="335" y="782" width="54" height="25" rx="2" fill="#3657d6" stroke="none"/>
+<rect x="389" y="782" width="27" height="25" rx="0" fill="url(#summary-hatch)" stroke="none"/>
+<text x="978" y="801" class="count" text-anchor="middle">2</text>
+<text x="1088" y="801" class="body" text-anchor="middle">1</text>
+<text x="1203" y="801" class="count" text-anchor="middle">3</text>
+<rect x="32" y="816" width="1216" height="37" rx="4" fill="#ffffff" stroke="none"/>
+<text x="42" y="841" class="body" text-anchor="start">NVIDIA NIM</text>
+<rect x="335" y="822" width="162" height="25" rx="2" fill="#3657d6" stroke="none"/>
+<rect x="497" y="822" width="27" height="25" rx="0" fill="url(#summary-hatch)" stroke="none"/>
+<text x="978" y="841" class="count" text-anchor="middle">6</text>
+<text x="1088" y="841" class="body" text-anchor="middle">1</text>
+<text x="1203" y="841" class="count" text-anchor="middle">7</text>
+<text x="42" y="881" class="body" text-anchor="start">Ollama Cloud</text>
+<rect x="335" y="862" width="243" height="25" rx="2" fill="#3657d6" stroke="none"/>
+<rect x="578" y="862" width="27" height="25" rx="0" fill="url(#summary-hatch)" stroke="none"/>
+<text x="978" y="881" class="count" text-anchor="middle">9</text>
+<text x="1088" y="881" class="body" text-anchor="middle">1</text>
+<text x="1203" y="881" class="count" text-anchor="middle">10</text>
+<rect x="32" y="896" width="1216" height="37" rx="4" fill="#ffffff" stroke="none"/>
+<text x="42" y="921" class="body" text-anchor="start">OpenRouter</text>
+<rect x="335" y="902" width="540" height="25" rx="2" fill="#3657d6" stroke="none"/>
+<rect x="875" y="902" width="27" height="25" rx="0" fill="url(#summary-hatch)" stroke="none"/>
+<text x="978" y="921" class="count" text-anchor="middle">20</text>
+<text x="1088" y="921" class="body" text-anchor="middle">1</text>
+<text x="1203" y="921" class="count" text-anchor="middle">21</text>
+<text x="42" y="961" class="body" text-anchor="start">OVHcloud AI Endpoints</text>
+<rect x="335" y="942" width="297" height="25" rx="2" fill="#3657d6" stroke="none"/>
+<text x="978" y="961" class="count" text-anchor="middle">11</text>
+<text x="1088" y="961" class="body" text-anchor="middle">0</text>
+<text x="1203" y="961" class="count" text-anchor="middle">11</text>
+<rect x="32" y="976" width="1216" height="37" rx="4" fill="#ffffff" stroke="none"/>
+<text x="42" y="1001" class="body" text-anchor="start">SiliconFlow</text>
+<rect x="335" y="982" width="54" height="25" rx="2" fill="#3657d6" stroke="none"/>
+<text x="978" y="1001" class="count" text-anchor="middle">2</text>
+<text x="1088" y="1001" class="body" text-anchor="middle">0</text>
+<text x="1203" y="1001" class="count" text-anchor="middle">2</text>
+<path d="M42 1040H1238" stroke="#d4deec"/>
+<text x="42" y="1074" class="small" text-anchor="start">Source: mnfst/awesome-free-llm-apis · data.json · commit 639807877a43</text>
+<text x="42" y="1102" class="small" text-anchor="start">Source lastUpdated: 2026-10-23 · Captured: 2026-10-24T00:04:23.294427Z · CC0-1.0</text>
+<text x="42" y="1133" class="small" text-anchor="start">A “+ more models” row counts once; its advertised number is not expanded into invented candidates.</text>
+</svg>

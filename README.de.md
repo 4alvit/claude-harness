@@ -27,6 +27,8 @@ Die optionale [ARTEMIS-Integration für Android](docs/ARTEMIS.md) ergänzt `mobi
 
 [Kompakte Browseransichten und Aktionsprüfungen](docs/BROWSER_EFFICIENCY.md): DOM-Identität, Bereitschaft und unabhängige Ergebnisprüfung (englische Referenz).
 
+[Provider-Kandidaten](docs/PROVIDER_CANDIDATES.md): Offline-Katalog, Updates mit Quellenprüfung und Prüfung vor der Modellfreigabe (englische Anleitung).
+
 ## Einstieg
 
 - **Fortschritt und begrenzte Wiederholungen sehen?** Nutzen Sie die [Aufgabenkonsole](docs/CONSOLE.md) (englische Anleitung).

@@ -56,6 +56,10 @@ remain the worker's default guidance.
 - [Source beta releases](RELEASES.md): reproducible archives, integrity checking,
   explicit prerelease publication and the distinction from qualified releases.
 
+- [Provider candidates](PROVIDER_CANDIDATES.md): offline discovery, pinned source
+  updates, qualification gaps and a measured catalog inventory. Discovery does
+  not activate a model or change routing.
+
 - [Routing observations and optional gateway](MODEL_ROUTING.md): bounded health
   reports, request/route provenance, isolated OmniRoute pilot, installation,
   comparison protocol and recovery without changing native/local defaults.

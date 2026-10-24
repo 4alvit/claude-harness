@@ -16,6 +16,11 @@ It validates local model metadata without fetching the OpenRouter catalog.
 See [local installation, selection and limits](LOCAL_MODELS.md). Native Claude
 uses its [own authentication and models](NATIVE_CLAUDE.md#authentication-and-model-selection).
 
+For discovery beyond the approved registry, use the separate
+[provider candidate catalog](PROVIDER_CANDIDATES.md). Its entries are unverified
+suggestions, not additional `--model` values. Importing a catalog does not change
+this route policy, its freshness checks or its exact-zero-price requirements.
+
 ## Choosing a model
 
 Use `--model <alias>` on `bin/harness run` or `bin/harness interactive`. You can

@@ -28,6 +28,7 @@ without Mermaid support.
 - [Exact coordinator contracts](../COORDINATOR_API.md)
 - [Runtime identity and operation registry](../OPERATIONS_AND_RUNTIME.md)
 - [Model routing and observation limits](../MODEL_ROUTING.md)
+- [Provider discovery and qualification](../PROVIDER_CANDIDATES.md)
 
 The coordinator and Workbench use separate stores. Native Claude and FCC are
 distinct execution routes. Optional local inference and gateway routes do not
