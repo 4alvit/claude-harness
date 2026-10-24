@@ -306,6 +306,12 @@ Changing the limit requires a new `generation`; increasing it does not extend
 the time budgets or relax report validation. Workers are reminded to reuse
 evidence already read, treat unobserved information as unknown, and correct
 invalid report fields using validation feedback instead of restarting analysis.
+The per-job prompt also explains that each observed source needs an honest
+`evidence_claims` entry; `citations: []` is valid when not quoting. Quotations use
+exact tool-returned UTF-8 byte ranges of at most 2,048 characters, not invented
+offsets or whole-input ranges by default. A false or null `observation_quality`
+flag means the corresponding observation is not established, not zero findings.
+These reminders do not change the evidence validators or default startup context.
 Evidence is limited to 512 KiB per
 repository. This is a bounded first assessment rather than an exhaustive audit.
 Inspect the retained report before creating a scoped implementation/review
