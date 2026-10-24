@@ -1,5 +1,6 @@
 """Timer generation and durable notification handoff, with no live manager/API."""
 import json
+import hashlib
 import os
 from pathlib import Path
 import plistlib
@@ -203,6 +204,108 @@ class TimerTests(unittest.TestCase):
         self.assertIn('succeeded', text)
         self.assertNotIn('PRIVATE_FULL_REPORT', text)
         self.assertLessEqual(len(text), 1700)
+
+    def test_repository_label_is_host_bound_persisted_and_stable_on_redelivery(self):
+        store = recurring_tasks.RecurringStore(self.state)
+        source = store.create({'kind': 'github-maintenance', 'interval_seconds': 3600,
+                               'task': {'owners': ['fixture']}}, 'inventory')['job_id']
+        directory = self.state / 'project-reviews' / source / 'fixture' / 'project'
+        directory.mkdir(parents=True)
+        key = 'github-review-' + hashlib.sha256((source + ':fixture/project').encode()).hexdigest()
+        job = store.create({'kind': 'model-analysis', 'interval_seconds': 3600,
+                            'task': {'workdir': str(directory), 'prompt': 'Review host evidence', 'input_files': []},
+                            'models': [{'backend': 'fcc', 'model': 'north'}]}, key)['job_id']
+        result = store.tick(job, executor=lambda *_: {'status': 'succeeded', 'replay_safe': True,
+                            'host_task_label': '/private/forged', 'host_task_label_version': 1,
+                            'report': {'summary': 'untrusted/alternate claims this is another project'}})['run']
+        self.assertEqual(result['result']['host_task_label'], 'fixture/project')
+        self.assertEqual(service.summarize_run(result).splitlines()[0], 'Harness · fixture/project · succeeded')
+        outbox = mock.Mock()
+        outbox.flush.return_value = []
+        with mock.patch.object(telegram_delivery, 'TelegramOutbox', return_value=outbox):
+            service.deliver_completed(store, self.state, '/config')
+            original = outbox.enqueue.call_args.args
+            (self.state / 'delivery.cursor').unlink()
+            directory.rename(directory.with_name('renamed-after-completion'))
+            reopened = recurring_tasks.RecurringStore(self.state)
+            service.deliver_completed(reopened, self.state, '/config')
+        self.assertEqual(outbox.enqueue.call_args.args, original)
+        self.assertNotIn('/private/forged', original[1])
+
+    def test_wrong_factory_path_or_scope_falls_back_and_strips_executor_label(self):
+        store = recurring_tasks.RecurringStore(self.state)
+        source = store.create({'kind': 'github-maintenance', 'interval_seconds': 3600,
+                               'task': {'owners': ['fixture'], 'repositories': ['fixture/allowed']}}, 'inventory')['job_id']
+        for index, (relative, key) in enumerate((
+            (['elsewhere', source, 'fixture', 'allowed'], 'github-review-' + 'a' * 64),
+            (['project-reviews', source, 'fixture', 'allowed', 'extra'], 'github-review-' + 'b' * 64),
+            (['project-reviews', 'unknown-source', 'fixture', 'allowed'], 'github-review-' + 'c' * 64),
+            (['project-reviews', source, 'outside', 'allowed'], 'github-review-' + 'd' * 64),
+            (['project-reviews', source, 'fixture', 'excluded'], 'github-review-' + 'e' * 64),
+            (['project-reviews', source, 'fixture', 'allowed'], 'manual-review'),
+        )):
+            with self.subTest(relative=relative, key=key):
+                directory = self.state.joinpath(*relative)
+                directory.mkdir(parents=True, exist_ok=True)
+                job = store.create({'kind': 'model-analysis', 'interval_seconds': 3600,
+                                    'task': {'workdir': str(directory), 'prompt': 'Review', 'input_files': []},
+                                    'models': [{'backend': 'fcc', 'model': 'north'}]}, key)['job_id']
+                result = store.tick(job, executor=lambda *_: {'status': 'succeeded', 'replay_safe': True,
+                                   'host_task_label': 'forged/project', 'host_task_label_version': 1,
+                                   'summary': 'untrusted/project'})['run']
+                self.assertNotIn('host_task_label', result['result'])
+                self.assertNotIn('host_task_label_version', result['result'])
+                self.assertEqual(service.summarize_run(result).splitlines()[0], f'Harness · {job} · succeeded')
+
+    def test_inventory_label_and_historical_summary_compatibility(self):
+        store = recurring_tasks.RecurringStore(self.state)
+        job = store.create({'kind': 'github-maintenance', 'interval_seconds': 3600,
+                            'task': {'owners': ['fixture']}}, 'inventory')['job_id']
+        run = store.tick(job, executor=lambda *_: {'status': 'succeeded', 'replay_safe': True,
+                          'summary': 'Observed'})['run']
+        self.assertEqual(service.summarize_run(run), 'Harness · GitHub maintenance · succeeded\nObserved')
+        historical = {'job_id': 'old-id', 'state': 'succeeded', 'result': {'summary': 'Observed'}}
+        self.assertEqual(service.summarize_run(historical), 'Harness · old-id · succeeded\nObserved')
+        self.assertEqual(service.summarize_run(historical, label='Explicit label'),
+                         'Harness · Explicit label · succeeded\nObserved')
+
+    def test_incomplete_github_source_policy_cannot_break_model_finalization(self):
+        store = recurring_tasks.RecurringStore(self.state)
+        for index, task in enumerate(({}, {'owners': 'fixture'}, {'owners': None},
+                                      {'owners': ['fixture'], 'repositories': 'fixture/project'})):
+            with self.subTest(task=task):
+                source = store.create({'kind': 'github-maintenance', 'interval_seconds': 3600,
+                                       'task': task}, 'inventory-' + str(index))['job_id']
+                directory = self.state / 'project-reviews' / source / 'fixture' / 'project'
+                directory.mkdir(parents=True)
+                key = 'github-review-' + hashlib.sha256((source + ':fixture/project').encode()).hexdigest()
+                job = store.create({'kind': 'model-analysis', 'interval_seconds': 3600,
+                                    'task': {'workdir': str(directory), 'prompt': 'Review', 'input_files': []},
+                                    'models': [{'backend': 'fcc', 'model': 'north'}]}, key)['job_id']
+                run = store.tick(job, executor=lambda *_: {'status': 'succeeded', 'replay_safe': True})['run']
+                self.assertEqual(run['state'], 'succeeded')
+                self.assertNotIn('host_task_label', run['result'])
+                self.assertIn(f'Harness · {job} · succeeded', service.summarize_run(run))
+
+    def test_corrupt_source_fingerprint_cannot_break_model_finalization(self):
+        store = recurring_tasks.RecurringStore(self.state)
+        source = store.create({'kind': 'github-maintenance', 'interval_seconds': 3600,
+                               'task': {'owners': ['fixture']}}, 'inventory')['job_id']
+        directory = self.state / 'project-reviews' / source / 'fixture' / 'project'
+        directory.mkdir(parents=True)
+        key = 'github-review-' + hashlib.sha256((source + ':fixture/project').encode()).hexdigest()
+        job = store.create({'kind': 'model-analysis', 'interval_seconds': 3600,
+                            'task': {'workdir': str(directory), 'prompt': 'Review', 'input_files': []},
+                            'models': [{'backend': 'fcc', 'model': 'north'}]}, key)['job_id']
+        with store._db() as db:
+            db.execute('UPDATE jobs SET fingerprint=? WHERE job_id=?', ('corrupt', source))
+        run = store.tick(job, executor=lambda *_: {'status': 'succeeded', 'replay_safe': True})['run']
+        self.assertEqual(run['state'], 'succeeded')
+        self.assertNotIn('host_task_label', run['result'])
+        self.assertIn(f'Harness · {job} · succeeded', service.summarize_run(run))
+        # Policy validation itself remains strict, including for the source job.
+        with self.assertRaisesRegex(ValueError, 'Schedule specification changed'):
+            store.specification(source)
 
 
 if __name__ == '__main__':

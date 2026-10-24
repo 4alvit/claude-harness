@@ -357,7 +357,47 @@ class RecurringStore:
             os.close(fd)
         return self.status(job_id)
 
+    def _notification_label(self, db, row):
+        spec = row["spec"]
+        if spec["kind"] == "github-maintenance":
+            return "GitHub maintenance"
+        if not re.fullmatch(r"github-review-[0-9a-f]{64}", row["job_key"]):
+            return None
+        try:
+            parts = Path(spec["task"]["workdir"]).relative_to(self.state_dir / "project-reviews").parts
+        except (KeyError, ValueError):
+            return None
+        if (len(parts) != 3 or not re.fullmatch(r"schedule-[0-9a-f]{32}", parts[0])
+                or any(not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", item) or item in {".", ".."}
+                       for item in parts[1:])):
+            return None
+        if db.execute("SELECT 1 FROM jobs WHERE job_id=?", (parts[0],)).fetchone() is None:
+            return None
+        try:
+            source = self._job(parts[0], db)["spec"]
+        except ValueError:
+            # This source lookup supplies presentation metadata only. A damaged
+            # source policy must not invalidate the completed model job.
+            return None
+        repository = "/".join(parts[1:])
+        owners = source["task"].get("owners")
+        repositories = source["task"].get("repositories")
+        if (source["kind"] != "github-maintenance" or not isinstance(owners, list)
+                or not all(isinstance(owner, str) for owner in owners) or parts[1] not in owners
+                or (repositories is not None and (not isinstance(repositories, list)
+                    or not all(isinstance(name, str) for name in repositories)))
+                or (repositories and repository not in repositories)):
+            return None
+        return repository
+
     def _finish(self, db, row, run_id, result, now):
+        # Persist presentation identity once. Never re-label old completions at
+        # delivery time: their outbox key may already bind the original bytes.
+        result = {key: value for key, value in result.items()
+                  if key not in {"host_task_label", "host_task_label_version"}}
+        label = self._notification_label(db, row)
+        if label is not None:
+            result.update(host_task_label=label, host_task_label_version=1)
         state = result["status"]
         if state == "retryable_failure":
             state = "failed" if result["replay_safe"] else "uncertain"

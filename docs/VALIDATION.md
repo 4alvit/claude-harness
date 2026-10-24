@@ -107,6 +107,19 @@ Independent review also caught a projected-capacity edge: new generations now
 fail before changes if they would reach the 1,000-row inventory bound. All
 78 recurring-task tests passed in 3.863 seconds after this correction.
 
+Readable notification labels are persisted from verified host policy at finalization;
+model output cannot choose a repository name and historical message bytes stay
+unchanged. Independent review fixed a corrupted-source-metadata edge without
+relaxing actual job validation. The final focused scheduler/service/review/analysis
+group passed 83 tests in 3.246 seconds.
+
+The `dots` repository-review pilot reached the eight-turn limit after 139.773
+seconds without a structured report; its closed attempt was correctly retryable.
+A protocol smoke test alone therefore did not qualify it as the primary review
+model. The `omni` fallback passed a synthetic tool round-trip in 7.779 seconds
+(HTTP 200; receipt `probe-f1de526f076ade95`). No source-review quality claim is
+made from that probe.
+
 ## 2026-10-24 — beta.4 source-preview revalidation
 
 Two independent agents rechecked the provider discovery implementation,
