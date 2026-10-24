@@ -471,36 +471,40 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse((self.root / ".runs").exists())
         self.assertFalse((self.root / "received.json").exists())
 
+    def _assert_nonregular_instructions_rejected(self, relative, kind):
+        # Each case uses a fresh fixture path, without restoring and retyping a
+        # previous case's source before checking another required instruction.
+        path = self.root / relative
+        path.unlink()
+        if kind == "fifo":
+            os.mkfifo(path, 0o600)
+        else:
+            path.mkdir()
+        # A FIFO with no writer must fail, not hang in open().
+        # The subprocess deadline also catches that regression.
+        process = subprocess.run(self.command("Do not launch"),
+                                 capture_output=True, text=True, timeout=5)
+        self.assertEqual(process.returncode, 2, process.stdout + process.stderr)
+        self.assertEqual(process.stderr, "")
+        result = json.loads(process.stdout)
+        self.assertEqual(result["status"], "configuration_error")
+        self.assertIn("regular files", result["error"])
+        self.assertFalse((self.root / ".runs").exists())
+        self.assertFalse((self.root / "received.json").exists())
+
     @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX named pipes")
-    def test_nonregular_required_instructions_fail_without_blocking_or_launching(self):
-        for relative in ("CLAUDE.md", "instructions/desktop.md"):
-            path = self.root / relative
-            original = path.read_bytes()
-            for kind in ("fifo", "directory"):
-                with self.subTest(source=relative, kind=kind):
-                    path.unlink()
-                    if kind == "fifo":
-                        os.mkfifo(path, 0o600)
-                    else:
-                        path.mkdir()
-                    try:
-                        # A FIFO with no writer must fail, not hang in open().
-                        # The subprocess deadline also catches that regression.
-                        process = subprocess.run(self.command("Do not launch"),
-                                                 capture_output=True, text=True, timeout=5)
-                        self.assertEqual(process.returncode, 2, process.stdout + process.stderr)
-                        self.assertEqual(process.stderr, "")
-                        result = json.loads(process.stdout)
-                        self.assertEqual(result["status"], "configuration_error")
-                        self.assertIn("regular files", result["error"])
-                        self.assertFalse((self.root / ".runs").exists())
-                        self.assertFalse((self.root / "received.json").exists())
-                    finally:
-                        if kind == "directory":
-                            path.rmdir()
-                        else:
-                            path.unlink()
-                        path.write_bytes(original)
+    def test_fifo_core_instructions_fail_without_blocking_or_launching(self):
+        self._assert_nonregular_instructions_rejected("CLAUDE.md", "fifo")
+
+    def test_directory_core_instructions_fail_without_blocking_or_launching(self):
+        self._assert_nonregular_instructions_rejected("CLAUDE.md", "directory")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX named pipes")
+    def test_fifo_profile_instructions_fail_without_blocking_or_launching(self):
+        self._assert_nonregular_instructions_rejected("instructions/desktop.md", "fifo")
+
+    def test_directory_profile_instructions_fail_without_blocking_or_launching(self):
+        self._assert_nonregular_instructions_rejected("instructions/desktop.md", "directory")
 
     def test_interactive_scoped_context_has_no_automated_reporting_publication(self):
         process = subprocess.run(self.runner_command('interactive', "--dry-run", "--profile", "research",
