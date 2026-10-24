@@ -6,6 +6,22 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## 0.1.0-beta.4 — source preview preparation (2026-10-24)
+
+- Collect the reviewed changes below in a versioned source preview, with a
+  separate-checkout operator guide, offline catalog examples and explicit
+  asset verification and rollback instructions. See the
+  [beta.4 guide](docs/releases/0.1.0-beta.4.md).
+- Isolate each invalid-instruction fixture in its own fresh workspace while
+  retaining the five-second timeout and all rejection checks. Wait for owned
+  iframe readiness in browser fixtures while asserting pre-load origin refusal
+  and stale-target rejection.
+- Document diagnosis of parked ARC pools, resource requests and shared quota,
+  including the need for fresh checks on stacked PRs after capacity recovers.
+- This record does not assert publication, merge or installation. The final
+  release notes identify the exact source and extracted-artifact results;
+  required remote CI remains a separate qualification gate.
+
 ## Unreleased — provider candidate discovery
 
 - Add a standalone, standard-library provider candidate catalog with readable
