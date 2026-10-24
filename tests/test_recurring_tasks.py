@@ -1,6 +1,7 @@
 """Durable scheduler tests. Provider dispatch uses explicit local fixtures only."""
 from concurrent.futures import ThreadPoolExecutor
 import copy
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -158,6 +159,76 @@ class RecurringTasksTests(unittest.TestCase):
         self.assertFalse(reopened.tick(identifier, executor=success)["dispatched"])
         reopened.resume(identifier)
         self.assertEqual(reopened.tick(identifier, executor=success)["run"]["state"], "succeeded")
+
+    def reconcile_fixture(self, **changes):
+        identifier = self.create(**changes)
+        result = self.store.tick(identifier, executor=lambda *_: {"status": "uncertain", "replay_safe": False})
+        note = self.base / "stop-verification.txt"
+        note.write_text("Operator verified owned worker exited and stopped the owned proxy; old local streams are closed.")
+        note.chmod(0o600)
+        return identifier, result["run"]["run_id"], note
+
+    def test_model_reconciliation_preserves_old_run_and_requires_explicit_resume(self):
+        identifier, occurrence, note = self.reconcile_fixture()
+        before = self.store.status(identifier)["run"]
+        after = self.store.reconcile_model(identifier, occurrence, note, workers_stopped=True)
+        self.assertEqual(after["state"], "scheduled")
+        self.assertFalse(after["enabled"])
+        self.assertEqual(after["run"]["state"], "uncertain")
+        self.assertEqual(after["run"]["attempt_records"], before["attempt_records"])
+        self.assertFalse(after["independently_accepted"])
+        self.assertEqual(after["run"]["reconciliation"]["evidence"], note.read_text())
+        self.assertFalse(self.store.tick(identifier, executor=success)["dispatched"])
+        self.store.reconcile_model(identifier, occurrence, note, workers_stopped=True)
+        self.store.resume(identifier)
+        next_run = self.store.tick(identifier, executor=success)["run"]
+        self.assertNotEqual(next_run["run_id"], occurrence)
+        self.assertEqual(next_run["attempts"], 1)
+        old = next(r for r in self.store.list_runs() if r["run_id"] == occurrence)
+        self.assertEqual(old["state"], "uncertain")
+
+    def test_reconciliation_rejects_wrong_scope_or_unconfirmed_or_changed_evidence(self):
+        identifier, occurrence, note = self.reconcile_fixture()
+        with self.assertRaises(ValueError):
+            self.store.reconcile_model(identifier, occurrence, note)
+        with self.assertRaises(ValueError):
+            self.store.reconcile_model(identifier, "occurrence-" + "0" * 32, note, workers_stopped=True)
+        note.chmod(0o644)
+        with self.assertRaises(ValueError):
+            self.store.reconcile_model(identifier, occurrence, note, workers_stopped=True)
+        note.chmod(0o600)
+        self.store.reconcile_model(identifier, occurrence, note, workers_stopped=True)
+        note.write_text("Different evidence")
+        with self.assertRaises(ValueError):
+            self.store.reconcile_model(identifier, occurrence, note, workers_stopped=True)
+        other = self.store.create({"kind":"github-maintenance", "interval_seconds":60,
+                                   "task":{"owners":["fixture"]}}, "github")["job_id"]
+        run = self.store.tick(other, executor=lambda *_: {"status":"uncertain", "replay_safe":False})["run"]
+        with self.assertRaises(ValueError):
+            self.store.reconcile_model(other, run["run_id"], note, workers_stopped=True)
+
+    def test_reconciliation_cannot_override_live_lease_or_finite_limit(self):
+        identifier, occurrence, note = self.reconcile_fixture(max_runs=1)
+        with (self.store.state_dir / "execution.lock").open("r+") as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaises(ValueError):
+                self.store.reconcile_model(identifier, occurrence, note, workers_stopped=True)
+        result = self.store.reconcile_model(identifier, occurrence, note, workers_stopped=True)
+        self.assertEqual(result["state"], "exhausted")
+        with self.assertRaises(ValueError):
+            self.store.resume(identifier)
+
+    def test_reconciliation_checks_privacy_on_opened_evidence(self):
+        identifier, occurrence, note = self.reconcile_fixture()
+        original_open = os.open
+        def changed_at_open(path, flags, *args, **kwargs):
+            if Path(path) == note:
+                note.chmod(0o644)
+            return original_open(path, flags, *args, **kwargs)
+        with mock.patch.object(scheduler.os, "open", side_effect=changed_at_open):
+            with self.assertRaisesRegex(ValueError, "private owned"):
+                self.store.reconcile_model(identifier, occurrence, note, workers_stopped=True)
+        self.assertEqual(self.store.status(identifier)["state"], "uncertain")
 
     def test_pausing_during_execution_is_preserved(self):
         identifier = self.create()

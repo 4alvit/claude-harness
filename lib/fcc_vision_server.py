@@ -9,7 +9,7 @@ from pathlib import Path
 import secrets
 import sys
 import time
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
 from fcc_vision import compatibility, install
@@ -395,7 +395,9 @@ class ModelRoutingMiddleware:
             transport_scope = temporary_model_runtime.request_scope(
                 selection, activity_callback=(lambda: persist_activity(force=True)) if activity is not None else None)
         else:
-            transport_scope = nullcontext(None)
+            import fcc_liveness_transport
+            transport_scope = fcc_liveness_transport.request_scope(
+                activity_callback=(lambda: persist_activity(force=True)) if activity is not None else None)
         with transport_scope as gateway_metrics:
             try:
                 await self.app(routed_scope, routed_receive, routed_send)
@@ -406,6 +408,8 @@ class ModelRoutingMiddleware:
                 raise
             finally:
                 try:
+                    if self.gateway_config is None and not selection.get("temporary_runtime"):
+                        await fcc_liveness_transport.finish_request()
                     persist_activity(force=True, terminal=True)
                 except (OSError, liveness_store.LivenessError):
                     # Missing terminal/close receipt blocks retry; never invent
@@ -516,9 +520,11 @@ def main():
         import functools
         import temporary_model_policy
         import temporary_model_runtime
+        import fcc_liveness_transport
         temporary_leases = temporary_model_policy.load()["leases"]
         settings = temporary_model_runtime.augment_settings(settings, temporary_leases)
-        provider_factory = functools.partial(temporary_model_runtime.runtime_factory, leases=temporary_leases)
+        provider_factory = functools.partial(temporary_model_runtime.runtime_factory, leases=temporary_leases,
+                                             provider_constructor=fcc_liveness_transport.create_provider)
     app = ModelRoutingMiddleware(build_inference_app(settings, log_file=task_logs / "server.log", runtime_factory=provider_factory),
                                  local_selection=local_selection, gateway_config=gateway_config,
                                  temporary_lease_ids=[item["lease_id"] for item in temporary_leases])

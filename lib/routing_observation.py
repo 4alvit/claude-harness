@@ -396,12 +396,13 @@ class ResponseActivity:
 
     def snapshot(self, *, terminal=False, metrics=None):
         metrics = metrics or {}
+        prefix = "upstream_" if "upstream_dispatch_observed" in metrics else "temporary_"
         return {
             **self.values, "stage": "closed" if terminal else self.values["stage"],
             "terminal": terminal, "response_terminal_observed": self.parser.terminal,
-            "local_stream_closed": metrics.get("temporary_local_stream_closed") is True,
-            "close_error": metrics.get("temporary_local_stream_close_error") is True,
-            "dispatch_observed": metrics.get("temporary_dispatch_observed") is True,
+            "local_stream_closed": metrics.get(prefix + "local_stream_closed") is True,
+            "close_error": metrics.get(prefix + "local_stream_close_error") is True,
+            "dispatch_observed": metrics.get(prefix + "dispatch_observed") is True,
             "remote_completion_verified": False,
             "observation_boundary": "fcc_converted_response_before_downstream_send",
         }
