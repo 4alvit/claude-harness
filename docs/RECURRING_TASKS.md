@@ -70,10 +70,18 @@ Example `daily-review.json`:
 The routes are examples, not a claim of present availability. FCC validates each
 route against its existing free-model and temporary-offer policy before launch.
 It never selects arbitrary catalog candidates or silently substitutes a paid
-route. The installed proxy and applicable credentials must be ready. Expired
-promotions do not become paid requests. The chain may also explicitly contain
-`local`, but that requires the optional local model to be installed and running;
-the scheduler does not start or download it.
+route. The installed proxy and applicable credentials must be ready. On an FCC host,
+run `bin/proxy start`, then check `bin/models select --profile evidence --model north`.
+On macOS, install the timer with `--ensure-fcc-proxy` to start the same owned cloud proxy
+after reboot and before ticks; it never replaces a foreign process or downloads
+a local model. Omit this option on native-only hosts. Linux requires a separately
+managed persistent proxy; starting it inside the oneshot timer cgroup would cause
+systemd to terminate it when the tick exits. The flag is therefore rejected on Linux. Expired
+promotions do not become paid requests. The chain accepts explicit model routes, but verified local stream closure is
+currently implemented for ordinary OpenRouter and temporary-offer transports.
+A local/gateway/other route without equivalent closure receipts pauses as
+`uncertain`; do not choose it for unattended retries yet. The scheduler never
+starts or downloads the optional local model.
 
 For a native-only machine replace the chain with, for example:
 
@@ -151,7 +159,10 @@ python3 bin/harness-schedule-service stop
 python3 bin/harness-schedule-service start
 ```
 
-Omit `--telegram-config` for local-only operation. `install` records the exact
+Omit `--telegram-config` for local-only operation. Add `--ensure-fcc-proxy`
+on a macOS FCC host when the timer should ensure the owned cloud proxy is running.
+A proxy-start failure blocks dispatch and still processes pending notifications.
+Stop the timer before intentionally stopping that proxy for maintenance. `install` records the exact
 checkout/interpreter and ticks every 60 seconds. macOS uses one per-user
 `local.claude-harness.schedule` LaunchAgent. Linux installs a matching user
 service and timer; a persistent user manager is required after logout. These
@@ -191,6 +202,36 @@ There is no automatic destructive retention: histories, evidence, PRs, branches
 and workflow logs are retained. Clean only individually reviewed, merged branch
 refs or expired local artifacts after preserving the evidence you need. A model
 calling an item “unnecessary” does not authorize deletion.
+
+## Reconcile a stopped model occurrence
+
+An `uncertain` occurrence is never retried automatically or accepted as successful.
+For a **model-analysis** job, an operator may unblock future occurrences after
+independently verifying that the owned worker and its local proxy streams have
+stopped. First stop the timer, inspect the retained runner/cleanup receipts,
+verify no owned worker remains, and stop the relevant owned FCC proxy. For native
+Claude verify its owned process group instead; no FCC proxy exists in that mode.
+Record the exact occurrence, runner ID, observed process/service state and time
+in a private UTF-8 file (mode `600`, at most 8 KiB, no credentials).
+
+```bash
+python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules \
+  reconcile-model SCHEDULE_ID --occurrence OCCURRENCE_ID \
+  --evidence-file /ABSOLUTE/PRIVATE/stop-verification.txt \
+  --acknowledge-workers-and-proxy-stopped
+# After restoring required services, explicitly permit a future occurrence:
+python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules resume SCHEDULE_ID
+```
+
+The acknowledgement is an **operator attestation**, not automatic proof of remote
+provider completion. The command requires the idle global lease, exact latest
+occurrence and model-only scope; records the evidence, digest, OS user and time;
+and initially leaves the job paused. Repeating the same reconciliation is a no-op,
+including after an explicit resume. Original occurrence state, attempts and results remain
+unchanged. Resume enables a **new occurrence**, not replay of the old one. Finite
+`max_runs` limits still apply. Reusing the same evidence is idempotent; replacement
+evidence is rejected. This command cannot reconcile GitHub writes or Telegram
+delivery, which require their own exact remote-state checks.
 
 ## One recurring model review per repository
 

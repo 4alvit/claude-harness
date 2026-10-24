@@ -44,6 +44,26 @@ class TimerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             service.systemd_quote('/tmp/bad\ncommand')
 
+    def test_optional_proxy_start_is_explicit_and_macos_only(self):
+        self.assertNotIn('--ensure-fcc-proxy', service.command_args(self.root, self.state, '/python'))
+        launchd = plistlib.loads(service.launchd_config(self.root, self.state, '/python', ensure_fcc_proxy=True))
+        self.assertIn('--ensure-fcc-proxy', launchd['ProgramArguments'])
+        with self.assertRaisesRegex(ValueError, 'separately managed'):
+            service.systemd_configs(self.root, self.state, '/python', ensure_fcc_proxy=True)
+
+    def test_proxy_start_precedes_dispatch_and_failure_still_delivers(self):
+        events = []
+        store = mock.Mock()
+        store.tick.side_effect = lambda **kw: events.append('work') or {'state':'idle'}
+        with mock.patch.object(recurring_tasks, 'RecurringStore', return_value=store), mock.patch.object(service, 'call', side_effect=lambda args: events.append('proxy')), mock.patch.object(service, 'deliver_completed', side_effect=lambda *a: events.append('delivery')):
+            service.tick(self.state, 'config', ensure_fcc_proxy=True)
+        self.assertEqual(events, ['proxy','work','delivery'])
+        events.clear()
+        with mock.patch.object(recurring_tasks, 'RecurringStore', return_value=store), mock.patch.object(service, 'call', side_effect=ValueError('not owned')), mock.patch.object(service, 'deliver_completed', side_effect=lambda *a: events.append('delivery')):
+            with self.assertRaises(ValueError):
+                service.tick(self.state, 'config', ensure_fcc_proxy=True)
+        self.assertEqual(events, ['delivery'])
+
     def test_install_config_is_idempotent_not_replacement(self):
         path = self.root / 'service.plist'
         service.atomic_config(path, b'one')

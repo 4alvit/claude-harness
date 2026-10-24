@@ -267,7 +267,7 @@ class TemporaryTransport(httpx2.AsyncBaseTransport):
             raise failure
 
 
-def runtime_factory(settings, registry, *, leases=None):
+def runtime_factory(settings, registry, *, leases=None, provider_constructor=None):
     """Override only lease-specific custom IDs; delegate all ordinary providers."""
     from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
     from free_claude_code.providers.runtime.config import build_provider_config
@@ -317,7 +317,8 @@ def runtime_factory(settings, registry, *, leases=None):
         if lease is None:
             if policy.is_temporary(provider_id + "/reserved"):
                 raise policy.TemporaryModelError("Unregistered temporary provider identity")
-            return await create_provider(provider_id, current_settings, current_registry, api_key_number)
+            constructor = provider_constructor or create_provider
+            return await constructor(provider_id, current_settings, current_registry, api_key_number)
         if api_key_number != 1:
             raise policy.TemporaryModelError("Temporary offers do not rotate credentials")
         config = build_provider_config(PROVIDER_CATALOG[lease["provider"]], current_settings)

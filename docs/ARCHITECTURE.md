@@ -231,4 +231,9 @@ GitHub adapter performs typed API operations under revision/check/review gates;
 model output is never interpreted as a shell command or merge authorization.
 Completion-order sequence numbers feed a durable Telegram outbox. Delivery
 acknowledgements and retries never change task acceptance or repeat remote writes.
-All components are host-only Python; no worker startup prompt or UI bundle grows.
+All components are host-only Python; default worker context and the UI bundle
+do not grow. Ordinary OpenRouter requests use individually owned HTTP transports;
+closure receipts require response/pool cleanup and settled dispatch, preserving
+uncertainty on incomplete cancellation. Operator reconciliation can re-enable
+future model occurrences after verified local shutdown, while the original run
+and its acceptance state remain unchanged.

@@ -44,17 +44,19 @@ def atomic_config(path, raw):
         stream.write(raw)
 
 
-def command_args(root, state, python, telegram_config=None, project_reviews_config=None):
+def command_args(root, state, python, telegram_config=None, project_reviews_config=None, ensure_fcc_proxy=False):
     args = [str(python), str(root / "bin/harness-schedule-service"), "tick", "--state-dir", str(state)]
     if telegram_config is not None:
         args += ["--telegram-config", str(Path(telegram_config).absolute())]
     if project_reviews_config is not None:
         args += ["--project-reviews-config", str(Path(project_reviews_config).absolute())]
+    if ensure_fcc_proxy:
+        args.append("--ensure-fcc-proxy")
     return args
 
 
-def launchd_config(root, state, python, telegram_config=None, interval=60, project_reviews_config=None):
-    return plistlib.dumps({"Label": LABEL, "ProgramArguments": command_args(root, state, python, telegram_config, project_reviews_config),
+def launchd_config(root, state, python, telegram_config=None, interval=60, project_reviews_config=None, ensure_fcc_proxy=False):
+    return plistlib.dumps({"Label": LABEL, "ProgramArguments": command_args(root, state, python, telegram_config, project_reviews_config, ensure_fcc_proxy),
         "WorkingDirectory": str(root), "RunAtLoad": True, "StartInterval": interval,
         "ProcessType": "Background", "Umask": 0o077,
         "EnvironmentVariables": {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + str(Path.home() / ".local/bin")},
@@ -69,8 +71,10 @@ def systemd_quote(value):
     return '\"' + value.replace("\\", "\\\\").replace('\"', '\\\"').replace("%", "%%").replace("$", "$$") + '\"'
 
 
-def systemd_configs(root, state, python, telegram_config=None, interval=60, project_reviews_config=None):
-    args = " ".join(systemd_quote(x) for x in command_args(root, state, python, telegram_config, project_reviews_config))
+def systemd_configs(root, state, python, telegram_config=None, interval=60, project_reviews_config=None, ensure_fcc_proxy=False):
+    if ensure_fcc_proxy:
+        raise ValueError("Linux requires a separately managed persistent FCC proxy; the oneshot cgroup must not own it")
+    args = " ".join(systemd_quote(x) for x in command_args(root, state, python, telegram_config, project_reviews_config, ensure_fcc_proxy))
     service = ("[Unit]\nDescription=Run one durable harness schedule tick\n"
         "[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n"
         "KillMode=control-group\nEnvironment=PATH=/usr/local/bin:/usr/bin:/bin:%h/.local/bin\n"
@@ -171,7 +175,7 @@ def deliver_completed(store, state, config):
         os.close(lock)
 
 
-def tick(state, telegram_config=None, project_reviews_config=None):
+def tick(state, telegram_config=None, project_reviews_config=None, ensure_fcc_proxy=False):
     from recurring_tasks import RecurringStore
     store = RecurringStore(state)
     def progress(event):
@@ -184,13 +188,19 @@ def tick(state, telegram_config=None, project_reviews_config=None):
             print(json.dumps({"project_reviews": sync_reviews(store, project_reviews_config)}), flush=True)
         except (ValueError, OSError, KeyError, TypeError) as error:
             review_error = error
+    if ensure_fcc_proxy and not review_error:
+        try:
+            call([str(ROOT / "bin/proxy"), "start"])
+            print(json.dumps({"fcc_proxy": "owned_service_started_or_already_running"}), flush=True)
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            review_error = error
     result = {"state": "policy_error"} if review_error else store.tick(progress=progress)
     print(json.dumps({"schedule": {key: result.get(key) for key in ("job_id", "state", "next_due")}}, ensure_ascii=False), flush=True)
     if telegram_config:
         receipts = deliver_completed(store, state, telegram_config)
         print(json.dumps({"telegram": receipts}, ensure_ascii=False), flush=True)
     if review_error:
-        raise ValueError("Project review policy failed; pending notifications were processed") from review_error
+        raise ValueError("Schedule policy or proxy preparation failed; pending notifications were processed") from review_error
     return result
 
 
@@ -201,7 +211,10 @@ def main():
     parser.add_argument("--telegram-config", type=Path)
     parser.add_argument("--project-reviews-config", type=Path)
     parser.add_argument("--poll-interval", type=int, default=60)
+    parser.add_argument("--ensure-fcc-proxy", action="store_true", help="start the owned cloud proxy before ticks; omit on native-only hosts")
     args = parser.parse_args()
+    if args.ensure_fcc_proxy and sys.platform != "darwin":
+        parser.error("--ensure-fcc-proxy is macOS-only; manage the persistent proxy separately on Linux")
     if os.environ.get("HARNESS_RUN_DIR") or os.environ.get("CLAUDE_HARNESS_CURRENT_RUN_ID"):
         parser.error("Delegated workers cannot administer host schedules")
     if not 10 <= args.poll_interval <= 3600:
@@ -209,14 +222,14 @@ def main():
     try:
         state = private_directory(args.state_dir)
         if args.command == "tick":
-            tick(state, args.telegram_config, args.project_reviews_config)
+            tick(state, args.telegram_config, args.project_reviews_config, args.ensure_fcc_proxy)
             return 0
         if sys.platform == "darwin":
             domain = f"gui/{os.getuid()}"
             target = domain + "/" + LABEL
             path = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
             if args.command == "install":
-                atomic_config(path, launchd_config(ROOT, state, sys.executable, args.telegram_config, args.poll_interval, args.project_reviews_config))
+                atomic_config(path, launchd_config(ROOT, state, sys.executable, args.telegram_config, args.poll_interval, args.project_reviews_config, args.ensure_fcc_proxy))
                 if call(["launchctl", "print", target], False).returncode:
                     call(["launchctl", "bootstrap", domain, str(path)])
             elif args.command == "start":
@@ -244,7 +257,7 @@ def main():
             if not shutil.which("systemctl"):
                 raise ValueError("systemctl unavailable; invoke tick from your reviewed supervisor")
             if args.command == "install":
-                values = systemd_configs(ROOT, state, sys.executable, args.telegram_config, args.poll_interval, args.project_reviews_config)
+                values = systemd_configs(ROOT, state, sys.executable, args.telegram_config, args.poll_interval, args.project_reviews_config, args.ensure_fcc_proxy)
                 for path, raw in zip(paths, values):
                     atomic_config(path, raw)
                 call(["systemctl", "--user", "daemon-reload"])

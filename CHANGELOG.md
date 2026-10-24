@@ -11,7 +11,7 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 - Add persistent recurring host jobs with per-occurrence budgets, frozen input
   snapshots, explicit model chains, bounded retry delays and uncertainty stops.
 - Add macOS launchd and Linux user-systemd timer installation without adding
-  worker context, JavaScript or a runtime dependency.
+  default worker context, JavaScript or a runtime dependency.
 - Observe GitHub repository/issue/CI/security state and star/fork/follower changes;
   optionally approve and merge verified same-source Renovate pin updates with
   current revision, check and review gates.
@@ -19,6 +19,8 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   IDs, rate-limit backoff and separate recovery for uncertain sends.
 - Verify owned process-group cleanup for runners carrying lifetime leases;
   test actual native-runner completion and model switching with local fixtures.
+- Record actual ordinary OpenRouter stream closure before permitting retries;
+  retain uncertain occurrences and explicit host stop-verification receipts.
 - See [recurring tasks](docs/RECURRING_TASKS.md),
   [GitHub maintenance](docs/GITHUB_MAINTENANCE.md) and [Telegram](docs/TELEGRAM.md).
 
