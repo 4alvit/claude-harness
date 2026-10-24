@@ -27,6 +27,14 @@ def _source_envelope(document, events, baseline):
     return {'document': document, 'events': list(events), 'baseline': baseline}
 
 
+def _mapping_rows(value):
+    """Map insertion order is not evidence; survive canonical source serialization."""
+    if (not isinstance(value, dict) or any(not isinstance(key, str) for key in value)
+            or any(not isinstance(row, dict) for row in value.values())):
+        raise ValueError('Repository observation groups must be objects with string keys')
+    return [value[key] for key in sorted(value)]
+
+
 def _rows(rows, fields):
     """Bound display rows explicitly; counts still describe the complete sample."""
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
@@ -68,10 +76,7 @@ def compact_triage(document, *, events=(), baseline=None):
         raise ValueError('Repository evidence must be an object')
     groups = {}
     for name in ('latest_runs', 'pulls', 'issues'):
-        value = evidence.get(name, {})
-        if not isinstance(value, dict) or any(not isinstance(row, dict) for row in value.values()):
-            raise ValueError('Repository observation groups must be objects')
-        groups[name] = list(value.values())
+        groups[name] = _mapping_rows(evidence.get(name, {}))
     runs = groups['latest_runs']
     if any(not isinstance(row.get('conclusion'), (str, type(None)))
            or not isinstance(row.get('status'), (str, type(None))) for row in runs):
@@ -80,7 +85,7 @@ def compact_triage(document, *, events=(), baseline=None):
     failed = {'failure', 'timed_out', 'startup_failure'}
     scanning = document['code_scanning']
     scan_current = quality['code_scanning_current'] is True and isinstance(scanning, dict)
-    scans = list(scanning.values()) if isinstance(scanning, dict) else []
+    scans = _mapping_rows(scanning) if isinstance(scanning, dict) else []
     source_raw = _encoded_source(_source_envelope(document, events, baseline))
     return {
         'format': 'triage-v2', 'repository': document['repository'],
