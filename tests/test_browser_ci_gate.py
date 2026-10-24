@@ -4,6 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -14,6 +15,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class BrowserCIGateTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for browser reporter fixtures")
+    def test_browser_reporter_requires_a_complete_dynamic_runner_plan(self):
+        result = subprocess.run(
+            [shutil.which("node"), "--test", str(ROOT / "workbench/ui/tests/compatibility-reporter.test.mjs")],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     @classmethod
     def setUpClass(cls):
         workflow = (ROOT / ".github/workflows/tests.yml").read_text()
