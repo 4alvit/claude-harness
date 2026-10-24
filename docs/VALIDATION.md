@@ -138,6 +138,29 @@ A final 60-word per-job clarification explains optional empty citations, exact
 UTF-8 quote ranges and unobserved status flags. Evidence validators are unchanged.
 The same 85 focused tests passed in 4.095 seconds after that clarification.
 
+### Installed recurring service
+
+The final feature runtime was deployed locally from signed commit `77b066c`.
+The v4 factory retains 425 jobs: 106 active daily metadata reviews, one active
+six-hour GitHub inventory, and 318 paused jobs from earlier policies. The v2
+and v3 pilot occurrences were paused between closed attempts while their
+policies were replaced; their incomplete records were not relabeled successful.
+The active chain is `north` then `omni`, with 12 turns and three bounded attempts.
+
+The macOS LaunchAgent completed its first real tick and delivered retained
+completions to the confirmed Telegram chat (message IDs 608 and 609). Its owned
+FCC proxy remained alive after the tick; the installed Workbench health check
+passed. Credentials, logs and the SQLite store retain private permissions.
+The MCP connection remains disabled and is not claimed as tested by this host
+service deployment. No local inference model was started.
+The final v4 pilot also exercised a prose-only North completion and an Omni
+attempt timeout: both remained unaccepted and were eligible for retry only
+after verified cleanup. This is not a claim of reliable free-model task quality
+or full autonomous source auditing. The enabled timer continues the repository
+queue; the reviewed operational summary was acknowledged by Telegram as message
+610. Failure, execution success, delivery and independent acceptance remain
+separate states.
+
 ## 2026-10-24 — beta.4 source-preview revalidation
 
 Two independent agents rechecked the provider discovery implementation,
