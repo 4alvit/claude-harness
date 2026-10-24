@@ -154,6 +154,25 @@ attempt count and can still duplicate a message if the inspection was wrong.
 Only `failed` or `uncertain` notifications can be reconciled; the five-attempt
 ceiling remains in force.
 
+When the original delivery cannot be established, the host can instead send a
+reviewed **new summary** that explicitly explains the old delivery is unknown.
+After that summary receives an actual Telegram API acknowledgement, link the
+old notices to it with the same global options:
+
+```text
+supersede ORIGINAL_KEY ANOTHER_ORIGINAL_KEY --replacement-key REVIEWED_SUMMARY_KEY
+```
+
+This operator action makes no network request. It requires the replacement and
+every original to target the same recipient, validates the whole batch before
+changing anything, and is idempotent for the same mapping. Originals become
+`superseded`, never `sent`; their unknown-delivery events and attempt counters
+remain, and status includes the replacement key and acknowledged message ID.
+An operator-asserted `mark_sent` receipt cannot serve as the replacement's API
+acknowledgement. This resolves notification follow-up without claiming the old
+messages were lost or automatically replaying them. Read the replacement's
+content before linking: the program cannot establish that a summary is complete.
+
 ## Disable, recover and back up
 
 Repeat `configure` with `--disabled` to stop sending while retaining pending

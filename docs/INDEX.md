@@ -41,6 +41,13 @@ remain the worker's default guidance.
 
 ## Install, operate and publish
 
+- [Bounded source audits](SOURCE_AUDITS.md): freeze selected tracked files,
+  prepare a read-only review with model fallback and independently check a
+  previous report against the same source hashes.
+- [Verified backup exclusions](INSTALLATION.md#step-2-disconnect-stop-and-back-up):
+  preserve operational state while identifying reproducible model and cache
+  copies that can safely be left out of an upgrade archive.
+
 - [Browser efficiency and action guards](BROWSER_EFFICIENCY.md): compact interaction snapshots, exact DOM identity, bounded readiness and verification limits.
 
 - [DeepSeek Harness adoption](DEEPSEEK_ADOPTION.md): verified repetition diagnostics, existing overlap and explicit boundaries.

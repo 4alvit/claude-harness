@@ -237,3 +237,16 @@ closure receipts require response/pool cleanup and settled dispatch, preserving
 uncertainty on incomplete cancellation. Operator reconciliation can re-enable
 future model occurrences after verified local shutdown, while the original run
 and its acceptance state remain unchanged.
+
+The optional compact triage projection retains its full source envelope by
+hash. At completion the host rechecks both the frozen task input and the
+projection before attaching counts and freshness to the result. These facts
+precede the model's unverified advice; missing scan data remains unknown.
+An acknowledged replacement Telegram summary can supersede uncertain notices
+for the same recipient without replaying them or rewriting their delivery history.
+
+[Source-audit preparation](SOURCE_AUDITS.md) is a separate host operation. It
+freezes explicitly selected tracked text files, HEAD and hashes, then creates a
+read-only model-analysis specification. A second package may include an
+untrusted prior report for independent review. Neither preparation nor reviewer
+agreement grants write access, test success or task acceptance.

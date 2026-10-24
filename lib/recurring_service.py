@@ -106,6 +106,26 @@ def summarize_run(run, label=None):
         text = "Model triage — requires verification:\n" + report["summary"][:1300]
     if not isinstance(text, str):
         text = "Harness task finished; inspect local retained evidence."
+    facts = result.get('host_observations')
+    counters = ('workflow_sample_count', 'failed_workflow_count', 'cancelled_workflow_count',
+                'skipped_workflow_count', 'pending_workflow_count', 'action_required_workflow_count')
+    if (isinstance(facts, dict) and facts.get('version') == 1
+            and all(type(facts.get(name)) is int and facts[name] >= 0 for name in counters)
+            and facts.get('code_scanning_status') in {'current', 'not_established'}
+            and (facts['code_scanning_status'] != 'current'
+                 or type(facts.get('open_scanning_count')) is int and facts['open_scanning_count'] >= 0)):
+        scanning = (str(facts['open_scanning_count']) + ' open in observed scope'
+                    if facts.get('code_scanning_status') == 'current'
+                    else 'unknown; current scan was not established')
+        observed = (f"Host observations · retained GitHub sample ({facts['workflow_sample_count']} workflow/branch rows):\n"
+                    f"Failed {facts['failed_workflow_count']}; cancelled {facts['cancelled_workflow_count']}; "
+                    f"skipped {facts['skipped_workflow_count']}; pending {facts['pending_workflow_count']}; "
+                    f"action required {facts['action_required_workflow_count']}.\n"
+                    f"Code scanning: {scanning}.\n"
+                    "Scope: metadata only; source code and full history were not reviewed.\n")
+        if not facts.get('metadata_current'):
+            observed += 'Metadata freshness is not established.\n'
+        text = observed + text
     # Results are plain text, never Telegram Markdown/HTML or executable instructions.
     return (f"Harness · {label} · {run.get('state', 'unknown')}\n" + text)[:1700]
 

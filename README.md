@@ -327,3 +327,4 @@ artifacts, not files omitted from a normal clone.
 See [RUNNERS.md](RUNNERS.md) for GitHub-hosted / ephemeral self-hosted switching, smoke verification and legacy runner retirement.
 
 - [Recurring tasks, model fallback and Telegram delivery](docs/RECURRING_TASKS.md)
+- [Bounded source audits and independent second review](docs/SOURCE_AUDITS.md)

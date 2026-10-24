@@ -253,7 +253,8 @@ Create a private policy file with the actual inventory schedule ID:
 ```json
 {
   "github_job_id": "SCHEDULE_ID",
-  "generation": "v3",
+  "generation": "v5",
+  "review_format": "triage-v2",
   "models": [
     {"backend": "fcc", "model": "north"},
     {"backend": "fcc", "model": "omni"}
@@ -269,8 +270,8 @@ Use it once with `python3 bin/harness-project-reviews --state-dir
 inputs and discover new repositories on later ticks, add
 `--project-reviews-config /ABSOLUTE/PRIVATE/reviews.json` when installing the
 schedule service. Existing job policy is immutable. To rotate the model chain or change the
-review interval or turn limit, stop the timer, update `models`, `interval_seconds`
-or `max_turns` in the
+review interval, turn limit or input format, stop the timer, update `models`, `interval_seconds`,
+`max_turns` or `review_format` in the
 same policy file, and advance `generation` (for example, from `v1` to `v2`). Keep
 the same `github_job_id`, then run `harness-project-reviews` once and inspect the
 result before restarting the timer. A successful synchronization creates the
@@ -312,6 +313,38 @@ exact tool-returned UTF-8 byte ranges of at most 2,048 characters, not invented
 offsets or whole-input ranges by default. A false or null `observation_quality`
 flag means the corresponding observation is not established, not zero findings.
 These reminders do not change the evidence validators or default startup context.
+
+Optional `review_format: "triage-v2"` supplies a compact, deterministic projection
+of the inventory. Omitting the setting preserves the original `full-v1` input and
+prompt. Changing the format requires a new generation. The compact view keeps
+exact sample counts while separating failed, cancelled, skipped, action-required
+and pending workflow observations. Code scanning has an explicit `current` or
+`not_established` status; an unknown current count is JSON `null`, never zero.
+An initial issue baseline does not establish that no issue changed historically.
+
+Each category includes at most five detail rows and an explicit `omitted_rows`
+count. Truncated text fields are identified. The full per-repository document,
+scoped events and baseline flag are retained immutably under
+`project-reviews/SCHEDULE_ID/.sources/SHA256.json`; `source_document_sha256`
+identifies that source envelope. Keep these files with their referenced run
+history. Changed inventory creates a new source file rather than rewriting old
+evidence. The worker reads only the compact
+projection, so a complete read of that file does not mean a complete repository
+audit. The prompt requests sequential reads of at most 8,192 bytes followed by
+one report, avoiding redundant searches. Unresolved CI failures belong in the
+findings; the report outcome describes delivery of the bounded review, not
+whether the repository is healthy. This reduces input and tool work without
+changing timeout, retry, citation or acceptance requirements. Test one bounded
+pilot before rotating a large live queue: model compliance is not guaranteed.
+
+For factory-generated compact jobs, completion recomputes `host_observations`
+from the immutable source envelope and verifies it against the frozen input and
+input manifest. Executor-supplied values for this field are discarded. Telegram
+puts these sample counts, scanning availability and scope before the model's
+unverified advice. A missing or changed source cannot produce a trusted host
+summary. This verifies the deterministic projection, not the model's prose;
+`narrative_verified` and `independently_accepted` remain false.
+
 Evidence is limited to 512 KiB per
 repository. This is a bounded first assessment rather than an exhaustive audit.
 Inspect the retained report before creating a scoped implementation/review

@@ -160,6 +160,62 @@ class TelegramDeliveryTests(unittest.TestCase):
         with contextlib.closing(sqlite3.connect(self.box.db_path)) as db, db:
             self.assertEqual(db.execute("SELECT count(*) FROM delivery_events WHERE reason='operator_retry'").fetchone()[0], 1)
 
+    def prepare_supersession(self):
+        acknowledged = self.response
+        self.response = (0, {})
+        self.box.enqueue("original", "Old status")
+        self.box.flush(key="original")
+        self.response = acknowledged
+        self.box.enqueue("summary", "Reviewed replacement status; old delivery remains unknown")
+        self.box.flush(key="summary")
+
+    def test_supersession_preserves_unknown_delivery_and_is_idempotent(self):
+        self.prepare_supersession()
+        receipt = self.box.supersede(["original"], "summary")[0]
+        self.assertEqual(receipt["state"], "superseded")
+        self.assertIsNone(receipt["message_id"])
+        self.assertEqual(receipt["replacement_message_id"], 12)
+        self.assertEqual(receipt["replacement_key"], "summary")
+        restarted = self.new_box()
+        self.assertEqual(restarted.supersede(["original"], "summary"), [receipt])
+        self.assertIn(receipt, restarted.list())
+        self.assertEqual(restarted.flush(), [])
+        self.assertEqual(len(self.calls), 2)
+        with contextlib.closing(sqlite3.connect(self.box.db_path)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM delivery_events WHERE key='original' AND state='uncertain'").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM delivery_supersessions").fetchone()[0], 1)
+
+    def test_supersession_batch_rejects_missing_source_without_partial_change(self):
+        self.prepare_supersession()
+        with self.assertRaises(delivery.DeliveryError):
+            self.box.supersede(["original", "missing"], "summary")
+        original = next(r for r in self.box.list() if r["key"] == "original")
+        self.assertEqual(original["state"], "uncertain")
+
+    def test_supersession_requires_real_ack_for_same_destination(self):
+        self.prepare_supersession()
+        with self.box._locked() as db:
+            db.execute("UPDATE notifications SET reason='operator_mark_sent' WHERE key='summary'")
+        with self.assertRaises(delivery.DeliveryError):
+            self.box.supersede(["original"], "summary")
+        with self.box._locked() as db:
+            db.execute("UPDATE notifications SET reason='telegram_acknowledged',destination='different' WHERE key='summary'")
+        with self.assertRaises(delivery.DeliveryError):
+            self.box.supersede(["original"], "summary")
+
+    def test_supersession_rejects_rebinding_and_invalid_batch(self):
+        self.prepare_supersession()
+        for keys, replacement in [([], "summary"), (["original", "original"], "summary"),
+                                  (["original"], "original"), (["summary"], "original"),
+                                  (["original"], None)]:
+            with self.subTest(keys=keys, replacement=replacement), self.assertRaises(delivery.DeliveryError):
+                self.box.supersede(keys, replacement)
+        self.box.supersede(["original"], "summary")
+        self.box.enqueue("new-summary", "Another summary")
+        self.box.flush(key="new-summary")
+        with self.assertRaises(delivery.DeliveryError):
+            self.box.supersede(["original"], "new-summary")
+
     def test_recipient_change_never_redirects_retained_messages(self):
         self.box.enqueue("run-1", "Result")
         delivery.configure(self.config, self.token, "333333333")
