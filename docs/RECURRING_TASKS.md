@@ -57,7 +57,7 @@ Example `daily-review.json`:
   },
   "models": [
     {"backend": "fcc", "model": "north"},
-    {"backend": "fcc", "model": "nemotron"}
+    {"backend": "fcc", "model": "omni"}
   ],
   "max_attempts": 3,
   "attempt_timeout_seconds": 300,
@@ -248,6 +248,7 @@ Create a private policy file with the actual inventory schedule ID:
 ```json
 {
   "github_job_id": "SCHEDULE_ID",
+  "generation": "v1",
   "models": [
     {"backend": "fcc", "model": "north"},
     {"backend": "fcc", "model": "nemotron"}
@@ -261,10 +262,30 @@ Use it once with `python3 bin/harness-project-reviews --state-dir
 /ABSOLUTE/PRIVATE/schedules --config /ABSOLUTE/PRIVATE/reviews.json`. To refresh
 inputs and discover new repositories on later ticks, add
 `--project-reviews-config /ABSOLUTE/PRIVATE/reviews.json` when installing the
-schedule service. Existing job policy is immutable: pause old jobs before
-intentionally replacing a model policy. To change this factory’s immutable model
-policy, pause the old factory and source job, create a new inventory source key,
-and point a new review policy at that source ID. Setting `enabled: false` pauses existing reviews owned by this factory before
+schedule service. Existing job policy is immutable. To rotate the model chain or change the
+review interval, stop the timer, update `models` or `interval_seconds` in the
+same policy file, and advance `generation` (for example, from `v1` to `v2`). Keep
+the same `github_job_id`, then run `harness-project-reviews` once and inspect the
+result before restarting the timer. A successful synchronization creates the
+new generation's separate jobs and pauses obsolete `github-review-*` jobs owned
+by that inventory source. It preserves the inventory baseline, old job policies,
+run history and uncertain outcomes. It does not accept or replay old results,
+stop an active worker, or resume a paused job in the current generation. Verify
+that any previous worker has stopped before replacing its policy.
+
+`generation` is optional and defaults to `v1`, which preserves the exact job
+identities used before this option existed. Values contain 1–48 ASCII letters,
+digits, underscores or hyphens. Reusing a generation with changed policy is an
+error; use a new identifier for every policy revision. Invalid policy fails
+before evidence files or jobs change. If replacement creation fails partway,
+old jobs are not retired; retry synchronization with the same policy after
+fixing the failure. Existing replacement jobs are reused idempotently.
+The synchronizer currently requires fewer than 1,000 total schedules in its
+store, including retained generations. At that limit it stops before making
+changes because the schedule-list API is bounded; it never retires jobs using a
+truncated inventory. Check this limit before starting a large versioned campaign.
+
+Setting `enabled: false` pauses existing reviews owned by this factory before
 selecting work; the inventory job remains enabled. Re-enabling discovery does
 not silently resume paused jobs: resume them explicitly after review.
 Observation quality flags distinguish freshly collected metadata from retained

@@ -43,8 +43,8 @@ record was rewritten as successful.
 
 The host factory materialized **106 separate daily metadata-review jobs** and
 one six-hour GitHub maintenance job. Model triage uses the explicit free-model
-chain `north` then `nemotron`; reports remain proposals requiring independent
-verification. A confirmed private Telegram chat acknowledged the synthetic
+initial chain `north` then `nemotron`; the live follow-up below records its
+replacement. Reports remain proposals requiring independent verification. A confirmed private Telegram chat acknowledged the synthetic
 setup message (message ID 606). Credential values and private chat configuration
 remain outside version control.
 
@@ -83,6 +83,29 @@ Scorecard run `40126202657` reported no local vulnerability findings. Alert
 #1339 was `fixed` at 2026-10-24T19:39:48Z, not dismissed. Only branch-protection
 alert #5 (one required reviewer versus Scorecard's recommendation of two)
 remained open. No repository protection was weakened to clear that score.
+
+### Automatic fallback and policy rotation
+
+A second real `4alvit/4alvit` occurrence (`occurrence-7df1aa0547c74f9d94c551cd455c126c`)
+exercised all three bounded attempts without manual intervention between them.
+The first `north` attempt exceeded its turn limit after an invalid oversized
+citation; `nemotron` then returned HTTP 404. The third attempt, `north`, produced
+a valid structured report and verified evidence-read receipts. All three
+attempts had verified local transport closure, so retries were safe. The final
+runner was `20261024T194453Z-9a1fbb9c`. This establishes the retry mechanism,
+not narrative accuracy: the model described absent code-scanning findings even
+though that repository's scanning scope was unavailable. The result remains
+`independently_accepted: false`; no fixes or merges were authorized from it.
+
+The replacement free route `dots` passed a synthetic tool round-trip through
+the installed proxy (HTTP 200, 4.662 seconds, receipt
+`probe-e90506c448a0e31e`). Catalog pricing was zero at observation time; the
+requested route is not proof of the physical upstream model. Factory policy
+generations allow replacing a failing chain without resetting GitHub baselines,
+erasing prior attempts, resuming paused jobs or accepting uncertain results.
+Independent review also caught a projected-capacity edge: new generations now
+fail before changes if they would reach the 1,000-row inventory bound. All
+78 recurring-task tests passed in 3.863 seconds after this correction.
 
 ## 2026-10-24 — beta.4 source-preview revalidation
 
