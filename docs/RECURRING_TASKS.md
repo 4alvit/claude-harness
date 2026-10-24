@@ -339,13 +339,19 @@ pilot before rotating a large live queue: model compliance is not guaranteed.
 
 For factory-generated compact jobs, completion recomputes `host_observations`
 from the immutable source envelope and verifies it against the frozen input and
-input manifest. Executor-supplied values for this field are discarded. Telegram
-puts these sample counts, scanning availability and scope before the model's
-unverified advice. A missing or changed source cannot produce a trusted host
-summary. This verifies the deterministic projection, not the model's prose;
+input manifest. Executor-supplied values for this field are discarded. Automatic
+Telegram notices contain these sample counts, scanning availability and scope,
+plus a safe occurrence reference when available. They do not repeat the model's
+unreviewed narrative, which may contradict the host facts. The complete draft
+remains unchanged in the local run and needs separate review before its advice
+is sent through the explicit [reviewed-summary workflow](TELEGRAM.md#test-inspect-and-send).
+A missing or changed source cannot produce a trusted host summary; model-report
+notifications then use a neutral retained-draft/review-needed notice instead.
+This verifies the deterministic projection, not the model's prose;
 `narrative_verified` and `independently_accepted` remain false.
 
 Evidence is limited to 512 KiB per
 repository. This is a bounded first assessment rather than an exhaustive audit.
 Inspect the retained report before creating a scoped implementation/review
-workflow. Telegram labels these model conclusions as requiring verification.
+workflow. A successful review-task status is not a repository-health assessment
+or acceptance of the model's conclusions.

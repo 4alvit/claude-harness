@@ -43,6 +43,26 @@ preserving ordered event/action/error lists. All 97 recurring tests passed in
 tampered-input rejection. Fresh occurrences use refreshed inputs; historical
 reports and their frozen sources are not rewritten.
 
+The next live occurrence (`20261024T230003Z-542fcffe`) completed on its first
+attempt in 31.909 seconds. Independent review verified the full 5,561-byte
+input read, matching receipts and attached host observations: 24 sampled runs,
+four failures, ten cancellations and unknown current scanning status. The
+model narrative still confused five displayed cancellations with the ten in
+the sample. Accordingly automatic model-report notices now include verified
+host observations and a retained-draft/review-needed notice, without repeating
+model prose. Reports without verified observations receive a neutral notice;
+the full immutable report remains available locally. The formatter change
+passed all **101 recurring tests in 3.748 seconds** and independent review.
+Typed GitHub maintenance notices and outbox body identity remain unchanged.
+
+A bounded source-audit pilot of `lib/source_audit.py` and its tests completed
+through the free `north` route in 94.478 seconds on its first attempt. Receipts
+confirmed complete reads of the three frozen inputs and matching hashes. Its
+generic maintainability/coverage recommendations lacked a concrete location,
+reproducible concern or proposed correction, so independent substantive
+acceptance was withheld. Successful transport and complete reads do not
+establish useful review quality.
+
 Telegram supersession tests cover actual API acknowledgement, recipient
 binding, all-or-nothing validation, idempotent repetition, no replay, and the
 preservation of original uncertain events. A replacement acknowledgement never

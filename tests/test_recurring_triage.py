@@ -126,7 +126,7 @@ class CompactTriageSyncTests(unittest.TestCase):
         self.assertEqual(archive.read_bytes(), original)
         self.assertEqual(len(list(archive.parent.glob('*.json'))), 2)
 
-    def test_host_facts_are_recomputed_and_precede_unverified_model_summary(self):
+    def test_host_facts_are_recomputed_without_republishing_unverified_model_summary(self):
         job = self.prepare_compact()
         def execute(spec, model, context):
             recurring_tasks._capture_inputs(spec['task'], context['directory'])
@@ -140,8 +140,13 @@ class CompactTriageSyncTests(unittest.TestCase):
         self.assertIsNone(facts['open_scanning_count'])
         self.assertFalse(facts['narrative_verified'])
         summary = recurring_service.summarize_run({'state':'succeeded','result':result})
-        self.assertLess(summary.index('Code scanning: unknown'), summary.index('No open scanning findings'))
-        self.assertIn('requires verification', summary)
+        self.assertIn('Code scanning: unknown', summary)
+        self.assertIn('Failed 0; cancelled 1', summary)
+        self.assertNotIn('No open scanning findings', summary)
+        self.assertNotIn('one failed workflow', summary)
+        self.assertIn('Model draft retained locally', summary)
+        self.assertIn('require separate review', summary)
+        self.assertEqual(result['report']['summary'], 'No open scanning findings; one failed workflow.')
 
     def test_modified_frozen_input_never_creates_host_facts(self):
         job = self.prepare_compact()
