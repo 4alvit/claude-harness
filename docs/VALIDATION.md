@@ -1,5 +1,118 @@
 # Validation records
 
+## 2026-10-24 — beta.4 source-preview revalidation
+
+Two independent agents rechecked the provider discovery implementation,
+operator examples, source provenance and diagrams without finding a new
+runtime defect. A third agent audited the queued CI jobs and their actual
+runner configuration; the shared-runner owner chat independently corroborated
+the infrastructure diagnosis. This follow-up changes release documentation, troubleshooting and isolation
+of four runner cases and browser readiness fixtures, not runtime behavior or
+dependencies.
+
+The source-preview candidate was built from signed commit
+`eb1023a5f5eec1f0c17331b49c7532d5b6ec0336`, verified with the trusted packaging
+tool and extracted into a new directory without `.git`. All **634 source file
+hashes** were recorded before the accepted validation runs. An earlier attempt
+started a test before extraction/hash recording completed; it was interrupted,
+retained separately and excluded from acceptance. Accepted runs use a fresh,
+fully extracted directory.
+
+The extracted native lane ran **710 tests in 151.802 seconds: 701 passed and
+nine optional integrations skipped**, using ordinary Python 3.14.7 without
+importable FCC. Skips were two installed Claude fixtures, one FCC launcher,
+four installed REA fixtures and two Pillow image fixtures. All 634 recorded
+source file hashes matched after this run.
+
+The first full extracted FCC run executed **2,105 tests in 567.523 seconds**
+and ended with **two timeout errors in subcases of one test**, plus nine
+optional skips. The failures were the FIFO and directory variants for
+`instructions/desktop.md` in
+`test_nonregular_required_instructions_fail_without_blocking_or_launching`;
+each exceeded the existing five-second child-process deadline. This run was
+not accepted as a pass. All 634 recorded source hashes still matched.
+
+A bounded diagnostic reproduced both timeouts. Native stack samples and a
+Python traceback with open-call timing located the wait at
+`worker_instructions.py:60`: opening the restored **regular `CLAUDE.md`** with
+`O_NOFOLLOW | O_NONBLOCK`, before reaching the invalid desktop instructions.
+The original test reused one fixture across FIFO, directory and restored-file
+transitions. The four invalid-file cases now use separate test methods and
+fresh fixtures, retaining the five-second deadline and every rejection,
+no-artifact and no-worker assertion. No runtime timeout was increased. This
+removes the incidental path-history dependency; the underlying macOS open
+latency cause remains unproven and arbitrary regular-file opens are not
+claimed to have a hard deadline.
+
+All four isolated cases passed twice (1.115 seconds and 0.965 seconds), and
+an independent review confirmed that no assertion or timeout was weakened.
+Signed test-only commit `5979e1e59a3c1e1a8887a71671a73e0d431da695` was packaged,
+verified and extracted afresh. Its manifest differs from the native-tested
+candidate only in `tests/test_runner.py`. Its changed test methods are not
+selected by the native lane; the five fixture helpers reused by native
+liveness tests are AST-identical. Runtime files and dependencies remain
+byte-identical.
+
+The second full extracted FCC run executed **2,108 tests in 512.812 seconds**.
+All four isolated instruction cases passed. The run still ended with **one
+failure and nine optional skips**: the nested headless browser suite reached
+`Session.frame` immediately after replacing an iframe, before its navigation
+was ready, and correctly received `ORIGIN_DENIED`. That full run is not recorded
+as a pass. Its 634 source hashes remained unchanged. The increased count is
+from splitting one four-subcase test into four methods, not additional feature
+coverage.
+
+A controlled fixture held the replacement iframe response and observed its
+empty initial URL. The origin guard rejected it before loading; after release
+and navigation to the expected fixture URL, the original snapshot was rejected
+as stale with zero dispatches. The browser fixture now waits for its owned
+frame content with a five-second bound before guarded inspection, including
+initial setup. Its replacement case deliberately holds the response and
+asserts the pre-load origin rejection before checking stale identity. No
+production origin check, action replay rule or runtime file changed.
+
+The complete headless/lifecycle Node suite passed **33/33 with no skips in
+2.990 seconds**. Signed fixture-only commit
+`7dca9884c665f9251e091bce70c2e8ffbafc03df` was then packaged and extracted.
+The five affected Python cases passed **in 4.724 seconds with no skips**:
+the headless wrapper (which includes the 33 Node checks) and all four isolated
+instruction cases. Those counts overlap and must not be added. All 634 source
+hashes matched after the extracted checks. Compared with the second full-run
+archive, only `headless/test_headless.mjs` changed.
+
+There was **no third full-suite run after that browser-fixture-only fix**.
+The two failed full-run records remain visible; this is a full-run-plus-focused
+correction record, not a claim that the final commit passed one monolithic
+suite. The nine optional FCC skips were three real LibreOffice conversions,
+five installed REA checks and the live Serena fixture. They remain unqualified.
+Tests ran on Apple Silicon macOS using synthetic/loopback fixtures, including
+installed Chromium and Claude CLI fixtures where enabled; no live provider
+inference was performed by these validation runs. Linux and Windows were not
+qualified here.
+
+Documentation validation checked **139 Markdown files with no issues**, and
+all **14 maintained wiki pages** exported locally. The separate GitHub wiki
+was not published. The existing provider SVGs and runtime assets are unchanged.
+The final release notes and manifest record the documentation-only packaging
+step after these checks and the published source identity.
+
+At the infrastructure audit checkpoint, the exact CI and automation ARC pools
+both had `minRunners: 0` and `maxRunners: 0`. Their listeners and controller were
+healthy, but the pools were parked. NUC had 60m unreserved CPU by requests; the
+CI worker required 700m including runtime overhead. Another repository's
+pending worker also reserved shared quota. Enabling the pool alone would not
+resolve those constraints. Five PR #51 jobs remained queued; older cancelled
+checks in the PR stack require fresh runs after recovery. These are observations
+at the checkpoint, not a permanent capacity estimate or a CI pass.
+
+No runner, quota, placement, workload or installed service was changed.
+`syn` remains excluded. See [queued private CI troubleshooting](TROUBLESHOOTING.md#private-ci-is-queued-rejected-or-using-the-wrong-python-environment)
+and the [beta.4 operator guide](releases/0.1.0-beta.4.md). Retained local logs,
+manifest comparisons and the bounded read-only CI audit are under the
+development checkout's ignored `output/beta4/` directory. Publication and exact
+final source identity belong to the release notes and manifest; this record
+alone does not assert a published, merged or installed release.
+
 ## 2026-10-23 — pinned provider candidate discovery
 
 Three agents separately implemented discovery, reviewed its input and transport
