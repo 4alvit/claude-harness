@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import stat
 import subprocess
@@ -102,18 +103,23 @@ def summarize_run(run, label=None):
         label = run.get('job_id', 'task')
     text = result.get("notification_text") or result.get("summary")
     report = result.get("report")
-    if isinstance(report, dict) and isinstance(report.get("summary"), str):
-        text = "Model triage — requires verification:\n" + report["summary"][:1300]
+    model_report = isinstance(report, dict)
+    draft_notice = "Model draft retained locally; its conclusions require separate review."
+    if model_report:
+        # A label does not make contradictory or instruction-bearing prose safe
+        # to republish. Explicitly reviewed summaries use a separate outbox key.
+        text = draft_notice + "\nNo independently verified finding summary is included."
     if not isinstance(text, str):
         text = "Harness task finished; inspect local retained evidence."
     facts = result.get('host_observations')
     counters = ('workflow_sample_count', 'failed_workflow_count', 'cancelled_workflow_count',
                 'skipped_workflow_count', 'pending_workflow_count', 'action_required_workflow_count')
-    if (isinstance(facts, dict) and facts.get('version') == 1
+    host_facts_valid = (isinstance(facts, dict) and facts.get('version') == 1
             and all(type(facts.get(name)) is int and facts[name] >= 0 for name in counters)
             and facts.get('code_scanning_status') in {'current', 'not_established'}
             and (facts['code_scanning_status'] != 'current'
-                 or type(facts.get('open_scanning_count')) is int and facts['open_scanning_count'] >= 0)):
+                 or type(facts.get('open_scanning_count')) is int and facts['open_scanning_count'] >= 0))
+    if host_facts_valid:
         scanning = (str(facts['open_scanning_count']) + ' open in observed scope'
                     if facts.get('code_scanning_status') == 'current'
                     else 'unknown; current scan was not established')
@@ -125,9 +131,13 @@ def summarize_run(run, label=None):
                     "Scope: metadata only; source code and full history were not reviewed.\n")
         if not facts.get('metadata_current'):
             observed += 'Metadata freshness is not established.\n'
-        text = observed + text
+        text = observed + (draft_notice if model_report else
+                           "No model draft is attached to this result. Inspect the local run before acting.")
+    occurrence = run.get('occurrence_id')
+    reference = ("\nOccurrence: " + occurrence if (model_report or host_facts_valid) and isinstance(occurrence, str)
+                 and re.fullmatch(r'occurrence-[0-9a-f]{32}', occurrence) else "")
     # Results are plain text, never Telegram Markdown/HTML or executable instructions.
-    return (f"Harness · {label} · {run.get('state', 'unknown')}\n" + text)[:1700]
+    return (f"Harness · {label} · {run.get('state', 'unknown')}\n" + text)[:1700 - len(reference)] + reference
 
 
 def run_outcomes(run):

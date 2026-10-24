@@ -3,8 +3,24 @@
 The host can deliver a compact task result to **your private Telegram chat**.
 Delivery is separate from execution and acceptance: a Telegram acknowledgement
 does not prove that a model's answer is correct, tests passed, or a PR merged.
-The scheduler supplies the verified status and retained evidence location; it
+The scheduler supplies the host-owned task status and a safe occurrence reference when available; it
 must not forward raw worker transcripts, credentials, or private source files.
+
+Automatic model-report notifications do not publish the model's narrative,
+even when it is labeled unverified or claims to be accepted. For compact GitHub
+triage, the notice contains only host-recomputed sample counts, scanning
+availability, scope, and a reminder that the draft needs separate review. If
+those facts cannot be verified, the notice only reports that the draft was
+retained and requires review. A failed run without an attached draft does not
+claim that a report exists. The full model report remains in the local run
+record, unchanged. A successful task status means that the bounded task completed;
+it does not mean the repository is healthy or that the draft is correct.
+
+To inspect an occurrence, use `harness-schedule --state-dir
+/ABSOLUTE/PRIVATE/schedules runs --limit 20` or the corresponding local run
+artifacts. Host-generated GitHub maintenance and social-change notices keep
+their existing content. Independently reviewed advice can be sent separately
+using the explicit reviewed-summary workflow below.
 
 `lib/telegram_delivery.py` uses Python's standard library. The token remains in
 a private file, outside worker inputs and Git. The outbox stores a summary and
@@ -91,9 +107,14 @@ python3 lib/telegram_delivery.py \
 ```
 
 To queue a reviewed summary, save it as a private UTF-8 file and use `enqueue
---key STABLE_RUN_ID --text-file /ABSOLUTE/PRIVATE/summary.txt`. Then run `flush
+--key reviewed:OCCURRENCE_ID:REVISION --text-file /ABSOLUTE/PRIVATE/summary.txt`.
+Identify the source occurrence and distinguish verified facts from remaining
+proposals in that text. This is a separate host-reviewed message, not permission
+to mark the stored model report accepted. Then run `flush
 --limit 5` with the same global options. The scheduler uses its persisted run ID
-as the stable key. Duplicate keys with changed text or destinations are rejected.
+as the stable automatic-message key; do not reuse that key for reviewed advice.
+Duplicate keys with changed text or destinations are rejected. Existing outbox
+entries and receipts are not rewritten when notification wording changes.
 Messages are plain text, at most 4,000 UTF-16 units, with link previews disabled.
 Long reports remain in the local run artifacts; send a concise summary and a
 useful reference. This implementation does not upload source files or attachments.
