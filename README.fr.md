@@ -27,6 +27,8 @@ L’[intégration facultative ARTEMIS pour Android](docs/ARTEMIS.md) ajoute `mob
 
 [Observations compactes et validation des actions du navigateur](docs/BROWSER_EFFICIENCY.md) : identité du DOM, disponibilité et vérification indépendante (référence en anglais).
 
+[Fournisseurs candidats](docs/PROVIDER_CANDIDATES.md) : catalogue hors ligne, mises à jour avec vérification de la source et évaluation avant activation (guide en anglais).
+
 ## Pour commencer
 
 - **Voir la progression et les tentatives limitées ?** Utilisez la [console des tâches](docs/CONSOLE.md) (guide en anglais).

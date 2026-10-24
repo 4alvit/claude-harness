@@ -35,3 +35,4 @@ See [wiki maintenance and export](../WIKI.md) before publishing a separate copy.
 - [Local GGUF import and rollback](../LOCAL_MODELS.md): exact artifact selection and separate model verification.
 
 - [Browser efficiency](../BROWSER_EFFICIENCY.md): compact snapshots, exact DOM identity and bounded readiness.
+- [Provider candidates](../PROVIDER_CANDIDATES.md): pinned discovery data, qualification and an inventory chart.

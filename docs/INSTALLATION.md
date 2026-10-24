@@ -15,6 +15,11 @@ The [runtime/operations guide](OPERATIONS_AND_RUNTIME.md) covers the bundled
 host CLIs, result-panel build, per-client runtime verification and the first
 upgrade to compatibility fencing. No PhreshOS dependency is installed.
 
+The [provider candidate catalog](PROVIDER_CANDIDATES.md) is a standalone Python
+host command included with the source. It needs no provider package, API key or
+FCC installation. Keep its bundled catalog and source metadata with the checkout;
+candidate discovery does not configure an inference backend.
+
 ## Choose the execution backend
 
 For an optional, separate OmniRoute experiment in FCC mode, follow

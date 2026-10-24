@@ -12,7 +12,7 @@ exec "$task_python" -m unittest "$@" \
   test_repository_research test_learning_review test_skills test_coordinator_campaigns \
   test_local_model_policy test_local_model_runtime test_local_model_lifecycle test_local_model_import test_local_fcc_registration \
   test_scrcpy_runtime \
-  test_unorouter_pilot test_temporary_model_policy test_temporary_model_cli \
+  test_unorouter_pilot test_provider_discovery test_temporary_model_policy test_temporary_model_cli \
   test_liveness_store test_run_liveness test_harness_retry test_runner_liveness test_harness_console \
   test_report_completion test_report_completion_review \
   test_rea_extended_integration test_rea_extended test_rea_transport test_rea_prompts \

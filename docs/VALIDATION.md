@@ -1,5 +1,68 @@
 # Validation records
 
+## 2026-10-23 — pinned provider candidate discovery
+
+Three agents separately implemented discovery, reviewed its input and transport
+boundaries, and prepared the provider analysis and diagrams. The change starts
+from harness `6b3c2c03a871d9f16822ddd64478e9077183ee1c` and adopts only the
+CC0 data and license from `mnfst/awesome-free-llm-apis` at
+`639807877a43bb85b34348ccf7146d7376fc75eb`. No upstream executable, workflow or
+agent skill was installed. See [the guide and source record](PROVIDER_CANDIDATES.md).
+
+The raw 50,068-byte catalog matches SHA-256
+`368969e6647125d4ebbdccd832e078388425fe4f5c68304ff8d580240e9edceb`.
+Independent counts establish **17 providers, 134 rows, 128 exact-ID entries
+and six aggregate rows**. These are stored catalog entries, not independently
+qualified models. No provider request, credential activation or inference
+route change was performed.
+
+All **29 focused discovery tests passed in 0.729 seconds** on ordinary Python
+3.14.7 with no importable `free_claude_code`. They cover strict JSON and schema
+validation, duplicate identities, bounded pagination, source hashes, regular
+files, candidate-only outputs, synthetic credential canaries, exact registry
+overlap without runtime imports, HTTP framing/truncation/redirect rejection,
+the parent deadline, and atomic publication without replacement. Network seams
+are mocked and unmocked downloads are blocked. During development, one
+intermediate test run reached the fixed public GitHub data URL while the mock
+seam was being renamed; no model endpoint was contacted. The final offline
+tests include a guard against repeating that mistake.
+
+An explicit live metadata fetch separately retrieved the pinned GitHub JSON.
+The saved snapshot's raw bytes matched the shipped catalog and expected hash;
+the file mode was `0600`. Listing that snapshot returned the same candidate
+records as the bundled source. Plain-Python list/inspect commands also passed.
+This validates the catalog transport, not provider availability or model quality.
+
+The native-only suite ran **710 tests in 127.606 seconds: 701 passed and nine
+optional integrations skipped**. The skips were two installed Claude CLI
+fixtures, one installed FCC launcher fixture, four installed REA fixtures and
+two Pillow-dependent image fixtures. This lane deliberately used ordinary
+Python without FCC. The focused discovery cases are included in the native
+total, not additional coverage. Source, test, script, policy and data hashes
+matched before and after the run across all **416 recorded files**.
+
+The full FCC fixture suite then ran **2,105 tests in 545.091 seconds: 2,096
+passed and nine optional integrations skipped**. This run enabled the installed
+headless browser and Claude CLI loopback fixtures. Its skips were three real
+LibreOffice conversions, five installed REA checks and the live Serena fixture.
+Those integrations remain unqualified. The discovery and native cases overlap
+this suite; the totals must not be added together. All 416 recorded file hashes
+still matched after completion. Logs and local verification artifacts are kept
+in the development checkout's ignored `output/provider-candidates/` directory.
+
+The two accessible SVGs were regenerated deterministically from the pinned
+catalog, rendered in Chromium and visually inspected. Their inventory labels
+match the raw data, and no text extends outside the view box. Documentation
+validation checked **138 Markdown files with no issues**. Export of all
+**14 maintained wiki pages** succeeded with links to this feature branch;
+the export was not published to the separate GitHub wiki.
+
+No JavaScript, dependency lock, worker instruction or runtime model registry
+changed. The catalog is host-side data and is never injected into worker
+startup context. The installed checkout and running services were not upgraded;
+Linux and Windows operation and live model task acceptance are not established
+by these macOS checks. Local results are separate from remote CI and merge status.
+
 ## 2026-10-23 — Jev-inspired browser observations and identity guards
 
 Three agents reviewed `browser-use/jev-ultrafast` at

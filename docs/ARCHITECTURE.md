@@ -131,6 +131,21 @@ retained evidence. See [context budgets](CONTEXT_BUDGET.md) and
 The [measured UI payload comparison](UI_PERFORMANCE.md) records the initial
 bundle cost separately from the optional locale catalog.
 
+## Provider discovery and runtime admission
+
+The optional `bin/provider-candidates` command reads a separately pinned data
+catalog on the host. It exposes source provenance, bounded discovery results and
+qualification gaps. Provider descriptions, model IDs, capacities and quota text
+are third-party claims; they cannot modify the reviewed runtime registry or
+authorize a model request.
+
+Discovery has no link to worker startup instructions, MCP tool catalogs or
+Workbench assets. An explicitly fetched catalog remains a candidate source
+until the operator selects it for inspection. Provider-specific protocol tests,
+current account/pricing checks and independently accepted tasks are separate
+steps. See [provider candidates](PROVIDER_CANDIDATES.md) for the process diagram,
+inventory and source-maintenance contract.
+
 ## Browser observation and action identity
 
 The Chrome extension offers full reading and an optional compact viewport view
