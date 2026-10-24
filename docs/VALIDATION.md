@@ -120,6 +120,14 @@ model. The `omni` fallback passed a synthetic tool round-trip in 7.779 seconds
 (HTTP 200; receipt `probe-f1de526f076ade95`). No source-review quality claim is
 made from that probe.
 
+The factory now accepts an optional `max_turns` policy. Its default of eight
+preserves old job identities; the reviewed v3 policy uses 12 while retaining
+180-second attempt and 1,800-second occurrence limits. Generic task guidance
+also asks workers to reuse retrieved evidence, preserve unknowns, and repair
+invalid report fields without restarting analysis. These changes passed
+85 focused tests in 4.022 seconds and the 142-file documentation check. This is
+an explicit policy revision, not a claim that longer budgets guarantee accuracy.
+
 ## 2026-10-24 — beta.4 source-preview revalidation
 
 Two independent agents rechecked the provider discovery implementation,

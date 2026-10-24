@@ -253,12 +253,13 @@ Create a private policy file with the actual inventory schedule ID:
 ```json
 {
   "github_job_id": "SCHEDULE_ID",
-  "generation": "v1",
+  "generation": "v3",
   "models": [
     {"backend": "fcc", "model": "north"},
     {"backend": "fcc", "model": "omni"}
   ],
   "interval_seconds": 86400,
+  "max_turns": 12,
   "enabled": true
 }
 ```
@@ -268,7 +269,8 @@ Use it once with `python3 bin/harness-project-reviews --state-dir
 inputs and discover new repositories on later ticks, add
 `--project-reviews-config /ABSOLUTE/PRIVATE/reviews.json` when installing the
 schedule service. Existing job policy is immutable. To rotate the model chain or change the
-review interval, stop the timer, update `models` or `interval_seconds` in the
+review interval or turn limit, stop the timer, update `models`, `interval_seconds`
+or `max_turns` in the
 same policy file, and advance `generation` (for example, from `v1` to `v2`). Keep
 the same `github_job_id`, then run `harness-project-reviews` once and inspect the
 result before restarting the timer. A successful synchronization creates the
@@ -296,8 +298,15 @@ not silently resume paused jobs: resume them explicitly after review.
 Observation quality flags distinguish freshly collected metadata from retained
 unavailable sections; the inventory attempt timestamp alone is not freshness.
 
-Each repository review allows three attempts, 180 seconds per attempt, 1,800
-seconds total and eight worker turns. Evidence is limited to 512 KiB per
+Each repository review allows three attempts, 180 seconds per attempt and 1,800
+seconds total. Optional `max_turns` sets the worker turn limit to an integer from
+1 to 100; it defaults to eight, preserving existing factory policies exactly.
+The example uses 12 turns to allow evidence retrieval and report correction.
+Changing the limit requires a new `generation`; increasing it does not extend
+the time budgets or relax report validation. Workers are reminded to reuse
+evidence already read, treat unobserved information as unknown, and correct
+invalid report fields using validation feedback instead of restarting analysis.
+Evidence is limited to 512 KiB per
 repository. This is a bounded first assessment rather than an exhaustive audit.
 Inspect the retained report before creating a scoped implementation/review
 workflow. Telegram labels these model conclusions as requiring verification.

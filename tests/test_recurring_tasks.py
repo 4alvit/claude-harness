@@ -457,6 +457,7 @@ result={'status':'completed','task_outcome':'succeeded','worker_report':{'outcom
 ''')
         (self.base / "source.txt").write_text("A fixture source.")
         self.spec["task"]["input_files"] = ["source.txt"]
+        self.spec["task"]["max_turns"] = 12
         identifier = self.store.create(self.spec, "contract")["job_id"]
         with mock.patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "synthetic-secret", "TG_BOT_TOKEN": "another-synthetic-secret", "TG_CHAT_ID": "123", "GH_TOKEN": "synthetic-gh-token", "GITHUB_TOKEN": "synthetic-github-token", "GH_CONFIG_DIR": "/synthetic/private-gh"}):
             result = self.store.tick(identifier)
@@ -468,6 +469,11 @@ result={'status':'completed','task_outcome':'succeeded','worker_report':{'outcom
         self.assertEqual(tools, scheduler.EVIDENCE_TOOLS)
         self.assertNotIn("Bash", tools)
         self.assertEqual(args[args.index("--profile") + 1], "evidence")
+        self.assertEqual(args[args.index("--max-turns") + 1], "12")
+        prompt = Path(args[args.index("--task-file") + 1]).read_text()
+        self.assertIn("Avoid repeating searches of evidence already read.", prompt)
+        self.assertIn("Unknown or unobserved information is not evidence of absence.", prompt)
+        self.assertIn("correct the reported fields using the validation feedback and retained evidence", prompt)
         self.assertEqual(result["run"]["result"]["model_selection"], {"model": "omni"})
         self.assertIn("harness_run_id", result["run"]["result"])
         self.assertFalse(result["run"]["result"]["independently_accepted"])
