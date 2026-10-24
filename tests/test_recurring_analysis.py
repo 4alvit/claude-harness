@@ -98,9 +98,61 @@ class ReviewSyncTests(unittest.TestCase):
         reviews=[r for r in self.store.list() if r['kind']=='model-analysis']
         key='github-review-'+hashlib.sha256((self.job['job_id']+':fixture/one').encode()).hexdigest()
         self.assertEqual(reviews[0]['job_key'],key)
-        policy=json.loads(self.config.read_text());policy['generation']='v1';self.config.write_text(json.dumps(policy))
+        original_spec=self.store.specification(reviews[0]['job_id'])
+        self.assertEqual(original_spec['task']['max_turns'],8)
+        policy=json.loads(self.config.read_text());policy.update(generation='v1',max_turns=8);self.config.write_text(json.dumps(policy))
         sync_reviews(self.store,self.config)
         self.assertEqual([r['job_id'] for r in self.store.list() if r['kind']=='model-analysis'],[reviews[0]['job_id']])
+        self.assertEqual(self.store.specification(reviews[0]['job_id']),original_spec)
+
+    def test_changed_turn_limit_requires_generation_and_preserves_old_policy(self):
+        self.snapshot({'fixture/one':{}});sync_reviews(self.store,self.config)
+        original=self.store.list()
+        old=next(r for r in original if r['kind']=='model-analysis')
+        evidence=self.store.state_dir/'project-reviews'/self.job['job_id']/'fixture/one/github-evidence.json'
+        before=evidence.read_bytes()
+        self.snapshot({'fixture/one':{'stars':999}})
+        policy=json.loads(self.config.read_text());policy['max_turns']=12
+        self.config.write_text(json.dumps(policy))
+        with self.assertRaisesRegex(ValueError,'requires a new generation'):
+            sync_reviews(self.store,self.config)
+        self.assertEqual(evidence.read_bytes(),before)
+        self.assertEqual(self.store.list(),original)
+        policy['generation']='v3';self.config.write_text(json.dumps(policy))
+        result=sync_reviews(self.store,self.config)
+        self.assertEqual(result['retired_jobs'],1)
+        self.assertFalse(self.store.status(old['job_id'])['enabled'])
+        self.assertEqual(self.store.specification(old['job_id'])['task']['max_turns'],8)
+        new=next(r for r in self.store.list() if r['kind']=='model-analysis' and r['enabled'])
+        self.assertEqual(self.store.specification(new['job_id'])['task']['max_turns'],12)
+
+    def test_invalid_turn_limit_fails_before_evidence_or_jobs_change(self):
+        self.snapshot({'fixture/one':{}})
+        original=json.loads(self.config.read_text())
+        invalid=(0,101,-1,True,False,1.5,'12',None)
+        for limit in invalid:
+            with self.subTest(limit=limit,existing=False):
+                self.config.write_text(json.dumps({**original,'max_turns':limit}))
+                with self.assertRaises(ValueError):sync_reviews(self.store,self.config)
+                self.assertFalse((self.store.state_dir/'project-reviews').exists())
+                self.assertEqual(len(self.store.list()),1)
+        self.config.write_text(json.dumps(original));sync_reviews(self.store,self.config)
+        jobs=self.store.list()
+        evidence=self.store.state_dir/'project-reviews'/self.job['job_id']/'fixture/one/github-evidence.json'
+        before=evidence.read_bytes()
+        self.snapshot({'fixture/one':{'stars':999}})
+        for limit in invalid:
+            with self.subTest(limit=limit,existing=True):
+                self.config.write_text(json.dumps({**original,'generation':'v3','max_turns':limit}))
+                with self.assertRaises(ValueError):sync_reviews(self.store,self.config)
+                self.assertEqual(evidence.read_bytes(),before)
+                self.assertEqual(self.store.list(),jobs)
+        for limit in (1,100):
+            with self.subTest(limit=limit):
+                self.config.write_text(json.dumps({**original,'generation':f'turns-{limit}','max_turns':limit}))
+                sync_reviews(self.store,self.config)
+                new=next(r for r in self.store.list() if r['kind']=='model-analysis' and r['enabled'])
+                self.assertEqual(self.store.specification(new['job_id'])['task']['max_turns'],limit)
 
     def test_new_generation_changes_models_without_resetting_inventory_or_old_history(self):
         self.snapshot({'fixture/one':{},'fixture/two':{}})

@@ -40,7 +40,8 @@ def _write(path, value):
 
 def _review_spec(config, directory):
     return {'kind': 'model-analysis', 'interval_seconds': config['interval_seconds'],
-            'task': {'prompt': PROMPT, 'workdir': str(directory), 'input_files': ['github-evidence.json'], 'max_turns': 8},
+            'task': {'prompt': PROMPT, 'workdir': str(directory), 'input_files': ['github-evidence.json'],
+                     'max_turns': config.get('max_turns', 8)},
             'models': config['models'], 'max_attempts': 3, 'attempt_timeout_seconds': 180,
             'total_timeout_seconds': 1800, 'backoff_seconds': 30, 'enabled': True}
 
@@ -71,7 +72,7 @@ def sync_reviews(store, config_path):
     """Policy is host-owned; remote text never determines routes or commands."""
     config = read_json(config_path)
     required = {'github_job_id', 'models', 'interval_seconds', 'enabled'}
-    if (not isinstance(config, dict) or not required <= set(config) or set(config) - required - {'generation'}
+    if (not isinstance(config, dict) or not required <= set(config) or set(config) - required - {'generation', 'max_turns'}
             or type(config['enabled']) is not bool):
         raise ValueError('Invalid project review policy')
     generation = config.get('generation', 'v1')
