@@ -6,6 +6,22 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — recurring maintenance and Telegram
+
+- Add persistent recurring host jobs with per-occurrence budgets, frozen input
+  snapshots, explicit model chains, bounded retry delays and uncertainty stops.
+- Add macOS launchd and Linux user-systemd timer installation without adding
+  worker context, JavaScript or a runtime dependency.
+- Observe GitHub repository/issue/CI/security state and star/fork/follower changes;
+  optionally approve and merge verified same-source Renovate pin updates with
+  current revision, check and review gates.
+- Add private, durable Telegram delivery with deduplication, confirmed message
+  IDs, rate-limit backoff and separate recovery for uncertain sends.
+- Verify owned process-group cleanup for runners carrying lifetime leases;
+  test actual native-runner completion and model switching with local fixtures.
+- See [recurring tasks](docs/RECURRING_TASKS.md),
+  [GitHub maintenance](docs/GITHUB_MAINTENANCE.md) and [Telegram](docs/TELEGRAM.md).
+
 ## 0.1.0-beta.4 — source preview preparation (2026-10-24)
 
 - Collect the reviewed changes below in a versioned source preview, with a
