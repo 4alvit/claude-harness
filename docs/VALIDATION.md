@@ -1,5 +1,59 @@
 # Validation records
 
+## 2026-10-24 — recurring maintenance and Telegram delivery
+
+Three collaborating reviewers covered durable task reservations, bounded model
+fallback, uncertain process cleanup, GitHub write reconciliation, Telegram
+acknowledgements, source scope, stale evidence and timer delivery. The source
+baseline passed **842 native tests in 108.600 seconds** (833 passed, nine
+optional skips) and **2,240 FCC tests in 475.461 seconds** (2,231 passed, nine
+optional skips). Recorded hashes of all 656 source files were unchanged across
+both accepted runs. FCC coverage included the installed Claude CLI, isolated
+FCC launch/liveness checks and real local headless-browser fixtures; skipped
+integrations were three LibreOffice conversions, five installed REA cases and
+one live Serena/language-server case. Earlier interrupted or source-drift runs
+are retained separately and are not counted as acceptance.
+
+Post-suite review added priority for due retries over new model jobs (while
+keeping the GitHub inventory first), per-event social notices, and same-inventory
+host-action evidence for project triage. These deltas receive focused regression
+checks. The final focused run passed **139 tests in 4.911 seconds**, including
+two real-store regressions retaining social events across unsuccessful attempts
+and a later quiet retry. The full-suite totals above describe the frozen
+baseline, not a claim that the later deltas were included in that full run.
+The documentation checker found zero issues across 142 Markdown files.
+
+The read-only live pilot collected **104 active repositories**, used 382 GitHub
+API requests and reported no unavailable sections. The production owner policy
+uses `4alvit`, `victron-venus`, `open-ott-play` (the verified organization meant
+by “ottplay”) and `ha-homelab`, including two archived repositories: **106 total**.
+Its first occurrence collected metadata for all 106 using 512 requests, found
+23 Renovate candidates and two open selected code-scanning alerts. The count
+of 124 failed workflow/branch observations includes historical branches and
+is not a count of failing current default branches or source audits.
+
+The typed adapter approved and merged `ha-homelab/scripts#25` in an isolated
+live pilot and `ha-homelab/automations#52` in the first production occurrence.
+Both branch cleanup results were `already_absent`. The latter occurrence also
+had a subsequent read failure for `victron-venus/inverter-dashboard`; it was
+correctly recorded **failed**, with the successful merge receipt preserved and
+without replaying the whole occurrence. A separate read-only recheck succeeded
+and found PR #312 blocked by review/CI, rather than eligible to merge. No failed
+record was rewritten as successful.
+
+The host factory materialized **106 separate daily metadata-review jobs** and
+one six-hour GitHub maintenance job. Model triage uses the explicit free-model
+chain `north` then `nemotron`; reports remain proposals requiring independent
+verification. A confirmed private Telegram chat acknowledged the synthetic
+setup message (message ID 606). Credential values and private chat configuration
+remain outside version control.
+
+A colorful SVG diagram was rendered and visually checked. New functionality
+adds no JavaScript and no default worker startup prompt. The local deployment
+uses an explicitly reviewed feature preview stacked on PR #51; queued private
+CI is not counted as passed, and disabled MCP clients still need reconnection
+before their own live transport can be claimed as tested.
+
 ## 2026-10-24 — beta.4 source-preview revalidation
 
 Two independent agents rechecked the provider discovery implementation,

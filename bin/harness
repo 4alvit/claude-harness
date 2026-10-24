@@ -1110,7 +1110,7 @@ def run_task(args: argparse.Namespace) -> int:
                     liveness_store.seal_run(run_id, liveness_nonce, root=ROOT)
                 except (OSError, ValueError):
                     seal_failed = True
-            metadata["cleanup"] = terminate_group(process, verify=liveness_enabled)
+            metadata["cleanup"] = terminate_group(process, verify=liveness_enabled or bool(inherited_fds))
             if seal_failed:
                 metadata["cleanup"].update(cleanup_complete=False, reason="liveness_seal_failed")
 

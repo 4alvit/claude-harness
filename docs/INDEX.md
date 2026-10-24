@@ -232,3 +232,5 @@ Private `.runs`, `.state`, `runs` and external `output` references in validation
 documents identify local historical evidence. They are not missing installation
 files and are not distributed by a Git clone. A checked source link or successful
 fixture run does not reproduce those live observations automatically.
+
+- [Recurring tasks and model fallback](RECURRING_TASKS.md): local timers, frozen analysis inputs, bounded retries and durable Telegram delivery.

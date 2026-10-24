@@ -293,3 +293,5 @@ im Clone fehlenden Installationsdateien.
 ## CI-Runner auswählen
 
 Siehe [RUNNERS.md](RUNNERS.md) für den Wechsel zwischen GitHub-hosted und kurzlebigen self-hosted Runnern, die Prüfung und die Stilllegung alter Runner.
+
+- [Wiederkehrende Aufgaben, Modellwechsel und Telegram-Zustellung](docs/RECURRING_TASKS.md)
