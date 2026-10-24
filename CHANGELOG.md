@@ -10,7 +10,9 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 
 - Add opt-in compact repository triage with immutable full-source receipts,
   separate failure/cancellation/skipping counts and host-verified observations
-  shown before unverified model advice. Unknown scanning remains unknown.
+  in automatic notices. Unknown scanning remains unknown. Keep model advice in
+  the retained draft until separate review rather than republishing unverified
+  conclusions in Telegram.
 - Allow uncertain Telegram notices to be superseded by an API-acknowledged
   summary for the same recipient, preserving original uncertainty and history.
 - Add a read-only backup planner that verifies narrow reproducible exclusions
