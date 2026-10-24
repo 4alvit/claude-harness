@@ -892,3 +892,11 @@ temporary-model lease and a matching running proxy. See [console setup and
 examples](CONSOLE.md). For existing installations, install the runner, console,
 retry controller and liveness store from one tested revision using the normal
 upgrade procedure; copying only the launcher is insufficient.
+
+## Optional recurring task service
+
+[Recurring tasks](RECURRING_TASKS.md) adds a separate host store and optional
+macOS launchd/Linux user-systemd timer. Create a reviewed job, test one occurrence,
+and then install the timer with explicit store and optional Telegram config paths.
+Keep credentials in private files, not service environment blocks. Stop this timer
+as well as Workbench and MCP clients before changing its recorded checkout.

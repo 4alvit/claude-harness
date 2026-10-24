@@ -220,3 +220,15 @@ Run `python3 scripts/docs.py render` to regenerate the tracked SVGs, then
 entry points. Sources are ordinary Python/SVG, with no graphics package, CDN or
 runtime dependency. Review changed labels against the implementation; a diagram
 is explanatory documentation, not an executable policy.
+
+## Recurring host maintenance
+
+The optional [schedule store](RECURRING_TASKS.md) owns immutable job policy,
+occurrence deadlines, attempt reservations and frozen evidence snapshots. Its
+process lease prevents overlapping host executions. The existing runner still
+validates each selected backend/model and emits the result evidence. A separate
+GitHub adapter performs typed API operations under revision/check/review gates;
+model output is never interpreted as a shell command or merge authorization.
+Completion-order sequence numbers feed a durable Telegram outbox. Delivery
+acknowledgements and retries never change task acceptance or repeat remote writes.
+All components are host-only Python; no worker startup prompt or UI bundle grows.

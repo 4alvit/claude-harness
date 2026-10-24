@@ -1233,3 +1233,13 @@ for disabling access and handling address changes.
   true quote can fail the contract too. Do not describe every mismatch as a
   fabricated fact. All attempts, including process/report errors, remain in the
   evaluation output directory.
+
+## Recurring task or Telegram delivery stops
+
+Inspect `harness-schedule status`, the occurrence attempts and the service logs.
+A retry wait preserves its original deadline; an uncertain occurrence deliberately
+disables new work until inspected. An idle timer does not mean a model is running.
+Telegram delivery is separate: a confirmed message ID establishes receipt by the
+Telegram API; a timeout does not establish failure. Reconcile the original outbox
+entry instead of repeating the task. See [recurring tasks](RECURRING_TASKS.md) and
+[Telegram recovery](TELEGRAM.md).
