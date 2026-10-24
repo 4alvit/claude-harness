@@ -394,10 +394,13 @@ class RecurringStore:
         # Persist presentation identity once. Never re-label old completions at
         # delivery time: their outbox key may already bind the original bytes.
         result = {key: value for key, value in result.items()
-                  if key not in {"host_task_label", "host_task_label_version"}}
+                  if key not in {"host_task_label", "host_task_label_version", "host_observations"}}
         label = self._notification_label(db, row)
         if label is not None:
             result.update(host_task_label=label, host_task_label_version=1)
+            observed = _host_observations(row['spec']['task'], self.state_dir / row['job_id'] / run_id, label)
+            if observed is not None:
+                result['host_observations'] = observed
         state = result["status"]
         if state == "retryable_failure":
             state = "failed" if result["replay_safe"] else "uncertain"
@@ -549,6 +552,45 @@ def _capture_inputs(task, directory):
     manifest = {"files": files, "task_sha256": _digest(task), "total_bytes": total}
     _write_new(manifest_path, _json(manifest).encode())
     return target, manifest
+
+
+def _host_observations(task, directory, repository):
+    """Recompute factory facts from retained host sources, never worker prose."""
+    from recurring_analysis import TRIAGE_PROMPT, compact_triage, _encoded_source
+    if task.get('prompt') != TRIAGE_PROMPT or task.get('input_files') != ['github-evidence.json']:
+        return None
+    try:
+        manifest = read_json(directory / 'input-manifest.json')
+        raw = _read(directory / 'input/github-evidence.json')
+        if (manifest['task_sha256'] != _digest(task)
+                or manifest['files'] != {'github-evidence.json': hashlib.sha256(raw).hexdigest()}):
+            return None
+        document = json.loads(raw)
+        digest = document['source_document_sha256']
+        if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
+            return None
+        path = Path(task['workdir']).parents[1] / '.sources' / (digest + '.json')
+        if any(part.is_symlink() for part in (path, *path.parents)):
+            return None
+        envelope = read_json(path)
+        if hashlib.sha256(_encoded_source(envelope)).hexdigest() != digest:
+            return None
+        expected = compact_triage(envelope['document'], events=envelope['events'], baseline=envelope['baseline'])
+        if expected != document or document['repository'] != repository:
+            return None
+        workflows, scanning = document['workflow_observations'], document['code_scanning']
+        return {'version': 1, 'scope': 'retained_github_metadata_sample',
+                'input_sha256': hashlib.sha256(raw).hexdigest(), 'source_document_sha256': digest,
+                'metadata_current': document['observation_quality']['metadata_current'] is True,
+                'workflow_sample_count': workflows['sample_count'],
+                **{kind + '_workflow_count': workflows[kind]['sample_count'] for kind in
+                   ('failed', 'cancelled', 'skipped', 'pending', 'action_required')},
+                'code_scanning_status': scanning['status'], 'open_scanning_count': scanning['observed_open_count'],
+                'pull_request_count': document['open_pull_requests']['sample_count'],
+                'issue_count': document['issues']['sample_count'],
+                'narrative_verified': False, 'independently_accepted': False}
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return None
 
 
 def _model_attempt(spec, model, context):

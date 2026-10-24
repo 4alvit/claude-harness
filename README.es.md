@@ -293,3 +293,4 @@ que falten en una clonación normal.
 Consulta [RUNNERS.md](RUNNERS.md) para cambiar entre GitHub-hosted y runners self-hosted efímeros, verificar el cambio y retirar los runners anteriores.
 
 - [Tareas periódicas, cambio de modelo y entrega por Telegram](docs/RECURRING_TASKS.md)
+- [Auditoría de archivos seleccionados y segunda revisión independiente](docs/SOURCE_AUDITS.md) — guía en inglés.

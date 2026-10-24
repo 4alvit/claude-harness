@@ -1,5 +1,60 @@
 # Validation records
 
+## 2026-10-24 — compact triage, delivery reconciliation and smaller backups
+
+The first 19 technically successful metadata reports were not independently
+accepted. An initial pattern check flagged 12; subsequent independent review
+of all 19 reports, their original receipts and hash-matched frozen inputs found
+18 needing correction or qualification. Seven reports contained eight direct
+count/name/state contradictions; 15 claimed absent scanning findings without
+current scan evidence. One report was consistent within the frozen metadata
+scope. Pattern matching alone was therefore insufficient. No historical
+reports or acceptance flags were rewritten. The new opt-in `triage-v2` supplies exact host-computed
+counts, separates cancelled/skipped runs from failures, and retains immutable
+full source envelopes. Across 35 retained occurrences the input total fell
+from 374,651 to 176,528 UTF-8 bytes (about 53%); the median fell from 11,211 to
+5,190. This is an input-size measurement, not evidence of improved model accuracy.
+Completion rechecks the frozen input against its source envelope before adding
+host observations to notifications. Model advice remains explicitly unverified.
+
+The integrated native fixture run completed **915 tests in 115.845 seconds**
+(906 passed, nine optional skips), including source-audit preparation, compact
+triage and delivery supersession. The new fixture modules are included in the
+native CI script, not only run manually. No full FCC-suite rerun is claimed for
+this revision. The documentation check covered 143 Markdown files with no issues.
+
+The bounded source-audit helper passed 14 focused tests and independent review.
+Review findings tightened Git replacement-ref handling and bounded streamed
+metadata reads. A separate live free-model source-review attempt
+(`20261024T225055Z-b5ef4e55`) exited without the mandatory structured report;
+it remains unverified, not an accepted source audit. Preparation tests and
+process exit codes are not evidence of model review quality.
+
+Telegram supersession tests cover actual API acknowledgement, recipient
+binding, all-or-nothing validation, idempotent repetition, no replay, and the
+preservation of original uncertain events. A replacement acknowledgement never
+becomes proof that the original notification was delivered.
+
+Independent backup review found and fixed preservation hazards involving Git
+notes/custom refs, symlinked Git metadata, hooks/configuration, inherited Git
+environment overrides and recursive output placement. The tests use small
+fixtures, including real `tar` extraction, rather than copying production
+models. The installed-root read-only preview correctly refuses to omit model
+weights without explicitly verified external restore copies.
+After the integrated native run, a further independent review found that
+custom Git metadata such as `info/attributes` could still be omitted with a
+gateway checkout. The final conservative guard retains unknown metadata,
+modified templates and special files. All **19 backup tests passed in 7.853
+seconds**, including those new regressions, and the reviewer confirmed closure.
+
+The prepared lower-CPU harness runner profile passed 64 profile tests and a
+server-side dry-run. Those checks do not establish live runner readiness or
+capacity. Activation remains subject to the coordinated infrastructure window
+and a fresh aggregate capacity check; pending PR checks are not counted as
+successful CI. Inverter-control's remaining Branch Protection finding describes
+the documented one-review policy; raising it to two with only the author and
+one reviewer available would block ordinary changes.
+
 ## 2026-10-24 — recurring maintenance and Telegram delivery
 
 Three collaborating reviewers covered durable task reservations, bounded model

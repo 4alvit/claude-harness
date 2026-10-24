@@ -683,11 +683,46 @@ That database snapshot alone is not a restorable installation: worktree changes
 and referenced evidence also need a coherent backup. Inspect the actual store
 filenames before invoking external SQLite commands.
 
-For a quiescent, clean primary clone with a real `.git` directory, this Bash example
-archives its local state and Git metadata plus committed source. It does not
-stop clients or workers for you. Preserve any uncommitted/untracked source
-separately first; the example refuses a dirty checkout. Run it only after Step 2
-above is complete:
+Do not archive `.state` blindly: it can contain tens of gigabytes of downloaded
+model weights, a complete gateway checkout, and tokenizer caches. Keep these
+reproducible assets separate from irreplaceable state. `bin/harness-backup-plan`
+prints a manifest without changing files, stopping services, downloading assets,
+or contacting a provider. It excludes only:
+
+- GGUF weight blobs for which you explicitly supply a retained copy **outside**
+  the backed-up clone. Both copies must match the full supplied SHA-256. Custom
+  imported models need their original GGUF or another verified retained copy;
+  their filename or a former download URL alone is insufficient.
+- The pinned OmniRoute checkout, only if its origin/revision match and it has no
+  edited, untracked, ignored, hidden-index, custom-ref/config/hook, unreachable
+  Git-object, or linked-worktree state to preserve. An installed build inside
+  that checkout makes it ineligible; it is kept, not silently discarded.
+- The exact tokenizer files whose hashes and sizes match the pinned registry.
+  Unknown or changed files in the same directory remain included.
+
+The tool keeps model configuration, small manifest/metadata blobs, coordinator
+databases, `.runs`, evidence, Git metadata/stashes, and other state. It does not
+classify arbitrary large files as disposable. When a model lacks a verified
+restore copy, planning identifies it and verification blocks the archive. Use
+`--include-model-weights` only when you deliberately want those weights in this
+backup. This explicit exception prevents silently creating another huge copy.
+
+For a quiescent, clean primary clone with a real `.git` directory, the following
+Bash procedure creates a reviewed manifest, verifies it again immediately before
+archiving, and consumes its exact exclusions. It does not establish quiescence
+for you. Preserve uncommitted/untracked source separately and complete Step 2
+first, including the scheduler, Workbench, external pools, and all their writers.
+Adjust the external-state paths to the actual installation; omit a flag only if
+that component is not configured. A missing configured directory fails final
+verification. Add one `--model-copy` argument per model weight before running:
+
+```text
+--model-copy FULL_64_CHARACTER_SHA256=/absolute/path/to/retained-model.gguf
+```
+
+The retained copy must remain available after the upgrade. This is a compact
+upgrade-state backup, not a self-contained disaster-recovery backup of models.
+Hashing large weights takes time but does not make another copy.
 
 ```bash
 (
@@ -697,16 +732,59 @@ above is complete:
   test -z "$(git status --porcelain)"
   mkdir -p "$HOME/.local/state/claude-harness/backups"
   backup_dir="$(mktemp -d "$HOME/.local/state/claude-harness/backups/upgrade.XXXXXX")"
-  paths=()
-  for item in .git .state .runs runs mcp*.json; do
-    if test -e "$item"; then paths+=("$item"); fi
-  done
-  tar -czf "$backup_dir/private-state.tar.gz" "${paths[@]}"
+  # Add the --model-copy arguments described above to this command.
+  bin/harness-backup-plan create --root "$PWD" \
+    --external-state workbench="$HOME/.local/state/harness-workbench" \
+    --external-state schedules="$HOME/.local/state/claude-harness/schedules" \
+    --external-state schedule-config="$HOME/.config/claude-harness/schedules" \
+    --external-state telegram="$HOME/.config/claude-harness/telegram" \
+    > "$backup_dir/EXCLUDED-REPRODUCIBLE-DATA.json"
+  # Review excluded, retained, and external_state in this JSON first.
+  # Stop here if the declared restore sources or state paths are wrong.
+  bin/harness-backup-plan verify "$backup_dir/EXCLUDED-REPRODUCIBLE-DATA.json" \
+    --output-dir "$backup_dir" \
+    > "$backup_dir/exclusions.txt"
+  python3 - "$backup_dir" <<'PY'
+import json, pathlib, subprocess, sys
+directory = pathlib.Path(sys.argv[1])
+plan = json.loads((directory / "EXCLUDED-REPRODUCIBLE-DATA.json").read_text())
+subprocess.run([
+    "tar", "--exclude-from=" + str(directory / "exclusions.txt"),
+    "-czf", str(directory / "private-state.tar.gz"), *plan["archive_roots"],
+], cwd=plan["root"], check=True)
+for name, state in plan["external_state"].items():
+    subprocess.run([
+        "tar", "-czf", str(directory / (name + "-state.tar.gz")),
+        "-C", state["path"], ".",
+    ], check=True)
+PY
   git archive --output="$backup_dir/source.tar" HEAD
   git rev-parse HEAD > "$backup_dir/source-commit.txt"
   printf 'Private backup: %s\n' "$backup_dir"
 )
 ```
+
+Run `create` as a separate read-only preview first if you need to choose restore
+copies. The final `verify` rehashes files and rechecks source/Git state; a stale
+or edited manifest fails instead of silently enlarging or weakening the backup.
+Keep the manifest with the archives. Never treat its
+`quiescence_verified: false` or `complete_installation_backup: false` fields as
+successful backup certification. Check archive exit statuses and contents, and
+exercise restoration into an isolated location before relying on them.
+
+Preserve the external scheduler's database, occurrences, evidence snapshots,
+reconciliation receipts, Telegram outbox/cursor, and schedule configuration as
+one coherent stopped-state capture. Preserve Telegram configuration/token files
+privately as well. A backup made before these components were installed cannot
+restore their later queues or delivery history. Clearing either store to make an
+old snapshot appear current can replay actions or send duplicate messages.
+
+The October 24, 2026 cleanup removed only verified model copies, the pinned
+gateway source, and tokenizer copies from one old upgrade backup; it preserved
+the restore manifest and irreplaceable state. Its logical size fell from about
+38.2 GB to 136 MB. APFS clones share storage blocks, so the actual free-space gain
+can be much smaller. Measure available disk space separately; archive file sizes
+are not a promise of reclaimed physical space.
 
 An external pool, external source repository or linked worktree needs its
 referenced files and common Git directory backed up too. A worktree's `.git`

@@ -295,3 +295,4 @@ im Clone fehlenden Installationsdateien.
 Siehe [RUNNERS.md](RUNNERS.md) für den Wechsel zwischen GitHub-hosted und kurzlebigen self-hosted Runnern, die Prüfung und die Stilllegung alter Runner.
 
 - [Wiederkehrende Aufgaben, Modellwechsel und Telegram-Zustellung](docs/RECURRING_TASKS.md)
+- [Ausgewählte Quelldateien prüfen und unabhängig gegenprüfen](docs/SOURCE_AUDITS.md) — englische Anleitung.
