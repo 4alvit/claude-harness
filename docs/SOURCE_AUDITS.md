@@ -100,6 +100,43 @@ them. A successful task means a bounded report was delivered, not that the
 code is correct or the findings independently accepted. Verify citations and
 read coverage before acting on the recommendations.
 
+## A process completes without delivering its report
+
+A runner can exit with code `0` and `status: completed` while recording
+`task_outcome: unverified` and the diagnostic `missing_worker_report`. The
+process finished, but the required structured review was not delivered. The
+scheduler does not accept that attempt as successful. Do not substitute its
+stdout prose for `worker_report`, edit the stored outcome, or infer acceptance
+from a complete source read.
+
+Inspect the retained run with `bin/harness status RUN_ID`, then its
+`status.json`, `result.json` and `stdout.jsonl`. A terminal
+`subtype: success`, `stop_reason: end_turn`, and `num_turns` below the configured
+`max_turns` indicate that the model ended before exhausting its turn allowance.
+This differs from a recorded timeout or `error_max_turns`. Increasing the
+timeout or turn limit does not repair that voluntary omission. The source-audit
+prompt and evidence profile already require the reporting tool and tell the
+worker to index each file once and reserve time for reporting.
+
+Check substantive claims independently against the frozen source and scope
+manifest. For example, a statement that a function or test is absent must be
+checked against the actual selected file; reading every byte does not make
+that statement true. Report syntax, coverage receipts and agreement between
+models likewise do not establish that the diagnosis is correct.
+
+Preserve the current occurrence and its configured retry budget. Do not start
+an overlapping review to obtain a report while its next attempt is running.
+The scheduler requires verified worker and local proxy-stream closure before
+a retry; uncertain closure remains a stop condition. After the occurrence is
+terminal and closure is established, an operator can use the explicit
+[report-recovery workflow](RESULTS.md#recovering-a-missing-report-without-repeating-actions)
+with a host-authored manifest and frozen evidence, or prepare a narrower new
+review from independently checked facts. Recovery has its own eligibility and
+evidence checks; it does not replay task actions, replace the original failed
+delivery, or establish independent acceptance. The console's separate
+[report-completion stage](CONSOLE.md#finish-a-report-from-evidence-already-read)
+must not be assumed to run automatically for a scheduler job.
+
 ## Second review
 
 Prepare another package with the same selected source files and a saved first

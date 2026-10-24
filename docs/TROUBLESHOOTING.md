@@ -158,6 +158,26 @@ automation pool will not consume jobs targeting the CI pool. After recovery,
 rerun cancelled or expired checks for the current commit; old queued summaries
 do not replace those checks, including checks on stacked PR dependencies.
 
+A large shared profile is not evidence of this application's minimum memory.
+The October 24 audit traced 13/16 GiB to a shared runner/Docker allowance; an
+older harness revision completed three jobs at 2/4 GiB with Docker disabled.
+That historical run does not qualify today's gVisor and browser lanes. The
+agreed first **unqualified measurement candidate** is the existing standard
+3 GiB request / 6 GiB limit, with a 2 GiB guest tmpfs cap and one worker.
+Keep the current pool/defaults unchanged until the owner prepares the image,
+rechecks capacity and approves the bounded qualification window.
+
+Measure cold and warm runs of both native Python versions, the full fixture
+lane, and every required browser engine. Record source/image digests, job and
+Pod/container identity, cgroup usage and event deltas, restarts and tmpfs
+occupancy. Include runtime overhead and a host reserve in admission; for the
+reviewed 6 GiB candidate, 128 MiB overhead plus 2 GiB reserve requires 8.125 GiB
+of available headroom. The tmpfs cap is not preallocated RAM, but occupied
+pages count toward the worker's memory. If the kernel lacks `memory.peak`,
+describe the maximum sampled usage as a sample, not an exact peak. An OOM,
+pressure event, missing lane or failed test with an unknown cause is not a
+successful qualification. See the [validation record](VALIDATION.md).
+
 Do not repair queuing by adding `ubuntu-latest`, selecting an unapproved
 machine, changing to `CI_RUNNER_MODE=github`, or widening runner visibility.
 This workflow intentionally has no hosted fallback. After correcting approved

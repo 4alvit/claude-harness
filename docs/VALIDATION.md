@@ -2,6 +2,17 @@
 
 ## 2026-10-24 — compact triage, delivery reconciliation and smaller backups
 
+CI review found an obsolete assertion requiring exactly 20 Workbench browser
+scenarios even though the suite now registers 34. Acceptance now compares the
+registered identities, starts, outcomes, final Node plan and successful runner
+summary. Eleven event-stream fixtures cover valid growth, omissions, duplicate
+identities, skipped/cancelled work and cleanup failures; they run through the
+existing Python CI gate tests. All seven Python gate tests passed. The real
+built-UI wrapper then passed **34/34 scenarios**, with independent inspection
+of its plan, outcomes and summaries. This was Chromium 151.0.7922.34 with
+Playwright 1.62.1 on macOS, not Linux CI qualification. Production JavaScript
+and its dependencies were unchanged.
+
 The first 19 technically successful metadata reports were not independently
 accepted. An initial pattern check flagged 12; subsequent independent review
 of all 19 reports, their original receipts and hash-matched frozen inputs found
@@ -16,6 +27,8 @@ from 374,651 to 176,528 UTF-8 bytes (about 53%); the median fell from 11,211 to
 5,190. This is an input-size measurement, not evidence of improved model accuracy.
 Completion rechecks the frozen input against its source envelope before adding
 host observations to notifications. Model advice remains explicitly unverified.
+
+![Measured input size across 35 retained occurrences](assets/triage-input-size.svg)
 
 The integrated native fixture run completed **915 tests in 115.845 seconds**
 (906 passed, nine optional skips), including source-audit preparation, compact
@@ -63,6 +76,24 @@ reproducible concern or proposed correction, so independent substantive
 acceptance was withheld. Successful transport and complete reads do not
 establish useful review quality.
 
+The second-review package retained identical source hashes and included the
+first report. Its bounded live occurrence exhausted three attempts in 745.758
+seconds: `omni` timed out after 300.272 seconds, `north` ended without the
+required structured report after 55.112 seconds, and `omni` timed out again
+after 300.368 seconds. All three retained receipt chains and process/transport
+cleanup checks passed. The middle attempt voluntarily ended after 11 of 20
+allowed turns; it was not a turn-budget failure. Its prose also falsely
+claimed that `_read` omitted `return raw` and that preparation/path tests were
+absent. These claims were contradicted by the frozen source. No independently
+accepted second review or successful model diversity is claimed. See
+[missing-report diagnosis](SOURCE_AUDITS.md#a-process-completes-without-delivering-its-report).
+
+One host-reviewed Telegram status summary received a real API acknowledgement.
+The two older notices with uncertain delivery were then marked superseded by
+that acknowledged summary, without resending them or rewriting their original
+attempt histories. This proves the replacement delivery, not delivery of the
+two original notices.
+
 Telegram supersession tests cover actual API acknowledgement, recipient
 binding, all-or-nothing validation, idempotent repetition, no replay, and the
 preservation of original uncertain events. A replacement acknowledgement never
@@ -84,7 +115,17 @@ The prepared lower-CPU harness runner profile passed 64 profile tests and a
 server-side dry-run. Those checks do not establish live runner readiness or
 capacity. Activation remains subject to the coordinated infrastructure window
 and a fresh aggregate capacity check; pending PR checks are not counted as
-successful CI. Inverter-control's remaining Branch Protection finding describes
+successful CI. A subsequent independent audit traced the 13 GiB request / 16 GiB
+limit to a shared heavy runner/Docker allowance, not a measured harness minimum.
+The successful October 17 run `39046196422`, its launcher configuration and a
+retained operator receipt establish historical use of 2 GiB request / 4 GiB
+limit with Docker disabled. That receipt records zero limit/OOM events and
+restarts, but lacks raw Pod/container/cgroup identity, so it does not establish
+an exact peak or qualify today's gVisor and browser jobs. The coordinated first
+unqualified candidate is the existing standard 3/6 GiB profile, with a 2 GiB
+guest tmpfs cap, one worker and cold/warm measurements of every Linux lane.
+Current defaults and the parked pool remain unchanged until qualification.
+Inverter-control's remaining Branch Protection finding describes
 the documented one-review policy; raising it to two with only the author and
 one reviewer available would block ordinary changes.
 
