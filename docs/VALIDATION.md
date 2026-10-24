@@ -84,6 +84,13 @@ Scorecard run `40126202657` reported no local vulnerability findings. Alert
 alert #5 (one required reviewer versus Scorecard's recommendation of two)
 remained open. No repository protection was weakened to clear that score.
 
+Shared CI recovery was also delivered: [toolkit PR #254](https://github.com/victron-venus/venus-os-ci-toolkit/pull/254)
+merged at `d24d978`, and [inverter-web-vitrine PR #37](https://github.com/victron-venus/inverter-web-vitrine/pull/37)
+merged at `268efdd`. The consumer's default branch was verified to use the new
+pin. Its CI gate and five browser targets (Linux Chromium, Firefox and WebKit,
+Windows Chromium and macOS WebKit) passed. No runner or node infrastructure was
+changed for this delivery.
+
 ### Automatic fallback and policy rotation
 
 A second real `4alvit/4alvit` occurrence (`occurrence-7df1aa0547c74f9d94c551cd455c126c`)
@@ -127,6 +134,9 @@ also asks workers to reuse retrieved evidence, preserve unknowns, and repair
 invalid report fields without restarting analysis. These changes passed
 85 focused tests in 4.022 seconds and the 142-file documentation check. This is
 an explicit policy revision, not a claim that longer budgets guarantee accuracy.
+A final 60-word per-job clarification explains optional empty citations, exact
+UTF-8 quote ranges and unobserved status flags. Evidence validators are unchanged.
+The same 85 focused tests passed in 4.095 seconds after that clarification.
 
 ## 2026-10-24 — beta.4 source-preview revalidation
 
