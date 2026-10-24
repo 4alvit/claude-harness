@@ -54,6 +54,36 @@ uses an explicitly reviewed feature preview stacked on PR #51; queued private
 CI is not counted as passed, and disabled MCP clients still need reconnection
 before their own live transport can be claimed as tested.
 
+### Live deployment follow-up
+
+The first installed model pilot (`20261024T193813Z-9b36c7d5`) returned prose
+without a structured report and was **not accepted**. It exposed a separate
+ordinary OpenRouter instrumentation gap: all converted responses ended, but
+there was no upstream local-close receipt. The schedule correctly paused as
+`uncertain`, rather than replaying it or claiming success. The fix uses
+request-owned HTTP transports and records response/pool closure only after
+actual cleanup. No scheduler closure criterion was weakened. The focused
+transport/liveness group ran 109 tests in 7.349 seconds, with one optional
+installed-CLI lease test skipped; it included real loopback cancellation and
+an installed-FCC conversion/closure fixture. Independent review added regressions
+for in-flight cancellation, late headers, environment proxy selection and SDK
+redirect defaults. The combined final feature/transport group passed 157 tests
+in 8.476 seconds. The macOS timer can optionally ensure the owned FCC proxy is
+running; Linux rejects that option and retains its process-group cleanup policy.
+
+A host-only `reconcile-model` operation now records an explicit operator stop
+verification for a model-analysis occurrence, without rewriting its original
+state, replaying it, or accepting its answer. A separate resume permits a new
+occurrence. GitHub writes and Telegram delivery cannot use this escape path.
+The task prompt also explicitly requests the structured reporting tool.
+
+The real first GitHub summary was acknowledged by Telegram as message 607.
+Inverter-control PR #344 passed 19 checks and merged at `05a3a848`; fresh
+Scorecard run `40126202657` reported no local vulnerability findings. Alert
+#1339 was `fixed` at 2026-10-24T19:39:48Z, not dismissed. Only branch-protection
+alert #5 (one required reviewer versus Scorecard's recommendation of two)
+remained open. No repository protection was weakened to clear that score.
+
 ## 2026-10-24 — beta.4 source-preview revalidation
 
 Two independent agents rechecked the provider discovery implementation,
