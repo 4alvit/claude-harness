@@ -1,10 +1,12 @@
 """Per-repository schedules use only explicit host routing and bounded evidence."""
 import json
+import hashlib
 import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 from recurring_tasks import RecurringStore
 from recurring_analysis import sync_reviews
@@ -82,7 +84,119 @@ class ReviewSyncTests(unittest.TestCase):
 
     def test_changed_routes_do_not_silently_replace_jobs(self):
         self.snapshot({'fixture/one':{}});sync_reviews(self.store,self.config)
+        evidence=self.store.state_dir/'project-reviews'/self.job['job_id']/'fixture/one/github-evidence.json'
+        before=evidence.read_bytes()
+        self.snapshot({'fixture/one':{'stars':999}})
         d=json.loads(self.config.read_text());d['models'][0]['model']='nemotron';self.config.write_text(json.dumps(d))
         with self.assertRaises(ValueError):sync_reviews(self.store,self.config)
+        self.assertEqual(evidence.read_bytes(),before)
+
+    def test_default_and_explicit_v1_preserve_installed_job_identity(self):
+        self.snapshot({'fixture/one':{}})
+        result=sync_reviews(self.store,self.config)
+        self.assertEqual(result['generation'],'v1')
+        reviews=[r for r in self.store.list() if r['kind']=='model-analysis']
+        key='github-review-'+hashlib.sha256((self.job['job_id']+':fixture/one').encode()).hexdigest()
+        self.assertEqual(reviews[0]['job_key'],key)
+        policy=json.loads(self.config.read_text());policy['generation']='v1';self.config.write_text(json.dumps(policy))
+        sync_reviews(self.store,self.config)
+        self.assertEqual([r['job_id'] for r in self.store.list() if r['kind']=='model-analysis'],[reviews[0]['job_id']])
+
+    def test_new_generation_changes_models_without_resetting_inventory_or_old_history(self):
+        self.snapshot({'fixture/one':{},'fixture/two':{}})
+        sync_reviews(self.store,self.config)
+        old=[r for r in self.store.list() if r['kind']=='model-analysis']
+        old_specs={r['job_id']:self.store.specification(r['job_id']) for r in old}
+        uncertain=self.store.tick(old[0]['job_id'],executor=lambda *_:{'status':'uncertain','replay_safe':False})['run']
+        source_before=self.store.status(self.job['job_id'])
+        snapshot_before=(self.directory/'snapshot.json').read_bytes()
+        policy=json.loads(self.config.read_text());policy.update(generation='v2',models=[{'backend':'fcc','model':'omni'}])
+        self.config.write_text(json.dumps(policy))
+        result=sync_reviews(self.store,self.config)
+        self.assertEqual(result['retired_jobs'],2)
+        old_ids=set(old_specs)
+        new=[r for r in self.store.list() if r['kind']=='model-analysis' and r['job_id'] not in old_ids]
+        self.assertEqual(len(new),2)
+        self.assertTrue(all(r['enabled'] for r in new))
+        for row in old:
+            self.assertFalse(self.store.status(row['job_id'])['enabled'])
+            self.assertEqual(self.store.specification(row['job_id']),old_specs[row['job_id']])
+        self.assertEqual(self.store.status(old[0]['job_id'])['run'],uncertain)
+        self.assertEqual(self.store.status(self.job['job_id']),source_before)
+        self.assertEqual((self.directory/'snapshot.json').read_bytes(),snapshot_before)
+        self.assertTrue(all(self.store.specification(r['job_id'])['models']==policy['models'] for r in new))
+        self.store.pause(new[0]['job_id'])
+        sync_reviews(self.store,self.config)
+        self.assertFalse(self.store.status(new[0]['job_id'])['enabled'])
+        self.assertEqual(len(self.store.list()),5)
+
+    def test_invalid_policy_fails_before_evidence_creation_or_job_pause(self):
+        self.snapshot({'fixture/one':{}})
+        original=json.loads(self.config.read_text())
+        for generation in ('','../v2','x'*49,42,None,'v2:unsafe','новая'):
+            with self.subTest(generation=generation):
+                self.config.write_text(json.dumps({**original,'generation':generation}))
+                with self.assertRaises(ValueError):sync_reviews(self.store,self.config)
+                self.assertFalse((self.store.state_dir/'project-reviews').exists())
+                self.assertEqual(len(self.store.list()),1)
+        self.config.write_text(json.dumps(original));sync_reviews(self.store,self.config)
+        review=next(r for r in self.store.list() if r['kind']=='model-analysis')
+        for changes in ({'models':[]},{'models':[{'backend':'unknown','model':'x'}]},
+                        {'interval_seconds':0},{'enabled':False,'generation':'../bad'}):
+            with self.subTest(changes=changes):
+                self.config.write_text(json.dumps({**original,**changes}))
+                with self.assertRaises(ValueError):sync_reviews(self.store,self.config)
+                self.assertTrue(self.store.status(review['job_id'])['enabled'])
+
+    def test_replacement_creation_failure_does_not_retire_previous_jobs(self):
+        self.snapshot({'fixture/one':{},'fixture/two':{}});sync_reviews(self.store,self.config)
+        old=[r for r in self.store.list() if r['kind']=='model-analysis']
+        policy=json.loads(self.config.read_text());policy['generation']='v2';self.config.write_text(json.dumps(policy))
+        original_create=self.store.create
+        calls=[]
+        def interrupted(spec,key):
+            calls.append(key)
+            if len(calls)==2:raise OSError('fixture interrupted write')
+            return original_create(spec,key)
+        with mock.patch.object(self.store,'create',side_effect=interrupted):
+            with self.assertRaises(OSError):sync_reviews(self.store,self.config)
+        self.assertTrue(all(self.store.status(r['job_id'])['enabled'] for r in old))
+        sync_reviews(self.store,self.config)
+        self.assertFalse(any(self.store.status(r['job_id'])['enabled'] for r in old))
+
+    def test_generation_retirement_leaves_unrelated_jobs_untouched(self):
+        self.snapshot({'fixture/one':{}});sync_reviews(self.store,self.config)
+        review=next(r for r in self.store.list() if r['kind']=='model-analysis')
+        manual=self.store.create(self.store.specification(review['job_id']),'manual-review')
+        another=self.store.create({'kind':'github-maintenance','interval_seconds':3600,'task':{'owners':['fixture']}},'other-source')
+        policy=json.loads(self.config.read_text());policy['generation']='release_2-test';self.config.write_text(json.dumps(policy))
+        sync_reviews(self.store,self.config)
+        self.assertTrue(self.store.status(manual['job_id'])['enabled'])
+        self.assertTrue(self.store.status(another['job_id'])['enabled'])
+
+    def test_truncated_schedule_inventory_fails_before_any_changes(self):
+        self.snapshot({'fixture/one':{}})
+        with mock.patch.object(self.store,'list',return_value=[{}]*1000):
+            with self.assertRaisesRegex(ValueError,'complete schedule inventory'):
+                sync_reviews(self.store,self.config)
+        self.assertFalse((self.store.state_dir/'project-reviews').exists())
+        self.assertEqual(len(self.store.list()),1)
+
+    def test_projected_capacity_rejects_new_generation_without_mutating_old_jobs(self):
+        self.snapshot({'fixture/one':{}});sync_reviews(self.store,self.config)
+        actual=self.store.list()
+        inventory=actual+[{'kind':'github-maintenance','job_key':f'padding-{i}'} for i in range(999-len(actual))]
+        evidence=self.store.state_dir/'project-reviews'/self.job['job_id']/'fixture/one/github-evidence.json'
+        before=evidence.read_bytes()
+        # Reusing the existing key consumes no capacity and remains supported.
+        with mock.patch.object(self.store,'list',return_value=inventory):
+            self.assertEqual(sync_reviews(self.store,self.config)['repository_jobs'],1)
+        self.snapshot({'fixture/one':{'stars':999}})
+        policy=json.loads(self.config.read_text());policy['generation']='v2';self.config.write_text(json.dumps(policy))
+        with mock.patch.object(self.store,'list',return_value=inventory):
+            with self.assertRaisesRegex(ValueError,'complete schedule inventory limit'):
+                sync_reviews(self.store,self.config)
+        self.assertEqual(evidence.read_bytes(),before)
+        self.assertEqual(self.store.list(),actual)
 
 if __name__=='__main__':unittest.main()
