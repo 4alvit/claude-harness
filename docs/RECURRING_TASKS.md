@@ -179,6 +179,11 @@ pagination uses completion order, so late-finishing retries and a backlog over
 a separate deduplicated notice, so long workflow summaries cannot truncate them.
 Events from earlier attempts survive a later quiet retry; the summary still
 reports the final occurrence outcome.
+New completion summaries identify factory-created repository reviews as
+`owner/repository` and inventory runs as `GitHub maintenance`. The host derives
+and saves this label from the job's immutable policy when the occurrence finishes;
+model prose cannot choose it. Historical completions keep their original job-ID
+headers so retrying an outbox handoff never changes an existing message's bytes.
 
 ## Maintenance, troubleshooting and retention
 
@@ -251,7 +256,7 @@ Create a private policy file with the actual inventory schedule ID:
   "generation": "v1",
   "models": [
     {"backend": "fcc", "model": "north"},
-    {"backend": "fcc", "model": "nemotron"}
+    {"backend": "fcc", "model": "omni"}
   ],
   "interval_seconds": 86400,
   "enabled": true
