@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { completedScenarios } from './compatibility-reporter.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = path.resolve(process.env.CI_BROWSER_DIAGNOSTICS || '.compatibility/workbench');
@@ -25,10 +26,7 @@ for (const event of outcomes) console.log(`${event.type === 'test:pass' ? 'PASS'
 if (test.status !== 0) for (const event of events.filter(event => event.message)) console.error(event.message);
 assert.equal(test.error, undefined, 'The UI test process must complete within its deadline');
 assert.equal(test.status, 0, test.stderr || 'The UI suite or fixture cleanup failed');
-assert(outcomes.every(event => event.type === 'test:pass' && !event.skip && !event.todo), 'No failed, skipped or todo UI tests are accepted');
-const scenarios = outcomes.map(event => event.name);
-assert.equal(scenarios.length, 20, 'Every existing browser scenario must run');
-assert.equal(new Set(scenarios).size, scenarios.length);
+const scenarios = completedScenarios(events);
 const actual = JSON.parse(fs.readFileSync(probe, 'utf8'));
 const runtimeFile = path.join(output, 'runtime.json');
 const runtime = fs.existsSync(runtimeFile) ? JSON.parse(fs.readFileSync(runtimeFile, 'utf8')) : {

@@ -8,6 +8,9 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 
 ## Unreleased — recurring maintenance and Telegram
 
+- Validate browser acceptance against the actual registered Node test plan,
+  replacing an obsolete 20-scenario assertion that rejected the current
+  34-scenario suite. Preserve completion, failure, skip and runtime checks.
 - Add opt-in compact repository triage with immutable full-source receipts,
   separate failure/cancellation/skipping counts and host-verified observations
   in automatic notices. Unknown scanning remains unknown. Keep model advice in
