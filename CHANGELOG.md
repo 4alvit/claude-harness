@@ -8,6 +8,15 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 
 ## Unreleased — recurring maintenance and Telegram
 
+- Add opt-in compact repository triage with immutable full-source receipts,
+  separate failure/cancellation/skipping counts and host-verified observations
+  shown before unverified model advice. Unknown scanning remains unknown.
+- Allow uncertain Telegram notices to be superseded by an API-acknowledged
+  summary for the same recipient, preserving original uncertainty and history.
+- Add a read-only backup planner that verifies narrow reproducible exclusions
+  and records restoration sources instead of copying every model and cache.
+- Prepare bounded source audits from explicitly selected tracked files, with
+  source hashes, read-only model retries and a separate second-review package.
 - Add persistent recurring host jobs with per-occurrence budgets, frozen input
   snapshots, explicit model chains, bounded retry delays and uncertainty stops.
 - Add macOS launchd and Linux user-systemd timer installation without adding

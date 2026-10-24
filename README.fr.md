@@ -295,3 +295,4 @@ privés, pas des fichiers oubliés dans un clone normal.
 Voir [RUNNERS.md](RUNNERS.md) pour basculer entre GitHub-hosted et les runners self-hosted éphémères, vérifier le résultat et retirer les anciens runners.
 
 - [Tâches périodiques, changement de modèle et envoi Telegram](docs/RECURRING_TASKS.md)
+- [Audit de fichiers sélectionnés et seconde vérification indépendante](docs/SOURCE_AUDITS.md) — guide en anglais.

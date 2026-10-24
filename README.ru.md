@@ -335,3 +335,4 @@ git diff --check
 См. [RUNNERS.md](RUNNERS.md): переключение между GitHub-hosted и временными self-hosted runner, проверка и вывод старых runner из эксплуатации.
 
 - [Периодические задания, смена моделей и доставка в Telegram](docs/RECURRING_TASKS.md)
+- [Аудит выбранных исходников и независимая повторная проверка](docs/SOURCE_AUDITS.md) — руководство на английском.

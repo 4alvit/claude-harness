@@ -204,6 +204,9 @@ class TelegramOutbox:
                     state TEXT NOT NULL, reason TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS delivery_limits (
                     name TEXT PRIMARY KEY, blocked_until REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS delivery_supersessions (
+                    key TEXT PRIMARY KEY, replacement_key TEXT NOT NULL,
+                    replacement_message_id INTEGER NOT NULL, at REAL NOT NULL);
                 INSERT OR IGNORE INTO delivery_limits VALUES('outbox', 0);
             """)
             # The lock covers network sends. Its release after process death means
@@ -238,7 +241,11 @@ class TelegramOutbox:
 
     @staticmethod
     def _receipt(row):
-        return {name: row[name] for name in ("key", "state", "attempts", "next_due", "message_id", "reason")}
+        result = {name: row[name] for name in ("key", "state", "attempts", "next_due", "message_id", "reason")}
+        if "replacement_key" in row.keys() and row["replacement_key"] is not None:
+            result["replacement_key"] = row["replacement_key"]
+            result["replacement_message_id"] = row["replacement_message_id"]
+        return result
 
     def enqueue(self, key, text):
         if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_.:/-]{1,160}", key):
@@ -321,7 +328,47 @@ class TelegramOutbox:
             raise DeliveryError("Notification list limit must be 1–100")
         with self._locked() as db:
             return [self._receipt(row) for row in db.execute(
-                "SELECT * FROM notifications ORDER BY created DESC,key LIMIT ?", (limit,))]
+                "SELECT n.*,s.replacement_key,s.replacement_message_id FROM notifications n "
+                "LEFT JOIN delivery_supersessions s ON n.key=s.key ORDER BY n.created DESC,n.key LIMIT ?", (limit,))]
+
+    def supersede(self, keys, replacement_key):
+        """Resolve ambiguous notices with an acknowledged summary, never replay them.
+
+        This records an operator decision about the replacement's content. It
+        does not assert that the original notices were or were not delivered.
+        """
+        if (not isinstance(keys, list) or not 1 <= len(keys) <= 100
+                or any(not isinstance(key, str) for key in keys)
+                or not isinstance(replacement_key, str)
+                or len(set(keys)) != len(keys) or replacement_key in keys):
+            raise DeliveryError("Supersession requires 1–100 distinct original keys and a separate replacement")
+        with self._locked() as db:
+            replacement = db.execute("SELECT * FROM notifications WHERE key=?", (replacement_key,)).fetchone()
+            if (replacement is None or replacement["state"] != "sent"
+                    or replacement["reason"] != "telegram_acknowledged"
+                    or type(replacement["message_id"]) is not int or replacement["message_id"] < 1):
+                raise DeliveryError("Replacement summary needs an actual Telegram acknowledgement")
+            rows = []
+            for key in keys:
+                row = db.execute("SELECT n.*,s.replacement_key,s.replacement_message_id FROM notifications n "
+                                 "LEFT JOIN delivery_supersessions s ON n.key=s.key WHERE n.key=?", (key,)).fetchone()
+                if row is None or row["destination"] != replacement["destination"]:
+                    raise DeliveryError("Original and replacement notices must exist for the same destination")
+                if row["state"] == "superseded" and row["replacement_key"] == replacement_key:
+                    rows.append(row)
+                    continue
+                if row["state"] not in {"uncertain", "failed"}:
+                    raise DeliveryError("Only failed or uncertain notices can be superseded")
+                rows.append(row)
+            for row in rows:
+                if row["state"] != "superseded":
+                    db.execute("INSERT INTO delivery_supersessions VALUES(?,?,?,?)",
+                               (row["key"], replacement_key, replacement["message_id"], self.clock()))
+                    self._update(db, row["key"], "superseded", "operator_replaced_with_acknowledged_summary")
+            return [self._receipt(row) for row in db.execute(
+                "SELECT n.*,s.replacement_key,s.replacement_message_id FROM notifications n "
+                "JOIN delivery_supersessions s ON n.key=s.key WHERE s.replacement_key=? ORDER BY n.key",
+                (replacement_key,)) if row["key"] in keys]
 
     def reconcile(self, key, decision, message_id=None):
         if decision not in {"retry", "mark_sent", "abandon"}:
@@ -360,6 +407,9 @@ def main(argv=None):
     reconcile_parser.add_argument("key")
     reconcile_parser.add_argument("--decision", required=True, choices=["retry", "mark_sent", "abandon"])
     reconcile_parser.add_argument("--message-id", type=int)
+    supersede_parser = commands.add_parser("supersede", help="Resolve ambiguous notices with an already delivered summary")
+    supersede_parser.add_argument("keys", nargs="+")
+    supersede_parser.add_argument("--replacement-key", required=True)
     args = parser.parse_args(argv)
     if os.environ.get("HARNESS_RUN_DIR") or os.environ.get("CLAUDE_HARNESS_CURRENT_RUN_ID"):
         parser.error("Delegated workers cannot administer host Telegram delivery")
@@ -376,6 +426,8 @@ def main(argv=None):
                           "notifications": outbox.list()}
             elif args.command == "flush":
                 result = outbox.flush(args.limit)
+            elif args.command == "supersede":
+                result = outbox.supersede(args.keys, args.replacement_key)
             elif args.command == "test":
                 outbox.enqueue(args.key, "claude-harness: Telegram delivery test. No project data is included.")
                 outbox.flush(1, key=args.key)
