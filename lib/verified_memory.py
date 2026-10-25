@@ -23,6 +23,11 @@ import secrets
 import stat
 
 try:
+    from .nofollow import open_directory_component
+except ImportError:  # Direct entrypoints also put lib itself on sys.path.
+    from nofollow import open_directory_component
+
+try:
     from .run_reports import RUN_ID_PATTERN
 except ImportError:  # Direct entrypoints also put lib itself on sys.path.
     from run_reports import RUN_ID_PATTERN
@@ -73,12 +78,13 @@ def _open(path, *, directory=False):
     path = Path(path)
     if not path.is_absolute() or '..' in path.parts:
         raise ValueError('Evidence paths must be absolute and canonical')
-    fd = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    fd = open_directory_component(path.anchor)
     try:
         for index, component in enumerate(path.parts[1:]):
             is_directory = directory or index < len(path.parts) - 2
             flags = os.O_RDONLY | os.O_NOFOLLOW | (os.O_DIRECTORY if is_directory else os.O_NONBLOCK)
-            child = os.open(component, flags, dir_fd=fd)
+            child = (open_directory_component(component, dir_fd=fd) if is_directory
+                     else os.open(component, flags, dir_fd=fd))
             os.close(fd)
             fd = child
         return fd
