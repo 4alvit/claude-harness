@@ -9,6 +9,7 @@ import re
 import stat
 
 from lib.run_reports import RUN_ID_PATTERN, _open_directory, _read_json, read_report
+from lib.nofollow import open_directory_component
 from .jobs import policy_hash
 from .config import harness_script
 
@@ -87,7 +88,7 @@ def _scan(fd, run_id):
                         if depth >= 3:
                             budget["truncated"] = True
                             continue
-                        child = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                        child = open_directory_component(entry.name, dir_fd=parent)
                         try:
                             walk(child, name + "/", depth + 1)
                         finally:
@@ -106,7 +107,7 @@ def _scan(fd, run_id):
                     budget["truncated"] = True
 
     try:
-        child = os.open("artifacts", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+        child = open_directory_component("artifacts", dir_fd=fd)
     except FileNotFoundError:
         return [], False
     try:
