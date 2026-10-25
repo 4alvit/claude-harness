@@ -55,6 +55,8 @@ support `read`; `rea_execute` requires `act` and reserves the desktop because
 upstream operations can execute or attach to applications. This optional
 profile is absent from `full`, has no native Bash tool and is not a sandbox.
 
+The optional [`browsentic` profile](BROWSENTIC.md) provides seven text-only tools through a filtered local MCP adapter. It is absent from default setup and `full`, works with native/FCC workers, and reserves the shared desktop lock. It does not provide the Chrome bridge's per-task tab ownership or headless origin isolation.
+
 ## Read, edit and act
 
 The optional [ARTEMIS profiles](ARTEMIS.md) add two device observation tools in

@@ -6,6 +6,12 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — optional Browsentic
+
+- Add an explicit native/FCC browser profile with seven text tools, filtered MCP access, bounded calls/results and no automatic replay after ambiguous failures.
+- Keep default/full profiles and Workbench JavaScript unchanged; coordinate harness browser workers through the existing desktop lock.
+- Add optional direct npm installation, offline readiness, synthetic protocol/profile tests and an illustrated [operator guide](docs/BROWSENTIC.md). Browser pairing and live qualification remain separate.
+
 ## Unreleased — recurring maintenance and Telegram
 
 - Validate browser acceptance against the actual registered Node test plan,
