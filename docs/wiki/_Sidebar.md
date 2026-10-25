@@ -5,6 +5,7 @@
 - [Architecture](Architecture.md)
 - [Process and results](Process-and-results.md)
 - [Operations](Operations.md)
+- [Optional Browsentic](../BROWSENTIC.md)
 - [Languages](Languages.md)
 - [Development](Development.md)
 - [FAQ](FAQ.md)

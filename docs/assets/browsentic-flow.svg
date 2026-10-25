@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="440" viewBox="0 0 1080 440" role="img" aria-labelledby="title desc">
+  <title id="title">Optional Browsentic integration</title>
+  <desc id="desc">A selected native or FCC worker uses seven bounded adapter tools and the desktop lock to reach the local Browsentic bridge and a signed-in browser. Page evidence returns to the selected model. Other browser controllers remain independent. The owner verifies results.</desc>
+  <defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8" fill="#47647c"/></marker></defs>
+  <rect width="1080" height="440" rx="20" fill="#f4f7fc"/>
+  <g font-family="system-ui, sans-serif" fill="#142c43">
+    <text x="36" y="45" font-size="25" font-weight="700">Browsentic · explicit optional browser profile</text>
+    <text x="36" y="73" font-size="16" fill="#52677c">Small tool catalog. Local bridge. Independent result verification.</text>
+    <g stroke-width="2">
+      <rect x="36" y="116" width="216" height="132" rx="14" fill="#dcecff" stroke="#3680ca"/>
+      <rect x="294" y="116" width="224" height="132" rx="14" fill="#e4ddff" stroke="#8461c5"/>
+      <rect x="560" y="116" width="220" height="132" rx="14" fill="#d6f3ed" stroke="#258772"/>
+      <rect x="822" y="116" width="222" height="132" rx="14" fill="#fff0cf" stroke="#b88422"/>
+    </g>
+    <g font-size="18" font-weight="650">
+      <text x="54" y="148">Native / FCC worker</text><text x="312" y="148">Harness adapter</text>
+      <text x="578" y="148">Browsentic bridge</text><text x="840" y="148">Your open browser</text>
+    </g>
+    <g font-size="15">
+      <text x="54" y="181">Explicit model + task</text><text x="54" y="205">Time and turn budget</text><text x="54" y="229">Selected tools only</text>
+      <text x="312" y="181">7 text tools · local stdio</text><text x="312" y="205">Bounded calls, no replay</text><text x="312" y="229">Shared desktop lock</text>
+      <text x="578" y="181">Pinned npm runtime</text><text x="578" y="205">Existing policy retained</text><text x="578" y="229">Pairing required</text>
+      <text x="840" y="181">Existing signed-in profile</text><text x="840" y="205">Chrome / Firefox / Edge</text><text x="840" y="229">Live page observations</text>
+    </g>
+    <g stroke="#47647c" stroke-width="2" marker-end="url(#arrow)"><path d="M256 182H285"/><path d="M522 182H551"/><path d="M784 182H813"/></g>
+    <rect x="36" y="284" width="482" height="113" rx="14" fill="#ffffff" stroke="#b4c5d9"/>
+    <rect x="560" y="284" width="484" height="113" rx="14" fill="#ffffff" stroke="#b4c5d9"/>
+    <text x="54" y="313" font-size="18" font-weight="650">Evidence is not automatic acceptance</text>
+    <text x="54" y="341" font-size="15">Page text reaches the selected model provider.</text>
+    <text x="54" y="366" font-size="15">Owner checks the actual outcome before accepting.</text>
+    <text x="578" y="313" font-size="18" font-weight="650">Separate controllers remain separate</text>
+    <text x="578" y="341" font-size="15">The user and upstream panel can change the page.</text>
+    <text x="578" y="366" font-size="15">No per-task tab ownership or enforced host allowlist.</text>
+  </g>
+</svg>

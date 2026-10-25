@@ -2,6 +2,8 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
+[Perfil opcional Browsentic: instalación explícita, siete herramientas de texto y límites del navegador activo.](docs/BROWSENTIC.md)
+
 [Ideas de DeepSeek y diagnóstico de evidencias](docs/DEEPSEEK_ADOPTION.md) · [Compañero dsh-pet opcional](docs/DSH_PET.md) · [Pantalla Android con scrcpy](docs/ANDROID_MIRRORING.md) · [Importar un GGUF local y revertir](docs/LOCAL_MODELS.md). Guías detalladas en inglés.
 
 ![Formulario de tareas de Workbench en perspectiva con datos ficticios.](docs/screenshots/workbench-hero.png)
