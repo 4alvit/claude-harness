@@ -36,6 +36,16 @@ model prompt payload or dependency was added by this fix. Target-runtime CI and
 memory qualification remain pending; no local result is presented as their
 substitute.
 
+For [PR #38](https://github.com/4alvit/claude-harness/pull/38), the follow-up
+was then applied to its existing `4d1c1b1` head, preserving the isolated runner
+fixture's explicit `nofollow.py` dependency. The combined implementation
+`ecb20ac` passed **247 tests in 75.012 seconds**: all 73 runner tests and the
+174 targeted checks above, with no failures, errors or skips at the Python
+suite level. Optional live-browser checks remained disabled. An independent
+integration review confirmed that the preserved fixture dependency was the
+only tree difference from the earlier candidate. The PR can be updated by
+fast-forward without replacing its branch or duplicating the original fix.
+
 ## 2026-10-15 — installer recovery, five languages and documentation
 
 Developed from `1ce53905e8e0911023401dc7203039b6085c4c31` in a separate
