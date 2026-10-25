@@ -33,6 +33,9 @@ def run_headless_checks(command, *, timeout=120, max_output_bytes=OUTPUT_LOG_BYT
         raise ValueError("The headless timeout must be positive and at most 120 seconds")
     if type(max_output_bytes) is not int or not 0 < max_output_bytes <= OUTPUT_LOG_BYTES:
         raise ValueError("The headless log limit must be positive and at most 8 MiB")
+    if not all(hasattr(os, name) for name in
+               ("waitid", "WNOWAIT", "P_PID", "WEXITED", "WNOHANG", "CLD_EXITED", "killpg")):
+        raise RuntimeError("Headless checks require POSIX waitid/WNOWAIT and process-group controls")
     directory = Path(tempfile.mkdtemp(prefix="harness-headless-", dir=log_parent))
     log_path = directory / "output.log"
     process = None
@@ -56,10 +59,24 @@ def run_headless_checks(command, *, timeout=120, max_output_bytes=OUTPUT_LOG_BYT
                             break
                         chunk = os.read(process.stdout.fileno(), OUTPUT_TAIL_BYTES)
                         if not chunk:
-                            try:
-                                process.wait(timeout=max(0, deadline - time.monotonic()))
-                            except subprocess.TimeoutExpired:
-                                failure = f"Headless test process exceeded {timeout:g} seconds."
+                            while True:
+                                # Observe exit without reaping: an abnormal
+                                # leader must still pin its group during cleanup.
+                                exited = os.waitid(os.P_PID, process.pid,
+                                                   os.WEXITED | os.WNOHANG | os.WNOWAIT)
+                                if exited is not None:
+                                    if exited.si_code == os.CLD_EXITED and exited.si_status == 0:
+                                        process.wait(timeout=max(0, deadline - time.monotonic()))
+                                    else:
+                                        code = (exited.si_status if exited.si_code == os.CLD_EXITED
+                                                else -exited.si_status)
+                                        failure = f"Headless test process exited with code {code}."
+                                    break
+                                remaining = deadline - time.monotonic()
+                                if remaining <= 0:
+                                    failure = f"Headless test process exceeded {timeout:g} seconds."
+                                    break
+                                time.sleep(min(0.01, remaining))
                             break
                         available = max_output_bytes - retained
                         part = chunk[:available]
@@ -75,11 +92,16 @@ def run_headless_checks(command, *, timeout=120, max_output_bytes=OUTPUT_LOG_BYT
                     if process.returncode is None:
                         # Do not poll/reap before killing an abnormal run: the
                         # unreaped leader pins the identity of this owned group.
+                        # If another reaper took it, fail without signaling a
+                        # numeric group ID whose ownership is now uncertain.
                         try:
-                            os.killpg(process.pid, signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
-                        process.wait(timeout=5)
+                            os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+                            try:
+                                os.killpg(process.pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                        finally:
+                            process.wait(timeout=5)
                 finally:
                     process.stdout.close()
         if failure is None and process.returncode != 0:
