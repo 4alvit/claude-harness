@@ -6,6 +6,15 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — bounded headless test logs
+
+- Stream headless fixture stdout/stderr to an owned 8 MiB temporary log instead
+  of accumulating an unlimited subprocess buffer. Keep the 120-second deadline
+  and fail on output overflow with a retained raw-log path and bounded tail.
+- Stop the owned process group on timeout/overflow, including inherited-pipe
+  hangs. Remove successful logs; retain failure logs for explicit inspection.
+  This does not change runtime code, the browser matrix or measured Pod limits.
+
 ## Unreleased — recurring maintenance and Telegram
 
 - Validate browser acceptance against the actual registered Node test plan,

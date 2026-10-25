@@ -1,5 +1,25 @@
 # Validation records
 
+## 2026-10-24 — bounded headless test capture, local follow-up
+
+This separate test-only follow-up starts from `3f07a0620e05d184f6b11e6940ad00b2c8880407`.
+On macOS, `python3 -m unittest discover -s tests -p 'test_headless*.py' -v`
+passed all **13 tests in 5.282 seconds**, including the unchanged pair of
+Node fixture suites through their Python wrapper. Real subprocess cases cover
+quiet and partial-output timeouts, output overflow, exact-limit success,
+nonzero exit, spawn failure, EOF before process exit and an exited leader whose
+child keeps the output pipe open. The retained bytes, private permissions,
+bounded diagnostics and successful-log removal are checked. Independent static
+review found no remaining defects after increasing the startup-sensitive test
+timeouts to two seconds.
+
+The documentation check passed across 143 Markdown files; `git diff --check`
+passed. This is focused local validation, not a full FCC-suite rerun, live
+Chromium acceptance or Linux CI qualification. The installed runtime and frozen
+runner-qualification revisions are unchanged. The 8 MiB retained-log ceiling
+bounds captured output; it does not measure or limit Node, Chromium or Pod RSS.
+No memory savings or new runner resource limit is established by these tests.
+
 ## 2026-10-24 — compact triage, delivery reconciliation and smaller backups
 
 CI review found an obsolete assertion requiring exactly 20 Workbench browser
