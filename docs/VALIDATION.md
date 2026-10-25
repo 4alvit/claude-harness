@@ -1,5 +1,41 @@
 # Validation on this Mac
 
+## 2026-10-25 — directory identity checks and CI failure follow-up
+
+An isolated checkout of `56fc0f86fbe212196c469ef2b4ee2c6170ece1c3` received
+the existing directory-identity fix from `3d49b23`, then applied the same
+helper to headless file transport, run-report directories and Workbench
+artifact scans. Two agents independently reviewed the failed-callsite mapping;
+one also reviewed the final implementation delta. No security checks were
+disabled. The architecture guide documents the single-component contract and
+trusted-root assumptions.
+
+The original CI fixture run recorded eight failed directory-link rejection
+checks. The failures establish a compatibility problem in flag-dependent
+directory opens; they do not identify a proven gVisor implementation defect.
+The candidate keeps the original flags and adds independent nonfollowing
+metadata checks against the opened descriptor. This local validation does not
+qualify the target container runtime or its memory profile.
+
+**174 targeted tests passed** on macOS with Python 3.14.7 in the existing FCC
+dependency environment, in 15.082 seconds, with no failures, errors or skips.
+The suite covers the shared helper, evidence search and receipts, skills,
+stage handoff, verified memory, guest workspace, worker instructions,
+headless transport, run reports and Workbench/document artifacts. The headless
+wrapper exercised its ordinary offline Node checks; opt-in real-browser cases
+were not enabled. A preliminary plain-Python invocation could not import the
+Workbench test module because `aiohttp` was absent; the dependency-complete
+rerun above resolved that environment error. Tests used synthetic local
+fixtures, with no live-runtime vulnerability reproduction, CI dispatch or
+installed-harness changes.
+
+The complete plain-Python native lane ran **228 tests in 33.051 seconds**:
+224 passed and four were skipped, with no failures or errors. Documentation
+validation checked 118 Markdown files with zero issues. No Workbench JavaScript,
+model prompt payload or dependency was added by this fix. Target-runtime CI and
+memory qualification remain pending; no local result is presented as their
+substitute.
+
 ## 2026-10-15 — installer recovery, five languages and documentation
 
 Developed from `1ce53905e8e0911023401dc7203039b6085c4c31` in a separate
