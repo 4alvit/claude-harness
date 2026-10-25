@@ -6,6 +6,18 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — focused input budgets and report correction hints
+
+- Add optional `harness-source-audit prepare --max-input-bytes`, counting exact
+  UTF-8 source, manifest and prior-report bytes before creating a package.
+  Preserve the 2 MiB default and reject excess without truncating evidence.
+- Add fixed field/rule hints to recognized report-argument errors, instructing
+  workers to preserve facts without replaying actions. Keep existing correction
+  limits, integrity checks and exclusive writes. Successful responses and tool
+  schemas are unchanged.
+- Record the [24 October daily and weekly upstream review](docs/UPSTREAM_REVIEW_2026_10_24.md),
+  selected adaptations and limits. Add no dependencies or JavaScript.
+
 ## Unreleased — recurring maintenance and Telegram
 
 - Validate browser acceptance against the actual registered Node test plan,

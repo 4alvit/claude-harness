@@ -40,7 +40,10 @@ def dispatch(name: object, arguments: object) -> dict:
             raise run_reports.ReportError("MISSING_CONTEXT", "HARNESS_RUN_DIR is required; launch with the harness runner.")
         return run_reports.store_report(Path(directory), arguments)
     except run_reports.ReportError as error:
-        return {"ok": False, "code": error.code, "error": str(error), "recorded": False}
+        result = {"ok": False, "code": error.code, "error": str(error), "recorded": False}
+        if error.correction is not None:
+            result["correction"] = error.correction
+        return result
     except Exception:
         return {"ok": False, "code": "REPORT_FAILED", "error": "Reporting failed; inspect the run record before retrying.", "recorded": None}
 
