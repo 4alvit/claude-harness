@@ -311,7 +311,8 @@ The per-job prompt also explains that each observed source needs an honest
 `evidence_claims` entry; `citations: []` is valid when not quoting. Quotations use
 exact tool-returned UTF-8 byte ranges of at most 2,048 characters, not invented
 offsets or whole-input ranges by default. A false or null `observation_quality`
-flag means the corresponding observation is not established, not zero findings.
+flag for metadata or scanning freshness means the corresponding observation is
+not established, not zero findings.
 These reminders do not change the evidence validators or default startup context.
 
 Optional `review_format: "triage-v2"` supplies a compact, deterministic projection
@@ -349,6 +350,40 @@ A missing or changed source cannot produce a trusted host summary; model-report
 notifications then use a neutral retained-draft/review-needed notice instead.
 This verifies the deterministic projection, not the model's prose;
 `narrative_verified` and `independently_accepted` remain false.
+
+Factory-generated compact reviews are quiet when the verified observation needs
+no intervention, including their first clean baseline and a clean recovery.
+Completion stores a host-owned `host_notification` decision alongside the full
+local result. New or changed failed/action-required workflows, scanning findings,
+maintenance blockers, and explicit issue/PR changes notify. Pending, cancelled,
+skipped and successful workflows, successful merges and closed issues do not
+create an alert by themselves. An open PR alone is not proof of a blocker.
+
+Signals are compared with the preceding completed review of the same job using
+the full retained rows, including rows omitted from the compact display. Changed
+run or alert identities are detected even when counts stay the same. Timestamps,
+model wording and unrelated successful runs do not repeat an unchanged finding;
+resolving one finding does not repeat another. A finding that disappears and
+later returns notifies again. These comparisons survive service restarts.
+
+Execution failures, unavailable or invalid evidence, stale metadata, and failed
+configured scanning remain visible on every occurrence. Host policy records
+`code_scanning_requested` separately from freshness: scanning outside the
+configured scope does not prevent a quiet review and is never described as zero
+findings. Historical evidence without that scope flag remains visible. This
+policy does not claim complete repository or historical coverage.
+Account-level follower collection errors remain in the retained evidence and
+inventory notification; they do not generate a notice for every otherwise
+current repository. Unknown global errors and errors attributed to a repository
+still prevent its review from being quiet.
+
+Executor-supplied notification decisions are discarded. The saved host decision
+takes precedence over an earlier model retry's generic completion notification;
+the final failed/uncertain state always stays visible. Inventory notifications
+and social events retain their existing retry handling. Suppressed completions
+still advance the durable delivery cursor. The policy applies to newly completed
+factory reviews; historical completions and already queued outbox text are not
+rewritten, and complete results remain available locally.
 
 Evidence is limited to 512 KiB per
 repository. This is a bounded first assessment rather than an exhaustive audit.

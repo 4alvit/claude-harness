@@ -19,6 +19,70 @@ TRIAGE_PROMPT = """Review the compact host-collected GitHub triage facts in gith
 ROW_LIMIT = 5
 
 
+def notification_facts(document, events):
+    """Classify complete host evidence; worker prose never controls delivery.
+
+    Compare individual signals so resolving one finding does not re-announce
+    another unchanged finding. Full retained rows, not the display sample, are
+    used; attempt timestamps and unrelated successful runs are excluded.
+    """
+    quality, evidence = document['observation_quality'], document['evidence']
+    requested = quality.get('code_scanning_requested')
+    # Account-level follower failures are retained and reported by inventory;
+    # they do not invalidate otherwise current repository observations. Unknown
+    # global errors and explicitly repository-attributed errors remain visible.
+    relevant_errors = [error for error in document['observation_errors']
+                       if error.get('section') != 'followers' or 'repository' in error]
+    complete = (quality.get('metadata_current') is True and type(requested) is bool
+                and not relevant_errors
+                and all(isinstance(evidence.get(key), dict) for key in ('latest_runs', 'pulls', 'issues')))
+    if requested:
+        complete = complete and quality.get('code_scanning_current') is True and isinstance(document['code_scanning'], dict)
+    signals = []
+    for row in _mapping_rows(evidence.get('latest_runs', {})):
+        status, conclusion = row.get('status'), row.get('conclusion')
+        if status not in {'completed', 'queued', 'in_progress', 'waiting', 'pending', 'requested'}:
+            complete = False
+        if status != 'completed' and conclusion is not None:
+            complete = False
+        if status == 'completed':
+            if conclusion in {'failure', 'timed_out', 'startup_failure', 'action_required'}:
+                if type(row.get('id')) is not int or row['id'] <= 0:
+                    complete = False
+                signals.append(['workflow', row])
+            elif conclusion not in {'success', 'neutral', 'cancelled', 'skipped'}:
+                complete = False
+    if requested and isinstance(document['code_scanning'], dict):
+        for row in _mapping_rows(document['code_scanning']):
+            if type(row.get('number')) is not int or row['number'] <= 0:
+                complete = False
+            signals.append(['code_scanning', row])
+    for action in document['maintenance_actions']:
+        if not isinstance(action, dict):
+            raise ValueError('Maintenance actions must be objects')
+        state, cleanup = action.get('state'), action.get('cleanup')
+        if (state not in {'merged', 'blocked', 'approved_waiting_gates', 'merge_rejected'}
+                or type(action.get('number')) is not int or action['number'] <= 0):
+            complete = False
+        cleanup_ok = cleanup is None or isinstance(cleanup, dict) and cleanup.get('state') in {'deleted', 'already_absent'}
+        if cleanup is not None and (not isinstance(cleanup, dict) or cleanup.get('state') not in {'deleted', 'already_absent', 'cleanup_blocked'}):
+            complete = False
+        if state != 'merged' or not cleanup_ok:
+            signals.append(['maintenance', {key: action.get(key) for key in
+                            ('number', 'head_sha', 'state', 'blockers', 'url', 'cleanup')}])
+    quiet_events = {'stars_changed', 'forks_changed', 'new_fork', 'new_follower', 'follower_removed',
+                    'repository_added', 'workflow_changed', 'code_scanning_opened', 'code_scanning_no_longer_open'}
+    for event in events:
+        if not isinstance(event, dict):
+            raise ValueError('Observation events must be objects')
+        if event.get('kind') not in quiet_events | {'issue_changed', 'pull_request_changed'}:
+            complete = False
+        if event.get('kind') not in quiet_events and not (event.get('kind') == 'issue_changed' and event.get('after') == 'closed'):
+            signals.append(['event', event])
+    return {'complete': bool(complete), 'signals': sorted({
+        hashlib.sha256(_encoded_source(signal)).hexdigest() for signal in signals})}
+
+
 def _encoded_source(value):
     return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode()
 
@@ -219,6 +283,7 @@ def sync_reviews(store, config_path):
             'observation_quality': {
                 'metadata_current': same_observation and name in snapshot.get('observed_repositories', []),
                 'code_scanning_current': same_observation and name in snapshot.get('observed_code_scanning', []),
+                'code_scanning_requested': name in source_spec['task'].get('code_scanning_repos', []),
                 'warning': 'False means retained, unavailable or freshness unconfirmed; do not claim it is current.',
             },
             'code_scanning': snapshot.get('code_scanning', {}).get(name),
