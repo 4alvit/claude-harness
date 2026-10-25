@@ -18,9 +18,11 @@ import stat
 
 if __package__:
     from . import evidence_receipts, evidence_task_contracts as contracts
+    from .nofollow import open_directory_component
 else:
     import evidence_receipts
     import evidence_task_contracts as contracts
+    from nofollow import open_directory_component
 
 TOOL_NAME = "mcp__reporting__report_result"
 CONTEXT_FILE = "report-context.json"
@@ -199,10 +201,10 @@ def _open_directory(directory: Path) -> tuple[Path, int]:
             raise ReportError("INVALID_RUN_DIRECTORY", "Report directory must be an existing run directly inside .runs.")
         # Resolve each component through a pinned fd so a renamed parent or
         # a symlink swap cannot redirect access between validation and open.
-        fd = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        fd = open_directory_component(path.anchor)
         try:
             for component in path.parts[1:]:
-                child = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                child = open_directory_component(component, dir_fd=fd)
                 os.close(fd)
                 fd = child
             details = os.fstat(fd)

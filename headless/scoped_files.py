@@ -7,6 +7,9 @@ from pathlib import Path
 import stat
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lib.nofollow import open_directory_component
+
 MAX = 5 * 1024 * 1024
 
 
@@ -14,10 +17,10 @@ def root_fd(root):
     path = Path(root)
     if not path.is_absolute():
         raise ValueError("Root must be absolute")
-    descriptor = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    descriptor = open_directory_component("/")
     try:
         for component in path.parts[1:]:
-            following = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
+            following = open_directory_component(component, dir_fd=descriptor)
             os.close(descriptor)
             descriptor = following
         return descriptor
@@ -35,7 +38,7 @@ def read_file(root, filename):
     descriptor = None
     try:
         for component in relative.parts[:-1]:
-            following = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            following = open_directory_component(component, dir_fd=directory)
             os.close(directory)
             directory = following
         descriptor = os.open(relative.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
