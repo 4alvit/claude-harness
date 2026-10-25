@@ -198,9 +198,15 @@ The Python wrapper in `tests/test_headless.py` runs both the adapter and fixture
 lifecycle suites once, with the existing 120-second deadline. It streams merged
 stdout/stderr in 16 KiB chunks into a private temporary `output.log`, capped at
 8 MiB. Exceeding that cap fails the test; it never silently accepts truncated
-output. Timeout and output overflow stop the owned process group, with a
-separate five-second bound for reaping the direct child. An inherited output
-pipe does not extend the original deadline.
+output. Timeout, output overflow and abnormal leader exit trigger cleanup of
+the owned process group, with a separate five-second bound for reaping the
+direct child. Exit observation uses `waitid` with `WNOWAIT`, preserving the
+leader until abnormal group cleanup even if descendants have closed their
+output pipes. If ownership cannot be confirmed, no group signal is sent and
+the check fails. Cleanup errors remain visible alongside the original failure.
+An inherited output pipe does not extend the original deadline. This wrapper
+requires the project's POSIX process controls: use Python 3.13+ on macOS or
+3.11+ on Linux, as described in [development requirements](DEVELOPMENT.md#tests-and-acceptance).
 
 Failures print the raw log path and at most 16 KiB of UTF-8-safe diagnostic
 tail. An overflow log contains the bounded prefix, explicitly identified in the

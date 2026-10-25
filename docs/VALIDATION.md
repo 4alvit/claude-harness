@@ -3,15 +3,29 @@
 ## 2026-10-24 — bounded headless test capture, local follow-up
 
 This separate test-only follow-up starts from `3f07a0620e05d184f6b11e6940ad00b2c8880407`.
-On macOS, `python3 -m unittest discover -s tests -p 'test_headless*.py' -v`
-passed all **13 tests in 5.282 seconds**, including the unchanged pair of
-Node fixture suites through their Python wrapper. Real subprocess cases cover
-quiet and partial-output timeouts, output overflow, exact-limit success,
-nonzero exit, spawn failure, EOF before process exit and an exited leader whose
-child keeps the output pipe open. The retained bytes, private permissions,
-bounded diagnostics and successful-log removal are checked. Independent static
-review found no remaining defects after increasing the startup-sensitive test
-timeouts to two seconds.
+The first revision passed 13 local tests, but a subsequent independent probe
+found a cleanup defect: an exit-7 leader was reaped at EOF before its silent
+descendant received a group signal. That finding supersedes the initial static
+review's no-findings conclusion. The new regression failed on the first
+revision. Exit observation now uses `waitid` with `WNOWAIT`; abnormal leaders
+remain waitable until group cleanup. Loss of child ownership prevents signaling.
+
+On macOS with Python 3.14.7,
+`python3 -W error::ResourceWarning -m unittest discover -s tests -p 'test_headless*.py' -v`
+passed all **18 tests in 5.334 seconds**, including the unchanged pair of Node
+fixture suites through their Python wrapper. Real subprocess cases cover quiet
+and partial-output timeouts, output overflow, exact-limit success, nonzero and
+signal exit, spawn failure, EOF before process exit, inherited output pipes and
+silent descendants using `DEVNULL`. The latter checks actual waitable-leader
+ownership at signal time and that the descendant stops. Additional cases check
+competing reaping, missing process controls and a denied group signal without
+losing the original failure or leaving the direct child unreaped. The retained
+bytes, private permissions, bounded diagnostics and successful-log removal are
+also checked. On this Mac, signaling a group containing only an exited zombie
+can return `PermissionError`; it remains a visible cleanup error, not proof of
+successful group cleanup. A second static review of the updated implementation,
+regressions and documentation found no further issues; that reviewer did not
+independently rerun the tests.
 
 The documentation check passed across 143 Markdown files; `git diff --check`
 passed. This is focused local validation, not a full FCC-suite rerun, live
