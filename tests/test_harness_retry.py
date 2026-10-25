@@ -63,13 +63,19 @@ class RetryTests(unittest.TestCase):
         # no worker report, preserving its actual invalid-receipt schema.
         import run_reports
         with tempfile.TemporaryDirectory() as temporary:
-            run = Path(temporary)
-            (run / "artifacts").mkdir()
-            (run / "artifacts/.evidence").write_text("not an evidence directory")
+            run = Path(temporary).resolve()
+            artifacts = run / "artifacts"
+            artifacts.mkdir()
+            # Establish that the canonical run is readable before corrupting
+            # receipt storage; .evidence is the separate source snapshot store.
+            self.assertEqual(run_reports.verify_evidence_report(run, None, required=True)["status"],
+                             "unavailable")
+            (artifacts / run_reports.evidence_receipts.RECEIPT_DIRECTORY).write_text("not a receipt directory")
             verification = run_reports.verify_evidence_report(run, None, required=True)
             self.assertEqual(verification["status"], "invalid")
-            self.assertFalse(retry.eligible({**result, "evidence_verification": verification},
-                                           {"status": "timeout"}, activity)[0])
+            self.assertEqual(retry.eligible({**result, "evidence_verification": verification},
+                                           {"status": "timeout"}, activity),
+                             (False, "invalid_report_or_evidence"))
 
     def test_source_pin_detects_content_changes_and_rejects_symlinks(self):
         with tempfile.TemporaryDirectory() as temporary:
