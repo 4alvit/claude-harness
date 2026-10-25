@@ -15,14 +15,29 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import backup_plan as backup
 
 
+# Fixed stock Git template, independent of the Git version installed on the host.
+# https://github.com/git/git/blob/v2.43.0/templates/hooks--post-update.sample
+STOCK_POST_UPDATE = b"""#!/bin/sh
+#
+# An example hook script to prepare a packed repository for use over
+# dumb transports.
+#
+# To enable this hook, rename this file to "post-update".
+
+exec git update-server-info
+"""
+
+
 class BackupPlanTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name).resolve()
+        self.git_template = self.base / "empty-git-template"
+        self.git_template.mkdir()
         self.root = self.base / "repo"
         self.root.mkdir()
-        self.git(self.root, "init", "-q")
+        self.git(self.root, "init", "-q", "--template", str(self.git_template))
         self.git(self.root, "config", "user.name", "Fixture")
         self.git(self.root, "config", "user.email", "fixture@example.invalid")
         (self.root / ".gitignore").write_text(".state/\n.runs/\n")
@@ -50,7 +65,14 @@ class BackupPlanTests(unittest.TestCase):
     def gateway(self):
         path = self.root / ".state/gateway-pilot/source"
         path.mkdir(parents=True)
-        self.git(path, "init", "-q")
+        # Older stock templates may intentionally be unknown to the production
+        # allowlist. Build a known disposable checkout without inheriting them.
+        self.git(path, "init", "-q", "--template", str(self.git_template))
+        (path / ".git/hooks").mkdir(exist_ok=True)
+        (path / ".git/info").mkdir(exist_ok=True)
+        (path / ".git/hooks/post-update.sample").write_bytes(STOCK_POST_UPDATE)
+        (path / ".git/description").write_bytes(backup.GIT_DESCRIPTION)
+        (path / ".git/info/exclude").write_bytes(backup.GIT_EXCLUDE)
         self.git(path, "config", "user.name", "Fixture")
         self.git(path, "config", "user.email", "fixture@example.invalid")
         (path / "code.js").write_text("fixture\n")
@@ -177,7 +199,8 @@ class BackupPlanTests(unittest.TestCase):
         plan = backup.create_plan(self.root)
         self.assertEqual(backup.verify_plan(plan), [".state/gateway-pilot/source"])
         for name in ("info/attributes", "info/exclude", "description", "local-notes",
-                     "hooks/pre-commit.sample", "hooks/custom.sample", "objects/info/local-notes",
+                     "hooks/post-update.sample", "hooks/pre-commit.sample", "hooks/custom.sample",
+                     "objects/info/local-notes",
                      "objects/local-notes", "logs/local-notes", "refs/local-notes"):
             with self.subTest(name=name):
                 target = path / ".git" / name
