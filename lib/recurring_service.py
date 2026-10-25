@@ -120,7 +120,8 @@ def summarize_run(run, label=None):
             and (facts['code_scanning_status'] != 'current'
                  or type(facts.get('open_scanning_count')) is int and facts['open_scanning_count'] >= 0))
     if host_facts_valid:
-        scanning = (str(facts['open_scanning_count']) + ' open in observed scope'
+        scanning = ('outside the configured observation scope' if facts.get('code_scanning_requested') is False else
+                    str(facts['open_scanning_count']) + ' open in observed scope'
                     if facts.get('code_scanning_status') == 'current'
                     else 'unknown; current scan was not established')
         observed = (f"Host observations · retained GitHub sample ({facts['workflow_sample_count']} workflow/branch rows):\n"
@@ -192,7 +193,14 @@ def deliver_completed(store, state, config):
         outbox = TelegramOutbox(state / "telegram", config)
         runs = store.list_runs(limit=100, after_sequence=sequence, ascending=True, terminal_only=True)
         for run in runs:
-            if any(outcome.get("notify") is not False for outcome in run_outcomes(run)):
+            decision = (run.get('result') or {}).get('host_notification', {})
+            host_decided = (isinstance(decision, dict) and decision.get('version') == 1
+                            and type(decision.get('notify')) is bool)
+            if host_decided:
+                notify = run.get('state') != 'succeeded' or decision['notify']
+            else:
+                notify = any(outcome.get("notify") is not False for outcome in run_outcomes(run))
+            if notify:
                 for key, text in social_notices(run):
                     outbox.enqueue(key, text)
                 outbox.enqueue("schedule:" + run["occurrence_id"], summarize_run(run))
