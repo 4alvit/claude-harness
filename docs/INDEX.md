@@ -39,6 +39,9 @@ remain the worker's default guidance.
 
 ## Install, operate and publish
 
+- [Optional Graphify source context](GRAPH_CONTEXT.md): source-checked graph
+  attachments, extraction provenance, bounded output and explicit coverage gaps.
+
 - [Routing observations and optional gateway](MODEL_ROUTING.md): bounded health
   reports, request/route provenance, isolated OmniRoute pilot, installation,
   comparison protocol and recovery without changing native/local defaults.
