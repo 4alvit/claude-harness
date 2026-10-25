@@ -140,7 +140,7 @@ class CompactTriageSyncTests(unittest.TestCase):
         self.assertIsNone(facts['open_scanning_count'])
         self.assertFalse(facts['narrative_verified'])
         summary = recurring_service.summarize_run({'state':'succeeded','result':result})
-        self.assertIn('Code scanning: unknown', summary)
+        self.assertIn('Code scanning: outside the configured observation scope', summary)
         self.assertIn('Failed 0; cancelled 1', summary)
         self.assertNotIn('No open scanning findings', summary)
         self.assertNotIn('one failed workflow', summary)
