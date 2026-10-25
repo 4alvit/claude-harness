@@ -11,7 +11,7 @@ exec "$task_python" -m unittest "$@" \
   test_coordinator_maintenance test_runtime_identity test_mcp_client \
   test_repository_research test_learning_review test_skills test_coordinator_campaigns \
   test_local_model_policy test_local_model_runtime test_local_model_lifecycle test_local_model_import test_local_fcc_registration \
-  test_scrcpy_runtime \
+  test_scrcpy_runtime test_browsentic_adapter test_browsentic_profile test_browsentic_install \
   test_recurring_tasks test_recurring_analysis test_recurring_analysis_review test_recurring_triage test_recurring_service test_recurring_review test_telegram_delivery test_github_maintenance test_github_maintenance_review \
   test_backup_plan test_source_audit \
   test_unorouter_pilot test_provider_discovery test_temporary_model_policy test_temporary_model_cli \

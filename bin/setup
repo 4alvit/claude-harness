@@ -59,6 +59,7 @@ def configurations(backend):
     desktop = {'command': str(ROOT / 'bin/desktop-mcp'), 'args': ['--profile', 'desktop']}
     observe = {'command': str(ROOT / 'bin/desktop-mcp'), 'args': ['--profile', 'observe']}
     chrome = {'command': str(ROOT / 'browser/browser-mcp'), 'args': ['--profile', 'control']}
+    browsentic = {'command': python, 'args': [str(ROOT / 'bin/browsentic'), 'mcp']}
     web = {'command': str(ROOT / 'web/web-mcp'), 'args': []}
     artifacts = {'command': str(ROOT / 'artifacts/artifacts-mcp'), 'args': []}
     semantic = {'command': python,
@@ -86,6 +87,7 @@ def configurations(backend):
         'mcp.json': {'peekaboo': desktop},
         'mcp.workspace.json': {},
         'mcp.browser.json': {'chrome': chrome},
+        'mcp.browsentic.json': {'browsentic': browsentic},
         'mcp.semantic.json': {'semantic': semantic},
         'mcp.evidence.json': {'evidence': evidence},
         'mcp.reverse.json': {'rea': rea},
@@ -103,10 +105,10 @@ def configurations(backend):
 
 PROFILE_CONFIGS = {
     'observe': 'mcp.observe.json', 'desktop': 'mcp.json', 'workspace': 'mcp.workspace.json',
-    **{name: f'mcp.{name}.json' for name in ('browser', 'semantic', 'evidence', 'reverse', 'reverse-extended',
+    **{name: f'mcp.{name}.json' for name in ('browser', 'browsentic', 'semantic', 'evidence', 'reverse', 'reverse-extended',
         'headless', 'research', 'artifacts', 'services', 'services-write', 'full', 'mobile', 'mobile-observe')},
 }
-DEFAULT_PROFILES = tuple(name for name in PROFILE_CONFIGS if name not in {'mobile', 'mobile-observe'})
+DEFAULT_PROFILES = tuple(name for name in PROFILE_CONFIGS if name not in {'mobile', 'mobile-observe', 'browsentic'})
 
 
 def write_private_json(path, data):
@@ -121,7 +123,7 @@ def main():
     parser.add_argument('--backend', choices=('fcc', 'claude-native'), help='default: saved installation, otherwise fcc')
     parser.add_argument('--auth', choices=('subscription', 'api'), help='native authentication mode; default subscription')
     parser.add_argument('--profile', action='append', choices=tuple(PROFILE_CONFIGS),
-                        help='configure an optional profile; repeatable (native default: workspace; FCC default: all except mobile)')
+                        help='configure an optional profile; repeatable (native default: workspace; FCC default: all except mobile and browsentic)')
     args = parser.parse_args()
     settings = execution_backend.resolve_settings(ROOT, backend=args.backend, auth=args.auth)
     native = settings['backend'] == 'claude-native'

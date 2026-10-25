@@ -54,6 +54,8 @@ CHROME_TOOLS = (
     "browser_snapshot", "browser_click", "browser_fill", "browser_reload",
     "browser_history", "browser_scroll", "browser_select", "browser_check", "browser_submit",
 )
+BROWSENTIC_TOOLS = ("browsentic_status", "page_getPageInfo", "page_extractText",
+                    "page_navigate", "page_clickElement", "page_fillInput", "page_scrollTo")
 WEB_TOOLS = ("web_fetch", "web_search")
 ARTIFACT_TOOLS = ("artifact_inspect", "artifact_create", "artifact_sheet_read", "artifact_render_pdf", "artifact_office_convert", "artifact_diagram")
 SEMANTIC_TOOLS = ("semantic_outline", "semantic_definition", "semantic_references")
@@ -71,6 +73,7 @@ PROFILES = {
     "desktop": {"config": "mcp.json", "native": (), "mcp": {"peekaboo": DESKTOP_TOOLS}},
     "workspace": {"config": "mcp.workspace.json", "native": WORKSPACE_TOOLS, "mcp": {}},
     "browser": {"config": "mcp.browser.json", "native": (), "mcp": {"chrome": CHROME_TOOLS}},
+    "browsentic": {"config": "mcp.browsentic.json", "native": (), "mcp": {"browsentic": BROWSENTIC_TOOLS}},
     "semantic": {"config": "mcp.semantic.json", "native": (), "mcp": {"semantic": SEMANTIC_TOOLS}},
     "reverse": {"config": "mcp.reverse.json", "native": (), "mcp": {"rea": REA_TOOLS}},
     "reverse-extended": {"config": "mcp.reverse-extended.json", "native": (), "mcp": {"rea_extended": REA_EXTENDED_TOOLS}},
@@ -302,6 +305,14 @@ def validate_config(profile: str) -> dict:
         expected_service = service_profiles.mcp_config(ROOT, service_profile)['mcpServers']['services']
         if servers['services'] != expected_service:
             raise ValueError(f"{config_path(profile).name} must use the reviewed services command and {service_profile} mode; regenerate with bin/setup")
+    if 'browsentic' in servers:
+        # The reviewed wrapper bounds tools, policy and ambiguous outcomes.
+        # Pointing this profile straight at upstream would bypass that contract.
+        server = servers['browsentic']
+        if (server.get('args') != [str(ROOT / 'bin/browsentic'), 'mcp']
+                or set(server) != {'command', 'args'}
+                or not Path(server['command']).is_absolute()):
+            raise ValueError("mcp.browsentic.json must use a Python interpreter and the reviewed bin/browsentic mcp wrapper; regenerate with bin/setup")
     return config
 
 
