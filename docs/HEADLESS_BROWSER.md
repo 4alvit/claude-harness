@@ -194,6 +194,25 @@ popup blocking, owned cleanup, and MCP cancellation while navigation is pending.
 Without the opt-in flag, real browser cases are reported as skipped; passing the
 offline tests does not establish installed-browser readiness.
 
+The Python wrapper in `tests/test_headless.py` runs both the adapter and fixture
+lifecycle suites once, with the existing 120-second deadline. It streams merged
+stdout/stderr in 16 KiB chunks into a private temporary `output.log`, capped at
+8 MiB. Exceeding that cap fails the test; it never silently accepts truncated
+output. Timeout and output overflow stop the owned process group, with a
+separate five-second bound for reaping the direct child. An inherited output
+pipe does not extend the original deadline.
+
+Failures print the raw log path and at most 16 KiB of UTF-8-safe diagnostic
+tail. An overflow log contains the bounded prefix, explicitly identified in the
+error. Successful logs are removed. Failure logs remain under the system
+temporary directory for inspection until the operator or runner removes them;
+this is a per-run cap, not a global retention quota or automatic artifact upload.
+Run `python3 -m unittest discover -s tests -p 'test_headless*.py' -v` to check the
+wrapper and its timeout, output-limit and process-cleanup fixtures. Direct Node
+commands above do not use the Python capture wrapper. This bounds parent-side
+output retention, not total Node/Chromium or Pod memory; actual CI memory still
+requires measurement.
+
 - `MISSING_RUNTIME` / `UNREVIEWED_RUNTIME`: install the pinned package, or correct
   `HEADLESS_PLAYWRIGHT_ROOT`. An arbitrary newer version is deliberately refused.
 - `MISSING_BROWSER` from `--check`: use the same `PLAYWRIGHT_BROWSERS_PATH` for

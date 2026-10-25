@@ -1,17 +1,22 @@
 """Offline scope checks plus opt-in real Chromium fixture acceptance."""
 import os
 from pathlib import Path
+import selectors
 import shutil
+import signal
 import subprocess
+import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_TAIL_BYTES = 16 * 1024
+OUTPUT_LOG_BYTES = 8 * 1024 * 1024
 
 
 def output_tail(output):
-    """TimeoutExpired.output is bytes even with subprocess text=True."""
-    if output is None:
+    """Render only a bounded suffix, including for malformed UTF-8."""
+    if not output:
         return "(no child output captured)"
     if isinstance(output, str):
         output = output.encode("utf-8", errors="replace")
@@ -21,21 +26,88 @@ def output_tail(output):
     return decoded.encode("utf-8")[-OUTPUT_TAIL_BYTES:].decode("utf-8", errors="ignore")
 
 
+def run_headless_checks(command, *, timeout=120, max_output_bytes=OUTPUT_LOG_BYTES,
+                        log_parent=None):
+    """Stream a bounded raw log; retain failures and remove successful logs."""
+    if type(timeout) not in (int, float) or not 0 < timeout <= 120:
+        raise ValueError("The headless timeout must be positive and at most 120 seconds")
+    if type(max_output_bytes) is not int or not 0 < max_output_bytes <= OUTPUT_LOG_BYTES:
+        raise ValueError("The headless log limit must be positive and at most 8 MiB")
+    directory = Path(tempfile.mkdtemp(prefix="harness-headless-", dir=log_parent))
+    log_path = directory / "output.log"
+    process = None
+    failure = None
+    cause = None
+    try:
+        with log_path.open("xb", buffering=0) as log:
+            os.chmod(log_path, 0o600)
+            deadline = time.monotonic() + timeout
+            process = subprocess.Popen(command, cwd=ROOT, env=os.environ.copy(),
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                with selectors.DefaultSelector() as selector:
+                    selector.register(process.stdout, selectors.EVENT_READ)
+                    retained = 0
+                    while True:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0 or not selector.select(remaining):
+                            failure = f"Headless test process exceeded {timeout:g} seconds."
+                            break
+                        chunk = os.read(process.stdout.fileno(), OUTPUT_TAIL_BYTES)
+                        if not chunk:
+                            try:
+                                process.wait(timeout=max(0, deadline - time.monotonic()))
+                            except subprocess.TimeoutExpired:
+                                failure = f"Headless test process exceeded {timeout:g} seconds."
+                            break
+                        available = max_output_bytes - retained
+                        part = chunk[:available]
+                        if log.write(part) != len(part):
+                            raise OSError("Incomplete raw log write")
+                        retained += min(len(chunk), available)
+                        if len(chunk) > available:
+                            failure = (f"Headless test output exceeded {max_output_bytes} bytes; "
+                                       "the retained raw log is a bounded prefix.")
+                            break
+            finally:
+                try:
+                    if process.returncode is None:
+                        # Do not poll/reap before killing an abnormal run: the
+                        # unreaped leader pins the identity of this owned group.
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        process.wait(timeout=5)
+                finally:
+                    process.stdout.close()
+        if failure is None and process.returncode != 0:
+            failure = f"Headless test process exited with code {process.returncode}."
+    except Exception as error:
+        failure = ((failure + " ") if failure else "") + (
+            f"Headless test execution or cleanup failed ({type(error).__name__}).")
+        cause = error
+    if failure is not None:
+        try:
+            with log_path.open("rb") as log:
+                log.seek(max(0, log.seek(0, os.SEEK_END) - OUTPUT_TAIL_BYTES))
+                tail = output_tail(log.read(OUTPUT_TAIL_BYTES))
+        except OSError:
+            tail = "(child log unavailable)"
+        raise AssertionError(f"{failure}\nRaw log: {log_path}\nChild output tail:\n{tail}") from cause
+    shutil.rmtree(directory)
+
+
 @unittest.skipUnless(shutil.which("node"), "Node.js is required for headless adapter checks")
 class HeadlessAdapterTests(unittest.TestCase):
     def test_adapter_scope_and_optional_live_fixture(self):
-        try:
-            result = subprocess.run(
-                [shutil.which("node"), "--test",
-                 str(ROOT / "headless/test_headless.mjs"),
-                 str(ROOT / "headless/test_fixture_lifecycle.mjs")],
-                cwd=ROOT, env=os.environ.copy(), stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, text=True, timeout=120,
-            )
-        except subprocess.TimeoutExpired as error:
-            self.fail("Headless test process exceeded 120 seconds. Child output tail:\n"
-                      + output_tail(error.output))
-        self.assertEqual(result.returncode, 0, output_tail(result.stdout))
+        run_headless_checks(
+            [shutil.which("node"), "--test",
+             str(ROOT / "headless/test_headless.mjs"),
+             str(ROOT / "headless/test_fixture_lifecycle.mjs")],
+            timeout=120,
+        )
 
 
 if __name__ == "__main__":

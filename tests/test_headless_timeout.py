@@ -1,6 +1,11 @@
-"""The headless wrapper must retain failures and useful, bounded diagnostics."""
+"""The headless wrapper bounds capture and retains useful failure diagnostics."""
+import os
+from pathlib import Path
+import stat
 import subprocess
-from types import SimpleNamespace
+import sys
+import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -8,22 +13,34 @@ import test_headless as target
 
 
 class HeadlessTimeoutTests(unittest.TestCase):
-    def call(self):
-        target.HeadlessAdapterTests().test_adapter_scope_and_optional_live_fixture()
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+
+    def run_child(self, source, **options):
+        return target.run_headless_checks([sys.executable, "-c", source],
+                                          log_parent=self.root, **options)
+
+    def saved_log(self):
+        paths = list(self.root.glob("harness-headless-*/output.log"))
+        self.assertEqual(len(paths), 1)
+        self.assertEqual(stat.S_IMODE(paths[0].stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(paths[0].parent.stat().st_mode), 0o700)
+        return paths[0]
 
     def test_timeout_reports_partial_child_output_without_retry_or_extension(self):
-        failure = subprocess.TimeoutExpired(["node"], 120, output=b"last completed case\n")
-        with patch.object(target.subprocess, "run", side_effect=failure) as run:
-            with self.assertRaisesRegex(AssertionError, "last completed case") as raised:
-                self.call()
-        self.assertIn("exceeded 120 seconds", str(raised.exception))
-        self.assertEqual(run.call_count, 1)
-        self.assertEqual(run.call_args.kwargs["timeout"], 120)
+        with self.assertRaisesRegex(AssertionError, "last completed case") as raised:
+            self.run_child("import time; print('last completed case', flush=True); time.sleep(30)",
+                           timeout=2)
+        self.assertIn("exceeded 2 seconds", str(raised.exception))
+        self.assertIn(str(self.saved_log()), str(raised.exception))
+        self.assertEqual(self.saved_log().read_bytes(), b"last completed case\n")
 
     def test_missing_partial_output_still_fails_with_explicit_diagnostic(self):
-        with patch.object(target.subprocess, "run", side_effect=subprocess.TimeoutExpired(["node"], 120)):
-            with self.assertRaisesRegex(AssertionError, "no child output captured"):
-                self.call()
+        with self.assertRaisesRegex(AssertionError, "no child output captured"):
+            self.run_child("import time; time.sleep(30)", timeout=0.2)
+        self.assertEqual(self.saved_log().stat().st_size, 0)
 
     def test_partial_binary_output_is_decoded_and_rendered_tail_is_bounded(self):
         output = b"old discarded prefix" + b"\xff" * 20000 + " final case \u2603".encode()
@@ -34,21 +51,74 @@ class HeadlessTimeoutTests(unittest.TestCase):
         self.assertTrue(tail.endswith(" final case \u2603"))
 
     def test_text_output_uses_the_same_byte_bound(self):
-        output = "\U0001f30d" * 20000 + "final case"
-        tail = target.output_tail(output)
+        tail = target.output_tail("\U0001f30d" * 20000 + "final case")
         self.assertLessEqual(len(tail.encode()), 16 * 1024)
         self.assertTrue(tail.endswith("final case"))
 
-    def test_success_is_not_changed(self):
-        with patch.object(target.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="pass")) as run:
-            self.call()
-        self.assertEqual(run.call_count, 1)
-        self.assertTrue(any(str(item).endswith("test_fixture_lifecycle.mjs") for item in run.call_args.args[0]))
+    def test_success_at_exact_output_limit_removes_its_owned_log(self):
+        self.run_child("import os; os.write(1, b'x' * 8192)", max_output_bytes=8192)
+        self.assertEqual(list(self.root.iterdir()), [])
 
-    def test_nonzero_exit_keeps_failure_and_tail(self):
-        with patch.object(target.subprocess, "run", return_value=SimpleNamespace(returncode=1, stdout="fixture failed")):
-            with self.assertRaisesRegex(AssertionError, "fixture failed"):
-                self.call()
+    def test_nonzero_exit_keeps_merged_raw_bytes_and_bounded_tail(self):
+        with self.assertRaisesRegex(AssertionError, "exited with code 7") as raised:
+            self.run_child("import os; os.write(1, b'x'*20000); os.write(2, b'fixture failed\\xff'); raise SystemExit(7)")
+        self.assertEqual(self.saved_log().read_bytes(), b"x" * 20000 + b"fixture failed\xff")
+        tail = str(raised.exception).split("Child output tail:\n", 1)[1]
+        self.assertLessEqual(len(tail.encode()), target.OUTPUT_TAIL_BYTES)
+        self.assertTrue(tail.endswith("fixture failed\ufffd"))
+
+    def test_output_overflow_fails_without_growing_the_retained_log(self):
+        with self.assertRaisesRegex(AssertionError, "output exceeded 8192 bytes") as raised:
+            self.run_child("import os, time; os.write(1, b'z'*65536); time.sleep(30)",
+                           max_output_bytes=8192)
+        self.assertIn("bounded prefix", str(raised.exception))
+        self.assertEqual(self.saved_log().read_bytes(), b"z" * 8192)
+
+    def test_eof_does_not_extend_the_process_deadline(self):
+        with self.assertRaisesRegex(AssertionError, "exceeded 0.5 seconds"):
+            self.run_child("import os, time; os.close(1); os.close(2); time.sleep(30)", timeout=0.5)
+        self.assertEqual(self.saved_log().stat().st_size, 0)
+
+    def test_inherited_pipe_timeout_stops_owned_group_after_leader_exits(self):
+        with self.assertRaisesRegex(AssertionError, "exceeded 2 seconds"):
+            self.run_child("import os, subprocess, sys; "
+                           "p=subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+                           "print(os.getpid(), p.pid, flush=True); os._exit(0)", timeout=2)
+        parent, child = map(int, self.saved_log().read_text().split())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(parent, 0)  # Direct child must have been reaped.
+        # An orphan may briefly remain a zombie until the OS reaps it. It must
+        # no longer be running or holding the inherited output pipe open.
+        deadline = time.monotonic() + 2
+        while True:
+            state = subprocess.run(["ps", "-o", "stat=", "-p", str(child)],
+                                   capture_output=True, text=True, timeout=1).stdout.strip()
+            if not state or state.startswith("Z"):
+                break
+            if time.monotonic() >= deadline:
+                self.fail(f"Owned child remains active: {state}")
+            time.sleep(0.02)
+
+    def test_spawn_failure_has_a_retained_log_and_diagnostic(self):
+        with self.assertRaisesRegex(AssertionError, "FileNotFoundError") as raised:
+            target.run_headless_checks([str(self.root / "missing")], log_parent=self.root)
+        self.assertIn(str(self.saved_log()), str(raised.exception))
+
+    def test_invalid_limits_fail_before_creating_a_log_or_process(self):
+        for options in ({"timeout": 0}, {"timeout": float("nan")}, {"timeout": 121},
+                        {"max_output_bytes": -1}, {"max_output_bytes": True},
+                        {"max_output_bytes": target.OUTPUT_LOG_BYTES + 1}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                self.run_child("raise RuntimeError('must not run')", **options)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_wrapper_keeps_the_same_suites_and_120_second_bound(self):
+        with patch.object(target, "run_headless_checks") as run:
+            target.HeadlessAdapterTests().test_adapter_scope_and_optional_live_fixture()
+        run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs["timeout"], 120)
+        self.assertEqual([Path(item).name for item in run.call_args.args[0][2:]],
+                         ["test_headless.mjs", "test_fixture_lifecycle.mjs"])
 
 
 if __name__ == "__main__":
