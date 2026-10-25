@@ -1,5 +1,48 @@
 # Validation records
 
+## 2026-10-24 — upstream input budgets and report feedback
+
+The daily/weekly [upstream review](UPSTREAM_REVIEW_2026_10_24.md) produced two
+focused Python changes: an optional exact input-file budget and error-only
+report correction hints. The focused reporting run passed **86 tests**; the
+source-audit run passed **20 tests**. Independent review found no production
+blocker and corrected an older size test to exercise the actual budget branch
+rather than fail at argument validation.
+
+The complete native lane on macOS with Python 3.14.7 and no FCC package in
+that interpreter completed **928 tests in 143.152 seconds**: 919 passed and
+nine optional installed-integration tests were skipped. The documentation
+check covered 144 Markdown files with no issues.
+
+The full fixture suite then completed **2,343 tests in 518.166 seconds** in
+the FCC 6.16.0 environment on the same arm64 Mac with Python 3.14.7:
+2,315 passed and 28 were skipped. These suites overlap and must not be added
+as counts of unique tests. The suite used its existing offline Python network
+guard and synthetic fixtures; it is not a new live-model benchmark or Linux CI
+result. Runtime and test files remained unchanged throughout both full runs.
+The skipped checks require explicitly enabled installed-CLI, office-conversion,
+REA or semantic-server fixtures; those integrations were not requalified here.
+
+A host CLI smoke prepared the changed source-audit implementation and tests:
+28,868 source bytes plus the scope manifest made **30,105 UTF-8 input bytes**.
+The 32,768-byte budget accepted that complete package. Repeating preparation
+into a new destination with a 28,000-byte budget returned exit code 2, reported
+the same measured size and created no destination. Neither command enqueued
+a task or invoked a model. These measurements depend on the selected files,
+revision and absolute repository path recorded in the manifest.
+
+The reporting schema constants and schema-building function were compared by
+Python AST with base `3f07a0620e05d184f6b11e6940ad00b2c8880407`; they are
+unchanged. No JavaScript, default worker instruction or dependency changed.
+The new metadata appears only on applicable error responses. The documentation
+diagram was rendered and inspected; its flow is conceptual,
+not a model-performance benchmark.
+
+Local evidence is retained under
+`output/github-trending-20261024/validation/` in the operator workspace, outside
+the source checkout. This work does not claim improved live-model accuracy,
+remote CI qualification, merge or installation.
+
 ## 2026-10-24 — compact triage, delivery reconciliation and smaller backups
 
 CI review found an obsolete assertion requiring exactly 20 Workbench browser

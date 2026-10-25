@@ -69,6 +69,36 @@ The helper checks HEAD again before writing. It does not claim an atomic
 snapshot of an actively edited whole repository; pause edits while preparing
 related files when their consistency matters.
 
+## Set an input budget before dispatch
+
+Use `--max-input-bytes` to enforce a smaller, explicit input-file budget. For
+example, add `--max-input-bytes 32768` to either preparation command for a
+32 KiB ceiling. The accepted range is 1–2,097,152 bytes; omitting the option
+preserves the existing 2 MiB ceiling. The Python `prepare()` API exposes the
+same optional `max_input_bytes` argument and rejects non-integers, including
+booleans. The successful preparation result includes `input_bytes` and
+`max_input_bytes` for inspection.
+
+The count is the exact UTF-8 bytes of all selected source snapshots, the
+serialized `audit-scope.json`, and the copied `prior-report.json`, when present.
+The schedule itself is not an evidence input and is not included. Unicode can
+take several bytes per character; counting characters or source files alone
+underestimates the package. A package exactly at its ceiling is accepted.
+
+An over-budget preparation exits with code 2 before creating its output or
+staging directory. Its diagnostic gives the measured bytes and limit, without
+echoing source text, private paths or report contents. An early hard-ceiling
+failure reports the selected source total reached so far. No input is truncated
+and no worker is started. Select fewer files or a smaller subsystem and prepare
+a new package; do not repeatedly dispatch the unchanged oversized task.
+
+**Bytes are not tokens.** This option does not measure the complete model
+request: task instructions, tool schemas, evidence response formatting, prior
+turns and output reserves consume additional context. A 32 KiB package is an
+example, not a universal safe limit. Runtime context admission still applies,
+and a large allowed package can still exceed a model's context or time budget.
+See the [review and implementation rationale](UPSTREAM_REVIEW_2026_10_24.md).
+
 ## Start and inspect the review
 
 Inspect the manifest and schedule, then create the job explicitly:
@@ -177,7 +207,8 @@ authority.
   commit before this helper accepts it. Symlinked files and directories,
   submodule entries, devices and FIFOs are rejected.
 - Each source file is limited to 512 KiB. All source bytes, scope metadata and
-  copied prior report together must fit within 2 MiB. The prior report input
+  copied prior report together must fit within `--max-input-bytes` (2 MiB by
+  default). The prior report input
   is separately limited to 256 KiB and must be a regular, non-symlink `.json`
   file conforming to the harness report schema.
 - These are hard ceilings, not recommended prompt sizes. Prefer a small
