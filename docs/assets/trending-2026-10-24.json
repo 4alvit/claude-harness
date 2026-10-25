@@ -1,0 +1,198 @@
+{
+  "review_date": "2026-10-24",
+  "timezone": "America/Los_Angeles",
+  "interpretation": "GitHub feed order; window gains are displayed by GitHub, not an independent calendar-period census.",
+  "windows": [
+    {
+      "window": "daily",
+      "source": "https://github.com/trending?since=daily",
+      "captured_at_utc": "2026-10-25T01:54:14.634482+00:00",
+      "html_sha256": "28cb052187730dfcd0478b2230f633c2cbdd54c4d622850dfa5f8fbf509cd23d",
+      "repositories": [
+        {
+          "rank": 1,
+          "repository": "cloudflare/security-audit-skill",
+          "url": "https://github.com/cloudflare/security-audit-skill",
+          "stars": 44660,
+          "stars_in_window": 2264
+        },
+        {
+          "rank": 2,
+          "repository": "NVIDIA/OpenShell",
+          "url": "https://github.com/NVIDIA/OpenShell",
+          "stars": 19495,
+          "stars_in_window": 896
+        },
+        {
+          "rank": 3,
+          "repository": "aws/agent-toolkit-for-aws",
+          "url": "https://github.com/aws/agent-toolkit-for-aws",
+          "stars": 3143,
+          "stars_in_window": 13
+        },
+        {
+          "rank": 4,
+          "repository": "Nutlope/hallmark",
+          "url": "https://github.com/Nutlope/hallmark",
+          "stars": 32196,
+          "stars_in_window": 455
+        },
+        {
+          "rank": 5,
+          "repository": "luongnv89/claude-howto",
+          "url": "https://github.com/luongnv89/claude-howto",
+          "stars": 44588,
+          "stars_in_window": 392
+        },
+        {
+          "rank": 6,
+          "repository": "pbakaus/impeccable",
+          "url": "https://github.com/pbakaus/impeccable",
+          "stars": 86453,
+          "stars_in_window": 619
+        },
+        {
+          "rank": 7,
+          "repository": "pollen-robotics/microduck",
+          "url": "https://github.com/pollen-robotics/microduck",
+          "stars": 11020,
+          "stars_in_window": 319
+        },
+        {
+          "rank": 8,
+          "repository": "google-gemini/gemini-cli",
+          "url": "https://github.com/google-gemini/gemini-cli",
+          "stars": 108079,
+          "stars_in_window": 44
+        },
+        {
+          "rank": 9,
+          "repository": "jbiaojerry/ebook-treasure-chest",
+          "url": "https://github.com/jbiaojerry/ebook-treasure-chest",
+          "stars": 22644,
+          "stars_in_window": 227
+        },
+        {
+          "rank": 10,
+          "repository": "makecindy/cindy",
+          "url": "https://github.com/makecindy/cindy",
+          "stars": 4123,
+          "stars_in_window": 477
+        }
+      ]
+    },
+    {
+      "window": "weekly",
+      "source": "https://github.com/trending?since=weekly",
+      "captured_at_utc": "2026-10-25T01:54:22.673794+00:00",
+      "html_sha256": "dd94ed545bfc31f1ae8c7b78174d23b74fcc3e3ad38b868cf117685185463994",
+      "repositories": [
+        {
+          "rank": 1,
+          "repository": "cloudflare/security-audit-skill",
+          "url": "https://github.com/cloudflare/security-audit-skill",
+          "stars": 44660,
+          "stars_in_window": 12680
+        },
+        {
+          "rank": 2,
+          "repository": "morluto/rea",
+          "url": "https://github.com/morluto/rea",
+          "stars": 378968,
+          "stars_in_window": 78562
+        },
+        {
+          "rank": 3,
+          "repository": "anthropics/claude-plugins-official",
+          "url": "https://github.com/anthropics/claude-plugins-official",
+          "stars": 44366,
+          "stars_in_window": 3232
+        },
+        {
+          "rank": 4,
+          "repository": "ruvnet/ruflo",
+          "url": "https://github.com/ruvnet/ruflo",
+          "stars": 79058,
+          "stars_in_window": 3241
+        },
+        {
+          "rank": 5,
+          "repository": "stablyai/orca",
+          "url": "https://github.com/stablyai/orca",
+          "stars": 104991,
+          "stars_in_window": 9828
+        },
+        {
+          "rank": 6,
+          "repository": "anomalyco/opencode",
+          "url": "https://github.com/anomalyco/opencode",
+          "stars": 221102,
+          "stars_in_window": 6857
+        },
+        {
+          "rank": 7,
+          "repository": "cursor/plugins",
+          "url": "https://github.com/cursor/plugins",
+          "stars": 13917,
+          "stars_in_window": 1729
+        },
+        {
+          "rank": 8,
+          "repository": "android/skills",
+          "url": "https://github.com/android/skills",
+          "stars": 9602,
+          "stars_in_window": 1317
+        },
+        {
+          "rank": 9,
+          "repository": "anthropics/knowledge-work-plugins",
+          "url": "https://github.com/anthropics/knowledge-work-plugins",
+          "stars": 32646,
+          "stars_in_window": 2631
+        },
+        {
+          "rank": 10,
+          "repository": "heygen-com/hyperframes",
+          "url": "https://github.com/heygen-com/hyperframes",
+          "stars": 71509,
+          "stars_in_window": 5633
+        },
+        {
+          "rank": 11,
+          "repository": "Comfy-Org/ComfyUI",
+          "url": "https://github.com/Comfy-Org/ComfyUI",
+          "stars": 142644,
+          "stars_in_window": 4648
+        },
+        {
+          "rank": 12,
+          "repository": "akitaonrails/ai-memory",
+          "url": "https://github.com/akitaonrails/ai-memory",
+          "stars": 13285,
+          "stars_in_window": 3541
+        },
+        {
+          "rank": 13,
+          "repository": "Graphify-Labs/graphify",
+          "url": "https://github.com/Graphify-Labs/graphify",
+          "stars": 134493,
+          "stars_in_window": 6868
+        },
+        {
+          "rank": 14,
+          "repository": "HKUDS/CLI-Anything",
+          "url": "https://github.com/HKUDS/CLI-Anything",
+          "stars": 56859,
+          "stars_in_window": 3069
+        },
+        {
+          "rank": 15,
+          "repository": "vllm-project/vllm",
+          "url": "https://github.com/vllm-project/vllm",
+          "stars": 95350,
+          "stars_in_window": 1371
+        }
+      ]
+    }
+  ]
+}
