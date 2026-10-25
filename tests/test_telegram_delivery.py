@@ -305,5 +305,306 @@ class TelegramDeliveryTests(unittest.TestCase):
             delivery.load_config(self.config)
 
 
+class TelegramMultiRecipientTests(unittest.TestCase):
+    setUp = TelegramDeliveryTests.setUp
+    new_box = TelegramDeliveryTests.new_box
+    send = TelegramDeliveryTests.send
+    recipients = ["987654321", "333333333"]
+
+    def configure_multi(self, recipients=None):
+        delivery.configure(self.config, self.token, chat_ids=recipients or self.recipients)
+
+    def acknowledge(self, token, payload, timeout):
+        self.calls.append((token, payload, timeout))
+        return 200, {"ok": True, "result": {"message_id": len(self.calls) + 10,
+                                            "chat": {"id": int(payload["chat_id"]), "type": "private"}}}
+
+    def test_configure_cli_preserves_v1_and_accepts_repeated_private_chat_ids(self):
+        self.assertEqual(delivery.load_config(self.config)["version"], 1)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = delivery.main(["--config", str(self.config), "--state-dir", str(self.root / "outbox"),
+                                  "configure", "--token-file", str(self.token),
+                                  "--chat-id", self.recipients[0], "--chat-id", self.recipients[1]])
+        self.assertEqual(code, 0)
+        self.assertEqual(delivery.load_config(self.config)["chat_ids"], self.recipients)
+        self.assertEqual(json.loads(output.getvalue())["recipient_count"], 2)
+        self.assertFalse(any(chat_id in output.getvalue() for chat_id in self.recipients))
+
+    def test_invalid_recipient_lists_and_mixed_version_fields_are_rejected(self):
+        for recipients in ([], "123", [True], [123], ["-10012345"], ["123", "123"],
+                           [str(index) for index in range(1, 12)]):
+            with self.subTest(recipients=recipients), self.assertRaises(delivery.DeliveryError):
+                delivery.configure(self.config, self.token, chat_ids=recipients)
+        with self.assertRaises(delivery.DeliveryError):
+            delivery.configure(self.config, self.token, "123", chat_ids=["456"])
+        for extra in ({"chat_id": "123"}, {"version": 1}, {"version": True}):
+            value = {"version": 2, "enabled": True, "token_file": str(self.token), "chat_ids": ["123"]}
+            value.update(extra)
+            with self.subTest(extra=extra), self.assertRaises(delivery.DeliveryError):
+                delivery._validate_config(value)
+
+    def test_two_recipients_have_independent_receipts_and_no_replay_after_restart(self):
+        self.configure_multi()
+        self.box.transport = self.acknowledge
+        queued = self.box.enqueue("run", "Result")
+        self.assertEqual(queued["state"], "pending")
+        self.assertEqual(len(queued["deliveries"]), 2)
+        receipts = self.box.flush()
+        self.assertEqual({row["state"] for row in receipts}, {"sent"})
+        self.assertEqual({call[1]["chat_id"] for call in self.calls}, set(self.recipients))
+        self.assertEqual(len({row["message_id"] for row in receipts}), 2)
+        self.assertEqual(len({row["destination"] for row in receipts}), 2)
+        self.assertFalse(any(chat_id in json.dumps(receipts) for chat_id in self.recipients))
+        restarted = self.new_box()
+        self.assertEqual(restarted.enqueue("run", "Result")["state"], "sent")
+        self.assertEqual(restarted.flush(), [])
+        self.assertEqual(len(self.calls), 2)
+
+    def test_one_recipient_rejection_does_not_change_other_acknowledgement(self):
+        self.configure_multi()
+        def send(token, payload, timeout):
+            if payload["chat_id"] == self.recipients[1]:
+                self.calls.append((token, payload, timeout))
+                return 403, {"ok": False, "error_code": 403}
+            return self.acknowledge(token, payload, timeout)
+        self.box.transport = send
+        self.box.enqueue("run", "Result")
+        self.box.flush()
+        self.assertEqual(self.box.get("run", chat_id=self.recipients[0])[0]["state"], "sent")
+        rejected = self.box.get("run", chat_id=self.recipients[1])[0]
+        self.assertEqual((rejected["state"], rejected["attempts"]), ("failed", 1))
+        with self.assertRaises(delivery.DeliveryError):
+            self.box.reconcile("run", "retry")
+        self.box.reconcile("run", "retry", chat_id=self.recipients[1])
+        self.box.transport = self.acknowledge
+        self.box.flush()
+        self.assertEqual([call[1]["chat_id"] for call in self.calls].count(self.recipients[0]), 1)
+        self.assertEqual(self.box.get("run", chat_id=self.recipients[1])[0]["attempts"], 2)
+
+    def test_uncertain_recipient_does_not_block_later_delivery_or_get_replayed(self):
+        self.configure_multi()
+        first_recipient = min(self.recipients, key=delivery._destination)
+        def send(token, payload, timeout):
+            if payload["chat_id"] == first_recipient:
+                self.calls.append((token, payload, timeout))
+                return 0, {}
+            return self.acknowledge(token, payload, timeout)
+        self.box.transport = send
+        self.box.enqueue("run", "Result")
+        self.assertEqual(self.box.flush()[0]["state"], "uncertain")
+        self.assertEqual(len(self.calls), 1)
+        restarted = self.new_box()
+        restarted.transport = self.acknowledge
+        restarted.flush()
+        rows = restarted.get("run")
+        self.assertEqual({row["state"] for row in rows}, {"sent", "uncertain"})
+        self.assertTrue(all(row["attempts"] == 1 for row in rows))
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(restarted.flush(), [])
+
+    def test_interrupted_recipient_becomes_uncertain_without_affecting_pending_recipient(self):
+        self.configure_multi()
+        self.box.enqueue("run", "Result")
+        destination = delivery._destination(self.recipients[0])
+        with self.box._locked() as db:
+            db.execute("UPDATE notifications SET state='sending',attempts=1 WHERE destination=?", (destination,))
+        restarted = self.new_box()
+        restarted.transport = self.acknowledge
+        self.assertEqual(restarted.flush()[0]["state"], "sent")
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0][1]["chat_id"], self.recipients[1])
+        self.assertEqual(restarted.get("run", chat_id=self.recipients[0])[0]["reason"], "interrupted_send")
+
+    def test_recipient_snapshot_survives_addition_reordering_and_removal(self):
+        self.box.transport = self.acknowledge
+        self.box.enqueue("old", "Old result")
+        self.box.flush()
+        self.configure_multi()
+        self.assertEqual(self.box.enqueue("old", "Old result")["state"], "sent")
+        self.assertEqual(len(self.box.get("old")), 1)
+        self.assertEqual(self.box.flush(), [])
+        self.box.enqueue("new", "New result")
+        self.configure_multi(list(reversed(self.recipients)))
+        self.assertEqual(len(self.box.enqueue("new", "New result")["deliveries"]), 2)
+        delivery.configure(self.config, self.token, self.recipients[1])
+        receipts = self.box.flush()
+        self.assertEqual({row["state"] for row in receipts}, {"sent", "failed"})
+        self.assertEqual(self.box.get("new", chat_id=self.recipients[0])[0]["reason"], "destination_changed")
+        self.assertEqual(len(self.calls), 2)
+        with self.assertRaises(delivery.DeliveryError):
+            self.box.enqueue("new", "Changed result")
+
+    def test_enqueue_rolls_back_all_recipients_and_events_if_any_insert_fails(self):
+        self.configure_multi()
+        last = sorted(delivery._destination(chat_id) for chat_id in self.recipients)[-1]
+        with self.box._locked() as db:
+            db.execute("CREATE TRIGGER reject_recipient BEFORE INSERT ON notifications "
+                       "WHEN NEW.destination='" + last + "' BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.box.enqueue("run", "Result")
+        self.assertEqual(self.box.get("run"), [])
+        with self.box._locked() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM delivery_events").fetchone()[0], 0)
+            db.execute("DROP TRIGGER reject_recipient")
+        self.assertEqual(len(self.box.enqueue("run", "Result")["deliveries"]), 2)
+
+    def test_rate_limit_is_shared_but_attempts_and_retry_are_per_recipient(self):
+        self.configure_multi()
+        self.box.enqueue("run", "Result")
+        limited = sorted(self.recipients, key=delivery._destination)[1]
+        def send(token, payload, timeout):
+            if payload["chat_id"] == limited:
+                self.calls.append((token, payload, timeout))
+                return 429, {"ok": False, "error_code": 429, "parameters": {"retry_after": 42}}
+            return self.acknowledge(token, payload, timeout)
+        self.box.transport = send
+        self.assertEqual([row["state"] for row in self.box.flush()], ["sent", "retry_wait"])
+        restarted = self.new_box()
+        restarted.transport = self.acknowledge
+        self.assertEqual(restarted.flush(), [])
+        self.now += 42
+        retried = restarted.flush()
+        self.assertEqual(len(retried), 1)
+        self.assertEqual((retried[0]["state"], retried[0]["attempts"]), ("sent", 2))
+        self.assertEqual(len(self.calls), 3)
+
+    def test_final_rate_limit_attempt_still_stops_the_batch(self):
+        self.configure_multi()
+        self.box.enqueue("run", "Result")
+        first = self.box.get("run")[0]["destination"]
+        with self.box._locked() as db:
+            db.execute("UPDATE notifications SET attempts=4 WHERE destination=?", (first,))
+        self.response = 429, {"ok": False, "error_code": 429, "parameters": {"retry_after": 42}}
+        receipts = self.box.flush()
+        self.assertEqual(len(receipts), 1)
+        self.assertEqual(receipts[0]["state"], "failed")
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.new_box().flush(), [])
+
+    def test_supersession_is_scoped_and_requires_a_selector_for_multiple_recipients(self):
+        self.configure_multi()
+        self.box.enqueue("original", "Unknown result")
+        with self.box._locked() as db:
+            db.execute("UPDATE notifications SET state='uncertain',attempts=1")
+        self.box.transport = self.acknowledge
+        self.box.enqueue("summary", "Reviewed summary")
+        self.box.flush()
+        with self.assertRaises(delivery.DeliveryError):
+            self.box.supersede(["original"], "summary")
+        resolved = self.box.supersede(["original"], "summary", chat_id=self.recipients[0])
+        self.assertEqual(len(resolved), 1)
+        self.assertEqual(resolved[0]["state"], "superseded")
+        self.assertEqual(self.box.get("original", chat_id=self.recipients[1])[0]["state"], "uncertain")
+        self.assertEqual(self.new_box().supersede(["original"], "summary", chat_id=self.recipients[0]), resolved)
+        self.assertEqual(len([row for row in self.box.list() if row["key"] == "original"]), 2)
+
+    def test_test_cli_checks_all_recipients_and_does_not_claim_added_recipient_was_tested(self):
+        self.configure_multi()
+        args = ["--config", str(self.config), "--state-dir", str(self.root / "outbox"), "test", "--key", "test"]
+        with mock.patch.object(delivery, "_send", self.acknowledge), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(delivery.main(args), 0)
+        self.assertEqual(len(self.calls), 2)
+        delivery.configure(self.config, self.token, chat_ids=self.recipients + ["444444444"])
+        with mock.patch.object(delivery, "_send", self.acknowledge), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(delivery.main(args), 2)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_test_cli_fails_if_any_recipient_is_unconfirmed(self):
+        self.configure_multi()
+        with mock.patch.object(delivery, "_send", self.send), contextlib.redirect_stdout(io.StringIO()):
+            code = delivery.main(["--config", str(self.config), "--state-dir", str(self.root / "outbox"),
+                                  "test", "--key", "test"])
+        self.assertEqual(code, 2)
+
+    def test_reconcile_cli_changes_only_selected_recipient(self):
+        self.configure_multi()
+        self.box.enqueue("run", "Result")
+        with self.box._locked() as db:
+            db.execute("UPDATE notifications SET state='uncertain',attempts=1")
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = delivery.main(["--config", str(self.config), "--state-dir", str(self.root / "outbox"),
+                                  "reconcile", "run", "--decision", "mark_sent", "--message-id", "123",
+                                  "--chat-id", self.recipients[0]])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.box.get("run", chat_id=self.recipients[0])[0]["message_id"], 123)
+        self.assertEqual(self.box.get("run", chat_id=self.recipients[1])[0]["state"], "uncertain")
+
+    def create_legacy_outbox(self):
+        root = self.root / "legacy"
+        root.mkdir(mode=0o700)
+        path = root / "outbox.sqlite3"
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
+            db.executescript("""
+                CREATE TABLE notifications (
+                    key TEXT PRIMARY KEY, text TEXT NOT NULL, digest TEXT NOT NULL,
+                    destination TEXT NOT NULL, state TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0, next_due REAL NOT NULL,
+                    message_id INTEGER, reason TEXT, created REAL NOT NULL, updated REAL NOT NULL);
+                CREATE TABLE delivery_events (
+                    id INTEGER PRIMARY KEY, key TEXT NOT NULL, at REAL NOT NULL,
+                    state TEXT NOT NULL, reason TEXT NOT NULL);
+                CREATE TABLE delivery_limits (name TEXT PRIMARY KEY, blocked_until REAL NOT NULL);
+                CREATE TABLE delivery_supersessions (
+                    key TEXT PRIMARY KEY, replacement_key TEXT NOT NULL,
+                    replacement_message_id INTEGER NOT NULL, at REAL NOT NULL);
+            """)
+            for key, state, attempts, message_id, reason in [
+                    ("pending", "pending", 0, None, "host_enqueued"),
+                    ("summary", "sent", 1, 123, "telegram_acknowledged"),
+                    ("unknown", "uncertain", 2, None, "delivery_not_confirmed"),
+                    ("replaced", "superseded", 1, None, "operator_replaced_with_acknowledged_summary"),
+                    ("interrupted", "sending", 1, None, "send_reserved")]:
+                text = key + " result"
+                db.execute("INSERT INTO notifications VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                           (key, text, delivery.hashlib.sha256(text.encode()).hexdigest(),
+                            delivery._destination(self.recipients[0]), state, attempts, self.now,
+                            message_id, reason, self.now, self.now))
+                db.execute("INSERT INTO delivery_events(key,at,state,reason) VALUES(?,?,?,?)",
+                           (key, self.now, state, reason))
+            db.execute("INSERT INTO delivery_supersessions VALUES('replaced','summary',123,?)", (self.now,))
+            db.execute("INSERT INTO delivery_limits VALUES('outbox',?)", (self.now + 42,))
+        path.chmod(0o600)
+        return root
+
+    def test_legacy_database_migration_preserves_history_receipts_limits_and_recipient_snapshot(self):
+        root = self.create_legacy_outbox()
+        self.configure_multi()
+        box = delivery.TelegramOutbox(root, self.config, transport=self.acknowledge, clock=lambda: self.now)
+        self.assertEqual(box.enqueue("summary", "summary result")["state"], "sent")
+        self.assertEqual(len(box.get("summary")), 1)
+        self.assertEqual(box.get("unknown")[0]["attempts"], 2)
+        self.assertEqual(box.get("interrupted")[0]["reason"], "interrupted_send")
+        self.assertEqual(box.get("replaced")[0]["replacement_message_id"], 123)
+        self.assertEqual(box.supersede(["replaced"], "summary")[0]["state"], "superseded")
+        self.assertEqual(box.flush(), [])
+        with box._locked() as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT count(*) FROM delivery_events").fetchone()[0], 6)
+            self.assertEqual(db.execute("SELECT state FROM delivery_events WHERE id=5").fetchone()[0], "sending")
+            self.assertEqual(db.execute("SELECT count(DISTINCT destination) FROM delivery_events").fetchone()[0], 1)
+        self.now += 42
+        receipt = box.flush()[0]
+        self.assertEqual((receipt["key"], receipt["state"]), ("pending", "sent"))
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0][1]["chat_id"], self.recipients[0])
+        restarted = delivery.TelegramOutbox(root, self.config, transport=self.acknowledge, clock=lambda: self.now)
+        self.assertEqual(restarted.flush(), [])
+        self.assertEqual(len(restarted.get("pending")), 1)
+
+    def test_failed_migration_rolls_back_schema_and_keeps_legacy_history(self):
+        root = self.create_legacy_outbox()
+        with contextlib.closing(sqlite3.connect(root / "outbox.sqlite3")) as db, db:
+            db.execute("INSERT INTO delivery_events(key,at,state,reason) VALUES('orphan',1,'failed','fixture')")
+        with self.assertRaises(sqlite3.IntegrityError):
+            delivery.TelegramOutbox(root, self.config)
+        with contextlib.closing(sqlite3.connect(root / "outbox.sqlite3")) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM notifications").fetchone()[0], 5)
+            self.assertEqual(db.execute("SELECT count(*) FROM delivery_events").fetchone()[0], 6)
+            self.assertNotIn("destination", [row[1] for row in db.execute("PRAGMA table_info(delivery_events)")])
+            self.assertFalse(db.execute("SELECT name FROM sqlite_master WHERE name LIKE '%_legacy'").fetchall())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -394,7 +394,9 @@ class RecurringStore:
         # Persist presentation identity once. Never re-label old completions at
         # delivery time: their outbox key may already bind the original bytes.
         result = {key: value for key, value in result.items()
-                  if key not in {"host_task_label", "host_task_label_version", "host_observations"}}
+                  if key not in {"host_task_label", "host_task_label_version", "host_observations", "host_notification"}}
+        if row['spec']['kind'] == 'model-analysis':
+            result.pop('notify', None)
         label = self._notification_label(db, row)
         if label is not None:
             result.update(host_task_label=label, host_task_label_version=1)
@@ -405,6 +407,22 @@ class RecurringStore:
         if state == "retryable_failure":
             state = "failed" if result["replay_safe"] else "uncertain"
             result = {**result, "status": state, "reason": "attempts_or_time_exhausted" if state == "failed" else "replay_not_safe"}
+        if row['spec']['kind'] == 'model-analysis' and label is not None:
+            # This durable decision belongs to the host, not to any attempt.
+            # Missing/old/changed evidence always falls back to a visible notice.
+            facts = result.get('host_observations', {}).get('notification', {})
+            decision = {'version': 1, 'notify': True, 'reason': 'execution_or_evidence_incomplete'}
+            if state == 'succeeded' and facts.get('complete') is True:
+                previous = db.execute('SELECT result FROM runs WHERE run_id=?', (row['last_run'],)).fetchone()
+                previous = json.loads(previous[0]).get('host_notification', {}) if previous and previous[0] else {}
+                signals = facts['signals']
+                prior = previous.get('signals', []) if isinstance(previous, dict) and previous.get('version') == 1 else []
+                if not isinstance(prior, list) or not all(isinstance(item, str) and re.fullmatch(r'[0-9a-f]{64}', item) for item in prior):
+                    prior = []
+                changed = bool(set(signals) - set(prior))
+                decision.update(notify=changed, signals=signals,
+                                reason='new_findings' if changed else 'unchanged_findings' if signals else 'no_action')
+            result['host_notification'] = decision
         db.execute("UPDATE runs SET state=?,result=?,finished_at=? WHERE run_id=?", (state, _json(result), now, run_id))
         db.execute("INSERT OR IGNORE INTO completions(run_id) VALUES(?)", (run_id,))
         paused = state == "uncertain"
@@ -556,7 +574,7 @@ def _capture_inputs(task, directory):
 
 def _host_observations(task, directory, repository):
     """Recompute factory facts from retained host sources, never worker prose."""
-    from recurring_analysis import TRIAGE_PROMPT, compact_triage, _encoded_source
+    from recurring_analysis import TRIAGE_PROMPT, compact_triage, notification_facts, _encoded_source
     if task.get('prompt') != TRIAGE_PROMPT or task.get('input_files') != ['github-evidence.json']:
         return None
     try:
@@ -586,6 +604,8 @@ def _host_observations(task, directory, repository):
                 **{kind + '_workflow_count': workflows[kind]['sample_count'] for kind in
                    ('failed', 'cancelled', 'skipped', 'pending', 'action_required')},
                 'code_scanning_status': scanning['status'], 'open_scanning_count': scanning['observed_open_count'],
+                'code_scanning_requested': document['observation_quality'].get('code_scanning_requested'),
+                'notification': notification_facts(envelope['document'], envelope['events']),
                 'pull_request_count': document['open_pull_requests']['sample_count'],
                 'issue_count': document['issues']['sample_count'],
                 'narrative_verified': False, 'independently_accepted': False}
