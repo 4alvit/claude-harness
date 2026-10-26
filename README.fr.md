@@ -29,6 +29,8 @@ L’[intégration facultative ARTEMIS pour Android](docs/ARTEMIS.md) ajoute `mob
 
 [Fournisseurs candidats](docs/PROVIDER_CANDIDATES.md) : catalogue hors ligne, mises à jour avec vérification de la source et évaluation avant activation (guide en anglais).
 
+Le [flux optionnel de ressources visuelles](docs/VISUAL_ASSETS.md) conserve la charte approuvée et vérifie les sources SVG. Les [tâches Higgsfield](docs/HIGGSFIELD.md) exigent un budget de crédits explicite ; la génération cloud est désactivée par défaut.
+
 ## Pour commencer
 
 - **Voir la progression et les tentatives limitées ?** Utilisez la [console des tâches](docs/CONSOLE.md) (guide en anglais).

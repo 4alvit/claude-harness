@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160" role="img" aria-labelledby="title description">
+  <title id="title">Synthetic symbol</title>
+  <desc id="description">A cyan ring on a dark square, used to show an asset independent of typography.</desc>
+  <rect width="160" height="160" rx="24" fill="#0f172a"/>
+  <circle cx="80" cy="80" r="45" fill="none" stroke="#38bdf8" stroke-width="12"/>
+</svg>

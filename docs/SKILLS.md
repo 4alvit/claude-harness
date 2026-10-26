@@ -19,6 +19,8 @@ profile, limits, and run evidence are supplied together.
 
 ## Available packs
 
+- [visual-assets](../skills/visual-assets/SKILL.md): approved styling, dependency tracking and SVG source checks. See the [local workflow](VISUAL_ASSETS.md) and [optional cloud jobs](HIGGSFIELD.md).
+
 - [repository-research](../skills/repository-research/SKILL.md): inspect existing
   code, dependencies and tests before proposing reuse, extension or new code.
   Its [read-only recipe](RESEARCH_WORKFLOWS.md) works with both backends.

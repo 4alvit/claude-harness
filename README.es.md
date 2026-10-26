@@ -29,6 +29,8 @@ La [integración opcional de ARTEMIS para Android](docs/ARTEMIS.md) añade `mobi
 
 [Proveedores candidatos](docs/PROVIDER_CANDIDATES.md): catálogo sin conexión, actualizaciones con verificación de origen y evaluación antes de habilitar un modelo (guía en inglés).
 
+El [flujo opcional de recursos visuales](docs/VISUAL_ASSETS.md) conserva el diseño aprobado y verifica los archivos SVG. Los [trabajos de Higgsfield](docs/HIGGSFIELD.md) requieren un presupuesto explícito de créditos; la generación en la nube está desactivada por defecto.
+
 ## Por dónde empezar
 
 - **¿Quiere ver el progreso y los reintentos limitados?** Use la [consola de tareas](docs/CONSOLE.md) (guía en inglés).
