@@ -17,6 +17,13 @@ or restart services. It creates no pip/npm package or platform binary.
 
 ## What a beta means
 
+Record software CI, host-installation checks and hardware qualification as
+separate outcomes. A maintainer may exclude physical-device checks from a
+software delivery scope; state that exclusion explicitly, retain historical
+failures and pending checks, and do not claim device qualification. Optional
+experimental integrations keep their opt-in defaults. This distinction does
+not bypass required CI, code review or source-merge rules.
+
 - A published source preview uses a new `vMAJOR.MINOR.PATCH-beta.N` tag, GitHub's
   **prerelease** flag and `latest=false`. It can describe a reviewed integration
   commit that has not merged into `main` and whose remote CI is pending.
