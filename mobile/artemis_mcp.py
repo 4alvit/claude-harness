@@ -7,7 +7,7 @@ import base64
 import fcntl
 import hashlib
 import http.client
-import importlib.util
+import importlib.metadata
 import io
 import json
 import os
@@ -29,6 +29,7 @@ TEXT_LIMIT = 1024 * 1024
 IMAGE_LIMIT = 8 * 1024 * 1024
 PIXEL_LIMIT = 16000000
 CALL_TIMEOUT = 30
+PILLOW_VERSION = "13.0.0"
 DEFAULT_KEYS = frozenset({"4", "19", "20", "21", "22", "23", "61", "66", "67", "112", "122", "123"})
 PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 
@@ -49,6 +50,18 @@ def interrupt(signum, _frame):
 def require(condition, message):
     if not condition:
         raise MobileError(message)
+
+
+def require_image_runtime():
+    """Validate the decoder before any target/config access, including direct use."""
+    try:
+        import PIL
+        version = importlib.metadata.version("Pillow")
+        require(version == PILLOW_VERSION and PIL.__version__ == version,
+                "ARTEMIS requires the reviewed Pillow 13.0.0 runtime; rerun setup with --pillow-wheel.")
+    except (ImportError, importlib.metadata.PackageNotFoundError):
+        raise MobileError("ARTEMIS requires the reviewed Pillow 13.0.0 runtime; rerun setup with --pillow-wheel.") from None
+    return version
 
 
 def strict_json(data):
@@ -479,6 +492,7 @@ class Target:
         return self.shell(argv)
 
     def screenshot(self):
+        require_image_runtime()
         from PIL import Image
         with self.connection("exec:screencap -p") as sock:
             data = bytearray()
@@ -745,6 +759,13 @@ def main():
     parser.add_argument("--observe", action="store_true")
     parser.add_argument("command", nargs="?", choices=("mcp", "check", "probe", "_call"), default="mcp")
     args = parser.parse_args()
+    try:
+        pillow_version = require_image_runtime()
+    except MobileError as exc:
+        # MCP startup errors belong on stderr; stdout is reserved for protocol data.
+        print(json.dumps({"compatible": False, "device_verified": False, "error": str(exc)}),
+              file=sys.stderr if args.command == "mcp" else sys.stdout)
+        return 2
     if args.command == "mcp":
         try:
             serve(Session(args.config, args.observe))
@@ -754,8 +775,8 @@ def main():
     try:
         config = load_config(args.config)
         if args.command == "check":
-            require(importlib.util.find_spec("PIL") is not None, "Optional screenshot dependency is missing; install ARTEMIS first.")
-            print(json.dumps({"compatible": True, "device_verified": False, "config_valid": True, "helper_provisioned": "not_checked"}))
+            print(json.dumps({"compatible": True, "device_verified": False, "config_valid": True,
+                              "pillow_version": pillow_version, "helper_provisioned": "not_checked"}))
             return 0
         if args.command == "_call":
             def deadline(_signum, _frame):

@@ -121,7 +121,9 @@ for the verified revision and limits of that deployment.
 ## 2. Provision Python, FCC and Claude Code
 
 If an installation already has the exact reviewed FCC source and Python 3.14.7,
-reuse its interpreter. The old FCC 5.15.2 environment is not compatible with the
+check its installed dependency versions before reusing its interpreter. A source
+checkout with updated requirements does not update an existing environment.
+The old FCC 5.15.2 environment is not compatible with the
 updated adapters; create a separate environment rather than modifying it in place.
 This path is an example of an existing installation, not a version guarantee:
 
@@ -310,9 +312,35 @@ task ownership does not survive every reconnect/reload. See
 
 ### Artifacts, research and services
 
-For artifacts, persist `HARNESS_ARTIFACT_PYTHON` if using the isolated environment
-above. Otherwise the launcher defaults to the user's bundled Codex Python under
+For artifacts, persist `HARNESS_ARTIFACT_PYTHON` with the absolute path of the
+qualified interpreter above. Otherwise the launcher defaults to the user's bundled Codex Python under
 `~/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3`.
+That fallback is a location, not a guarantee of current dependencies. Do not
+modify Codex's bundled environment to repair Harness. Select a separate
+application-owned environment with the reviewed libraries instead. The artifact
+adapter reports the selected executable and dependency versions; document/image
+operations reject versions below the reviewed Pillow 13.0.0 and pypdf 6.21.2
+baseline. Passing that baseline is not a claim that every dependency is free of
+vulnerabilities.
+
+For a durable worker-specific setting, set
+`mcpServers.artifacts.env.HARNESS_ARTIFACT_PYTHON` in each generated profile that
+contains artifacts (`mcp.artifacts.json` and `mcp.full.json`). Use the same
+absolute path in the parent MCP environment for diagnostics and direct CLI
+calls. JSON values must contain the expanded path, not `$HOME` or `~`. The
+doctor checks the selected profile's command and environment. Keep these local
+configuration files private; record and reapply this deliberate override if
+setup regenerates them. Do not regenerate an existing coordinator pool to
+change the artifact interpreter.
+
+Before replacing packages in a shared FCC environment, stop submissions and
+drain **every** process using it, including its proxy children, Workbench and
+parent MCP clients. Capture the environment itself for rollback, not only a
+package list. Qualify the patched environment with dependency validation and
+synthetic PDF/PNG fixtures, then restart consumers. An old backup may restore
+known vulnerable dependencies; it is recovery material, not an approved runtime
+for processing new inputs. See [dependency troubleshooting](TROUBLESHOOTING.md#source-requirements-are-patched-but-the-runtime-is-not).
+
 PDF rendering additionally needs Poppler's `pdftoppm` in a supported standard
 directory and a supported Unicode font. `artifacts/artifacts-mcp check` diagnoses
 these base prerequisites. Read the [artifact limits](../artifacts/README.md).
@@ -408,6 +436,41 @@ uses `[mcp_servers.fcc-harness.env]`. The generator does not add these overrides
 Do not copy the entire environment or credential values into MCP configuration.
 The proxy also needs the intended `FCC_PYTHON` in the environment from which
 `bin/proxy start` is run.
+
+### Move selected services to an isolated Python environment
+
+Create and qualify the new environment before changing live selectors. A fresh
+installation from the reviewed requirements is different from an offline copy
+of an existing package tree with selected verified wheels applied: record which
+method was used. For an offline copy, preserve package data and `.dist-info`,
+use independent files, verify dependency consistency and import origins, and
+do not copy old console-script shebangs or use `--system-site-packages`.
+Keep the underlying Python installation required by the new environment.
+
+Inventory all persisted selectors; changing a shell export alone is insufficient:
+
+- Set `FCC_PYTHON` for the owned proxy and every FCC worker launcher. Reporting
+  has its own `HARNESS_REPORTING_PYTHON` selector and must be reviewed too.
+- Set the artifact server's `HARNESS_ARTIFACT_PYTHON`. Generated evidence,
+  semantic and REA profiles may have an explicit Python `command`; review those
+  commands and the corresponding entries in `mcp.full.json` individually.
+- Workbench provider jobs inherit a deliberately small environment. Put the
+  intended selectors in the explicit `providers.fcc.env` and
+  `providers.fcc-planner.env`; service-level exports alone are discarded by the
+  job launcher. Terminal commands need their own reviewed launcher environment.
+- An installed Workbench service and desktop launcher capture an absolute
+  interpreter. Update those deliberately if moving the Workbench process;
+  `HARNESS_PYTHON` only affects launches which actually read that setting.
+- Preserve the coordinator's recorded `runner_command` identity, state paths,
+  task history and pools. The coordinator interpreter, FCC package interpreter
+  and artifact interpreter are separate roles; migrating one does not require
+  reinitializing the others. Review saved scheduler and parent MCP environments.
+
+Drain the services being migrated, preserve their configuration for rollback,
+apply only the reviewed selector changes, then restart and check actual import
+origins plus a bounded synthetic task. Leave unrelated users of the old shared
+environment untouched and record any unresolved advisories there. A successful
+Harness migration does not make that old environment patched.
 
 After reloading the parent MCP connection, inspect the definition/status with
 `claude mcp get fcc-harness`, `agy mcp list`, `opencode mcp list`, or
