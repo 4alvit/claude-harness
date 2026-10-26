@@ -367,6 +367,10 @@ separately if desired; uninstall does not rewrite other MCP entries.
 
 ### Explicit targeted input mode
 
+Targeted input is **experimental, opt-in and not device-qualified**. Software
+validation and source delivery do not establish physical text-entry or clearing
+acceptance. No helper is provisioned automatically.
+
 The optional `targeted_input_v1` protocol binds text input to a helper-selected
 field before attempting a change. The [targeted-input source package](../mobile/helper-patches/targeted-input/README.md)
 provides the optional helper patch, pinned build recipe and portable regressions.

@@ -1,5 +1,24 @@
 # Validation records
 
+## Integrated software delivery — 2026-10-25
+
+The integrated source at `b9933cfa4008718d89c3c3720086455494cc9b88`
+preserves seventeen reviewed branch heads and current main. Independent conflict
+review checked polling, stale-response rejection, snapshot rollback, optional
+mobile setup and both sides of the documentation changes. Native tests passed
+1,052 cases with 9 skips; Chromium 156, Firefox 157 and WebKit 27.2 each passed
+43 built-interface tests using Playwright 1.64.0. The 21 JavaScript/i18n/polling
+checks and 149 Markdown-file checks passed. Full offline and required GitHub CI
+are recorded separately on the final PR; this entry does not claim their outcome.
+
+Physical ARTEMIS qualification was not performed in this delivery scope, as
+requested by the maintainer. Targeted input remains experimental, opt-in and
+not device-qualified. Historical device failures and pending text-entry/clear
+checks below remain unchanged. The optional mobile profile is excluded from
+default/full setup; no device helper is installed automatically. Host
+installation of this integrated source has not been performed at this checkpoint.
+
+
 ## 2026-10-24 — compact triage, delivery reconciliation and smaller backups
 
 CI review found an obsolete assertion requiring exactly 20 Workbench browser
