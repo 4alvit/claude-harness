@@ -29,6 +29,8 @@ Die optionale [ARTEMIS-Integration für Android](docs/ARTEMIS.md) ergänzt `mobi
 
 [Provider-Kandidaten](docs/PROVIDER_CANDIDATES.md): Offline-Katalog, Updates mit Quellenprüfung und Prüfung vor der Modellfreigabe (englische Anleitung).
 
+Der optionale [Workflow für Grafiken](docs/VISUAL_ASSETS.md) speichert freigegebene Gestaltungsvorgaben und prüft SVG-Quelldateien. [Higgsfield-Aufträge](docs/HIGGSFIELD.md) benötigen ein ausdrücklich bestätigtes Credit-Budget; Cloud-Generierung ist standardmäßig deaktiviert.
+
 ## Einstieg
 
 - **Fortschritt und begrenzte Wiederholungen sehen?** Nutzen Sie die [Aufgabenkonsole](docs/CONSOLE.md) (englische Anleitung).

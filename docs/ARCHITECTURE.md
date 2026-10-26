@@ -277,3 +277,14 @@ freezes explicitly selected tracked text files, HEAD and hashes, then creates a
 read-only model-analysis specification. A second package may include an
 untrusted prior report for independent review. Neither preparation nor reviewer
 agreement grants write access, test success or task acceptance.
+
+## Optional visual production
+
+The [visual-asset workflow](VISUAL_ASSETS.md) stores project-scoped approved
+slots and artifact dependency revisions. Deterministic checks produce source
+evidence; rendered review remains separate. The optional
+[Higgsfield operator adapter](HIGGSFIELD.md) handles cloud credit quotes and
+durable single-dispatch tracking. Neither command adds a worker MCP tool,
+changes model routing nor loads cloud schemas into default worker context.
+
+![Visual production boundaries](assets/visual-assets.svg)

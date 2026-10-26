@@ -6,6 +6,18 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — approved visual assets and optional media jobs
+
+- Add local approved palette, typography and logo slots with revisions,
+  dependency tracking and deterministic SVG source checks. Keep rendered
+  visual review separate from source checks.
+- Add an opt-in operator Higgsfield adapter for quotes, explicit credit budgets,
+  durable submission state and polling without automatic replay. Response
+  mappings require review; offline fixtures do not prove live compatibility.
+- Add a compact skill, English references, a five-language local example,
+  translated README entry points and a static SVG diagram. No default worker
+  tool, Workbench JavaScript or mandatory package is added.
+
 ## Unreleased — recurring maintenance and Telegram
 
 - Validate browser acceptance against the actual registered Node test plan,

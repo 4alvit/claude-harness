@@ -67,6 +67,9 @@ remain the worker's default guidance.
   updates, qualification gaps and a measured catalog inventory. Discovery does
   not activate a model or change routing.
 
+- [Approved visual assets](VISUAL_ASSETS.md): local styling, selective invalidation and SVG checks.
+- [Optional Higgsfield jobs](HIGGSFIELD.md): explicit credit budgets and recovery without duplicate paid jobs.
+
 - [Routing observations and optional gateway](MODEL_ROUTING.md): bounded health
   reports, request/route provenance, isolated OmniRoute pilot, installation,
   comparison protocol and recovery without changing native/local defaults.

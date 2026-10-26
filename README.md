@@ -29,6 +29,8 @@ Optional [ARTEMIS Android tools](docs/ARTEMIS.md) add scoped device observation 
 
 [Provider candidates](docs/PROVIDER_CANDIDATES.md): offline catalog, pinned source updates and qualification before model admission.
 
+Optional [visual assets](docs/VISUAL_ASSETS.md) keep approved styling and check editable SVGs. [Higgsfield jobs](docs/HIGGSFIELD.md) use a separate, explicit credit-budget workflow; cloud generation is disabled by default.
+
 ## Start here
 
 - **Want to see progress and bounded retries?** Use the [terminal console](docs/CONSOLE.md).

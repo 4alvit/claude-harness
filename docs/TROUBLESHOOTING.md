@@ -1263,3 +1263,11 @@ Telegram delivery is separate: a confirmed message ID establishes receipt by the
 Telegram API; a timeout does not establish failure. Reconcile the original outbox
 entry instead of repeating the task. See [recurring tasks](RECURRING_TASKS.md) and
 [Telegram recovery](TELEGRAM.md).
+
+## Visual assets and optional cloud jobs
+
+For stale assets, revision conflicts or rejected SVG syntax, see
+[local recovery](VISUAL_ASSETS.md#recovery). For expired approval, response
+mapping changes or uncertain paid submission, see
+[Higgsfield recovery](HIGGSFIELD.md#recovery). Do not delete a dispatch record
+to force a retry. Source verification and visual acceptance remain separate.
