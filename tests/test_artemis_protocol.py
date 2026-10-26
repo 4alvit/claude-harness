@@ -234,6 +234,18 @@ class ArtemisProtocolTests(unittest.TestCase):
         self.assertIn("host:transport-id:17", self.server.commands)
         self.assertEqual(self.server.actions, [])
 
+    def test_text_protocol_real_child_needs_no_site_packages_or_decoder(self):
+        popen = mobile.subprocess.Popen
+        def without_site_packages(argv, **kwargs):
+            self.assertEqual(argv[1], "-I")
+            return popen([*argv[:2], "-S", *argv[2:]], **kwargs)
+        with patch.object(mobile.subprocess, "Popen", side_effect=without_site_packages):
+            result = self.session.call("get_ui_hierarchy", {})
+        self.assertFalse(result["isError"], result)
+        self.assertIn(PACKAGE, json.loads(result["content"][0]["text"])["xml"])
+        self.assertIn("host:transport-id:17", self.server.commands)
+        self.assertEqual(self.server.actions, [])
+
     def test_real_child_action_fields_match_pinned_helper_protocol(self):
         cases = [
             ("long_press_on", {"coordinates": [1, 1], "duration": 900},

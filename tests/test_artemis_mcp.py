@@ -1,6 +1,6 @@
 """Offline ARTEMIS identity, bounds, scope, protocol and process-lifetime tests."""
 import base64
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stdout
 import importlib.util
 import io
 import json
@@ -49,20 +49,65 @@ class ArtemisRuntimeTests(unittest.TestCase):
                 target.screenshot()
             connection.assert_not_called()
 
-    def test_all_entrypoints_refuse_old_decoder_before_configuration_or_session(self):
-        for command in ("mcp", "check", "probe", "_call"):
-            stdout, stderr = io.StringIO(), io.StringIO()
-            with self.subTest(command=command), \
-                    patch.object(sys, "argv", ["artemis_mcp.py", "--config", "/missing", command]), \
-                    patch.object(mobile.importlib.metadata, "version", return_value="12.3.0"), \
-                    patch.object(mobile, "load_config") as config, patch.object(mobile, "Session") as session, \
-                    redirect_stdout(stdout), redirect_stderr(stderr):
-                self.assertEqual(mobile.main(), 2)
-                config.assert_not_called()
-                session.assert_not_called()
-            output = stderr if command == "mcp" else stdout
-            self.assertFalse(json.loads(output.getvalue())["compatible"])
-            self.assertFalse((stdout if command == "mcp" else stderr).getvalue())
+    def test_readiness_check_refuses_old_decoder_before_configuration(self):
+        stdout = io.StringIO()
+        with patch.object(sys, "argv", ["artemis_mcp.py", "--config", "/missing", "check"]), \
+                patch.object(mobile.importlib.metadata, "version", return_value="12.3.0"), \
+                patch.object(mobile, "load_config") as config, redirect_stdout(stdout):
+            self.assertEqual(mobile.main(), 2)
+            config.assert_not_called()
+        self.assertFalse(json.loads(stdout.getvalue())["compatible"])
+
+    def test_screenshot_session_execution_and_worker_refuse_before_configuration_or_target(self):
+        request = {"name": "take_screenshot", "arguments": {}}
+        stdout = io.StringIO()
+        with patch.object(mobile.importlib.metadata, "version", return_value="12.3.0"), \
+                patch.object(mobile, "load_config") as config, \
+                patch.object(mobile, "Target") as target, \
+                patch.object(mobile.subprocess, "Popen") as child:
+            session = mobile.Session("/missing")
+            self.assert_not_dispatched(session.call("take_screenshot", {}))
+            reply = mobile.execute({}, "take_screenshot", {}, target_factory=target)
+            self.assert_not_dispatched(reply["result"])
+            with patch.object(sys, "argv", ["artemis_mcp.py", "--config", "/missing", "_call"]), \
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(request))), \
+                    patch.object(mobile.signal, "signal"), patch.object(mobile.signal, "setitimer"), \
+                    redirect_stdout(stdout):
+                self.assertEqual(mobile.main(), 0)
+            self.assert_not_dispatched(json.loads(stdout.getvalue())["result"])
+            config.assert_not_called()
+            target.assert_not_called()
+            child.assert_not_called()
+
+    def assert_not_dispatched(self, result):
+        self.assertTrue(result["isError"])
+        value = json.loads(result["content"][0]["text"])
+        self.assertEqual(value["dispatch_state"], "not_dispatched")
+        self.assertIn("Pillow 13.0.0", value["error"])
+
+    def test_no_site_packages_allows_public_catalog_but_refuses_screenshot(self):
+        requests = [{"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+                    {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+                    {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                     "params": {"name": "take_screenshot", "arguments": {}}}]
+        process = subprocess.run([sys.executable, "-I", "-S", str(ROOT / "mobile/artemis_mcp.py"),
+                                  "--config", "/missing", "mcp"],
+                                 input="\n".join(map(json.dumps, requests)), capture_output=True, text=True, timeout=5)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        responses = list(map(json.loads, process.stdout.splitlines()))
+        self.assertEqual(responses[0]["result"]["serverInfo"]["name"], "artemis")
+        self.assertEqual(len(responses[1]["result"]["tools"]), 13)
+        self.assert_not_dispatched(responses[2]["result"])
+
+    def test_no_site_packages_check_and_worker_refuse_before_missing_config(self):
+        command = [sys.executable, "-I", "-S", str(ROOT / "mobile/artemis_mcp.py"), "--config", "/missing"]
+        check = subprocess.run([*command, "check"], capture_output=True, text=True, timeout=5)
+        self.assertEqual(check.returncode, 2, check.stderr)
+        self.assertIn("Pillow 13.0.0", json.loads(check.stdout)["error"])
+        worker = subprocess.run([*command, "_call"], input=json.dumps({"name": "take_screenshot", "arguments": {}}),
+                                capture_output=True, text=True, timeout=5)
+        self.assertEqual(worker.returncode, 0, worker.stderr)
+        self.assert_not_dispatched(json.loads(worker.stdout)["result"])
 
     def test_reviewed_direct_runtime_check_needs_no_installation_receipt(self):
         stdout = io.StringIO()
@@ -214,7 +259,10 @@ class ArtemisTests(unittest.TestCase):
         target = MockTarget(self.config)
         if configure:
             configure(target)
-        result = mobile.execute(self.config, name, args, expected, lambda _: target)
+        # MockTarget's image is synthetic and never invokes an image decoder.
+        # Real decoder availability and old-version refusal have separate tests.
+        with patch.object(mobile, "require_image_runtime", return_value="13.0.0"):
+            result = mobile.execute(self.config, name, args, expected, lambda _: target)
         return result["result"], target
 
     def test_config_validates_offline(self):
