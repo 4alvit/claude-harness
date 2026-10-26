@@ -257,6 +257,56 @@ class GitHubMaintenanceTests(unittest.TestCase):
         self.assertTrue(self.run_task()["notify"])
         self.assertFalse(self.run_task()["notify"])
 
+    def test_old_observation_error_does_not_reappear_with_unrelated_social_change(self):
+        from recurring_alerts import github_alert_text
+        self.run_task()
+        self.client.fail.add('users/owner/followers')
+        first = self.run_task()
+        self.assertTrue(first['notification_errors'])
+        self.assertIn('https://github.com/owner?tab=repositories', github_alert_text({'result': first}))
+        self.client.repo['stargazers_count'] += 1
+        repeated = self.run_task()
+        self.assertTrue(repeated['notify'])
+        self.assertTrue(repeated['errors'])
+        self.assertEqual(repeated['notification_errors'], [])
+        self.assertIsNone(github_alert_text({'result': repeated}))
+
+    def test_unknown_initial_workflow_has_a_concrete_review_link(self):
+        from recurring_alerts import github_alert_text
+        self.client.runs = [self.workflow(41, status='unknown', conclusion=None)]
+        report = self.run_task()
+        text = github_alert_text({'result': report})
+        self.assertIn('unrecognized status', text)
+        self.assertIn('https://github.com/owner/repo/actions/runs/41', text)
+
+    def test_changed_existing_scan_emits_attention_without_url_only_noise(self):
+        from recurring_alerts import github_alert_text
+        row = {'number': 7, 'severity': 'low', 'rule': 'rule', 'message': 'finding',
+               'location': {'path': 'a.py'}, 'url': 'old'}
+        previous = {'code_scanning': {REPO: {'7': row}}}
+        current = deepcopy(previous)
+        current['code_scanning'][REPO]['7']['url'] = 'new'
+        self.assertEqual(gh.diff_snapshots(previous, current), [])
+        current['code_scanning'][REPO]['7']['severity'] = 'high'
+        events = gh.diff_snapshots(previous, current)
+        self.assertEqual([event['kind'] for event in events], ['code_scanning_changed'])
+        self.assertIn('/owner/repo/security/code-scanning/7', github_alert_text({'result': {'events': events}}))
+
+    def test_pending_dependency_ci_is_quiet_without_relaxing_merge_gates(self):
+        from recurring_alerts import github_alert_text
+        self.client.checks = [{'status': 'in_progress', 'conclusion': None}]
+        pending = self.inspect()
+        self.assertTrue(pending.get('ci_waiting_only'))
+        self.assertFalse(pending['eligible_for_approval'])
+        self.assertEqual(pending['blockers'], ['ci_not_all_success'])
+        self.assertIsNone(github_alert_text({'result': {'notification_actions': [{**pending, 'state': 'blocked'}]}}))
+        self.client.checks = [{'status': 'completed', 'conclusion': 'success'}]
+        self.client.contexts = [{'state': 'failure'}]
+        failed = self.inspect()
+        self.assertFalse(failed.get('ci_waiting_only', False))
+        self.assertFalse(failed['eligible_for_approval'])
+        self.assertIn('/owner/repo/pull/1', github_alert_text({'result': {'notification_actions': [{**failed, 'state': 'blocked'}]}}))
+
     def test_issue_removed_from_open_listing_requires_confirmation(self):
         self.client.issues = [{"number": 1, "state": "open", "title": "fixture", "html_url": "https://github.com/owner/repo/issues/1"}]
         self.run_task()

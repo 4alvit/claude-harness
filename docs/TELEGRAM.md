@@ -8,21 +8,31 @@ does not prove that a model's answer is correct, tests passed, or a PR merged.
 The scheduler supplies the host-owned task status and a safe occurrence reference when available; it
 must not forward raw worker transcripts, credentials, or private source files.
 
-Automatic model-report notifications do not publish the model's narrative,
-even when it is labeled unverified or claims to be accepted. For compact GitHub
-triage, the notice contains only host-recomputed sample counts, scanning
-availability, scope, and a reminder that the draft needs separate review. If
-those facts cannot be verified, the notice only reports that the draft was
-retained and requires review. A failed run without an attached draft does not
-claim that a report exists. The full model report remains in the local run
-record, unchanged. A successful task status means that the bounded task completed;
-it does not mean the repository is healthy or that the draft is correct.
+Successful factory GitHub model reviews stay local. The inventory owns automatic
+repository alerts, so rereading the same facts does not send another generic
+`succeeded` message. A useful alert identifies a new problem, a next step and a
+canonical link, for example:
 
-To inspect an occurrence, use `harness-schedule --state-dir
-/ABSOLUTE/PRIVATE/schedules runs --limit 20` or the corresponding local run
-artifacts. Host-generated GitHub maintenance and social-change notices keep
-their existing content. Independently reviewed advice can be sent separately
-using the explicit reviewed-summary workflow below.
+```text
+owner/repo — CI Tests failed (attempt 2).
+Inspect the failed job log:
+https://github.com/owner/repo/actions/runs/123
+```
+
+The host validates the repository and numeric identifier and constructs the
+link; it never republishes an arbitrary URL from model prose. Notices omit old
+failure counters and routine successful/pending CI changes. Changed GitHub
+findings, observation failures and requested social updates remain visible.
+Repeated identical review-execution incidents stay quiet until their reason
+changes or a successful review clears the incident baseline. See the complete
+[notification policy](RECURRING_TASKS.md#quiet-notifications-with-useful-links).
+
+The full model draft stays in the local run record and requires review before
+its advice is acted upon. A successful task status is not a repository-health
+assessment. To inspect an occurrence, use `harness-schedule --state-dir
+/ABSOLUTE/PRIVATE/schedules runs --limit 20` or its local run artifacts.
+Independently reviewed advice can be sent separately with the explicit
+reviewed-summary workflow below.
 
 `lib/telegram_delivery.py` uses Python's standard library. The token remains in
 a private file, outside worker inputs and Git. The outbox stores a summary and
