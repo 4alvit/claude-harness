@@ -31,6 +31,8 @@ L’[intégration facultative ARTEMIS pour Android](docs/ARTEMIS.md) ajoute `mob
 
 Le [flux optionnel de ressources visuelles](docs/VISUAL_ASSETS.md) conserve la charte approuvée et vérifie les sources SVG. Les [tâches Higgsfield](docs/HIGGSFIELD.md) exigent un budget de crédits explicite ; la génération cloud est désactivée par défaut.
 
+La [présentation guidée du projet](docs/PROJECT_ONBOARDING.md) explique le code sélectionné et propose un exercice. Les [contrôles complémentaires](docs/LEARNHARNESS_ADOPTION.md) vérifient les limites architecturales et la fraîcheur des mesures de contexte enregistrées.
+
 ## Pour commencer
 
 - **Voir la progression et les tentatives limitées ?** Utilisez la [console des tâches](docs/CONSOLE.md) (guide en anglais).

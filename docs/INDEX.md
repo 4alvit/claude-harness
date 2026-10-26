@@ -143,6 +143,9 @@ remain the worker's default guidance.
 
 ## Coordinate and verify workers
 
+- [LearnHarness ideas](LEARNHARNESS_ADOPTION.md): architecture checks, usage freshness and explicit learning mode.
+- [Project onboarding](PROJECT_ONBOARDING.md): read-only lessons and practice with source evidence.
+
 - [Selected Odysseus ideas](ODYSSEUS_ADOPTION.md): independent implementation,
   architecture, context cost and installation boundaries.
 - [Finite campaign scheduler](CAMPAIGNS.md): native host CLI, persisted limits,

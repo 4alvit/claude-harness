@@ -6,6 +6,15 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — architecture checks and explicit project learning
+
+- Add static checks for selected pure/native/browser import boundaries.
+- Add a bounded read-only context-observation command, distinguishing completed
+  provider reports from stale, estimated, aggregate or missing measurements.
+- Add an optional read-only project-onboarding recipe and compact skill. Normal
+  coding tasks do not become lessons, and answers never become trusted memory
+  automatically. Preserve default tools, budgets and initial UI JavaScript.
+
 ## Unreleased — approved visual assets and optional media jobs
 
 - Add local approved palette, typography and logo slots with revisions,

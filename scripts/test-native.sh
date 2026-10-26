@@ -21,4 +21,5 @@ exec "$task_python" -m unittest "$@" \
   test_artemis_mcp test_artemis_lifecycle test_artemis_protocol test_artemis_targeted test_artemis_helper_runner \
   test_delivery_evaluation test_evidence_receipts test_evidence_usage test_evidence_output_benchmark \
   test_release_source \
-  test_visual_assets test_higgsfield_jobs
+  test_visual_assets test_higgsfield_jobs \
+  test_architecture_checks test_context_observation test_project_onboarding
