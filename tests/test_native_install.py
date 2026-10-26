@@ -326,7 +326,7 @@ print(json.dumps({'compatible': True, 'device_verified': False, 'config_valid': 
     def test_runtime_gate_overrides_otherwise_ready_native_profiles_and_selected_tools(self):
         with mock.patch.object(sys, 'path', [str(ROOT / 'bin'), *sys.path]):
             doctor = runpy.run_path(str(ROOT / 'bin/doctor'))
-        profiles = ('observe', 'desktop', 'workspace', 'browser', 'research', 'artifacts',
+        profiles = ('observe', 'desktop', 'workspace', 'browser', 'browsentic', 'research', 'artifacts',
                     'services', 'services-write', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'headless', 'full',
                     'mobile', 'mobile-observe')
         checks = {'backend': 'claude-native', 'native_runtime': {'compatible': True},
@@ -339,6 +339,7 @@ print(json.dumps({'compatible': True, 'device_verified': False, 'config_valid': 
                   'web_available': True, 'artifacts_available': True, 'office_converter_available': True,
                   'services_available': True, 'semantic_available': True, 'evidence_available': True,
                   'rea_available': True, 'rea_extended_available': True, 'artemis_available': True,
+                  'browsentic_available': True,
                   'headless_available': True, 'headless_scope_valid': True}
         selected = ['mcp__artifacts__artifact_sheet_read']
         self.assertTrue(all(doctor['profile_readiness'](checks).values()))

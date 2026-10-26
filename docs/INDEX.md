@@ -42,6 +42,8 @@ remain the worker's default guidance.
 
 - [ARTEMIS Android tools](ARTEMIS.md): explicit target configuration, observation and action profiles, lifecycle, bounded examples and troubleshooting.
 
+- [Optional Browsentic](BROWSENTIC.md): explicit native/FCC profile, direct npm installation, browser pairing, small tool catalog and timeout recovery.
+
 ## Install, operate and publish
 
 - [Bounded source audits](SOURCE_AUDITS.md): freeze selected tracked files,

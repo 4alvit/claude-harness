@@ -62,6 +62,12 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 - Record the [24 October daily and weekly upstream review](docs/UPSTREAM_REVIEW_2026_10_24.md),
   selected adaptations and limits. Add no dependencies or JavaScript.
 
+## Unreleased — optional Browsentic
+
+- Add an explicit native/FCC browser profile with seven text tools, filtered MCP access, bounded calls/results and no automatic replay after ambiguous failures.
+- Keep default/full profiles and Workbench JavaScript unchanged; coordinate harness browser workers through the existing desktop lock.
+- Add optional direct npm installation, offline readiness, synthetic protocol/profile tests and an illustrated [operator guide](docs/BROWSENTIC.md). Browser pairing and live qualification remain separate.
+
 ## Unreleased — recurring maintenance and Telegram
 
 - Validate browser acceptance against the actual registered Node test plan,

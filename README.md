@@ -2,6 +2,8 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
+[Optional Browsentic browser profile: explicit installation, seven text tools and live-browser limits.](docs/BROWSENTIC.md)
+
 [DeepSeek ideas and evidence diagnostics](docs/DEEPSEEK_ADOPTION.md) · [Optional dsh-pet companion](docs/DSH_PET.md) · [scrcpy Android mirror](docs/ANDROID_MIRRORING.md) · [Import a local GGUF and roll back](docs/LOCAL_MODELS.md).
 
 ![Workbench task form in perspective, with fictional workspaces and provider state.](docs/screenshots/workbench-hero.png)
