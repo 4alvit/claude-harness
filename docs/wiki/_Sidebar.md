@@ -12,3 +12,4 @@
 - [Full index](../INDEX.md)
 
 - [Project onboarding and learning-inspired checks](../LEARNHARNESS_ADOPTION.md)
+- [Application interface review](../APP_INTERFACE_REVIEW.md)

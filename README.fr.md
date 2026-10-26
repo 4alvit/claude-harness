@@ -33,6 +33,8 @@ Le [flux optionnel de ressources visuelles](docs/VISUAL_ASSETS.md) conserve la c
 
 La [présentation guidée du projet](docs/PROJECT_ONBOARDING.md) explique le code sélectionné et propose un exercice. Les [contrôles complémentaires](docs/LEARNHARNESS_ADOPTION.md) vérifient les limites architecturales et la fraîcheur des mesures de contexte enregistrées.
 
+Le [processus facultatif de revue des interfaces](docs/APP_INTERFACE_REVIEW.md) améliore les écrans de travail avec des données cohérentes, des états clairs et des vérifications limitées dans le navigateur.
+
 ## Pour commencer
 
 - **Voir la progression et les tentatives limitées ?** Utilisez la [console des tâches](docs/CONSOLE.md) (guide en anglais).

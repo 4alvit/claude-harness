@@ -1,5 +1,17 @@
 // Authored UI only. English source keys are the fallback; never translate evidence.
 export default {
+  "Current workspace · Active jobs: {jobs}": "Текущая рабочая область · Активных задач: {jobs}",
+  "Browser offline": "Браузер не в сети",
+  "Refresh unavailable": "Не удалось обновить данные",
+  "Browser offline. Displayed observations may be outdated; jobs and terminal sessions may still be running on the host.": "Браузер не в сети. Показанные данные могут устареть; задачи и терминальные сеансы могут продолжать работу на хосте.",
+  "Could not refresh observations. Retrying; displayed data may be outdated. Existing jobs and terminal sessions may still be running.": "Не удалось обновить данные. Пробуем снова; показанные данные могут устареть. Запущенные задачи и терминальные сеансы могут продолжать работу.",
+  "Last refreshed {time}": "Обновлено: {time}",
+  "No successful refresh yet.": "Данные ещё не получены.",
+  "The host returned an incomplete workspace snapshot.": "Хост вернул неполные данные рабочей области.",
+  "No jobs in this view": "В этом представлении нет задач",
+  "There are no jobs for this workspace in the current snapshot. Older history may be omitted.": "В текущей выборке нет задач этой рабочей области. Более старые записи могут не отображаться.",
+  "Active work and recent history": "Текущая работа и недавняя история",
+  "All active and unresolved jobs, plus recent history. Older jobs may not appear.": "Все активные и неразрешённые задачи, а также недавняя история. Старые задачи могут не отображаться.",
   "Language": "Язык",
   "Interface language": "Язык интерфейса",
   "Language could not be loaded. Refresh the page and try again.": "Не удалось загрузить язык. Обновите страницу и повторите попытку.",
