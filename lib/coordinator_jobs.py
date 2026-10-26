@@ -342,7 +342,7 @@ class Store:
     def submit(self, *, task, workdir, idempotency_key, profile=None, only_tools=None,
                model=None, timeout=None, max_turns=None, acceptance_criteria="", mode=None, base_commit=None,
                continue_browser_from=None, handoff_from=None, candidate_id=None, dispatch_deadline=None,
-               skills=None, recipe=None, evidence_contract=None):
+               skills=None, recipe=None, evidence_contract=None, expected_skill_hashes=None):
         self.assert_runtime_current()
         recipe_intent = {"task": task, "profile": profile, "mode": mode,
                          "only_tools": sorted(only_tools) if isinstance(only_tools, (list, tuple)) and all(isinstance(t, str) for t in only_tools) else only_tools,
@@ -355,6 +355,14 @@ class Store:
             evidence_task_contracts.validate_contract(evidence_contract)
             evidence_contract = json.loads(_json(evidence_contract))
             recipe_intent["evidence_contract"] = evidence_contract
+        if expected_skill_hashes is not None:
+            if (not isinstance(expected_skill_hashes, dict)
+                    or any(not isinstance(name, str) or not isinstance(value, str)
+                           or not re.fullmatch(r"[0-9a-f]{64}", value)
+                           for name, value in expected_skill_hashes.items())):
+                raise ValueError("expected_skill_hashes must map selected skill names to SHA-256 hashes")
+            expected_skill_hashes = dict(expected_skill_hashes)
+            recipe_intent["expected_skill_hashes"] = expected_skill_hashes
         # Recipe definitions may evolve after submission. Compare the original
         # caller intent before reading a new recipe or skill version on retries.
         if recipe is not None and isinstance(idempotency_key, str) and isinstance(workdir, (str, Path)):
@@ -420,6 +428,10 @@ class Store:
             request["evidence_contract"] = evidence_contract
         if skills:
             request["skills"] = list(skills)
+        if expected_skill_hashes is not None:
+            if set(expected_skill_hashes) != set(skills):
+                raise ValueError("expected_skill_hashes must match the selected skill names")
+            request["expected_skill_hashes"] = expected_skill_hashes
         if selected_recipe:
             request["recipe"] = recipe
         if dispatch_deadline is not None:
@@ -464,6 +476,10 @@ class Store:
                 require_image=tool_capabilities.requirements(profile, only_tools)["requires_image"])["fcc_model"]
         if skills:
             request["pinned_skills"] = local_skills.snapshot(local_skills.load_selected(self.harness_root / "skills", list(skills)))
+        if expected_skill_hashes is not None and {
+                item["name"]: item["sha256"] for item in request.get("pinned_skills", [])
+        } != expected_skill_hashes:
+            raise ValueError("Selected skill bytes changed since the host approved this request")
         if selected_recipe:
             request["recipe_snapshot"] = selected_recipe
         if candidate_id is not None:

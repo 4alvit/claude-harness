@@ -1007,6 +1007,101 @@ They do not certify every operation, external analysis engine, live device,
 paid application or model's interpretation of the guidance. See
 [the prompt guide](REA_PROMPTS.md) for installation, examples and limitations.
 
+## 2026-10-20 — combined experiment and temporary-route integration
+
+The staged merge of the bounded-experiment branch (`1a0718d`) with the
+integrated temporary-model/liveness branch (`fa913723`) passed the guarded
+full fixture suite on Apple Silicon macOS: **1,979 tests, 1,972 passed and
+seven optional skips**, exit 0, in **522.284 seconds**. The source manifest
+contained 604 tracked files; every recorded SHA-256 and file mode still matched
+after the run. Independent merge review confirmed that both branches' changes,
+localized README links and all native test modules were preserved.
+
+The seven skips cover three LibreOffice fixtures, three installed-REA fixtures
+and one live Serena fixture. Installed Claude CLI 2.1.267 loopback checks ran,
+including the read/write/report context fixture and both temporary-model output
+ceilings: 4,096 tokens for the conservative preset and 8,192 for the reasoning
+preset. These are synthetic local provider checks, not new cloud-model calls
+or evidence of automatic retry quality.
+
+This validation record was added after the frozen run; runtime and test files
+were not changed afterward. The integration's GitHub checks and merge status
+are separate from this local result. No installed harness or primary runtime
+was changed by the merge preparation. Detailed local logs and the source
+manifest are retained in the operator's `harness-finalization-20261020`
+artifact directory.
+
+## 2026-10-20 — bounded strategy experiments
+
+This follow-up adds the optional host-driven experiment controller described in
+[HARNESS_EXPERIMENTS.md](HARNESS_EXPERIMENTS.md), on top of the consolidated
+source-preview candidate. It compares fixed, reviewed strategy variants with a
+retained baseline; it does not implement automatic recursive self-modification,
+install a winning strategy, or certify model self-reports as independent
+acceptance. No frontend JavaScript, dependency or default MCP catalog changes
+are part of this addition.
+
+The platform is Apple Silicon macOS with Python 3.14.7. After the compatibility
+correction, the plain-Python native entry point completed
+**528 tests: 522 passed and 6 skipped**, in 106.506 seconds.
+The six optional skips are the two installed-Claude catalog checks, two
+installed-REA checks and two Pillow-dependent image fixtures. The new experiment,
+boundary, CLI and synthetic-project modules contribute **36 passing tests** to
+that lane. Before the final correction, a separate coordinator regression run completed **72 tests** in
+63.021 seconds, using the reviewed FCC 6.16.0 environment with aiohttp 3.14.4.
+An earlier focused workflow/check/experiment run passed 78 tests before the last
+ten experiment regressions were added; that smaller count is not the final
+experiment inventory. The earlier 524-test native run also passed with six skips;
+its log remains separate from the final 528-test run.
+
+The final full FCC fixture lane completed **1,849 tests: 1,842 passed and
+7 skipped**, in 444.474 seconds, using the reviewed FCC/artifact interpreter and
+Claude CLI 2.1.267. The skips are three optional LibreOffice conversion
+fixtures, three installed-REA fixtures and one live Serena fixture. The Claude
+CLI checks used the synthetic loopback provider; this result is not a live
+model-quality comparison. Runtime source hashes were retained with the logs.
+
+The new checks exercise real local workflow transitions with synthetic workers,
+fixed source commits, repeated and composed variants, bounded reservations,
+idempotency after source movement, lost acknowledgements, concurrent drivers,
+cancellation, changed contracts and skills, failed trials and explicit abstention.
+Independent review found and reproduced a receipt-deletion race: selection or
+workflow review could enter the check execution path after evidence disappeared.
+Both now require existing receipts under the check lease. Counter-command
+regressions verify that deleting evidence cannot execute the check again.
+The CLI and fixture generator also received a separate independent review.
+
+An additional compatibility audit reproduced three regressions in the first
+implementation: inserting empty optional fields changed the fingerprints of
+existing workflows and campaigns, and could interrupt pending-child recovery.
+The correction omits only the three new fields when they have their historical
+no-op defaults. It neither rewrites old records nor relaxes verification of
+actual changes. The first full-suite run was deliberately interrupted with
+exit 130 before this source correction; its log is retained and is not a
+completed validation result.
+
+The synthetic tariff-window verifier rejects the original overnight-window
+defect and accepts a corrected candidate over all **13,824 input combinations**.
+That is deterministic fixture validation, not a model-quality benchmark.
+The first attempted native cohort retained four prelaunch failures because its
+fresh checkout lacked generated workspace MCP configuration. Its recorded
+decision is `insufficient_evidence`; no worker model was launched. After local
+setup, `doctor` found no direct Claude login in the isolated native environment.
+The ordinary CLI's user-settings-based token and endpoint do not establish
+direct native authentication. No routing credential was copied, no authentication
+guard was bypassed, and no live strategy-quality improvement is claimed.
+
+An additional Python 3.11.16 run on this Mac failed the existing native runtime
+admission check: 24 setup errors and four CLI failures, with four unrelated
+checks passing. Native execution requires Python 3.13+ on macOS, or 3.11+ on
+Linux with the documented process-control primitives. This failed attempt is
+retained and is not evidence of Linux acceptance.
+
+Local logs and the failed pilot's private receipts are retained in the operator
+artifact directory `harness-experiments-20261020`. The installed primary harness
+and its coordinator state were not upgraded. Remote CI and live model-quality
+comparison remain separate acceptance steps; this record does not claim either.
+
 ## 2026-10-20 — bounded liveness observation and one read-only retry
 
 The opt-in [output watchdogs and retry controller](RUN_LIVENESS.md) passed a

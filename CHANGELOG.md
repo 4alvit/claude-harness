@@ -165,6 +165,23 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 - Reconcile delayed local close receipts within the existing deadline; show
   closure pending separately from confirmed closure and cancellation.
 
+## Unreleased — bounded strategy experiments
+
+- Add an optional host CLI to compare an unchanged baseline and reviewed
+  strategy variants through existing implementation/check/review workflows.
+  Pin the source commit, acceptance criteria, configured models, tool ceilings
+  and selected skill hashes; retain failed trials and bounded job reservations.
+- Keep baseline and insufficient-evidence decisions available. Compositions
+  receive their own trials, and selection references every attempted trial.
+  Selection does not install instructions or certify independent acceptance.
+- Add verification-only reuse of check receipts under their lease, preventing
+  disappeared evidence from triggering command replay during review/selection.
+- Preserve existing workflow and campaign fingerprints when the new source and
+  skill fields retain their historical defaults, including pending-child recovery.
+- Provide a reproducible native Claude tariff-window fixture, documentation,
+  a static SVG and navigation in all five supported documentation languages.
+  The feature adds no dependencies, frontend JavaScript or startup MCP tools.
+
 ## Unreleased — temporary model routes
 
 - Add finite, profile-scoped FCC route preferences for the reviewed Ollama

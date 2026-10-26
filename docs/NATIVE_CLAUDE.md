@@ -140,8 +140,10 @@ interpreter does not upgrade it. If Claude CLI is absent, follow Anthropic's
 [native installation instructions](https://code.claude.com/docs/en/setup#install-claude-code),
 then open a new terminal and repeat `claude --version`. The native installer is
 an option that does not require npm. If authentication is absent, run
-`claude auth login` and complete the login yourself. An already working login
-can be reused by the same OS user.
+`claude auth login` and complete the login yourself. An existing direct Claude
+account login can be reused by the same OS user. The ordinary auth-status
+command can also reflect routing supplied by personal settings; it is not a
+substitute for the isolated native doctor check below.
 
 Clone and configure the minimal workspace installation:
 
@@ -195,6 +197,16 @@ OAuth/keychain authentication. User/project settings sources, hooks, automatic
 instructions/memory, unrelated MCP servers and plugin injection are restricted
 explicitly while the existing login remains available. These are cooperating
 CLI controls, not an OS sandbox; centrally managed CLI policy still applies.
+
+An ordinary `claude auth status --json` can therefore report a login while the
+native workspace doctor rejects it: personal or project settings may provide
+an alternate endpoint, token or API helper that the isolated native worker
+does not use. For subscription mode, establish a direct Claude account login
+with `claude auth login`, complete its interactive authentication, then run
+`python3 bin/doctor --backend claude-native --auth subscription --profile workspace`
+from the actual harness checkout and environment. Do not copy an alternate
+provider's routing token into the harness or relabel it as an OAuth credential.
+Doctor verifies local authentication selection, not successful live inference.
 
 Direct Anthropic API use is an explicit alternative:
 
@@ -459,6 +471,16 @@ wrapper. Select exact tools, provide source paths rather than whole files, and
 pass a compact checked summary to each new task. The parent conversation and
 this operator guide need not be included in every worker prompt.
 
+For a repeated problem with a testable strategy change, the optional
+[harness experiment CLI](HARNESS_EXPERIMENTS.md) compares a retained baseline
+and small instruction variants on the same fixed task and source revision.
+One native Claude parent can prepare the reviewed plan and coordinate separate
+Claude worker/reviewer sessions on macOS or Linux. The plan is finite; the host
+selects an outcome explicitly and reviews any reusable lesson separately.
+This uses the existing native pool without FCC, OpenCode or additional runtime
+dependencies. Count proposal and reflection calls made by the parent separately
+from the controller's workflow-job budget.
+
 ## Recover only a report
 
 The existing `bin/recover-report` flow supports native execution. First prepare
@@ -601,6 +623,9 @@ authentication differences.
 - **Login rejected or unavailable:** run Claude login normally, then repeat
   `doctor`. An API key is not a subscription login. A remote/SSH process may not
   have the same unlocked keychain/session; provision its own authorized login.
+  If ordinary auth status succeeds, inspect the distinction between inherited
+  routing settings and [isolated native authentication](#authentication-and-model-selection)
+  before retrying tasks.
 - **Unknown flag or missing native tools:** use the CLI version exercised by the
   validation record and rerun the installed-CLI checks. Do not bypass the
   compatibility check or substitute a different provider.
