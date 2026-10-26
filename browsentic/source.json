@@ -1,0 +1,10 @@
+{
+  "repository": "https://github.com/imshaikot/browsentic",
+  "tag": "v0.9.0",
+  "commit": "52cf3430f23d2b1b3fd0e79d3c92d51fc6991edc",
+  "package": "browsentic",
+  "version": "0.9.0",
+  "integrity": "sha512-22tR0gt6Q7GJkoXVC1WwPC/dCPLeeRf3Z5Hk3bedTjfiALGKBZO7wj5xJLvKfO9M+NvFFt3EvSoQd7rtQS/kBA==",
+  "metadata_source": "https://registry.yarnpkg.com/browsentic/0.9.0",
+  "qualification": "Source and synthetic protocol checks; live browser qualification is separate."
+}

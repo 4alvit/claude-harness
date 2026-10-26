@@ -60,6 +60,7 @@ def profile_readiness(checks):
         'desktop_ready': desktop and bool(valid.get('desktop')),
         'workspace_ready': base and bool(valid.get('workspace')),
         'browser_ready': browser and bool(valid.get('browser')),
+        'browsentic_ready': base and bool(checks.get('browsentic_available')) and bool(valid.get('browsentic')),
         'research_ready': research and bool(valid.get('research')),
         'artifacts_ready': artifacts and bool(valid.get('artifacts')),
         'services_ready': services and bool(valid.get('services')),
@@ -121,6 +122,7 @@ def selected_readiness(checks, profile, selected):
     ready = profile_readiness(base)['workspace_ready']
     required = tool_capabilities.requirements(profile, selected)
     available = {'peekaboo': 'mcp' in checks,
+                 'browsentic': checks.get('browsentic_available'),
                  'chrome': checks.get('chrome_connected') and checks.get('chrome_runtime', {}).get('compatible'),
                  'web': checks.get('web_available'), 'artifacts': checks.get('artifacts_available'),
                  'services': checks.get('services_available'), 'semantic': checks.get('semantic_available'),
@@ -235,7 +237,7 @@ def native_doctor(args, settings, parser):
                 continue
             server = config['mcpServers'][name]
             try:
-                if name in ('semantic', 'evidence', 'rea', 'rea_extended', 'headless', 'artifacts', 'artemis'):
+                if name in ('semantic', 'evidence', 'rea', 'rea_extended', 'headless', 'artifacts', 'artemis', 'browsentic'):
                     proc = probe_optional_backend(['--check' if name == 'headless' else 'check'], config, name)
                     details = json.loads(proc.stdout)
                     checks[name + '_adapter'] = details
@@ -271,6 +273,8 @@ def native_doctor(args, settings, parser):
     report.update(profile_readiness(checks))
     report['profile_ready'] = bool(checks['git_available'] and checks['python_supported']
                                    and selected_readiness(checks, args.profile, selected))
+    if 'browsentic' in requirements['mcp_servers']:
+        report['browsentic_access'] = 'Local runtime readiness only; browser pairing, permissions and page access are not verified. Check browsentic_status in a selected run before accessing a page.'
     if 'artemis' in requirements['mcp_servers']:
         report['mobile_access'] = 'Local adapter readiness only; run bin/setup-artemis probe to verify the configured device and helper explicitly. No device action was performed.'
     (ROOT / '.state').mkdir(mode=0o700, exist_ok=True)
@@ -462,6 +466,7 @@ def main():
         'rea_extended': [os.environ.get('FCC_PYTHON', sys.executable), str(ROOT / 'reverse/extended_mcp.py'), 'check'],
         'headless': [shutil.which('node') or 'node', str(ROOT / 'headless/headless-mcp.mjs'), '--check'],
         'artemis': [str(ROOT / 'bin/artemis-mcp'), 'check'],
+        'browsentic': [sys.executable, str(ROOT / 'bin/browsentic'), 'check'],
     }.items():
         # Optional backends are never launched by diagnostics for another subset.
         if name not in requirements['mcp_servers']:
@@ -498,6 +503,8 @@ def main():
     report['live_model_test'] = ('not performed by doctor; use the bounded text/tool fixture in docs/LOCAL_MODELS.md'
                                  if local else 'not performed by doctor; use bin/harness run --task-file tasks/observe.md')
     report['service_access'] = 'Adapter readiness only; doctor does not verify authentication, target access, or write authorization. Use bin/services status SERVICE --probe for an explicit identity check.'
+    if 'browsentic' in requirements['mcp_servers']:
+        report['browsentic_access'] = 'Local runtime readiness only; browser pairing, permissions and page access are not verified. Check browsentic_status in a selected run before accessing a page.'
     if 'artemis' in requirements['mcp_servers']:
         report['mobile_access'] = 'Local adapter readiness only; run bin/setup-artemis probe to verify the configured device and helper explicitly. No device action was performed.'
     (ROOT / '.state').mkdir(mode=0o700, exist_ok=True)

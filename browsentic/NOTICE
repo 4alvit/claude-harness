@@ -1,0 +1,10 @@
+Browsentic optional integration
+
+Tool names and adapted input schemas are based on imshaikot/browsentic v0.9.0
+(commit 52cf3430f23d2b1b3fd0e79d3c92d51fc6991edc), licensed Apache-2.0.
+Source: https://github.com/imshaikot/browsentic/tree/v0.9.0
+License: UPSTREAM-LICENSE
+
+The harness adapter narrows arguments and tool exposure, adds finite request and
+response budgets, and reports uncertain effects. The upstream browser extension
+and daemon are installed separately and are not included in this source tree.

@@ -1,5 +1,29 @@
 # Validation records
 
+## 2026-10-25 — optional Browsentic source integration
+
+Integrated `c65d0202a60d7d7f2cd01250ac10479c0327fffd` on top of `64a3d4b`.
+All existing CLI profile definitions and the common `CLAUDE.md` were preserved;
+the seven-tool Browsentic profile remains explicitly selected and excluded
+from default setup and `full`. The native test list retains all 66 modules
+from `7a23aeefa949e9e16a80034ce971bcf2f9b8b09e` and adds exactly three
+Browsentic modules, with no duplicates. Both sides of the documentation
+conflicts and the existing five-language README content were retained.
+
+The adapter, profile, installer, shared MCP client, native-installation,
+runtime-identity, worker-configuration, capability, instruction and model-policy
+modules passed **135 tests, zero skips, in 19.560 seconds**, using the existing
+Python network guard and treating `ResourceWarning` as an error. Documentation
+validation checked **153 Markdown files with zero issues**. The SVG parsed;
+this integration did not repeat its earlier rendered visual inspection.
+
+This was a source-only integration: no Browsentic package was installed here,
+no browser was paired or controlled, and no model or external provider was
+called. These synthetic tests do not qualify live Firefox behavior or browser
+extension compatibility. The adapter has no per-task tab ownership or enforced
+origin firewall; the operator guide preserves those limits. Remote CI, the
+full combined suite and host installation acceptance are separate checks.
+
 ## 2026-10-25 — source-audit and report-feedback integration
 
 Integrated the focused changes from `464ff0e50f4dc951dbe0691b52c42f9cd87ff7a2`
@@ -131,6 +155,44 @@ Local evidence is retained under
 `output/github-trending-20261024/validation/` in the operator workspace, outside
 the source checkout. This work does not claim improved live-model accuracy,
 remote CI qualification, merge or installation.
+
+## 2026-10-25 — optional Browsentic profile
+
+The isolated integration worktree starts from `9d1fbab4`. It adds seven text
+MCP tools only to the explicitly selected `browsentic` profile. The existing
+Workbench JavaScript and common `CLAUDE.md` are unchanged; the selected profile
+adds a 1,938-byte UTF-8 instruction file. This is a source-size observation,
+not a tokenizer, latency or model-quality benchmark.
+
+The full `bash scripts/test-native.sh` run completed **952 tests in 98.595 s**:
+**943 passed, 9 skipped, no failures or errors**. The skips remain unexecuted
+coverage; this run does not claim live native CLI, browser or provider acceptance.
+The focused adapter, profile, installer and shared MCP client run passed
+**44 tests**. A separate reviewer confirmed the schemas against upstream
+`v0.9.0` and found a Node readiness defect, which was fixed: local readiness
+now requires a bounded successful Node 20+ version probe. Synthetic subprocess
+checks cover rejected tools/arguments, confirmation errors, cancellation,
+timeouts without replay, output budgets and invalid upstream responses.
+
+`bin/setup-browsentic` successfully installed the locked **0.9.0** package in
+this worktree; `bin/browsentic check` reported Node **26.8.2**, local compatibility,
+`browser_verified: false` and `network_used: false`. The direct npm endpoint
+returned `ENOTCONN` from the tool environment. The same package was obtained
+through Yarn's npm mirror, verified against the lock's SHA-512 and placed in
+the npm cache; the actual installer then used that cache. This does not prove
+uncached direct npm connectivity. The lock retains the canonical npm tarball URL.
+
+The packaged upstream `tools` command, which does not start the bridge,
+returned **52 page actions**. All six selected page action names and their
+adapted argument names were present; status is a separate upstream MCP tool.
+No model, real browser operation, pairing, bridge startup or shared service
+change was used as validation. Browser/extension compatibility and independent
+end-to-end task acceptance remain to be checked during an authorized deployment.
+
+Documentation validation checked **144 Markdown files with zero issues**;
+local wiki export produced **14 pages**, without publishing them. The new SVG
+was rendered to PNG and inspected for layout. Source and package attribution
+are retained with the [adapter provenance](../browsentic/source.json).
 
 ## 2026-10-24 — compact triage, delivery reconciliation and smaller backups
 

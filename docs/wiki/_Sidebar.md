@@ -6,6 +6,7 @@
 - [Process and results](Process-and-results.md)
 - [Operations](Operations.md)
 - [Visual assets](../VISUAL_ASSETS.md)
+- [Optional Browsentic](../BROWSENTIC.md)
 - [Languages](Languages.md)
 - [Development](Development.md)
 - [Harness experiments](../HARNESS_EXPERIMENTS.md)
