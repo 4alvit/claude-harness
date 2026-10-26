@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import reporter, { completedScenarios } from './compatibility-reporter.mjs';
+import reporter, { acceptanceTimeoutMs, completedScenarios } from './compatibility-reporter.mjs';
 
 const file = '/fixture/result-panels.mjs';
 const caseEvent = (type, index) => ({ type, name: `scenario ${index}`, nesting: 0, file,
@@ -24,8 +24,20 @@ function passing(count = 3) {
 }
 const matching = (events, type) => events.filter(event => event.type === type);
 
+test('only Linux WebKit gets the measured four-minute whole-suite budget', () => {
+  assert.equal(acceptanceTimeoutMs('linux', 'webkit'), 240_000);
+  const ordinaryTargets = [
+    ['linux', 'chromium'], ['linux', 'firefox'], ['linux', undefined],
+    ['darwin', 'webkit'], ['win32', 'webkit'], [undefined, 'webkit'],
+    ['darwin', 'chromium'], ['win32', 'firefox'], [undefined, undefined],
+  ];
+  for (const [platform, engine] of ordinaryTargets) {
+    assert.equal(acceptanceTimeoutMs(platform, engine), 180_000);
+  }
+});
+
 test('the completed runner plan accepts all registered cases as the suite grows', () => {
-  for (const count of [1, 20, 34, 41]) {
+  for (const count of [1, 20, 34, 41, 43]) {
     assert.deepEqual(completedScenarios(passing(count)), Array.from({ length: count }, (_, i) => `scenario ${i + 1}`));
   }
 });
@@ -122,7 +134,7 @@ test('reporter preserves the plan, identities, result flags, summaries and clean
   const raw = [
     { type: 'test:enqueue', data: { name: 'same line', nesting: 0, file, line: 7, column: 8, type: 'test' } },
     { type: 'test:fail', data: { name: file, nesting: 0, file, line: 30, column: 1, testNumber: 2,
-      skip: 'reason', todo: 'later', details: { error: new Error('cleanup') } } },
+      skip: 'reason', todo: 'later', details: { error: new Error('cleanup'), duration_ms: 12.5 } } },
     { type: 'test:plan', data: { count: 2, nesting: 0 } },
     { type: 'test:summary', data: { success: false, counts: { failed: 1 } } },
     { type: 'test:stderr', data: { message: 'fixture error' } },
@@ -135,9 +147,17 @@ test('reporter preserves the plan, identities, result flags, summaries and clean
   assert.match(events[1].error, /Error: cleanup/);
   assert.equal(events[1].skip, true);
   assert.equal(events[1].todo, true);
+  assert.equal(events[1].duration_ms, 12.5);
   assert.deepEqual(events[2], { type: 'test:plan', count: 2, nesting: 0 });
   assert.deepEqual(events[3], { type: 'test:summary', success: false, counts: { failed: 1 } });
   assert.equal(events[4].message, 'fixture error');
+});
+
+test('invalid duration diagnostics cannot add unbounded or misleading timing fields', async () => {
+  for (const duration_ms of [undefined, null, -1, NaN, Infinity, '12', Number.MAX_SAFE_INTEGER + 1]) {
+    const raw = [{ type: 'test:pass', data: { name: 'fixture', details: { duration_ms } } }];
+    for await (const line of reporter(raw)) assert.equal(Object.hasOwn(JSON.parse(line), 'duration_ms'), false);
+  }
 });
 
 test('the real Node runner emits accepted dynamic plans and rejected after-hook failures', () => {
@@ -156,6 +176,8 @@ test('the real Node runner emits accepted dynamic plans and rejected after-hook 
       assert.equal(result.error, undefined);
       assert.equal(result.status, cleanupFailure ? 1 : 0, result.stderr);
       const events = result.stdout.trim().split('\n').map(line => JSON.parse(line));
+      assert(events.filter(event => event.type === 'test:pass').every(event =>
+        Number.isFinite(event.duration_ms) && event.duration_ms >= 0));
       if (cleanupFailure) assert.throws(() => completedScenarios(events), /No failed, skipped or todo/);
       else assert.deepEqual(completedScenarios(events), ['dynamic 1', 'dynamic 2', 'dynamic 3']);
     }
