@@ -42,8 +42,9 @@ Its filename, size, SHA-256 and host compatibility are checked before state
 creation or an existing installation is changed. The upstream lock hash is
 checked around the unchanged frozen sync and the offline, no-dependency wheel
 overlay. The receipt records both identities; managed launch checks actual
-installed versions, while direct adapter entry points also reject old Pillow
-before target configuration or screenshot transport access.
+installed versions. Full readiness and direct screenshot operations reject old
+Pillow before target configuration or screenshot transport access; direct
+metadata discovery and text-only helper operations remain independent of it.
 
 The lifecycle, MCP, protocol, targeting and helper-runner modules passed
 **108 tests with zero skips** on the prepared application runtime. A separate
@@ -55,6 +56,19 @@ checks passed with site-packages disabled**. Unknown OS/libc versions are
 conservatively rejected. These results do not claim an actual managed ARTEMIS
 installation, Linux wheel execution, helper deployment or device acceptance.
 The separate running pilot and all devices were left untouched.
+
+The first combined archive at `9c68b95223fa4630cbb8fa778e11b725a7c9e60f`
+passed 2,644 full-environment tests with 20 skips, but its clean native lane
+reported 18 failures among 1,171 tests (nine skips). The new unconditional
+Pillow startup check had also blocked stdlib catalog discovery and text-only
+helper operations. That archive was not accepted for publication. The corrected
+boundary preserves lazy metadata and text-only calls, while screenshot requests
+check the decoder before configuration/dispatch and again at image access.
+Missing or old Pillow returns `not_dispatched` rather than an uncertain action.
+The affected five-module suite then passed 112 tests in both environments:
+zero skips with the prepared runtime and the same two optional PNG skips in the
+clean native runtime. Explicit `-I -S` regressions exercise discovery, image
+refusal and real loopback text transport without site-packages.
 
 ## 2026-10-25 — desktop policy fixture lifecycle correction
 

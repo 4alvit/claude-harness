@@ -518,6 +518,16 @@ def error_result(message, dispatched=False):
                         "retry_safe": False, "requires_fresh_observation": dispatched}, True)
 
 
+def image_runtime_failure(name):
+    """Text tools and discovery do not load a decoder; image calls fail before IO."""
+    if name == "take_screenshot":
+        try:
+            require_image_runtime()
+        except MobileError as exc:
+            return error_result(str(exc))
+    return None
+
+
 def runtime_lease_fd():
     """Keep the launcher's installation lease alive through a bounded child."""
     value = os.environ.get("ARTEMIS_RUNTIME_LOCK_FD")
@@ -535,6 +545,9 @@ def runtime_lease_fd():
 
 
 def execute(config, name, args, expected=None, target_factory=Target):
+    failure = image_runtime_failure(name)
+    if failure is not None:
+        return {"transport_id": None, "result": failure}
     target = target_factory(config)
     try:
         if name != "_probe":
@@ -672,6 +685,9 @@ class Session:
                 arguments_valid(name, args, self.observe)
             else:
                 require(name == "_probe" and args == {}, "Invalid probe request.")
+            failure = image_runtime_failure(name)
+            if failure is not None:
+                return failure
             config = load_config(self.path)
             self.acquire(config)
             command = [sys.executable, "-I", str(Path(__file__).resolve()), "--config", self.path, "_call"]
@@ -759,13 +775,6 @@ def main():
     parser.add_argument("--observe", action="store_true")
     parser.add_argument("command", nargs="?", choices=("mcp", "check", "probe", "_call"), default="mcp")
     args = parser.parse_args()
-    try:
-        pillow_version = require_image_runtime()
-    except MobileError as exc:
-        # MCP startup errors belong on stderr; stdout is reserved for protocol data.
-        print(json.dumps({"compatible": False, "device_verified": False, "error": str(exc)}),
-              file=sys.stderr if args.command == "mcp" else sys.stdout)
-        return 2
     if args.command == "mcp":
         try:
             serve(Session(args.config, args.observe))
@@ -773,8 +782,9 @@ def main():
         except Interrupted as exc:
             return 128 + exc.signum
     try:
-        config = load_config(args.config)
         if args.command == "check":
+            pillow_version = require_image_runtime()
+            load_config(args.config)
             print(json.dumps({"compatible": True, "device_verified": False, "config_valid": True,
                               "pillow_version": pillow_version, "helper_provisioned": "not_checked"}))
             return 0
@@ -784,6 +794,12 @@ def main():
             signal.signal(signal.SIGALRM, deadline)
             signal.setitimer(signal.ITIMER_REAL, CALL_TIMEOUT - 1)
             request = strict_json(sys.stdin.read(REQUEST_LIMIT + 1))
+            require(isinstance(request, dict), "Invalid mobile worker request.")
+            failure = image_runtime_failure(request.get("name"))
+            if failure is not None:
+                print(json.dumps({"transport_id": None, "result": failure}))
+                return 0
+            config = load_config(args.config)
             # configure atomically replaces this path. Never use another target's
             # configuration while holding the parent's original device lock.
             require(request.get("config_digest") == config_digest(config),
