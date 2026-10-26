@@ -31,6 +31,8 @@ Die optionale [ARTEMIS-Integration für Android](docs/ARTEMIS.md) ergänzt `mobi
 
 Der optionale [Workflow für Grafiken](docs/VISUAL_ASSETS.md) speichert freigegebene Gestaltungsvorgaben und prüft SVG-Quelldateien. [Higgsfield-Aufträge](docs/HIGGSFIELD.md) benötigen ein ausdrücklich bestätigtes Credit-Budget; Cloud-Generierung ist standardmäßig deaktiviert.
 
+Die optionale [Projekteinführung](docs/PROJECT_ONBOARDING.md) erklärt ausgewählten Quellcode und schlägt eine Übung vor. [Ergänzende Prüfungen](docs/LEARNHARNESS_ADOPTION.md) kontrollieren Architekturgrenzen und die Aktualität gespeicherter Kontextmessungen.
+
 ## Einstieg
 
 - **Fortschritt und begrenzte Wiederholungen sehen?** Nutzen Sie die [Aufgabenkonsole](docs/CONSOLE.md) (englische Anleitung).

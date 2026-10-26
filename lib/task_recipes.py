@@ -12,6 +12,11 @@ RECIPES = {
         "only_tools": ["mcp__rea_extended__rea_prompt", "mcp__rea_extended__rea_result"],
         "skills": [], "timeout": 180, "max_turns": 8,
         "acceptance": "Return the selected workflow and its source/version; distinguish prompt guidance from available engines and completed analysis. Do not execute suggested operations."},
+    "project-onboarding": {
+        "description": "Explain a scoped project workflow from source and propose a short exercise without changing files.",
+        "profile": "workspace", "mode": "read", "only_tools": ["Read", "Glob", "Grep"],
+        "skills": ["project-onboarding"], "timeout": 240, "max_turns": 12,
+        "acceptance": "Tie explanations to inspected source, identify prerequisites and unknowns, and provide one bounded exercise with independently checkable outcomes. Do not claim learner mastery, execute commands, change files or grant acceptance."},
     "reverse-capabilities": {
         "description": "Inspect the pinned REA catalog and selected workflow guidance without opening a target or invoking an engine.",
         "profile": "reverse-extended", "mode": "read",

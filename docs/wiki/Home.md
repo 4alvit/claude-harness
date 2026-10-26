@@ -40,3 +40,5 @@ See [wiki maintenance and export](../WIKI.md) before publishing a separate copy.
 
 - [Recurring tasks and model fallback](../RECURRING_TASKS.md): local timers, frozen analysis inputs, bounded retries and durable Telegram delivery.
 - [Bounded source audits](../SOURCE_AUDITS.md): selected source snapshots, explicit scope and a second independent model review.
+
+- [Project onboarding and learning-inspired checks](../LEARNHARNESS_ADOPTION.md)

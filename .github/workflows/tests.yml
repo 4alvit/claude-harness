@@ -89,6 +89,8 @@ jobs:
       - name: Verify the optional helper patch and Java regressions
         timeout-minutes: 5
         run: python scripts/test-artemis-helper.py
+      - name: Check architecture boundaries
+        run: python scripts/check-architecture.py
       - name: Install isolated fixture dependencies
         run: |
           if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
