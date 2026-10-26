@@ -18,6 +18,58 @@ checks below remain unchanged. The optional mobile profile is excluded from
 default/full setup; no device helper is installed automatically. Host
 installation of this integrated source has not been performed at this checkpoint.
 
+## 2026-10-25 — cancellation of the headless test wrapper
+
+A later independent subprocess probe found a gap in the bounded-capture
+follow-up below: terminating the Python wrapper with SIGTERM could leave its
+separate child process group running. The wrapper now retains cancellation,
+cleans up the owned group before reaping, prints the bounded failure log and
+restores the previous signal handler. SIGTERM during process creation waits
+for the owned process handle. The default signal exit and Ctrl-C interruption
+remain distinguishable from ordinary test failures.
+
+Both new process-group cancellation regressions failed against `d57b05ed` and
+passed after the fix. The complete focused headless Python suite passed
+**22 tests, zero skips**, independently repeated in **5.695 seconds**, with
+`ResourceWarning` treated as an error. Additional tests cover restoration of a
+custom handler and cancellation during process creation. Synthetic children
+were confirmed stopped; no physical devices or external browser sessions were
+used. This changes the test wrapper, not production browser behavior, and does
+not establish a total Node/Chromium memory limit or Linux qualification.
+
+## 2026-10-24 — bounded headless test capture, local follow-up
+
+This separate test-only follow-up starts from `3f07a0620e05d184f6b11e6940ad00b2c8880407`.
+The first revision passed 13 local tests, but a subsequent independent probe
+found a cleanup defect: an exit-7 leader was reaped at EOF before its silent
+descendant received a group signal. That finding supersedes the initial static
+review's no-findings conclusion. The new regression failed on the first
+revision. Exit observation now uses `waitid` with `WNOWAIT`; abnormal leaders
+remain waitable until group cleanup. Loss of child ownership prevents signaling.
+
+On macOS with Python 3.14.7,
+`python3 -W error::ResourceWarning -m unittest discover -s tests -p 'test_headless*.py' -v`
+passed all **18 tests in 5.334 seconds**, including the unchanged pair of Node
+fixture suites through their Python wrapper. Real subprocess cases cover quiet
+and partial-output timeouts, output overflow, exact-limit success, nonzero and
+signal exit, spawn failure, EOF before process exit, inherited output pipes and
+silent descendants using `DEVNULL`. The latter checks actual waitable-leader
+ownership at signal time and that the descendant stops. Additional cases check
+competing reaping, missing process controls and a denied group signal without
+losing the original failure or leaving the direct child unreaped. The retained
+bytes, private permissions, bounded diagnostics and successful-log removal are
+also checked. On this Mac, signaling a group containing only an exited zombie
+can return `PermissionError`; it remains a visible cleanup error, not proof of
+successful group cleanup. A second static review of the updated implementation,
+regressions and documentation found no further issues; that reviewer did not
+independently rerun the tests.
+
+The documentation check passed across 143 Markdown files; `git diff --check`
+passed. This is focused local validation, not a full FCC-suite rerun, live
+Chromium acceptance or Linux CI qualification. The installed runtime and frozen
+runner-qualification revisions are unchanged. The 8 MiB retained-log ceiling
+bounds captured output; it does not measure or limit Node, Chromium or Pod RSS.
+No memory savings or new runner resource limit is established by these tests.
 
 ## 2026-10-24 — compact triage, delivery reconciliation and smaller backups
 
