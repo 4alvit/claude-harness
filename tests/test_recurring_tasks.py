@@ -1,5 +1,6 @@
 """Durable scheduler tests. Provider dispatch uses explicit local fixtures only."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import copy
 import fcntl
 import json
@@ -294,8 +295,10 @@ class RecurringTasksTests(unittest.TestCase):
 
     def test_modified_spec_fingerprint_rejected(self):
         identifier = self.create()
-        with sqlite3.connect(self.store.path) as db:
+        with closing(sqlite3.connect(self.store.path)) as db, db:
             db.execute("UPDATE jobs SET spec=? WHERE job_id=?", (json.dumps({**self.spec, "kind": "other"}), identifier))
+        with self.assertRaises(sqlite3.ProgrammingError):
+            db.execute("SELECT 1")
         with self.assertRaisesRegex(ValueError, "specification changed"):
             self.store.status(identifier)
 
