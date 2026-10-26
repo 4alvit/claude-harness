@@ -1,5 +1,52 @@
 # Validation records
 
+## Python dependency compatibility qualification (2026-10-25)
+
+The dependency successor was qualified in a new worktree-local `.venv` using
+CPython 3.14.7 on macOS arm64. The installation used the reviewed FCC 6.16.0
+archive and its pinned SHA-256, plus PyPI packages through direct networking.
+The installed versions included Pillow 13.0.0 (the CPython 3.14 macOS arm64 wheel)
+and pypdf 6.21.2. `pip check` reported no broken requirements. The full resolved
+123-package graph, archive origins and download hashes were retained in the
+local installation report; dependencies were not changed in the installed
+harness or shared FCC environment.
+
+Twenty-two focused software tests passed, with no skips. These exercised real
+PDF creation and Unicode text extraction, real Poppler PDF-to-PNG rendering,
+image bytes/dimensions/hashes, office document round trips, and the synthetic
+ARTEMIS screenshot transport. Four new regressions verify rejection of encrypted
+PDFs (including empty passwords), the 300/301-page boundary, preservation of
+RGBA PNG payloads and rejection of a bad PNG image-data checksum.
+
+This is dependency compatibility evidence from macOS arm64. It does not establish
+Linux wheel compatibility, physical-device acceptance, live provider readiness,
+or a full-suite result. The ARTEMIS fixture used a synthetic local transport and
+made no device calls. The new module is discovered by the full fixture suite;
+it is not added to the native-only lane that intentionally omits these packages.
+
+These are the optional test/runtime environment pins. The separately installed
+ARTEMIS helper retains its upstream-verified Pillow 12.3.0 lock; this change
+does not rewrite the helper environment or claim that every installation uses
+Pillow 13.0.0.
+
+The reverse adapter lock changes only `fast-uri` from 3.1.8 to 3.1.9; REA 6.7.0
+and Ajv 8.20.0 remain unchanged. The retained official 3.1.9 tarball matched both
+the lockfile SHA-512 and retained registry metadata. A clean, URI-only offline
+`npm ci --ignore-scripts` succeeded. For integration checks, the previously
+qualified dependency tree was copied into an isolated checkout, all 174 unchanged
+installed package versions were checked, and only fast-uri was replaced from
+that verified install. Fourteen URI/Ajv checks passed, including Ajv's actual
+default resolver. Three real REA protocol tests passed, including all six prompt
+templates, without opening a target.
+
+This was differential offline qualification, **not a fresh full reverse
+`npm ci`**. Direct registry requests failed before HTTP with `ENOTCONN`. A
+separate, read-only GitHub-hosted resolver did not start because of the account
+payment/spending restriction; it produced no test or dependency-cache evidence.
+No private runner was used for that resolver. The temporary resolver workflow
+is absent from this source change. The installed/shared environments remain
+unchanged. A full suite and final CI result must be recorded separately.
+
 ## Integrated software delivery — 2026-10-25
 
 The integrated source at `b9933cfa4008718d89c3c3720086455494cc9b88`
