@@ -88,7 +88,10 @@ async function fixture(t, setup = {}) {
     }
     if (url.pathname.startsWith('/api/plans/')) {
       const plan = state.plans.find((item) => item.id === url.pathname.split('/')[3]);
-      return send(response, plan || { error: 'Missing plan' }, plan ? 200 : 404);
+      const key = `plan:${url.pathname.split('/').slice(3).join(':')}`;
+      const complete = (status) => send(response, status ? { error: 'Plan fixture unavailable' } : plan || { error: 'Missing plan' }, status || (plan ? 200 : 404));
+      if (held.has(key) && typeof held.get(key) !== 'function') { held.set(key, complete); return; }
+      return complete();
     }
     if (url.pathname === '/api/access') return send(response, { sessions: [] });
     const match = url.pathname.match(/^\/api\/jobs\/([^/]+)(?:\/(result|cancel|accept|resolve|acknowledge|artifacts)(?:\/([^/]+))?)?$/);
@@ -132,12 +135,15 @@ async function fixture(t, setup = {}) {
   await page.goto(origin); await page.waitForSelector('#app:not([hidden])');
   const open = async (name) => { await page.getByRole('button', { name: `Needs review: Task ${name}`, exact: true }).click(); await page.waitForSelector('#job-detail-dialog[open]'); };
   const close = async () => { await page.locator('#job-detail-dialog [data-close]').first().click(); await page.waitForSelector('#job-detail-dialog[open]', { state: 'detached' }); };
-  const release = async (key, status) => {
+  const waitForHeld = async (key) => {
     for (let retry = 0; typeof held.get(key) !== 'function' && retry < 100; retry++) await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(typeof held.get(key), 'function'); const done = held.get(key); held.delete(key); done(status);
+    assert.equal(typeof held.get(key), 'function');
+  };
+  const release = async (key, status) => {
+    await waitForHeld(key); const done = held.get(key); held.delete(key); done(status);
   };
   const screenshot = async (name) => { if (process.env.WORKBENCH_UI_TEST_ARTIFACTS) { await fs.mkdir(process.env.WORKBENCH_UI_TEST_ARTIFACTS, { recursive: true, mode: 0o700 }); await page.locator('#job-detail-dialog').evaluate((node) => { node.scrollTop = 0; }); await page.screenshot({ path: path.join(process.env.WORKBENCH_UI_TEST_ARTIFACTS, name) }); } };
-  return { ...state, state, page, open, close, release, result, screenshot };
+  return { ...state, state, page, open, close, release, waitForHeld, result, screenshot };
 }
 
 test('result code stays lazy; reports, inert text, images, downloads and raw output work', async (t) => {
@@ -309,6 +315,134 @@ test('a malformed successful response cannot erase a retained snapshot or refres
   await page.waitForSelector('#snapshot-status[data-state="current"]');
   assert.match(await page.locator('#job-list').textContent(), /Task retained/);
   assert.deepEqual(f.mutations, []);
+});
+
+test('malformed snapshot rows preserve retained data and workspace interaction', async (t) => {
+  const f = await fixture(t, { projects: workspaces, jobs: [observedJob('retained', 'running')] }), { page } = f;
+  const base = { csrf_token: 'fixture-csrf', projects: workspaces, providers: f.providers, jobs: f.jobs, terminals: [], commands: [], plans: [], environments: [] };
+  const invalid = Object.keys(base).filter((key) => Array.isArray(base[key])).map((key) => ({ ...base, [key]: [null] }));
+  invalid.push({ ...base, providers: [{ id: 'fcc', project_types: {} }] },
+    { ...base, plans: [{ id: 'plan-one', status: 'ready', steps: [null] }] });
+  for (const payload of invalid) {
+    const previousTime = await page.locator('#snapshot-time').getAttribute('datetime');
+    f.state.statePayload = payload;
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForSelector('#snapshot-status[data-state="stale"]');
+    assert.equal(await page.locator('#snapshot-time').getAttribute('datetime'), previousTime);
+    assert.match(await page.locator('#job-list').textContent(), /Task retained/);
+    f.state.statePayload = null;
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForSelector('#snapshot-status[data-state="current"]');
+  }
+  await page.locator('.project-item[data-card-key="energy"]').click();
+  assert.equal(await page.locator('#project-name').textContent(), 'Energy');
+  await page.locator('.project-item[data-card-key="workspace"]').click();
+  assert.match(await page.locator('#job-list').textContent(), /Task retained/);
+  assert.deepEqual(f.mutations, []);
+});
+
+test('a render failure rolls back partial DOM, selection and snapshot time before recovery', async (t) => {
+  const f = await fixture(t, { projects: workspaces, jobs: [observedJob('retained', 'running')] }), { page } = f;
+  const previousTime = await page.locator('#snapshot-time').getAttribute('datetime');
+  await page.evaluate(() => {
+    const node = document.querySelector('#plan-list'), replace = node.replaceChildren;
+    node.replaceChildren = function (...children) { this.replaceChildren = replace; throw new Error('One-shot fixture render failure'); };
+  });
+  f.state.statePayload = { csrf_token: 'fixture-csrf', projects: [{ id: 'new-workspace', name: 'Uncommitted workspace', path: '/fixture/new' }],
+    providers: f.providers, jobs: [], terminals: [], commands: [], plans: [], environments: [] };
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForSelector('#snapshot-status[data-state="stale"]');
+  assert.equal(await page.locator('#snapshot-time').getAttribute('datetime'), previousTime);
+  assert.equal(await page.locator('#project-name').textContent(), 'Harness');
+  assert.equal(await page.locator('.project-item.selected').getAttribute('data-card-key'), 'workspace');
+  assert.match(await page.locator('#job-list').textContent(), /Task retained/);
+  await page.locator('.project-item[data-card-key="energy"]').click();
+  assert.equal(await page.locator('#project-name').textContent(), 'Energy');
+  f.state.statePayload = null;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForSelector('#snapshot-status[data-state="current"]');
+  assert.equal(await page.locator('#project-name').textContent(), 'Energy');
+  assert.deepEqual(f.mutations, []);
+});
+
+test('a discarded snapshot preserves the active terminal connection', async (t) => {
+  const connections = [], commands = [{ id: 'shell', name: 'Shell' }];
+  const f = await fixture(t, {
+    terminals: [{ id: 'terminal-one', project_id: 'workspace', command_id: 'shell', state: 'running' }],
+    commands, websocket: (route) => connections.push(route),
+  }), { page } = f;
+  await page.locator('#terminal-status').getByText('Connected · host session', { exact: true }).waitFor();
+  const previousTime = await page.locator('#snapshot-time').getAttribute('datetime');
+  assert.equal(connections.length, 1);
+  f.state.statePayload = { csrf_token: 'fixture-csrf', projects: f.projects, providers: f.providers,
+    jobs: f.jobs, terminals: [], commands, plans: [], environments: [{ id: 'broken', status: 7 }] };
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForSelector('#snapshot-status[data-state="stale"]');
+  assert.equal(await page.locator('#snapshot-time').getAttribute('datetime'), previousTime);
+  assert.equal(connections.length, 1, 'Discarding a snapshot must not reconnect the active terminal');
+  connections[0].send(JSON.stringify({ type: 'status', state: 'running', message: 'Original connection retained' }));
+  await page.locator('#terminal-status').getByText('Original connection retained', { exact: true }).waitFor();
+  assert.deepEqual(f.mutations, []);
+});
+
+test('late plan details cannot replace a reopened plan after a new session', async (t) => {
+  const plan = { id: 'plan-one', project_id: 'workspace', provider_id: 'fcc', status: 'ready', title: 'Same plan', objective: 'Old session objective', steps: [] };
+  const f = await fixture(t, { plans: [plan] }), { page } = f;
+  f.held.set('plan:plan-one', null);
+  await page.locator('.plan-card').click();
+  await f.waitForHeld('plan:plan-one');
+  await page.locator('#plan-detail-dialog [data-close]').first().click();
+  f.state.authenticated = false;
+  await page.locator('#open-access').click();
+  await page.waitForSelector('#login-screen:not([hidden])');
+  f.state.plans = [{ ...plan, status: 'cancelled', objective: 'Current session objective' }];
+  await page.locator('#login-token').fill('fixture-only');
+  await page.locator('#login-form [type=submit]').click();
+  await page.waitForSelector('#app:not([hidden])');
+  const freshDetail = page.waitForResponse((response) => response.url().endsWith('/api/plans/plan-one'));
+  await page.locator('.plan-card').click();
+  await (await freshDetail).finished();
+  await page.waitForFunction(() => document.querySelector('#plan-detail-objective').textContent === 'Current session objective');
+  assert.equal(f.requests.filter((url) => url === '/api/plans/plan-one').length, 2, 'reopening does not wait for the old request');
+  const oldDetail = page.waitForResponse((response) => response.url().endsWith('/api/plans/plan-one'));
+  await f.release('plan:plan-one');
+  await (await oldDetail).finished();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await page.locator('#plan-detail-objective').textContent(), 'Current session objective');
+  assert.equal(await page.locator('#plan-run').isVisible(), false);
+  assert.deepEqual(f.mutations, ['/api/login']);
+});
+
+test('late plan actions cannot unlock or announce a new session action', async (t) => {
+  const plan = { id: 'plan-one', project_id: 'workspace', provider_id: 'fcc', status: 'ready', title: 'Same plan', objective: 'Plan objective', steps: [] };
+  const f = await fixture(t, { plans: [plan] }), { page } = f;
+  const initialDetail = page.waitForResponse((response) => response.url().endsWith('/api/plans/plan-one'));
+  await page.locator('.plan-card').click();
+  await (await initialDetail).finished();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  f.held.set('plan:plan-one:run', null);
+  await page.locator('#plan-run').click();
+  await f.waitForHeld('plan:plan-one:run');
+  await page.locator('#plan-detail-dialog [data-close]').first().click();
+  f.state.authenticated = false;
+  await page.locator('#open-access').click();
+  await page.waitForSelector('#login-screen:not([hidden])');
+  await page.locator('#login-token').fill('fixture-only');
+  await page.locator('#login-form [type=submit]').click();
+  await page.waitForSelector('#app:not([hidden])');
+  await page.locator('.plan-card').click();
+  f.held.set('plan:plan-one:cancel', null);
+  await page.locator('#plan-cancel').click();
+  await f.waitForHeld('plan:plan-one:cancel');
+  const oldResponse = page.waitForResponse((response) => response.url().endsWith('/api/plans/plan-one/run'));
+  await f.release('plan:plan-one:run');
+  await (await oldResponse).finished();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await page.locator('#plan-cancel').isDisabled(), true);
+  assert.equal(await page.locator('#toast-region').textContent(), '');
+  await f.release('plan:plan-one:cancel');
+  await page.waitForFunction(() => !document.querySelector('#plan-cancel').disabled);
+  await page.getByText('Plan cancellation requested.', { exact: true }).waitFor();
 });
 
 test('attention spans projects, preserves explicit acceptance and avoids duplicate plan reviews', async (t) => {
