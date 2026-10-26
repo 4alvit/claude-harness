@@ -1,5 +1,23 @@
 # Validation records
 
+## 2026-10-25 — source-audit and report-feedback integration
+
+Integrated the focused changes from `464ff0e50f4dc951dbe0691b52c42f9cd87ff7a2`
+on top of the residual integration at `fd47bd4`, preserving both branches'
+documentation and the current shared `nofollow.open_directory_component`
+implementation. AST comparison with `7a23aeefa949e9e16a80034ce971bcf2f9b8b09e`
+confirmed that the report directory-opening function and public report schema
+remained unchanged. All ten added regression methods were retained: six for
+source-input budgets and four for report-correction behavior.
+
+With the existing Python network guard and `ResourceWarning` treated as an
+error, `test_source_audit`, `test_run_reports`, `test_reporting_mcp` and
+`test_nofollow` passed **61 tests, zero skips, in 5.308 seconds** on the local
+macOS FCC Python environment. The documentation check covered **152 Markdown
+files with zero issues**. This is focused local validation, not a full-suite
+rerun, Linux or remote CI qualification, a live-model benchmark, or host
+installation acceptance. No JavaScript or dependency was added by this merge.
+
 ## Integrated software delivery — 2026-10-25
 
 The integrated source at `b9933cfa4008718d89c3c3720086455494cc9b88`
@@ -70,6 +88,49 @@ Chromium acceptance or Linux CI qualification. The installed runtime and frozen
 runner-qualification revisions are unchanged. The 8 MiB retained-log ceiling
 bounds captured output; it does not measure or limit Node, Chromium or Pod RSS.
 No memory savings or new runner resource limit is established by these tests.
+
+## 2026-10-24 — upstream input budgets and report feedback
+
+The daily/weekly [upstream review](UPSTREAM_REVIEW_2026_10_24.md) produced two
+focused Python changes: an optional exact input-file budget and error-only
+report correction hints. The focused reporting run passed **86 tests**; the
+source-audit run passed **20 tests**. Independent review found no production
+blocker and corrected an older size test to exercise the actual budget branch
+rather than fail at argument validation.
+
+The complete native lane on macOS with Python 3.14.7 and no FCC package in
+that interpreter completed **928 tests in 143.152 seconds**: 919 passed and
+nine optional installed-integration tests were skipped. The documentation
+check covered 144 Markdown files with no issues.
+
+The full fixture suite then completed **2,343 tests in 518.166 seconds** in
+the FCC 6.16.0 environment on the same arm64 Mac with Python 3.14.7:
+2,315 passed and 28 were skipped. These suites overlap and must not be added
+as counts of unique tests. The suite used its existing offline Python network
+guard and synthetic fixtures; it is not a new live-model benchmark or Linux CI
+result. Runtime and test files remained unchanged throughout both full runs.
+The skipped checks require explicitly enabled installed-CLI, office-conversion,
+REA or semantic-server fixtures; those integrations were not requalified here.
+
+A host CLI smoke prepared the changed source-audit implementation and tests:
+28,868 source bytes plus the scope manifest made **30,105 UTF-8 input bytes**.
+The 32,768-byte budget accepted that complete package. Repeating preparation
+into a new destination with a 28,000-byte budget returned exit code 2, reported
+the same measured size and created no destination. Neither command enqueued
+a task or invoked a model. These measurements depend on the selected files,
+revision and absolute repository path recorded in the manifest.
+
+The reporting schema constants and schema-building function were compared by
+Python AST with base `3f07a0620e05d184f6b11e6940ad00b2c8880407`; they are
+unchanged. No JavaScript, default worker instruction or dependency changed.
+The new metadata appears only on applicable error responses. The documentation
+diagram was rendered and inspected; its flow is conceptual,
+not a model-performance benchmark.
+
+Local evidence is retained under
+`output/github-trending-20261024/validation/` in the operator workspace, outside
+the source checkout. This work does not claim improved live-model accuracy,
+remote CI qualification, merge or installation.
 
 ## 2026-10-24 — compact triage, delivery reconciliation and smaller backups
 

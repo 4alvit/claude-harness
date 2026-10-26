@@ -22,6 +22,40 @@ def sample(outcome="succeeded"):
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_schema_corrections_identify_fixed_fields_without_echoing_values(self):
+        canary = "secret-or-instruction-do-not-echo"
+        cases = [
+            (None, "", "object"),
+            ({}, "", "required_fields"),
+            ({**sample(), canary: canary}, "", "allowed_fields"),
+            ({**sample(), "outcome": canary}, "/outcome", "outcome_enum"),
+            ({**sample(), "summary": {canary: canary}}, "/summary", "string"),
+            ({**sample(), "summary": " "}, "/summary", "bounded_text"),
+            ({**sample(), "next_action": None}, "/next_action", "optional_bounded_text"),
+            ({**sample(), "evidence_claims": [{canary: canary}]}, "/evidence_claims", "source_citation_schema"),
+            ({**sample(), "evidence": []}, "/evidence", "observed_evidence_required"),
+            ({**sample(), "blockers": [canary]}, "/outcome", "unresolved_blockers"),
+            ({**sample("blocked"), "blockers": []}, "/blockers", "concrete_blocker_required"),
+            ({**sample(), "summary": "\ud800"}, "", "utf8_json"),
+            ({**sample(), "evidence": ["x" * 2048] * 64}, "", "serialized_byte_limit"),
+        ]
+        cases += [({**sample(), field: [canary, None]}, "/" + field, "bounded_text_list")
+                  for field in ("evidence", "changes", "blockers")]
+        for value, field, rule in cases:
+            with self.subTest(field=field, rule=rule), self.assertRaises(reports.ReportError) as raised:
+                reports.validate_report(value)
+            error = raised.exception
+            self.assertEqual(error.correction, {
+                "field": field, "rule": rule, "scope": "report_arguments_only",
+                "repeat_task_actions": False, "preserve_observed_facts": True,
+            })
+            self.assertNotIn(canary, str(error) + json.dumps(error.correction))
+            self.assertLess(len(json.dumps(error.correction).encode()), 512)
+
+    def test_integrity_and_unknown_errors_do_not_offer_argument_repair(self):
+        for code in ("REPORT_EXISTS", "CONTEXT_MISMATCH", "INVALID_RECORD", "REPORT_WRITE_FAILED"):
+            self.assertIsNone(reports.ReportError(code, "Inspect retained state").correction)
+
     def test_context_admission_is_distinct_from_provider_and_prose_errors(self):
         event = {"is_error": True, "api_error_status": 400,
                  "result": "API Error: 400 Complete request exceeds the harness context budget; private text must not be copied"}
