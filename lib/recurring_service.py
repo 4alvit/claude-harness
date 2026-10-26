@@ -101,6 +101,17 @@ def summarize_run(run, label=None):
     if (not isinstance(label, str) or not 1 <= len(label) <= 220
             or any(ord(char) < 32 for char in label)):
         label = run.get('job_id', 'task')
+    decision = result.get('host_notification', {})
+    if (isinstance(decision, dict) and decision.get('version') == 2
+            and decision.get('policy') == 'inventory_owned_review' and run.get('state') != 'succeeded'):
+        status = 'uncertain' if run.get('state') == 'uncertain' else 'failed'
+        advice = ('Inspect the retained run before retrying.' if status == 'uncertain'
+                  else 'The automated review did not complete. Inspect the retained run.')
+        link = ('\nhttps://github.com/' + label if re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', label)
+                and all(part not in {'.', '..'} for part in label.split('/')) else '')
+        occurrence = run.get('occurrence_id', '')
+        reference = ('\nRun: ' + occurrence if re.fullmatch(r'occurrence-[0-9a-f]{32}', occurrence) else '')
+        return f'Harness review {status} · {label}\n{advice}{link}{reference}'
     text = result.get("notification_text") or result.get("summary")
     report = result.get("report")
     model_report = isinstance(report, dict)
@@ -194,16 +205,24 @@ def deliver_completed(store, state, config):
         runs = store.list_runs(limit=100, after_sequence=sequence, ascending=True, terminal_only=True)
         for run in runs:
             decision = (run.get('result') or {}).get('host_notification', {})
-            host_decided = (isinstance(decision, dict) and decision.get('version') == 1
+            host_decided = (isinstance(decision, dict) and decision.get('version') in {1, 2}
                             and type(decision.get('notify')) is bool)
             if host_decided:
-                notify = run.get('state') != 'succeeded' or decision['notify']
+                current_policy = (decision.get('version') == 2
+                                  and decision.get('policy') == 'inventory_owned_review')
+                notify = decision['notify'] if current_policy else run.get('state') != 'succeeded' or decision['notify']
             else:
                 notify = any(outcome.get("notify") is not False for outcome in run_outcomes(run))
             if notify:
                 for key, text in social_notices(run):
                     outbox.enqueue(key, text)
-                outbox.enqueue("schedule:" + run["occurrence_id"], summarize_run(run))
+                result = run.get('result') or {}
+                inventory = (result.get('host_github_alert_version') == 1
+                             and result.get('host_task_label_version') == 1
+                             and result.get('host_task_label') == 'GitHub maintenance')
+                text = result.get('host_github_alert_text') if inventory else summarize_run(run)
+                if isinstance(text, str) and text:
+                    outbox.enqueue("schedule:" + run["occurrence_id"], text)
             sequence = run["sequence"]
             # Crash after enqueue is safe: the outbox rejects duplicate keys.
             temporary = cursor.with_suffix(".tmp")
