@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620" role="img" aria-labelledby="title description">
+  <title id="title">Approved visual assets and optional cloud jobs</title>
+  <desc id="description">Approved styling leads to dependent editable assets, deterministic source checks and separate visual review. Only affected assets are refreshed. Optional cloud jobs require a quote and explicit budget. Poll the saved job identifier after a timeout without repeating submission.</desc>
+  <rect width="1200" height="620" rx="24" fill="#0f172a"/>
+  <g font-family="sans-serif" fill="#f8fafc">
+    <text x="40" y="55" font-size="28" font-weight="bold">Consistent assets, observable results</text>
+    <text x="40" y="89" font-size="17" fill="#cbd5e1">Local workflow · explicit approval · no automatic cloud generation</text>
+    <rect x="40" y="125" width="250" height="160" rx="16" fill="#164e63"/>
+    <text x="60" y="158" font-size="21" font-weight="bold">Approved inputs</text>
+    <text x="60" y="192" font-size="17">Palette · typography · logo</text>
+    <text x="60" y="224" font-size="17">Revision + content hash</text>
+    <text x="60" y="256" font-size="17">Operator attestation</text>
+    <path d="M300 204 H326 l-10 -8 m10 8 l-10 8" stroke="#67e8f9" stroke-width="3" fill="none"/>
+    <rect x="340" y="125" width="250" height="160" rx="16" fill="#312e81"/>
+    <text x="360" y="158" font-size="21" font-weight="bold">Editable SVG assets</text>
+    <text x="360" y="192" font-size="17">Declared dependencies</text>
+    <text x="360" y="224" font-size="17">Refresh affected files</text>
+    <text x="360" y="256" font-size="17">Retain unchanged outputs</text>
+    <path d="M600 204 H626 l-10 -8 m10 8 l-10 8" stroke="#a5b4fc" stroke-width="3" fill="none"/>
+    <rect x="640" y="125" width="240" height="160" rx="16" fill="#064e3b"/>
+    <text x="660" y="158" font-size="21" font-weight="bold">Source checks</text>
+    <text x="660" y="192" font-size="17">Text · size · declarations</text>
+    <text x="660" y="224" font-size="17">Input freshness + hash</text>
+    <text x="660" y="256" font-size="17">Retained check receipt</text>
+    <path d="M890 204 H916 l-10 -8 m10 8 l-10 8" stroke="#6ee7b7" stroke-width="3" fill="none"/>
+    <rect x="930" y="125" width="230" height="160" rx="16" fill="#78350f"/>
+    <text x="950" y="158" font-size="21" font-weight="bold">Visual review</text>
+    <text x="950" y="192" font-size="17">Rendered layout + glyphs</text>
+    <text x="950" y="224" font-size="17">Content accuracy</text>
+    <text x="950" y="256" font-size="17">Separate acceptance</text>
+    <text x="40" y="332" font-size="17" fill="#cbd5e1">Passing source checks does not prove correct rendering or product claims.</text>
+    <rect x="40" y="368" width="1120" height="200" rx="16" fill="#1e293b" stroke="#475569"/>
+    <text x="65" y="407" font-size="22" font-weight="bold">Optional Higgsfield operator workflow</text>
+    <text x="65" y="448" font-size="19" fill="#c4b5fd">Exact request → credit quote → explicit budget → one submission → saved job ID</text>
+    <text x="65" y="488" font-size="18" fill="#cbd5e1">Known ID: continue polling. Unknown submission: reconcile before creating another job.</text>
+    <text x="65" y="530" font-size="17" fill="#fcd34d">Cloud credits and authentication are separate from local artifact verification.</text>
+  </g>
+</svg>

@@ -15,6 +15,8 @@ Code-Reviews und eine optionale Workbench im Browser.
 ausdrücklich gewählte kostenlose Cloud-Routen und ein optionales lokales Modell
 auf Apple Silicon. Der native Betrieb benötigt weder FCC noch OpenCode, agy oder Gateway.
 
+Der optionale [Workflow für Grafiken](docs/VISUAL_ASSETS.md) speichert freigegebene Gestaltungsvorgaben und prüft SVG-Quelldateien. [Higgsfield-Aufträge](docs/HIGGSFIELD.md) benötigen ein ausdrücklich bestätigtes Credit-Budget; Cloud-Generierung ist standardmäßig deaktiviert.
+
 ## Einstieg
 
 - [Installation auf Deutsch](docs/i18n/de/INSTALLATION.md) und [Betrieb und Fehlerbehebung](docs/i18n/de/OPERATIONS.md).

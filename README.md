@@ -15,6 +15,8 @@ Use **Claude Code alone** on macOS or Linux, or the **FCC backend** with explici
 selected free cloud routes and an optional local model on Apple Silicon macOS.
 Native Claude does not require FCC, OpenCode, agy or a gateway.
 
+Optional [visual assets](docs/VISUAL_ASSETS.md) keep approved styling and check editable SVGs. [Higgsfield jobs](docs/HIGGSFIELD.md) use a separate, explicit credit-budget workflow; cloud generation is disabled by default.
+
 ## Start here
 
 - **Only Claude Code installed?** Follow the [native operator guide](docs/NATIVE_CLAUDE.md).

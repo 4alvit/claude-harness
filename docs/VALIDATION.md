@@ -1,5 +1,45 @@
 # Validation on this Mac
 
+## 2026-10-25 — local visual identity and optional Higgsfield jobs
+
+Developed from `e750a74` in a separate worktree. Two agents implemented the
+local identity/verification workflow and optional operator media adapter; a
+third reviewed both. Review found and corrected alternate-encoding SVG parsing,
+ambiguous create/status response shapes, descendant cleanup, and stale approval
+retention after a failed requote. A real two-process fake-CLI race confirmed one
+create attempt. No Higgsfield installation, login, upload or generation ran.
+
+The focused new modules pass **44 tests** (21 visual-asset checks and 23 media
+job checks). The complete plain-Python native lane ran **272 tests in 38.996
+seconds: 268 passed, four skipped**, on macOS with Python 3.14.7. Optional CLI
+catalog/live prerequisites represented by skips were not exercised.
+
+The full FCC dependency-environment suite ran **1,570 tests in 354.816 seconds:
+1,546 passed, 24 skipped**, with no failures or errors. Optional live/provider
+and platform-specific checks represented by skips remain unverified. Expected
+negative TLS fixture diagnostics appeared in the log without test failures.
+This suite ran against frozen implementation files; subsequent edits only
+completed documentation and validation records.
+
+The documented local walkthrough was executed in a disposable directory.
+Both SVGs passed source checks. Changing the typography slot then made only
+the release card stale; the symbol remained current and neither file was
+rewritten. The card includes English, Russian, German, Spanish and French.
+A fresh headless Chrome context rendered the static architecture diagram and
+card from local markup with page network requests blocked. The final images
+were visually inspected; this validates these fixtures on this Mac, not font
+availability or rendering on every installation. Quick Look cropped its
+thumbnail and ImageMagick lacked a default font, so neither was used as final
+layout evidence. The existing Chrome binary was used because the separately
+pinned Playwright headless runtime was absent; no browser was downloaded.
+
+The selected skill is **1,724 UTF-8 bytes**. No JavaScript, default worker
+instruction file, mandatory dependency or MCP tool catalog was changed.
+Byte size is not a token count. Documentation/link checks passed with zero
+issues. Cloud response compatibility, billing, media quality and a live
+Higgsfield round trip remain unverified; the operator guide labels those
+limits and requires separate qualification.
+
 ## 2026-10-25 — directory identity checks and CI failure follow-up
 
 An isolated checkout of `56fc0f86fbe212196c469ef2b4ee2c6170ece1c3` received

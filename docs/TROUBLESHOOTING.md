@@ -1037,3 +1037,11 @@ for disabling access and handling address changes.
   true quote can fail the contract too. Do not describe every mismatch as a
   fabricated fact. All attempts, including process/report errors, remain in the
   evaluation output directory.
+
+## Visual assets and optional cloud jobs
+
+For stale assets, revision conflicts or rejected SVG syntax, see
+[local recovery](VISUAL_ASSETS.md#recovery). For expired approval, response
+mapping changes or uncertain paid submission, see
+[Higgsfield recovery](HIGGSFIELD.md#recovery). Do not delete a dispatch record
+to force a retry. Source verification and visual acceptance remain separate.
