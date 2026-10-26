@@ -19,6 +19,10 @@ profile, limits, and run evidence are supplied together.
 
 ## Available packs
 
+- [app-interface-review](../skills/app-interface-review/SKILL.md): improve
+  working screens with consistent data, explicit states and bounded visual
+  verification. See [workflow and examples](APP_INTERFACE_REVIEW.md).
+
 - [repository-research](../skills/repository-research/SKILL.md): inspect existing
   code, dependencies and tests before proposing reuse, extension or new code.
   Its [read-only recipe](RESEARCH_WORKFLOWS.md) works with both backends.

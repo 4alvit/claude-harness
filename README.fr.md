@@ -15,6 +15,8 @@ une Workbench facultative dans le navigateur.
 routes cloud gratuites choisies explicitement et un modèle local facultatif sur
 Apple Silicon. Le mode natif ne nécessite ni FCC, ni OpenCode, ni agy, ni passerelle.
 
+Le [processus facultatif de revue des interfaces](docs/APP_INTERFACE_REVIEW.md) améliore les écrans de travail avec des données cohérentes, des états clairs et des vérifications limitées dans le navigateur.
+
 ## Pour commencer
 
 - [Installation en français](docs/i18n/fr/INSTALLATION.md) et [exploitation et dépannage](docs/i18n/fr/OPERATIONS.md).

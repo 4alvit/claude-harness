@@ -162,7 +162,9 @@ svg.icon{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;s
 .workspace-footer{display:flex;justify-content:space-between;gap:15px;font-size:9px;color:#586d5f;padding:17px 1px 1px}
 .mobile-only,.mobile-view-tabs,.terminal-keyboard{display:none}
 .connection-banner{margin-top:14px;padding:10px 12px;border:1px solid #685638;background:#3b3326;border-radius:5px;color:#d8c39e;font-size:11px}
-.attention-center{margin-top:20px;border:1px solid #424237;border-radius:8px;background:#202523;overflow:hidden}
+.snapshot-status{font-size:10px;color:var(--muted);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.snapshot-status[data-state=stale]{color:var(--amber)}
+.attention-center{margin:16px 0;border:1px solid #424237;border-radius:8px;background:#202523;overflow:hidden}
 .attention-center>summary{display:flex;align-items:center;gap:12px;flex-wrap:wrap;cursor:pointer;padding:12px 15px;list-style:none}
 .attention-center>summary::-webkit-details-marker{display:none}
 .attention-center>summary:after{content:'+';margin-left:auto;color:var(--muted);font-size:17px}
