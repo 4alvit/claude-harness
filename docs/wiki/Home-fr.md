@@ -17,6 +17,7 @@ Claude est nécessaire ; FCC, OpenCode et agy ne sont pas requis.
 - [Exploitation et reprise](Operations.md) : tâches, mises à jour, modèle local et passerelle.
 - [Langues](Languages.md) : traductions de l’interface et de la documentation.
 - [Développement et publication](Development.md) : tests, revues et CI.
+- [Expériences de stratégies](../HARNESS_EXPERIMENTS.md) : essais bornés avec une tâche fixe et une stratégie initiale de référence.
 - [Questions fréquentes](FAQ.md) : possibilités, limites et vérification des résultats.
 
 Les pages thématiques et les références techniques ci-dessus sont en anglais.

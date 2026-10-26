@@ -149,6 +149,9 @@ remain the worker's default guidance.
 - [LearnHarness ideas](LEARNHARNESS_ADOPTION.md): architecture checks, usage freshness and explicit learning mode.
 - [Project onboarding](PROJECT_ONBOARDING.md): read-only lessons and practice with source evidence.
 
+- [Harness strategy experiments](HARNESS_EXPERIMENTS.md): fixed goals, bounded
+  native/FCC trials, an eligible baseline, explicit selection, learning review
+  and whole-experiment evaluation.
 - [Selected Odysseus ideas](ODYSSEUS_ADOPTION.md): independent implementation,
   architecture, context cost and installation boundaries.
 - [Finite campaign scheduler](CAMPAIGNS.md): native host CLI, persisted limits,

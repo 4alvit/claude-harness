@@ -17,6 +17,7 @@ Claude CLI aus. FCC, OpenCode und agy werden dafür nicht benötigt.
 - [Betrieb und Wiederherstellung](Operations.md): Aufgaben, Updates, lokales Modell und Gateway.
 - [Sprachen](Languages.md): Übersetzungen von Oberfläche und Dokumentation.
 - [Entwicklung und Veröffentlichung](Development.md): Tests, Reviews und CI.
+- [Strategieexperimente](../HARNESS_EXPERIMENTS.md): begrenzte Versuche mit fester Aufgabe und unveränderter Ausgangsvariante zum Vergleich.
 - [Häufige Fragen](FAQ.md): Fähigkeiten, Grenzen und Ergebnisprüfung.
 
 Die verlinkten Themenseiten und technischen Referenzen sind auf Englisch.
