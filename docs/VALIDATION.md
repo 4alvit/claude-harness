@@ -107,6 +107,24 @@ checks below remain unchanged. The optional mobile profile is excluded from
 default/full setup; no device helper is installed automatically. Host
 installation of this integrated source has not been performed at this checkpoint.
 
+## 2026-10-25 — completion of the test-wrapper cancellation audit
+
+Independent follow-up found two windows missing from the initial cancellation
+fixtures: a first signal inside process creation, or while owned-group cleanup
+was already running. Controlled SIGTERM/SIGINT probes demonstrated that the
+child could finish naturally without a group stop. The wrapper now defers
+both stop signals while acquiring the process handle or cleaning up, restores
+both previous handlers, and propagates the first signal after retaining
+failure diagnostics. A later signal cannot replace the first cancellation.
+
+The complete focused headless suite passed **26 tests, zero skips, in 5.792
+seconds**, independently run with the offline guard and `ResourceWarning` as
+an error. Regressions exercise real synthetic processes, both signals in both
+windows, original-handler restoration, first-signal preservation and reaping.
+No production adapter timeout, browser scope or physical-device behavior was
+changed. Earlier 18/22-case results below describe their earlier revisions;
+they did not cover these newly identified windows.
+
 ## 2026-10-25 — cancellation of the headless test wrapper
 
 A later independent subprocess probe found a gap in the bounded-capture
