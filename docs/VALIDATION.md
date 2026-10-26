@@ -1,5 +1,37 @@
 # Validation on this Mac
 
+## 2026-10-25 — selected LearnHarness adoption
+
+Developed from `e750a74` in an isolated worktree. Two implementation agents and
+an independent reviewer covered selected architecture import boundaries,
+read-only context observations and optional project onboarding. The reviewer
+found a malformed completion-metadata type error; it was fixed before the
+final frozen-source run. No LearnHarness source or prompt bundle was copied.
+
+The full fixture suite ran **1,572 tests in 340.064 seconds**: 1,548 passed and
+24 optional cases were skipped, with no failures or errors. The plain-Python
+native lane ran **274 tests in 34.590 seconds**: 270 passed and four skipped.
+All **46 targeted tests** passed independently. The architecture command checked
+six selected Python files and eight browser files with no violations; it is a
+bounded static dependency guard, not a runtime or side-effect audit.
+
+A separate native workspace configuration in this development checkout passed
+the onboarding command's `--dry-run`. It selected only `Read`, `Glob` and `Grep`,
+240 seconds, twelve turns, and the 1,757-byte skill. Total explicit instruction
+and task payload was 8,330 UTF-8 bytes in that example; this is not the model's
+token count or complete context. No model process was launched. A synthetic
+completed response followed by compaction retained its historical usage while
+leaving current context and window unknown. A read-only retained FCC sample
+with 809 events also correctly remained unmeasured because it lacked explicit
+completion markers. These observations do not establish teaching quality or
+provider billing accuracy.
+
+Documentation validation checked **120 Markdown files with zero issues**.
+No Workbench JavaScript, runtime dependency or default worker instruction was
+added. Generated configuration and dry-run evidence remain private and ignored.
+The installed harness and running MCP services were not changed; source
+publication, CI, installation and live acceptance remain separate steps.
+
 ## 2026-10-25 — directory identity checks and CI failure follow-up
 
 An isolated checkout of `56fc0f86fbe212196c469ef2b4ee2c6170ece1c3` received

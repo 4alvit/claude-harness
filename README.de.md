@@ -15,6 +15,8 @@ Code-Reviews und eine optionale Workbench im Browser.
 ausdrücklich gewählte kostenlose Cloud-Routen und ein optionales lokales Modell
 auf Apple Silicon. Der native Betrieb benötigt weder FCC noch OpenCode, agy oder Gateway.
 
+Die optionale [Projekteinführung](docs/PROJECT_ONBOARDING.md) erklärt ausgewählten Quellcode und schlägt eine Übung vor. [Ergänzende Prüfungen](docs/LEARNHARNESS_ADOPTION.md) kontrollieren Architekturgrenzen und die Aktualität gespeicherter Kontextmessungen.
+
 ## Einstieg
 
 - [Installation auf Deutsch](docs/i18n/de/INSTALLATION.md) und [Betrieb und Fehlerbehebung](docs/i18n/de/OPERATIONS.md).

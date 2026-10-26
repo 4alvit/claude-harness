@@ -15,6 +15,8 @@ une Workbench facultative dans le navigateur.
 routes cloud gratuites choisies explicitement et un modèle local facultatif sur
 Apple Silicon. Le mode natif ne nécessite ni FCC, ni OpenCode, ni agy, ni passerelle.
 
+La [présentation guidée du projet](docs/PROJECT_ONBOARDING.md) explique le code sélectionné et propose un exercice. Les [contrôles complémentaires](docs/LEARNHARNESS_ADOPTION.md) vérifient les limites architecturales et la fraîcheur des mesures de contexte enregistrées.
+
 ## Pour commencer
 
 - [Installation en français](docs/i18n/fr/INSTALLATION.md) et [exploitation et dépannage](docs/i18n/fr/OPERATIONS.md).

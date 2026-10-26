@@ -5,6 +5,11 @@ integration is installed. Start with [installation](INSTALLATION.md), the
 [native-only guide](NATIVE_CLAUDE.md), or the [wiki](wiki/Home.md). The precise
 CLI and MCP contracts remain in their component references.
 
+Run `python3 scripts/check-architecture.py` to check selected pure-core,
+native-backend and browser import boundaries. The [boundary guide](LEARNHARNESS_ADOPTION.md#architecture-checks)
+describes the intentionally limited scope; this is a dependency regression
+check, not runtime isolation or proof of all architectural properties.
+
 ![Parents, execution routes and independent evidence review](assets/architecture.svg)
 
 ## Two control surfaces, explicit execution routes
@@ -87,6 +92,10 @@ a maintenance loop from silently redefining its goal. See
 [repository maintenance](REPOSITORY_MAINTENANCE.md).
 
 ## Keep context and browser payload bounded
+
+For an existing run, the optional [context observation command](LEARNHARNESS_ADOPTION.md#retained-context-observations)
+reports completed-response usage and freshness from its retained log. It never
+substitutes that past usage for the current request size or admission budget.
 
 ![Illustrative complete-request admission budget](assets/context-budget.svg)
 

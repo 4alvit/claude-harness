@@ -298,6 +298,13 @@ metadata refresh. See [model policy and probes](MODELS.md).
 
 ## Context capacity is unknown or a request exceeds its budget
 
+For retained CLI logs, run `python3 bin/context-observation --run-dir /absolute/path/to/.runs/RUN_ID`. Its `unknown` or `historical` result is not a
+provider failure: the log may lack a completed response, may contain later input
+or compaction, or may be incomplete. Inspect `reason`, `scan_complete` and the
+source line in `--json` output. Exit code 2 means the source could not be read
+or the bounded scan was incomplete. Preserve the log; do not replace missing
+counts with zero or cumulative final-result totals. See [observation semantics](LEARNHARNESS_ADOPTION.md#retained-context-observations).
+
 **Symptoms:** `Verified model context capacity is unavailable`, an invalid
 catalog-capacity error, `Requested output exceeds the advertised model
 completion limit`, or `Complete request exceeds the harness context budget`.

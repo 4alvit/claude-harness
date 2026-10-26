@@ -764,6 +764,12 @@ procedure remains a host deployment and does not install the Mac VZ backend.
 
 ## Optional scoped capabilities
 
+The bundled [project-onboarding recipe and skill](PROJECT_ONBOARDING.md) need no
+additional package or provider. Select them explicitly after the normal source
+upgrade and coordinator reconnection. `python3 bin/context-observation --run-dir /absolute/path/to/.runs/RUN_ID` is a separate read-only host command for retained
+usage observations; it also needs no installation beyond the supported Python
+runtime. See [usage and limits](LEARNHARNESS_ADOPTION.md).
+
 The optional `reverse` profile uses pinned REA 6.4.0 for static JavaScript/Electron analysis. Run `bin/setup-rea` (or `bin/setup-rea --direct` when npm must bypass proxy settings), then regenerate profile files with `bin/setup`. Existing installations require the coherent coordinator restart described above. See [REA installation, architecture, test prompts and troubleshooting](REVERSE_ENGINEERING.md).
 
 For the broader pinned REA catalog, select the separate `reverse-extended`
