@@ -37,6 +37,19 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   translated README entry points and a static SVG diagram. No default worker
   tool, Workbench JavaScript or mandatory package is added.
 
+## Unreleased — bounded headless test logs
+
+- Stream headless fixture stdout/stderr to an owned 8 MiB temporary log instead
+  of accumulating an unlimited subprocess buffer. Keep the 120-second deadline
+  and fail on output overflow with a retained raw-log path and bounded tail.
+- Stop the owned process group on timeout/overflow and abnormal leader exit,
+  including silent descendants and inherited-pipe hangs. Observe exit without
+  reaping until group cleanup; retain cleanup errors and refuse group signaling
+  if ownership cannot be verified. Remove successful logs; retain failure logs.
+  Handle SIGTERM and Ctrl-C through the same cleanup, retaining cancellation
+  diagnostics and the original signal outcome.
+  This does not change runtime code, the browser matrix or measured Pod limits.
+
 ## Unreleased — recurring maintenance and Telegram
 
 - Validate browser acceptance against the actual registered Node test plan,
