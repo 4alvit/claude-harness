@@ -12,17 +12,19 @@ NATIVE = frozenset({"Read", "Edit", "Write", "Glob", "Grep", "Bash"})
 READ_NATIVE = frozenset({"Read", "Glob", "Grep"})
 READ_NAMES = {
     "chrome": {"browser_status", "browser_tabs", "browser_snapshot"},
+    "browsentic": {"browsentic_status", "page_getPageInfo", "page_extractText"},
     "artifacts": {"artifact_inspect", "artifact_sheet_read"},
     "web": {"web_fetch", "web_search"},
     "semantic": {"semantic_outline", "semantic_definition", "semantic_references"},
     "rea": {"rea_analyze", "rea_read_result", "rea_trace", "rea_compare"},
-    "rea_extended": {"rea_catalog", "rea_result"},
+    "rea_extended": {"rea_catalog", "rea_result", "rea_prompt"},
     "evidence": {"evidence_index", "evidence_search", "evidence_read"},
     "headless": {"headless_snapshot"},
+    "artemis": {"take_screenshot", "get_ui_hierarchy"},
 }
 IMAGE_NAMES = {"peekaboo": {"see", "image"}, "artifacts": {"artifact_render_pdf"},
-               "headless": {"headless_screenshot"}}
-SERVERS = frozenset({"peekaboo", "chrome", "artifacts", "web", "services", "semantic", "headless", "evidence", "rea", "rea_extended", "reporting"})
+               "headless": {"headless_screenshot"}, "artemis": {"take_screenshot"}}
+SERVERS = frozenset({"peekaboo", "chrome", "browsentic", "artifacts", "web", "services", "semantic", "headless", "evidence", "rea", "rea_extended", "reporting", "artemis"})
 
 
 def describe(name: str, profile: str) -> dict:
@@ -60,7 +62,7 @@ def requirements(profile: str, selected) -> dict:
     servers = sorted({item["server"] for item in details if item["server"]})
     # Full-profile Bash and broad REA execution can touch the GUI. Discovery
     # and retained-result reads do not acquire desktop authority or its lock.
-    desktop = (bool({"peekaboo", "chrome"}.intersection(servers))
+    desktop = (bool({"peekaboo", "chrome", "browsentic"}.intersection(servers))
                or (profile == "full" and "Bash" in selected)
                or "mcp__rea_extended__rea_execute" in selected)
     return {"requires_image": any(item["requires_image"] for item in details),

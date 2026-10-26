@@ -23,3 +23,6 @@ credentials*.json
 .coverage
 htmlcov/
 .DS_Store
+
+# Disposable browser acceptance evidence.
+.compatibility/

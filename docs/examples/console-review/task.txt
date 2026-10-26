@@ -1,0 +1,8 @@
+Review only access.py in the supplied workdir. Call evidence_index once, then evidence_read for the entire file. No searches are needed.
+Requirement: access is allowed exactly when verified is True AND revoked is False.
+Find at most one reproducible defect and give one Boolean counterexample and a minimal proposed correction as text.
+Do not change files, execute code, browse, or claim tests ran.
+Submit the normal structured report directly after reading; no long preamble or walkthrough.
+Keep the summary under 900 characters and evidence at most two short entries. changes must be [].
+For citations, use source IDs and byte/line ranges returned by the tools. Omit optional quote fields rather than reconstructing the quoted text.
+This is a read-only diagnosis, not a request to implement the correction.

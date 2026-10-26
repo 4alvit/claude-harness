@@ -2,6 +2,10 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
+[Optional Browsentic browser profile: explicit installation, seven text tools and live-browser limits.](docs/BROWSENTIC.md)
+
+[DeepSeek ideas and evidence diagnostics](docs/DEEPSEEK_ADOPTION.md) · [Optional dsh-pet companion](docs/DSH_PET.md) · [scrcpy Android mirror](docs/ANDROID_MIRRORING.md) · [Import a local GGUF and roll back](docs/LOCAL_MODELS.md).
+
 ![Workbench task form in perspective, with fictional workspaces and provider state.](docs/screenshots/workbench-hero.png)
 
 Actual Workbench UI · synthetic demo state · [Flat screenshot](docs/screenshots/workbench-task.jpg) · [Capture recipe](docs/screenshots/README.md)
@@ -15,7 +19,30 @@ Use **Claude Code alone** on macOS or Linux, or the **FCC backend** with explici
 selected free cloud routes and an optional local model on Apple Silicon macOS.
 Native Claude does not require FCC, OpenCode, agy or a gateway.
 
+Optional [ARTEMIS Android tools](docs/ARTEMIS.md) add scoped device observation and interaction through `mobile-observe` and `mobile`. They require explicit installation and target configuration; default profiles and worker context stay unchanged.
+
+[Measure evidence output and compare native/FCC results](docs/EVIDENCE_EFFICIENCY.md).
+
+[Compare agent strategies](docs/HARNESS_EXPERIMENTS.md): bounded native/FCC experiments with a fixed goal, retained baseline and explicit host selection.
+
+[Temporary model offers](docs/TEMPORARY_MODEL_ROUTES.md): verify price and expiry, test the route and preserve the normal provider.
+
+[Source beta previews and integrity checks](docs/RELEASES.md) describe what a preview includes and what still needs release qualification.
+
+[Browser efficiency and action guards](docs/BROWSER_EFFICIENCY.md): compact observations, exact DOM identity, readiness and independent verification.
+
+[Provider candidates](docs/PROVIDER_CANDIDATES.md): offline catalog, pinned source updates and qualification before model admission.
+
+Optional [visual assets](docs/VISUAL_ASSETS.md) keep approved styling and check editable SVGs. [Higgsfield jobs](docs/HIGGSFIELD.md) use a separate, explicit credit-budget workflow; cloud generation is disabled by default.
+
+Optional [project onboarding](docs/PROJECT_ONBOARDING.md) explains selected source and proposes one exercise. [Learning-inspired checks](docs/LEARNHARNESS_ADOPTION.md) cover architecture boundaries and retained context-usage freshness.
+
+Use the optional [interface review workflow](docs/APP_INTERFACE_REVIEW.md) to improve working screens with consistent data, clear states and bounded browser checks.
+
 ## Start here
+
+- **Want to see progress and bounded retries?** Use the [terminal console](docs/CONSOLE.md).
+- **What is a Workbench task doing next?** Open its [task progress view](docs/WORKBENCH_TASK_FLOW.md) for observed stages, blockers and review actions.
 
 - **Only Claude Code installed?** Follow the [native operator guide](docs/NATIVE_CLAUDE.md).
 - **Installing FCC or updating this Mac?** Use [installation and upgrades](docs/INSTALLATION.md).
@@ -201,6 +228,8 @@ CLI/API names, evidence and commands keep their original meaning in every locale
 
 ## Optional models and integrations
 
+[Six on-demand REA workflows](docs/REA_PROMPTS.md).
+
 - [Offline local model](docs/LOCAL_MODELS.md): pinned Apple Silicon Ollama and
   model installation, `install`/`start`/`stop`/`uninstall`, Metal checks and explicit
   FCC `--model local` selection. Nothing starts merely by reading this guide.
@@ -208,6 +237,9 @@ CLI/API names, evidence and commands keep their original meaning in every locale
   requested versus gateway-reported model identity, explicit `gateway:*` routes
   and an isolated experimental gateway. It is not a default dependency or a
   substitute for independent task acceptance.
+- [UnoRouter synthetic pilot](docs/UNOROUTER_PILOT.md): optional, fixed-model and
+  fixed-group probes with zero-price checks and no automatic retries. It sends
+  only built-in synthetic fixtures; no Cline installation or default-route change.
 - [Chrome bridge](browser/README.md), [headless browser](docs/HEADLESS_BROWSER.md)
   and [native desktop access](docs/NATIVE_ACCESS.md): distinct permission and
   ownership models, with capability-specific platform support.
@@ -295,6 +327,7 @@ installation step; pushing does not update a running harness.
 - [Localized installation and operation](docs/INDEX.md#start-here-diagrams-and-languages) · [translation policy](docs/INTERNATIONALIZATION.md)
 - [Coordinator API](docs/COORDINATOR_API.md) · [code workflows](docs/CODE_WORKFLOWS.md) · [maintenance campaigns](docs/REPOSITORY_MAINTENANCE.md)
 - [Examples](docs/TASK_RECIPES.md) · [validation record](docs/VALIDATION.md) · [changelog](CHANGELOG.md)
+- [24 October upstream review](docs/UPSTREAM_REVIEW_2026_10_24.md): daily/weekly discovery and focused input/reporting improvements.
 
 The source repository is [4alvit/claude-harness](https://github.com/4alvit/claude-harness).
 Local evidence paths referenced by validation reports are historical private
@@ -303,3 +336,6 @@ artifacts, not files omitted from a normal clone.
 ## CI runner selection
 
 See [RUNNERS.md](RUNNERS.md) for GitHub-hosted / ephemeral self-hosted switching, smoke verification and legacy runner retirement.
+
+- [Recurring tasks, model fallback and Telegram delivery](docs/RECURRING_TASKS.md)
+- [Bounded source audits and independent second review](docs/SOURCE_AUDITS.md)

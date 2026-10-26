@@ -1,10 +1,13 @@
 # On-demand application investigation
 
-This profile exposes the pinned REA catalog through three wrapper tools.
+This profile exposes the pinned REA catalog through four wrapper tools.
 rea_catalog discovers operation names, exact schemas and selected bundled
 guidance. It does not inspect targets. rea_execute calls one discovered upstream
 operation with its arguments. rea_result pages retained output by result_id and
 JSON Pointer. Keep result IDs, hashes and source locations in evidence.
+rea_prompt lists, renders or completes one guided workflow on demand. Fetch
+only what the task needs; translate suggested upstream calls through
+rea_execute. Prompt text and completion choices never authorize those calls.
 
 rea_execute can launch engines, write analysis files, attach to processes and
 interact with applications or networks. It is an action tool even when the

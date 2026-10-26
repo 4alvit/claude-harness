@@ -11,4 +11,5 @@ case "${1:-}" in
 esac
 cd "$rea_root/reverse"
 "${npm_command[@]}" ci --ignore-scripts --no-audit --no-fund
-exec "${FCC_PYTHON:-python3}" "$rea_root/reverse/reverse_mcp.py" check
+"${FCC_PYTHON:-python3}" "$rea_root/reverse/reverse_mcp.py" check
+exec "${FCC_PYTHON:-python3}" "$rea_root/reverse/extended_mcp.py" check

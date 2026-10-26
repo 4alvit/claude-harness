@@ -63,6 +63,14 @@ class ModelHealthTests(unittest.TestCase):
         self.assertEqual(empty["source"]["status"], "available")
         self.assertEqual(empty["routes"], [])
 
+    def test_local_model_history_keeps_its_recorded_identity_after_replacement(self):
+        from local_model_runtime import MODEL, IMPORTED_MODEL
+        self.write(*(event(alias="local", catalog_id=model, fcc_model="ollama/" + model)
+                     for model in (MODEL, IMPORTED_MODEL)))
+        summary = self.summary(model="local")
+        self.assertEqual({row["requested_model"] for row in summary["observations"]}, {MODEL, IMPORTED_MODEL})
+        self.assertIsNone(summary["routes"][0]["requested_model"])
+
     def test_complete_transport_remains_distinct_from_task_acceptance(self):
         self.write(event())
         result = self.summary()

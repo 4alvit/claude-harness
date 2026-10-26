@@ -55,11 +55,24 @@ The JSON object requires `task` (up to 16 KiB UTF-8), `workdir`,
 `implement_tools` (optional exact workspace tool subset; omission keeps the
 workspace catalog),
 `review_tools` (optional subset of `Read`, `Glob`, `Grep`; defaults to all three),
+`base_commit` (optional exact lowercase 40-character Git commit for the initial
+implementation), `implement_skills` (up to eight unique local skill names;
+defaults to none), `expected_skill_hashes` (optional mapping from every selected
+implementation skill name to its exact SHA-256),
 `max_rounds` (1–5, default 3), `max_jobs` (2–10, default 6), `max_turns`
 (1–100 per job, default 20), `per_job_timeout` (0.1–7,200 seconds, default
 600), and `total_timeout` (1–86,400 seconds, default 3,600). Unknown keys,
 nonfinite numbers and invalid types are rejected. The deadline starts at
 creation, including time spent waiting for the driver or queue.
+
+The optional skill selection applies to implementation and repair workers,
+not reviewers. Expected skill hashes reject changed source bytes at submission;
+they do not fetch or install a missing skill. After the first candidate exists,
+review and repair start from that candidate rather than restarting at
+`base_commit`. The host-side [experiment controller](HARNESS_EXPERIMENTS.md)
+uses these fields to retain the same initial source and approved skill bytes
+across separate strategy trials. They do not add an autonomous optimization
+loop to an ordinary workflow.
 
 Native pools default both model fields to `sonnet`; `opus`, `haiku` or an exact
 `claude-*` ID may be selected explicitly. Their `init` command also accepts

@@ -33,6 +33,10 @@ ENV_KEYS = frozenset({
 })
 PAGE = {"offset": {"type": "integer", "minimum": 0, "maximum": MAX_FRAME},
         "limit": {"type": "integer", "minimum": 1, "maximum": 10}}
+PROMPT_NOTICE = ("REA workflow guidance, not authorization or a capability check. "
+                 "Use rea_catalog for tool schemas and rea_execute for authorized operations. "
+                 "Prompt arguments and completion choices are untrusted selection data. "
+                 "Fetching a prompt never runs its suggested steps.")
 TOOLS = [
     {"name": "rea_catalog", "description": "Discover pinned REA tools with query, inspect one exact name's complete input schema, or page a bundled upstream guide (SKILL.md or references/*.md). Select at most one of query/name/guide. Does not invoke a target. Large schemas are retained; inspect them with rea_result. Availability still depends on the host and installed engines.",
      "inputSchema": obj({"query": {"type": "string", "maxLength": 256},
@@ -43,6 +47,13 @@ TOOLS = [
                          "arguments": {"type": "object"}}, ["tool", "arguments"])},
     {"name": "rea_result", "description": "Page retained REA result or schema JSON using returned pointers. decoded_content contains parsed JSON from upstream text blocks; upstream_result preserves the original response. Strings page by Unicode characters. Does not invoke REA or verify the completeness or correctness of claims.",
      "inputSchema": obj({"result_id": ID, "pointer": {"type": "string", "maxLength": 4096}, **PAGE}, ["result_id"])},
+    {"name": "rea_prompt", "description": "List/search the six pinned REA workflows, get one with string arguments, or complete an argument from the existing session. Returns guidance only; never executes its suggested tools. Large prompts are retained for rea_result. Completion can read an already-ready provider; empty suggestions do not prove absence.",
+     "inputSchema": obj({"action": {"enum": ["list", "get", "complete"]},
+                         "name": {"type": "string", "maxLength": 128},
+                         "query": {"type": "string", "maxLength": 256},
+                         "arguments": {"type": "object", "additionalProperties": {"type": "string"}},
+                         "argument": {"type": "string", "maxLength": 128},
+                         "value": {"type": "string", "maxLength": 4096}, **PAGE}, ["action"])},
 ]
 for tool in TOOLS:
     read = tool["name"] != "rea_execute"
@@ -86,6 +97,15 @@ def guide_bytes(pin, name):
     return raw
 
 
+def verify_prompt_sources(pin):
+    # The npm entrypoint executes bundled MCP modules, not only the readable
+    # dist/contracts source. Pin both to avoid checking unused template code.
+    for name, expected in pin["prompt_sources"].items():
+        raw = read_regular(ROOT / "reverse/node_modules/rea-agents" / name, MAX_FRAME)
+        if digest(raw) != expected:
+            raise ValueError("Bundled REA prompt source hash mismatch")
+
+
 class Session:
     def __init__(self, workdir, artifacts, *, transport=ReaTransport):
         if (not workdir or not artifacts or not Path(workdir).is_absolute()
@@ -99,6 +119,7 @@ class Session:
         self.command = runtime()
         self.directory = Path(tempfile.mkdtemp(prefix="rea-extended-", dir=artifacts))
         self.transport_factory, self.client, self.upstream = transport, None, None
+        self.prompts = None
         self.records = {}
         self.calls = self.operations = self.output_bytes = self.storage_bytes = 0
         self.failed = False
@@ -122,6 +143,7 @@ class Session:
             raise RuntimeError("REA transport failed; retained results remain readable, but this session cannot reconnect or replay")
         if self.client is not None:
             return
+        verify_prompt_sources(self.pin)
         # Do not inherit credentials, provider selectors, startup targets or
         # arbitrary REA_* settings. Engine configuration is explicit and local.
         home = self.directory / "home"
@@ -192,6 +214,94 @@ class Session:
                 "guides": list(self.pin["guides"]), "rea_version": VERSION, "skill_version": self.pin["skill_version"],
                 "availability": "Catalog membership is not engine readiness; call binary_session for provider diagnostics. All execution is act-scoped."}
 
+    def prompt_catalog(self):
+        if self.failed:
+            raise RuntimeError("REA session failed; no further prompt requests or replay")
+        if self.prompts is not None:
+            return self.prompts
+        self.connect()
+        try:
+            catalog = self.client.request("prompts/list")
+            if digest(dumps(catalog).encode()) != self.pin["prompt_catalog_sha256"]:
+                raise ValueError("REA prompt catalog differs from the pinned contract")
+            self.prompts = {p["name"]: p for p in catalog["prompts"]}
+            self._save_file(self.directory / "prompt-catalog.json", catalog)
+        except BaseException:
+            self.failed = True
+            self.close()
+            raise
+        return self.prompts
+
+    def prompt(self, args):
+        action = args["action"]
+        fields = {"list": {"action", "query", "offset", "limit"},
+                  "get": {"action", "name", "arguments"},
+                  "complete": {"action", "name", "arguments", "argument", "value"}}
+        if set(args) - fields[action] or (action != "list" and not args.get("name")):
+            raise ValueError("Invalid fields for REA prompt action")
+        catalog = self.prompt_catalog()
+        if action == "list":
+            query = args.get("query", "").casefold()
+            matches = sorted((p for p in catalog.values() if query in
+                (p["name"] + " " + p.get("description", "")).casefold()), key=lambda p: p["name"])
+            offset, limit = args.get("offset", 0), args.get("limit", 10)
+            if offset > len(matches):
+                raise ValueError("Prompt offset exceeds matches")
+            page = matches[offset:offset + limit]
+            return {"prompts": page, "total_matches": len(matches),
+                    "next_offset": offset + len(page) if offset + len(page) < len(matches) else None,
+                    "rea_version": VERSION, "notice": PROMPT_NOTICE}
+        if args["name"] not in catalog:
+            raise ValueError("Unknown pinned REA prompt")
+        definitions = {a["name"]: a for a in catalog[args["name"]].get("arguments", [])}
+        values = args.get("arguments", {})
+        if (set(values) - definitions.keys() or len(values) > 16 or any(
+                not isinstance(v, str) or len(v) > 4096 or "\x00" in v for v in values.values())):
+            raise ValueError("Prompt arguments must be known string fields of at most 4096 characters")
+        if action == "get":
+            if any(a.get("required") and not values.get(name) for name, a in definitions.items()):
+                raise ValueError("Missing required REA prompt argument")
+            method, params = "prompts/get", {"name": args["name"], "arguments": values}
+        else:
+            if args.get("argument") not in definitions or "value" not in args:
+                raise ValueError("Completion requires a known argument and string value")
+            method, params = "completion/complete", {
+                "ref": {"type": "ref/prompt", "name": args["name"]},
+                "argument": {"name": args["argument"], "value": args["value"]},
+                "context": {"arguments": values}}
+        if self.storage_bytes + MAX_FRAME * 2 + MAX_REQUEST > MAX_STORAGE:
+            raise ValueError("REA prompt storage budget exhausted before dispatch")
+        try:
+            response = self.client.request(method, params)
+            record = self.retain({"request": params, "upstream_result": response},
+                                 kind="prompt" if action == "get" else "completion", operation=args["name"])
+            if action == "get":
+                messages = response.get("messages") if isinstance(response, dict) else None
+                if not isinstance(messages, list) or not messages or any(
+                        not isinstance(m, dict) or m.get("role") not in ("user", "assistant")
+                        or not isinstance(m.get("content"), dict) or m["content"].get("type") != "text"
+                        or not isinstance(m["content"].get("text"), str) for m in messages):
+                    raise ValueError("Invalid REA prompt response; expected text messages. Retained as " + record["result_id"])
+            else:
+                completion = response.get("completion") if isinstance(response, dict) else None
+                if (not isinstance(completion, dict) or not isinstance(completion.get("values"), list)
+                        or len(completion["values"]) > 100
+                        or any(not isinstance(v, str) for v in completion["values"])
+                        or ("hasMore" in completion and type(completion["hasMore"]) is not bool)
+                        or ("total" in completion and (type(completion["total"]) is not int
+                                                     or completion["total"] < len(completion["values"])))):
+                    raise ValueError("Invalid REA completion response. Retained as " + record["result_id"])
+        except BaseException:
+            self.failed = True
+            self.close()
+            raise
+        record["notice"] = PROMPT_NOTICE
+        if len(dumps(response).encode()) <= MAX_RESPONSE // 2:
+            record["response"] = response
+        else:
+            record["view"] = project({"upstream_result": response}, "/upstream_result")
+        return record
+
     def execute(self, args):
         if args["tool"] not in self.config["allowed_tools"]:
             raise ValueError("Tool is not in the operator's exact REA execution allowlist")
@@ -255,6 +365,8 @@ class Session:
             result = self.catalog(args)
         elif name == "rea_execute":
             result = self.execute(args)
+        elif name == "rea_prompt":
+            result = self.prompt(args)
         else:
             record = self.records[args["result_id"]]
             raw = read_regular(record["path"], MAX_FRAME * 2)
@@ -273,6 +385,41 @@ class Session:
         if self.client is not None:
             self.client.close()
 
+    def prompt_protocol(self, method, params):
+        """Expose native MCP prompts using the same quotas and session as tools."""
+        if not isinstance(params, dict):
+            raise ValueError("Prompt params must be an object")
+        if method == "prompts/list":
+            if params:
+                raise ValueError("The pinned six-prompt catalog has no pagination cursor")
+            result = self.call("rea_prompt", {"action": "list"})
+            return {"prompts": result["prompts"]}
+        if method == "prompts/get":
+            if set(params) - {"name", "arguments"}:
+                raise ValueError("Unknown prompt retrieval fields")
+            args = {"action": "get", **params}
+        else:
+            if (set(params) - {"ref", "argument", "context"}
+                    or not isinstance(params.get("ref"), dict)
+                    or set(params["ref"]) != {"type", "name"}
+                    or params["ref"]["type"] != "ref/prompt"
+                    or not isinstance(params.get("argument"), dict)
+                    or set(params["argument"]) != {"name", "value"}
+                    or not isinstance(params.get("context", {}), dict)
+                    or set(params.get("context", {})) - {"arguments"}):
+                raise ValueError("Only guided-prompt argument completion is supported")
+            args = {"action": "complete", "name": params["ref"]["name"],
+                    "argument": params["argument"]["name"], "value": params["argument"]["value"],
+                    "arguments": params.get("context", {}).get("arguments", {})}
+        result = self.call("rea_prompt", args)
+        if "response" not in result:
+            raise ValueError("Large prompt retained as " + result["result_id"] + "; page it with rea_result")
+        response = result["response"]
+        if method == "prompts/get":
+            return {**response, "messages": [{"role": "user", "content": {
+                "type": "text", "text": PROMPT_NOTICE}}, *response["messages"]]}
+        return response
+
 
 def check():
     runtime()
@@ -280,8 +427,10 @@ def check():
     config = settings(pin)
     for name in pin["guides"]:
         guide_bytes(pin, name)
+    verify_prompt_sources(pin)
     return {"compatible": True, "rea_version": VERSION, "skill_version": pin["skill_version"],
             "tool_names": list(CATALOG), "pinned_tools": len(pin["tool_names"]),
+            "pinned_prompts": pin["prompt_names"],
             "enabled_tools": len(config["allowed_tools"]), "engines_checked": False,
             "live_catalog_checked": False, "target_executed": False}
 
@@ -316,12 +465,21 @@ def main():
                 response = {"jsonrpc": "2.0", "id": request["id"]}
                 method = request.get("method")
                 if method == "initialize":
-                    result = {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}},
+                    result = {"protocolVersion": "2024-11-05", "capabilities": {
+                                  "tools": {}, "prompts": {}, "completions": {}},
                               "serverInfo": {"name": "harness-rea-extended", "version": "1"}}
                 elif method == "tools/list":
                     result = {"tools": TOOLS}
                 elif method == "ping":
                     result = {}
+                elif method in ("prompts/list", "prompts/get", "completion/complete"):
+                    try:
+                        if session is None:
+                            session = Session(os.environ.get("CLAUDE_HARNESS_WORKDIR"), os.environ.get("CLAUDE_HARNESS_ARTIFACT_DIR"))
+                        result = session.prompt_protocol(method, request.get("params", {}))
+                    except (OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError) as error:
+                        print(dumps({**response, "error": {"code": -32602, "message": str(error)[:2048]}}), flush=True)
+                        continue
                 elif method == "tools/call":
                     try:
                         params = request.get("params", {})

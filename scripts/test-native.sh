@@ -7,7 +7,20 @@ export PYTHONPATH="$task_root/tests/offline_network:$task_root/tests:$task_root/
 cd "$task_root"
 exec "$task_python" -m unittest "$@" \
   test_native_install test_native_runner test_native_coordinator test_native_coordinator_runtime \
-  test_native_catalog test_native_recovery test_worker_config \
+  test_native_catalog test_native_recovery test_worker_config test_artifact_runtime \
+  test_coordinator_maintenance test_runtime_identity test_mcp_client \
   test_repository_research test_learning_review test_skills test_coordinator_campaigns \
-  test_local_model_policy test_local_model_runtime test_local_model_lifecycle test_local_fcc_registration \
-  test_rea_extended_integration test_rea_extended test_rea_transport
+  test_coordinator_experiments test_experiment_boundaries test_coordinator_experiment_cli test_strategy_fixture \
+  test_local_model_policy test_local_model_runtime test_local_model_lifecycle test_local_model_import test_local_fcc_registration \
+  test_scrcpy_runtime test_browsentic_adapter test_browsentic_profile test_browsentic_install \
+  test_recurring_tasks test_recurring_analysis test_recurring_analysis_review test_recurring_triage test_recurring_service test_recurring_review test_telegram_delivery test_github_maintenance test_github_maintenance_review \
+  test_backup_plan test_source_audit test_graph_context \
+  test_unorouter_pilot test_provider_discovery test_temporary_model_policy test_temporary_model_cli \
+  test_liveness_store test_run_liveness test_harness_retry test_runner_liveness test_harness_console \
+  test_report_completion test_report_completion_review \
+  test_rea_extended_integration test_rea_extended test_rea_transport test_rea_prompts \
+  test_artemis_mcp test_artemis_lifecycle test_artemis_protocol test_artemis_targeted test_artemis_helper_runner \
+  test_delivery_evaluation test_evidence_receipts test_evidence_usage test_evidence_output_benchmark \
+  test_release_source \
+  test_visual_assets test_higgsfield_jobs \
+  test_architecture_checks test_context_observation test_project_onboarding

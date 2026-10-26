@@ -1,5 +1,6 @@
 """Owner lifecycle fixtures: no native service or provider is started."""
 from http.client import BadStatusLine, IncompleteRead
+import io
 import json
 import os
 from pathlib import Path
@@ -82,6 +83,18 @@ class OwnerOperationsTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "invalid connection response"):
                     connection_url(self.state, 18787)
 
+    def test_malformed_connection_json_is_bounded_and_not_disclosed(self):
+        write_private(self.state / "login-token", "x" * 48)
+        for raw in (b"[" * 1500 + b"0" + b"]" * 1500,
+                    b'{"ticket":"PRIVATE_RESPONSE",', b"\xff"):
+            with self.subTest(raw_bytes=len(raw)), patch("workbench.access.local_opener") as opener:
+                opener.return_value.open.return_value = io.BytesIO(raw)
+                self.assertIsNone(server_health(18787))
+                opener.return_value.open.return_value = io.BytesIO(raw)
+                with self.assertRaisesRegex((ValueError, RuntimeError), "[Ii]nvalid.*connection response") as error:
+                    connection_url(self.state, 18787)
+                self.assertNotIn("PRIVATE_RESPONSE", str(error.exception))
+
     def test_plist_must_be_mapping_and_match_owner(self):
         path = self.service()
         self.assertEqual(service_configuration(self.root, self.state, self.root), path)
@@ -111,14 +124,18 @@ class OwnerOperationsTests(unittest.TestCase):
         fake_python = special / "python"
         captured = self.root / "captured.json"
         fake_python.write_text("#!" + sys.executable + "\nimport json,os,sys\n"
-                               "open(os.environ['CAPTURE'], 'w').write(json.dumps(sys.argv[1:]))\n")
+                               "with open(os.environ['CAPTURE'], 'w') as output:\n"
+                               "    output.write(json.dumps(sys.argv[1:]))\n")
         fake_python.chmod(0o700)
         self.service()
         with patch("workbench.launcher.service_configuration"):
             app = install_application(special, self.state, home=self.root, python=fake_python)
             self.assertEqual(install_application(special, self.state, home=self.root, python=fake_python), app)
-        subprocess.run([str(app / "Contents/MacOS/launcher")], check=True, timeout=10,
-                       env={**os.environ, "CAPTURE": str(captured)})
+        result = subprocess.run([str(app / "Contents/MacOS/launcher")], check=True, timeout=10,
+                                capture_output=True, text=True,
+                                env={**os.environ, "CAPTURE": str(captured),
+                                     "PYTHONWARNINGS": "error::ResourceWarning"})
+        self.assertEqual(result.stderr, "", result.stderr)
         self.assertEqual(json.loads(captured.read_text()), ["-m", "workbench.service", "launch", "--state-dir", str(self.state)])
         self.assertFalse((special / "injected").exists())
         self.assertEqual(plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"], APP_ID)
@@ -254,6 +271,17 @@ class OwnerOperationsTests(unittest.TestCase):
             missing = self.root / "nonexistent"
             self.assertFalse(diagnose(missing, root=self.root)["healthy"])
             self.assertFalse(missing.exists())
+
+    def test_doctor_reports_deep_config_without_rewriting_it(self):
+        self.config()
+        path = self.state / "config.json"
+        raw = b"[" * 1500 + b"0" + b"]" * 1500
+        path.write_bytes(raw)
+        report = self.ui_report()
+        self.assertFalse(report["config_valid"])
+        self.assertFalse(report["healthy"])
+        self.assertTrue(any("Configuration is missing, invalid" in error for error in report["errors"]))
+        self.assertEqual(path.read_bytes(), raw)
 
 
 if __name__ == "__main__":

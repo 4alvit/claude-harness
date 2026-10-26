@@ -106,9 +106,11 @@ are available in the profile:
 - `mcp__headless__headless_close`: close the owned session.
 
 Start with `headless_open`. Use returned `selector` and `snapshot_id` values for
-an action; the adapter requires a unique observed node and checks its fingerprint
-again before dispatch. A changed target, frame or navigation invalidates the
-snapshot. Snapshot IDs are local to one session, not transferable between jobs.
+an action; the adapter requires the exact observed document and DOM node, a
+unique selector, and an unchanged semantic fingerprint before dispatch. An
+identical replacement, same-URL reload, changed target or replaced frame
+invalidates the snapshot. Retained references are released when a snapshot is
+replaced, consumed or the session closes. Snapshot IDs are local to one session, not transferable between jobs.
 After each action use the new snapshot ID. Each call is bounded by 20 seconds;
 a timeout may occur after the app already received an action.
 
@@ -191,6 +193,36 @@ isolated simultaneous sessions, rejected outside origins and redirect targets,
 popup blocking, owned cleanup, and MCP cancellation while navigation is pending.
 Without the opt-in flag, real browser cases are reported as skipped; passing the
 offline tests does not establish installed-browser readiness.
+
+The Python wrapper in `tests/test_headless.py` runs both the adapter and fixture
+lifecycle suites once, with the existing 120-second deadline. It streams merged
+stdout/stderr in 16 KiB chunks into a private temporary `output.log`, capped at
+8 MiB. Exceeding that cap fails the test; it never silently accepts truncated
+output. Timeout, output overflow, abnormal leader exit and cancellation by
+SIGTERM or Ctrl-C trigger cleanup of the owned process group, with a separate five-second bound for reaping the
+direct child. Exit observation uses `waitid` with `WNOWAIT`, preserving the
+leader until abnormal group cleanup even if descendants have closed their
+output pipes. If ownership cannot be confirmed, no group signal is sent and
+the check fails. Cleanup errors remain visible alongside the original failure.
+Cancellation received during process creation or cleanup is deferred until the
+owned process handle is available and group cleanup finishes. The first signal
+is preserved, even if another stop signal arrives. The wrapper prints the
+retained log location and restores both temporary SIGTERM and SIGINT handlers;
+these controls belong to the Python test wrapper, not the production adapter.
+An inherited output pipe does not extend the original deadline. This wrapper
+requires the project's POSIX process controls: use Python 3.13+ on macOS or
+3.11+ on Linux, as described in [development requirements](DEVELOPMENT.md#tests-and-acceptance).
+
+Failures print the raw log path and at most 16 KiB of UTF-8-safe diagnostic
+tail. An overflow log contains the bounded prefix, explicitly identified in the
+error. Successful logs are removed. Failure logs remain under the system
+temporary directory for inspection until the operator or runner removes them;
+this is a per-run cap, not a global retention quota or automatic artifact upload.
+Run `python3 -m unittest discover -s tests -p 'test_headless*.py' -v` to check the
+wrapper and its timeout, output-limit and process-cleanup fixtures. Direct Node
+commands above do not use the Python capture wrapper. This bounds parent-side
+output retention, not total Node/Chromium or Pod memory; actual CI memory still
+requires measurement.
 
 - `MISSING_RUNTIME` / `UNREVIEWED_RUNTIME`: install the pinned package, or correct
   `HEADLESS_PLAYWRIGHT_ROOT`. An arbitrary newer version is deliberately refused.

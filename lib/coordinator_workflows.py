@@ -20,12 +20,14 @@ import execution_backend
 from model_policy import resolve_alias
 import workflow_checks
 import review_coverage
+import skills as local_skills
 
 TERMINAL = frozenset({"ready", "halted", "uncertain", "cancelled"})
 WORKFLOW_PATTERN = r"workflow-[0-9a-f]{32}"
 MAX_REVIEW_BYTES = 1800
 DEFAULTS = {"implement_model": "north", "review_model": "nemotron", "implement_tools": None, "review_tools": None, "max_rounds": 3,
-            "total_timeout": 3600, "max_jobs": 6, "max_turns": 20, "per_job_timeout": 600, "review_contract_version": 2}
+            "total_timeout": 3600, "max_jobs": 6, "max_turns": 20, "per_job_timeout": 600, "review_contract_version": 2, "base_commit": None,
+            "implement_skills": [], "expected_skill_hashes": None}
 
 
 def _digest(value):
@@ -118,7 +120,10 @@ class WorkflowStore:
         row = db.execute("SELECT * FROM workflows WHERE workflow_id=?", (workflow_id,)).fetchone()
         if row is None:
             raise ValueError("Unknown workflow_id")
-        return dict(row)
+        row = dict(row)
+        if _digest(json.loads(row["spec"])) != row["fingerprint"]:
+            raise ValueError("Workflow specification fingerprint changed")
+        return row
 
     def _save(self, workflow_id, state):
         with self.store._db() as db:
@@ -151,6 +156,19 @@ class WorkflowStore:
         if not path.is_dir() or not self.store._inside_roots(path):
             raise ValueError("Workflow workdir must be inside an allowed workspace root")
         spec["workdir"] = str(path)
+        if spec["base_commit"] is not None and (not isinstance(spec["base_commit"], str)
+                or not re.fullmatch(r"[0-9a-f]{40}", spec["base_commit"])):
+            raise ValueError("base_commit must be an exact lowercase Git commit ID")
+        names = spec["implement_skills"]
+        if (not isinstance(names, list) or len(names) > local_skills.MAX_SKILLS
+                or any(not isinstance(name, str) for name in names) or len(set(names)) != len(names)):
+            raise ValueError("implement_skills must contain at most eight unique skill names")
+        for name in names:
+            local_skills.validate_name(name)
+        hashes = spec["expected_skill_hashes"]
+        if hashes is not None and (not isinstance(hashes, dict) or set(hashes) != set(names)
+                or any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value) for value in hashes.values())):
+            raise ValueError("expected_skill_hashes must identify every selected implementation skill")
         for field, allowed in (("implement_tools", set(jobs._catalog()["workspace"])),
                                ("review_tools", {"Read", "Glob", "Grep"})):
             tools = spec[field]
@@ -169,6 +187,14 @@ class WorkflowStore:
         spec["checks"] = workflow_checks.validate_checks(spec["checks"])
         if not any(check["required"] and check["mode"] == "execute" for check in spec["checks"]):
             raise ValueError("Workflow requires at least one required execute check")
+        # Preserve the exact pre-extension canonical form for persisted
+        # workflows and campaign reservations. Real pins remain fingerprinted.
+        if spec["base_commit"] is None:
+            spec.pop("base_commit")
+        if not spec["implement_skills"]:
+            spec.pop("implement_skills")
+        if spec["expected_skill_hashes"] is None:
+            spec.pop("expected_skill_hashes")
         return spec
 
     def create(self, spec, idempotency_key):
@@ -352,6 +378,12 @@ class WorkflowStore:
             request["only_tools"] = selected_tools
         if state["candidate_id"]:
             request["candidate_id"] = state["candidate_id"]
+        elif not review and spec.get("base_commit") is not None:
+            request["base_commit"] = spec["base_commit"]
+        if not review and spec.get("implement_skills"):
+            request["skills"] = spec["implement_skills"]
+            if spec.get("expected_skill_hashes") is not None:
+                request["expected_skill_hashes"] = spec["expected_skill_hashes"]
         state.update(phase="submit_review" if review else "submit_edit", pending_request=request)
         self._save(workflow_id, state)
 
@@ -453,7 +485,7 @@ class WorkflowStore:
         receipt = workflow_checks.run_checks(
             directory / "checkout", candidate, spec["checks"], receipts_dir=directory / "checks",
             verify_candidate=lambda _directory, metadata: self.store.candidate(metadata["candidate_id"]) == candidate,
-            cancel_requested=lambda: self._cancelled(workflow_id))
+            cancel_requested=lambda: self._cancelled(workflow_id), require_existing=True)
         if (receipt["receipt_id"] != state["check_receipt_id"] or receipt["status"] == "uncertain"
                 or receipt["all_required_passed"] != state["checks_passed"]):
             raise ValueError("Host check evidence changed during review")

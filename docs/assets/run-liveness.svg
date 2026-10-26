@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="440" viewBox="0 0 1120 440" role="img" aria-labelledby="title desc">
+  <title id="title">Bounded read-only liveness and retry</title>
+  <desc id="desc">A single shared deadline and budget covers the original attempt and at most three fresh retries. An eligible timeout may lead to a new attempt only after the owned worker stops, admission is sealed and every local stream closes. Uncertainty stops the controller. Every result requires independent review.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10Z" fill="#36556f"/></marker>
+  </defs>
+  <rect width="1120" height="440" rx="18" fill="#f3f7fb"/>
+  <g font-family="system-ui, sans-serif" fill="#163047">
+    <text x="40" y="45" font-size="25" font-weight="700">One shared deadline. One conserved budget.</text>
+    <text x="40" y="75" font-size="16">Text and tools show output · thinking shows activity · heartbeats do not reset the watchdog</text>
+    <rect x="40" y="116" width="235" height="126" rx="12" fill="#d9ecff" stroke="#4384b8"/>
+    <text x="60" y="150" font-size="20" font-weight="700">Original attempt</text>
+    <text x="60" y="179" font-size="16">Frozen source and task</text>
+    <text x="60" y="205" font-size="16">Exact read-only tools</text>
+    <path d="M275 177H324" stroke="#36556f" stroke-width="3" marker-end="url(#arrow)"/>
+    <rect x="335" y="116" width="405" height="126" rx="12" fill="#e2f4ec" stroke="#42957c"/>
+    <text x="355" y="150" font-size="20" font-weight="700">Closure and eligibility checks</text>
+    <text x="355" y="179" font-size="16">Owned worker stopped · admission sealed</text>
+    <text x="355" y="205" font-size="16">Local streams closed · no report · budget left</text>
+    <path d="M740 177H789" stroke="#36556f" stroke-width="3" marker-end="url(#arrow)"/>
+    <rect x="800" y="116" width="280" height="126" rx="12" fill="#ece5ff" stroke="#8973b5"/>
+    <text x="820" y="150" font-size="20" font-weight="700">Up to three fresh retries</text>
+    <text x="820" y="179" font-size="16">New run ID, same inputs</text>
+    <text x="820" y="205" font-size="16">Remaining shared allowance</text>
+    <path d="M537 242V281" stroke="#36556f" stroke-width="3" marker-end="url(#arrow)"/>
+    <rect x="335" y="292" width="405" height="58" rx="12" fill="#fff0da" stroke="#bc8b38"/>
+    <text x="355" y="327" font-size="18" font-weight="700">Uncertainty or exhausted budget → stop</text>
+    <text x="40" y="392" font-size="16">Local closure does not establish remote cancellation or cost. Retain every attempt.</text>
+    <text x="40" y="419" font-size="16" font-weight="700">A completed runner still needs independent semantic review.</text>
+  </g>
+</svg>

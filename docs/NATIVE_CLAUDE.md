@@ -5,7 +5,7 @@ other Claude Code CLI sessions on the same machine**. macOS is the primary
 local setup; the native workspace core also supports Linux. Claude Code is the
 only required AI client. Follow the core setup before adding optional tools.
 Commands and examples are maintained in English and describe the native backend
-as of 13 October 2026. Existing installations on other machines are unaffected.
+as of 19 October 2026. Existing installations on other machines are unaffected.
 
 For ongoing GitHub/GitLab maintenance, use the separate
 [campaign guide and prompt pack](REPOSITORY_MAINTENANCE.md): agents, independent
@@ -100,9 +100,14 @@ Linux host. A terminal reached over SSH can host the parent, but SSH is not a
 distributed worker protocol. Preserve the terminal/process lifecycle when
 disconnecting and follow the normal job/uncertainty recovery procedure.
 
-The native-core CI jobs run on Ubuntu with Python 3.11 and 3.14.7, without FCC
-or other provider packages. They exercise installation, runner/coordinator,
-recovery and policy fixtures. CI does not install the proprietary Claude CLI
+The native-core CI jobs select Python 3.11 and 3.14.7 on the approved private
+Linux runner pool, with a fresh virtual environment per job and no FCC or other
+provider packages. They check that FCC cannot be imported and exercise
+installation, runner/coordinator, recovery and policy fixtures. The
+[private CI runner contract](DEVELOPMENT.md#private-ci-runner-contract) requires
+verified k3s placement, excludes `syn`, and provides no GitHub-hosted fallback.
+Configured labels do not establish that a runner has been registered or that
+these jobs have passed there. CI does not install the proprietary Claude CLI
 or make real authenticated model calls; run the documented smoke/delegation
 check on the actual Linux machine before treating it as ready.
 
@@ -135,8 +140,10 @@ interpreter does not upgrade it. If Claude CLI is absent, follow Anthropic's
 [native installation instructions](https://code.claude.com/docs/en/setup#install-claude-code),
 then open a new terminal and repeat `claude --version`. The native installer is
 an option that does not require npm. If authentication is absent, run
-`claude auth login` and complete the login yourself. An already working login
-can be reused by the same OS user.
+`claude auth login` and complete the login yourself. An existing direct Claude
+account login can be reused by the same OS user. The ordinary auth-status
+command can also reflect routing supplied by personal settings; it is not a
+substitute for the isolated native doctor check below.
 
 Clone and configure the minimal workspace installation:
 
@@ -190,6 +197,16 @@ OAuth/keychain authentication. User/project settings sources, hooks, automatic
 instructions/memory, unrelated MCP servers and plugin injection are restricted
 explicitly while the existing login remains available. These are cooperating
 CLI controls, not an OS sandbox; centrally managed CLI policy still applies.
+
+An ordinary `claude auth status --json` can therefore report a login while the
+native workspace doctor rejects it: personal or project settings may provide
+an alternate endpoint, token or API helper that the isolated native worker
+does not use. For subscription mode, establish a direct Claude account login
+with `claude auth login`, complete its interactive authentication, then run
+`python3 bin/doctor --backend claude-native --auth subscription --profile workspace`
+from the actual harness checkout and environment. Do not copy an alternate
+provider's routing token into the harness or relabel it as an OAuth credential.
+Doctor verifies local authentication selection, not successful live inference.
 
 Direct Anthropic API use is an explicit alternative:
 
@@ -454,6 +471,16 @@ wrapper. Select exact tools, provide source paths rather than whole files, and
 pass a compact checked summary to each new task. The parent conversation and
 this operator guide need not be included in every worker prompt.
 
+For a repeated problem with a testable strategy change, the optional
+[harness experiment CLI](HARNESS_EXPERIMENTS.md) compares a retained baseline
+and small instruction variants on the same fixed task and source revision.
+One native Claude parent can prepare the reviewed plan and coordinate separate
+Claude worker/reviewer sessions on macOS or Linux. The plan is finite; the host
+selects an outcome explicitly and reviews any reusable lesson separately.
+This uses the existing native pool without FCC, OpenCode or additional runtime
+dependencies. Count proposal and reflection calls made by the parent separately
+from the controller's workflow-job budget.
+
 ## Recover only a report
 
 The existing `bin/recover-report` flow supports native execution. First prepare
@@ -513,11 +540,25 @@ the model. In native mode, `--direct` remains the npm installation option that
 bypasses inherited proxy configuration without changing global settings.
 
 Other opt-in profiles are `semantic`, `headless`, `browser`, `artifacts`,
-`services`, `services-write`, `observe` and `desktop`. Their documented external
+`services`, `services-write`, `observe`, `desktop`, `mobile-observe` and `mobile`. Their documented external
 tools, permissions and account setup remain necessary. `observe`/`desktop`
 require the reviewed Apple Silicon macOS Peekaboo release. `research` and `full`
 are rejected in native mode because their current web adapter imports FCC;
 there is no hidden FCC installation to make them work.
+
+For `artifacts`, [select the qualified Python command](INSTALLATION.md#artifacts-research-and-services)
+in `mcp.artifacts.json`; the FCC wrapper's `HARNESS_ARTIFACT_PYTHON` setting does
+not change a generated native profile's direct interpreter.
+
+[ARTEMIS Android tools](ARTEMIS.md) add optional device observation and interaction
+on macOS or Linux. Follow the [verified Pillow wheel overlay procedure](ARTEMIS.md#install-configure-start-and-remove)
+and run `python3 bin/setup-artemis install --pillow-wheel /absolute/path/to/the-reviewed-wheel.whl`,
+then configure one explicit Android API 24+ target and its existing helper credentials and select
+`--profile mobile-observe` or `--profile mobile` in setup and task commands.
+The runtime has its own Python environment; native workspace installation still
+needs no ARTEMIS, ADB, FCC, OpenCode or agy. The worker receives only its selected
+mobile tools and compact instructions. The parent Claude CLI coordinates and
+checks the worker's observations, just as it does for repository tasks.
 
 [Workbench](WORKBENCH.md#claude-only-installation-macos-or-linux) is optional. A fresh
 native Workbench state contains only a Claude worker and Claude planner, plus a
@@ -587,6 +628,9 @@ authentication differences.
 - **Login rejected or unavailable:** run Claude login normally, then repeat
   `doctor`. An API key is not a subscription login. A remote/SSH process may not
   have the same unlocked keychain/session; provision its own authorized login.
+  If ordinary auth status succeeds, inspect the distinction between inherited
+  routing settings and [isolated native authentication](#authentication-and-model-selection)
+  before retrying tasks.
 - **Unknown flag or missing native tools:** use the CLI version exercised by the
   validation record and rerun the installed-CLI checks. Do not bypass the
   compatibility check or substitute a different provider.
@@ -706,9 +750,32 @@ the distinction between fixtures, live trials and independent acceptance.
 The project's full regression CI also tests FCC; it is separate from what
 must be installed to operate native mode.
 
+To plan the same twelve factual-delivery cases used by FCC, without a model
+call or new run state:
+
+```bash
+.venv/bin/python evals/delivery/evaluate.py --plan \
+  --backend claude-native --auth subscription --models sonnet --repeat 1
+```
+
+This checks corpus and request syntax, not your account or provider readiness.
+Remove `--plan` only when intentionally starting the twelve live model calls;
+add `--case billing-day` for a single case. Use `--auth api` for a configured
+API installation. The [evaluation guide](DELIVERY_EVALUATION.md) explains versioned
+receipts, limits and failure accounting. The separate
+[evidence efficiency benchmark](EVIDENCE_EFFICIENCY.md) requires no model and
+measures returned bytes, not model quality or tokens.
+
 For changes to the harness itself, use a separate development branch, validate
 the affected behavior and documentation, create a signed commit, push the branch
 and open/update a PR. Follow [the publishing procedure](DEVELOPMENT.md), including
 verification of the signature and checks on the exact pushed revision. A push
 or merge does not update this machine's running installation; use the upgrade
 sequence above when that deployment is intended.
+
+## On-demand REA workflows
+
+The optional `reverse-prompts` recipe renders the [six official REA workflows](REA_PROMPTS.md)
+through a Claude-native worker with only prompt/result tools. The optional Node/REA
+runtime is required; FCC, OpenCode and agy remain unnecessary. Fetching guidance
+does not run its suggested analyses or install any target-specific engines.

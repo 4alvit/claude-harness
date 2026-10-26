@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import html
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -16,6 +17,10 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "https://github.com/4alvit/claude-harness"
 LINK = re.compile(r"!?\[[^\]\n]*\]\((<[^>]+>|[^\s)]+)(?:\s+[\"'][^\n)]*)?\)")
+DOCUMENT_EXCLUDES = {
+    "node_modules", "__pycache__", "venv", "vendor", "runtime", "cache",
+    "runs", "artifact-output", "output", "build", "dist", "coverage", "htmlcov",
+}
 
 
 def unfenced(text):
@@ -58,11 +63,35 @@ def anchors(text):
 
 
 def documents(root):
-    paths = set(root.glob("*.md")) | set((root / "docs").rglob("*.md"))
-    tracked = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "*README*.md"],
-                             capture_output=True, check=True).stdout
-    paths.update(root / item.decode() for item in tracked.split(b"\0") if item)
-    return sorted(path for path in paths if path.is_file())
+    """Find source docs in a checkout or an archive, without following links."""
+    root = Path(root)
+    tracked = None
+    # A source archive may itself be inside another checkout. Only this root's
+    # marker selects Git mode; a broken marker or missing Git is still an error.
+    if os.path.lexists(root / ".git"):
+        output = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "*README*.md"],
+                                capture_output=True, check=True).stdout
+        tracked = {item.decode("utf-8") for item in output.split(b"\0") if item}
+
+    def walk_error(error):
+        raise error
+
+    paths = []
+    for directory, directories, filenames in os.walk(root, onerror=walk_error, followlinks=False):
+        current = Path(directory)
+        directories[:] = [name for name in directories
+                          if not name.startswith(".") and name not in DOCUMENT_EXCLUDES
+                          and not (current / name).is_symlink()]
+        for name in filenames:
+            if name.startswith(".") or not name.endswith(".md"):
+                continue
+            path = current / name
+            relative = path.relative_to(root)
+            source_doc = len(relative.parts) == 1 or relative.parts[0] == "docs"
+            readme = ("README" in name if tracked is None else relative.as_posix() in tracked)
+            if (source_doc or readme) and not path.is_symlink() and path.is_file():
+                paths.append(path)
+    return sorted(paths)
 
 
 def check(root=ROOT):
@@ -320,6 +349,21 @@ def render(root=ROOT):
         body += text(40, y + 175, "Source: docs/assets/bundle-metrics.json. Compression sizes are not a promise about network transfer or speed.")
         description = "; ".join(f"{labels.get(code, code)}: {amount} extra bytes gzip" for code, amount in rows)
         diagrams["language-payloads.svg"] = svg("Optional language catalog gzip sizes", description + ". The axis begins at zero. Only selected catalogs are loaded. User content and evidence remain in their original language.", 1200, y + 210, body)
+    body = diagram_header("Android tasks: one explicit target, observed results", "Optional ARTEMIS profiles. The parent coordinates; the worker uses individual device tools.")
+    body += box(40, 120, 330, 120, "Select the task", ["Native Claude or FCC worker", "Exact tools, time and turn limits"], tone="purple")
+    body += arrow("M372 180H423")
+    body += box(425, 120, 330, 120, "Choose device tools", ["mobile-observe: 2 read tools", "mobile: 13 atomic tools"], tone="blue")
+    body += arrow("M757 180H808")
+    body += box(810, 120, 350, 120, "Check target and scope", ["Session lock and Android identity", "Explicit applications and origins"], tone="teal")
+    body += arrow("M985 242V298")
+    body += box(650, 300, 510, 120, "One bound ADB transport", ["Helper HTTP and screenshot capture", "No separate helper forward or automatic repair"], tone="blue")
+    body += arrow("M648 360H583")
+    body += box(40, 300, 540, 120, "Observe after an action", ["Dispatch success does not prove application success", "Unknown outcome: inspect before any retry"], tone="amber")
+    body += box(40, 470, 540, 105, "Explicit installation", ["Pinned upstream and separate Python environment", "No device setup or global MCP changes by default"], tone="teal")
+    body += box(620, 470, 540, 105, "Private screen content", ["Images can include overlays and system bars", "A cloud worker receives selected observations"], tone="rose")
+    body += text(40, 620, "NO MOBILE TOOLS IN DEFAULT PROFILES OR FULL", "kicker")
+    body += text(40, 648, "The adapter coordinates cooperating workers; it is not an OS sandbox or an autonomous ARTEMIS planner.")
+    diagrams["mobile-artemis.svg"] = svg("Optional ARTEMIS Android workflow", "A bounded native or FCC worker selects two observation tools or thirteen atomic tools. An exclusive session lock and identity checks select one ADB transport for helper HTTP and screenshots. Observe results after dispatch; unknown actions are not replayed automatically. Installation is explicit and screens may contain private content. Default profiles and full do not include these tools.", 1200, 680, body)
     for name, content in diagrams.items():
         (directory / name).write_text(content, encoding="utf-8")
     print(f"Rendered {len(diagrams)} SVG diagrams.")
@@ -386,7 +430,7 @@ def main(argv=None):
         else:
             export_wiki(args.output, args.ref)
         return 0
-    except (ValueError, OSError, KeyError) as error:
+    except (ValueError, OSError, KeyError, subprocess.SubprocessError) as error:
         print(f"Documentation command failed: {error}", file=sys.stderr)
         return 2
 

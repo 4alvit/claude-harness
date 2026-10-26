@@ -19,6 +19,12 @@ profile, limits, and run evidence are supplied together.
 
 ## Available packs
 
+- [visual-assets](../skills/visual-assets/SKILL.md): approved styling, dependency tracking and SVG source checks. See the [local workflow](VISUAL_ASSETS.md) and [optional cloud jobs](HIGGSFIELD.md).
+- [project-onboarding](../skills/project-onboarding/SKILL.md): a bounded source-backed lesson and exercise, selected only for learning. See [invocation and limits](PROJECT_ONBOARDING.md).
+- [app-interface-review](../skills/app-interface-review/SKILL.md): improve
+  working screens with consistent data, explicit states and bounded visual
+  verification. See [workflow and examples](APP_INTERFACE_REVIEW.md).
+
 - [repository-research](../skills/repository-research/SKILL.md): inspect existing
   code, dependencies and tests before proposing reuse, extension or new code.
   Its [read-only recipe](RESEARCH_WORKFLOWS.md) works with both backends.

@@ -66,7 +66,44 @@ class ReportingMCPTests(unittest.TestCase):
         output = self.invoke([self.call()], environment=environment)[0]
         value = json.loads(output["result"]["content"][0]["text"])
         self.assertEqual(value["code"], "MISSING_CONTEXT")
+        self.assertNotIn("correction", value)
         self.assertIsNone(run_reports.read_report(self.directory, self.run_id, self.nonce))
+
+    def test_semantic_corrections_preserve_facts_and_single_assignment(self):
+        blocked_success = {**SAMPLE, "blockers": ["Observed fixture remained unavailable"]}
+        honest_partial = {**blocked_success, "outcome": "partial"}
+        output = self.invoke([
+            self.call({**SAMPLE, "evidence": []}, request_id=1),
+            self.call(blocked_success, request_id=2),
+            self.call(honest_partial, request_id=3),
+            self.call(honest_partial, request_id=4),
+        ])
+        values = [json.loads(item["result"]["content"][0]["text"]) for item in output]
+        self.assertEqual(values[0]["correction"]["field"], "/evidence")
+        self.assertEqual(values[0]["correction"]["rule"], "observed_evidence_required")
+        self.assertIn("do not invent evidence", values[0]["error"])
+        self.assertEqual(values[1]["correction"]["field"], "/outcome")
+        self.assertEqual(values[1]["correction"]["rule"], "unresolved_blockers")
+        for value in values[:2]:
+            self.assertFalse(value["recorded"])
+            self.assertFalse(value["correction"]["repeat_task_actions"])
+            self.assertTrue(value["correction"]["preserve_observed_facts"])
+        self.assertTrue(values[2]["recorded"])
+        self.assertFalse(values[2]["independently_verified"])
+        self.assertNotIn("correction", values[2])
+        self.assertEqual(values[3]["code"], "REPORT_EXISTS")
+        self.assertNotIn("correction", values[3])
+        self.assertEqual(run_reports.read_report(self.directory, self.run_id, self.nonce), honest_partial)
+
+    def test_evidence_profile_missing_claims_has_scoped_correction(self):
+        (self.directory / run_reports.CONTEXT_FILE).unlink()
+        self.nonce = run_reports.prepare_run(self.directory, self.run_id, evidence_required=True)
+        response = self.invoke([self.call()])[0]["result"]
+        value = json.loads(response["content"][0]["text"])
+        self.assertTrue(response["isError"])
+        self.assertEqual(value["correction"]["field"], "/evidence_claims")
+        self.assertEqual(value["correction"]["rule"], "required_field")
+        self.assertFalse((self.directory / run_reports.REPORT_FILE).exists())
 
     def test_invalid_optional_follow_up_can_be_omitted_without_replaying_actions(self):
         for invalid in (None, "", " "):

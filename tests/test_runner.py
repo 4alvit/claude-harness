@@ -145,7 +145,8 @@ class RunnerTests(unittest.TestCase):
         shutil.copy2(SOURCE, self.runner)
         (self.root / "lib").mkdir()
         for module in ("skills.py", "nofollow.py", "model_policy.py", "context_budget.py", "run_reports.py", "service_profiles.py",
-                       "gateway_policy.py", "routing_observation.py", "model_health.py", "local_model_runtime.py",
+                       "gateway_policy.py", "temporary_model_policy.py", "routing_observation.py", "model_health.py", "local_model_runtime.py",
+                       "run_liveness.py", "liveness_store.py",
                        "worker_instructions.py", "launch_lifetime.py", "stage_handoff.py", "verified_memory.py",
                        "token_accounting.py", "tool_capabilities.py", "evidence_receipts.py",
                        "evidence_task_contracts.py", "operation_contracts.py", "execution_backend.py", "worker_config.py"):
@@ -241,6 +242,19 @@ class RunnerTests(unittest.TestCase):
                                           capture_output=True, text=True, timeout=15)
                 self.assertNotEqual(rejected.returncode, 0)
                 self.assertIn("report-only requires", json.loads(rejected.stdout)["error"])
+
+    def test_evidence_report_only_preserves_profile_with_zero_task_tools(self):
+        process, result = self.run_task("structured", "--profile", "evidence", "--report-only", "--max-turns", "3")
+        self.assertEqual(process.returncode, 0, result)
+        self.assertEqual(result["profile"], "evidence")
+        self.assertEqual(result["permitted_tools"], [])
+        self.assertTrue(result["report_only"])
+        self.assertFalse(result["independently_accepted"])
+        config = json.loads((Path(result["artifacts"]) / "mcp.run.json").read_text())
+        self.assertEqual(set(config["mcpServers"]), {"reporting"})
+        args = json.loads((self.root / "received.json").read_text())["argv"]
+        self.assertEqual(args[args.index("--tools") + 1], "")
+        self.assertEqual(args[args.index("--allowedTools") + 1], "mcp__reporting__report_result")
 
     def test_narrow_full_starts_only_required_servers_and_accepts_text_model(self):
         process, result = self.run_task("success", "--profile", "full", "--only-tools", "Read", "--model", "north")
@@ -457,36 +471,40 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse((self.root / ".runs").exists())
         self.assertFalse((self.root / "received.json").exists())
 
+    def _assert_nonregular_instructions_rejected(self, relative, kind):
+        # Each case uses a fresh fixture path, without restoring and retyping a
+        # previous case's source before checking another required instruction.
+        path = self.root / relative
+        path.unlink()
+        if kind == "fifo":
+            os.mkfifo(path, 0o600)
+        else:
+            path.mkdir()
+        # A FIFO with no writer must fail, not hang in open().
+        # The subprocess deadline also catches that regression.
+        process = subprocess.run(self.command("Do not launch"),
+                                 capture_output=True, text=True, timeout=5)
+        self.assertEqual(process.returncode, 2, process.stdout + process.stderr)
+        self.assertEqual(process.stderr, "")
+        result = json.loads(process.stdout)
+        self.assertEqual(result["status"], "configuration_error")
+        self.assertIn("regular files", result["error"])
+        self.assertFalse((self.root / ".runs").exists())
+        self.assertFalse((self.root / "received.json").exists())
+
     @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX named pipes")
-    def test_nonregular_required_instructions_fail_without_blocking_or_launching(self):
-        for relative in ("CLAUDE.md", "instructions/desktop.md"):
-            path = self.root / relative
-            original = path.read_bytes()
-            for kind in ("fifo", "directory"):
-                with self.subTest(source=relative, kind=kind):
-                    path.unlink()
-                    if kind == "fifo":
-                        os.mkfifo(path, 0o600)
-                    else:
-                        path.mkdir()
-                    try:
-                        # A FIFO with no writer must fail, not hang in open().
-                        # The subprocess deadline also catches that regression.
-                        process = subprocess.run(self.command("Do not launch"),
-                                                 capture_output=True, text=True, timeout=5)
-                        self.assertEqual(process.returncode, 2, process.stdout + process.stderr)
-                        self.assertEqual(process.stderr, "")
-                        result = json.loads(process.stdout)
-                        self.assertEqual(result["status"], "configuration_error")
-                        self.assertIn("regular files", result["error"])
-                        self.assertFalse((self.root / ".runs").exists())
-                        self.assertFalse((self.root / "received.json").exists())
-                    finally:
-                        if kind == "directory":
-                            path.rmdir()
-                        else:
-                            path.unlink()
-                        path.write_bytes(original)
+    def test_fifo_core_instructions_fail_without_blocking_or_launching(self):
+        self._assert_nonregular_instructions_rejected("CLAUDE.md", "fifo")
+
+    def test_directory_core_instructions_fail_without_blocking_or_launching(self):
+        self._assert_nonregular_instructions_rejected("CLAUDE.md", "directory")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX named pipes")
+    def test_fifo_profile_instructions_fail_without_blocking_or_launching(self):
+        self._assert_nonregular_instructions_rejected("instructions/desktop.md", "fifo")
+
+    def test_directory_profile_instructions_fail_without_blocking_or_launching(self):
+        self._assert_nonregular_instructions_rejected("instructions/desktop.md", "directory")
 
     def test_interactive_scoped_context_has_no_automated_reporting_publication(self):
         process = subprocess.run(self.runner_command('interactive', "--dry-run", "--profile", "research",
@@ -581,6 +599,9 @@ class RunnerTests(unittest.TestCase):
                 self.assertFalse((self.root / "received.json").exists())
 
     def test_success_uses_exact_model_isolation_and_private_artifacts(self):
+        runs = self.root / ".runs"
+        runs.mkdir()
+        runs.chmod(0o2700)
         process, result = self.run_task("task with unicode: настройки IGW")
         self.assertEqual(process.returncode, 0)
         self.assertEqual(result["status"], "completed")
@@ -604,6 +625,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--mcp-config") + 1], str(Path(result["artifacts"]) / "mcp.run.json"))
         directory = Path(result["artifacts"])
         self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((directory / "artifacts").stat().st_mode), 0o700)
         for name in ("status.json", "result.json", "stdout.jsonl", "stderr.log", "task.md", "command.json"):
             self.assertEqual(stat.S_IMODE((directory / name).stat().st_mode), 0o600)
         native = json.loads((directory / "result.json").read_text())["claude_result"]
@@ -993,8 +1015,10 @@ class RunnerTests(unittest.TestCase):
         with mock.patch("os.killpg") as send:
             terminate(SimpleNamespace(pid=12345, returncode=0))
             send.assert_not_called()
-            with mock.patch("os.waitid", side_effect=ChildProcessError), self.assertRaisesRegex(ValueError, "already reaped"):
-                terminate(SimpleNamespace(pid=12345, returncode=None))
+            with mock.patch("os.waitid", side_effect=ChildProcessError):
+                receipt = terminate(SimpleNamespace(pid=12345, returncode=None))
+                self.assertFalse(receipt["cleanup_complete"])
+                self.assertEqual(receipt["reason"], "worker_already_reaped")
             send.assert_not_called()
 
     def test_large_task_is_fully_delivered_with_nonblocking_stdin(self):

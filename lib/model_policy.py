@@ -12,11 +12,14 @@ import datetime as dt
 from decimal import Decimal, InvalidOperation
 import fcntl
 import hashlib
+from http.client import HTTPException
 import json
+import math
 import os
 from pathlib import Path
 import re
 import secrets
+import stat
 import struct
 import tempfile
 import time
@@ -27,10 +30,12 @@ import zlib
 if __package__:
     from .context_budget import ContextBudgetError, catalog_limits
     from . import gateway_policy
+    from . import temporary_model_policy as temporary
     from .routing_observation import HEALTH_KEYS as RESPONSE_HEALTH_KEYS
 else:
     from context_budget import ContextBudgetError, catalog_limits
     import gateway_policy
+    import temporary_model_policy as temporary
     from routing_observation import HEALTH_KEYS as RESPONSE_HEALTH_KEYS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,8 +57,8 @@ REGISTRY = {
     "apodex": {"id": "apodex/apodex-1.1-mini:free", "image": False, "role": "Experimental research candidate"},
     "free": {"id": "openrouter/free", "image": True, "role": "Explicit nondeterministic free router"},
 }
-IMAGE_PROFILES = {"observe", "desktop", "artifacts", "full"}
-PROFILES = IMAGE_PROFILES | {"workspace", "browser", "research", "services", "services-write", "semantic", "headless", "evidence", "reverse", "reverse-extended"}
+IMAGE_PROFILES = {"observe", "desktop", "artifacts", "full", "mobile", "mobile-observe"}
+PROFILES = IMAGE_PROFILES | {"workspace", "browser", "browsentic", "research", "services", "services-write", "semantic", "headless", "evidence", "reverse", "reverse-extended"}
 
 
 class ModelPolicyError(ValueError):
@@ -67,15 +72,20 @@ def utc_now() -> str:
 def resolve_alias(value: str) -> tuple[str, dict]:
     if not isinstance(value, str):
         raise ModelPolicyError("Model must be a reviewed alias or exact OpenRouter reference")
+    if temporary.is_temporary(value):
+        lease = temporary.find(value, require_active=False)
+        return temporary.selector(lease), {"id": lease["model_id"], "image": True,
+                                           "role": "Explicit expiring model offer"}
     if gateway_policy.is_gateway_model(value):
         alias = gateway_policy.gateway_alias(value)
         return "gateway:" + alias, REGISTRY[alias]
     if is_local_model(value):
         if __package__:
-            from .local_model_runtime import MODEL
+            from . import local_model_runtime as runtime
         else:
-            from local_model_runtime import MODEL
-        return "local", {"id": MODEL, "image": False, "role": "Explicit offline Ollama text and tool tasks"}
+            import local_model_runtime as runtime
+        model = runtime.configured_model_name(ROOT) if value == "local" else value.removeprefix("ollama/")
+        return "local", {"id": model, "image": False, "role": "Explicit offline Ollama text and tool tasks"}
     catalog_id = value.removeprefix("open_router/")
     for alias, entry in REGISTRY.items():
         if value == alias or catalog_id == entry["id"]:
@@ -85,6 +95,8 @@ def resolve_alias(value: str) -> tuple[str, dict]:
 
 def known_model_ref(value: str) -> bool:
     """Validate historical references without making a current availability claim."""
+    if temporary.known_reference(value):
+        return True
     return isinstance(value, str) and (any(value == "open_router/" + entry["id"] for entry in REGISTRY.values())
                                       or (value.startswith("ollama/") and is_local_model(value))
                                       or gateway_policy.is_gateway_model(value))
@@ -97,10 +109,10 @@ def is_local_model(value: str | None) -> bool:
     if not isinstance(value, str) or not value.startswith("ollama/"):
         return False
     if __package__:
-        from .local_model_runtime import MODEL
+        from .local_model_runtime import MODEL, IMPORTED_MODEL
     else:
-        from local_model_runtime import MODEL
-    return value == "ollama/" + MODEL
+        from local_model_runtime import MODEL, IMPORTED_MODEL
+    return value in {"ollama/" + MODEL, "ollama/" + IMPORTED_MODEL}
 
 
 def local_config_fingerprint(config: dict) -> str:
@@ -144,7 +156,51 @@ def _select_local(model_name: str, profile: str, *, offline: bool, needs_image: 
 def default_model(profile: str) -> str:
     if profile not in PROFILES:
         raise ModelPolicyError("Unknown capability profile")
-    return "qwen" if profile in IMAGE_PROFILES else "nemotron" if profile in {"research", "services", "services-write"} else "north"
+    preferred = temporary.preferred(profile)
+    return preferred or ("qwen" if profile in IMAGE_PROFILES else "nemotron" if profile in {"research", "services", "services-write"} else "north")
+
+
+def _select_temporary(model_name, profile, *, offline, needs_image):
+    try:
+        lease = temporary.find(model_name)
+        if profile not in lease["profiles"]:
+            raise temporary.TemporaryModelError("Temporary model is not enabled for this capability profile")
+        catalog = {"source": lease["source_url"], "fetched_at": None, "age_seconds": None,
+                   "fresh": False, "pricing_verified": False}
+        inputs, parameters, pricing = ["text", "image"], ["tools", "tool_choice"], None
+        if not offline:
+            if lease["provider"] == "ollama_cloud":
+                catalog = temporary.ollama_catalog()
+                temporary.validate_ollama_capacity(catalog, lease)
+            else:
+                row, snapshot = temporary.openrouter_row(lease["model_id"], require_image=needs_image)
+                inputs, parameters, pricing = row["architecture"]["input_modalities"], row["supported_parameters"], row["pricing"]
+                catalog = {"source": temporary.OPENROUTER_SOURCE, "fetched_at": snapshot["fetched_at"],
+                           "age_seconds": _snapshot_age(snapshot, time.time()), "fresh": True, "pricing_verified": True,
+                           "sha256": snapshot.get("sha256")}
+            # A slow catalog request must not extend the offer window.
+            lease = temporary.find(model_name)
+        return {"alias": temporary.selector(lease), "catalog_id": lease["model_id"],
+                "fcc_model": temporary.fcc_model(lease), "requested_model": model_name, "profile": profile,
+                "required_capabilities": ["text", "tools"] + (["image"] if needs_image else []),
+                "nondeterministic": False, "experimental": True, "configured_fallbacks": [],
+                "resolved_upstream_model": None, "resolved_upstream_provider": None,
+                "resolution_provenance": "Explicit temporary provider route; actual upstream identity is unverified",
+                "verified": not offline, "inference_allowed": not offline, "input_modalities": inputs,
+                "supported_parameters": parameters, "pricing": pricing, "catalog": catalog,
+                "temporary_runtime": temporary.binding(lease), "runtime_scope": "temporary_cloud_offer",
+                "capacity_preset": temporary.capacity_preset(lease),
+                "header_timeout_seconds": temporary.header_timeout_seconds(lease),
+                **({"reasoning_policy": {"version": 1, "requested_effort": "low",
+                                         "thinking_disabled": False, "provider_compliance_verified": False,
+                                         "source": temporary.OLLAMA_REASONING_SOURCE}}
+                   if temporary.requested_reasoning_effort(lease) is not None else {}),
+                "context_limits": {"context_length": lease["context_length"],
+                                   "max_completion_tokens": lease["max_completion_tokens"],
+                                   "capacity_provenance": "Conservative host ceilings; not a measured model maximum"}}
+    except (temporary.TemporaryModelError, OSError) as error:
+        raise ModelPolicyError(str(error) if isinstance(error, temporary.TemporaryModelError)
+                               else "Temporary-model catalog unavailable; inference is blocked") from None
 
 
 def _atomic_json(path: Path, value: dict) -> None:
@@ -174,13 +230,67 @@ def _snapshot_age(snapshot: dict, timestamp: float) -> float:
         raise ModelPolicyError("Invalid cached model catalog; refresh it") from error
 
 
+def _strict_json(raw: bytes | str) -> object:
+    """Reject ambiguous fields and numeric loss before evaluating free prices."""
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("Duplicate JSON field")
+            result[key] = value
+        return result
+
+    def number(value):
+        parsed = float(value)
+        if not math.isfinite(parsed) or (parsed == 0 and Decimal(value) != 0):
+            raise ValueError("Nonfinite or underflowed JSON number")
+        return parsed
+
+    def constant(_value):
+        raise ValueError("Nonfinite JSON constant")
+
+    try:
+        return json.loads(raw, object_pairs_hook=pairs, parse_float=number, parse_constant=constant)
+    except (ValueError, UnicodeError, RecursionError, OverflowError, InvalidOperation):
+        raise ModelPolicyError("Provider metadata or response contains invalid or ambiguous JSON") from None
+
+
+def _cached_catalog(path: Path) -> object:
+    # O_NONBLOCK lets us reject a FIFO without waiting for a writer. Check the
+    # opened descriptor rather than a racy pre-open path stat.
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ModelPolicyError("Cached model catalog must be a regular file")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            raw = stream.read(MAX_CATALOG_BYTES + 1)
+    finally:
+        os.close(fd)
+    if len(raw) > MAX_CATALOG_BYTES:
+        raise ModelPolicyError("Cached model catalog exceeded its size limit")
+    return _strict_json(raw)
+
+
+def _response_body(response, maximum: int) -> bytes:
+    """Keep sized reads bounded without accepting truncated HTTP framing."""
+    expected = getattr(response, "length", None)
+    if expected is not None and expected > maximum:
+        raise ModelPolicyError("Provider response exceeded its size limit")
+    raw = response.read(maximum + 1)
+    if len(raw) > maximum:
+        raise ModelPolicyError("Provider response exceeded its size limit")
+    if expected is not None and len(raw) != expected:
+        raise ModelPolicyError("Provider response ended before its declared length")
+    return raw
+
+
 def load_catalog(*, refresh: bool = False, cache_path: Path | None = None, now: float | None = None) -> dict:
     """Return a fresh catalog, fetching once when absent/stale; never use stale data."""
     path = Path(cache_path) if cache_path is not None else DEFAULT_CACHE
     timestamp = time.time() if now is None else now
     if not refresh:
         try:
-            snapshot = json.loads(path.read_text(encoding="utf-8"))
+            snapshot = _cached_catalog(path)
             if _snapshot_age(snapshot, timestamp) <= MAX_CATALOG_AGE:
                 return snapshot
         except (OSError, ValueError, TypeError):
@@ -190,16 +300,14 @@ def load_catalog(*, refresh: bool = False, cache_path: Path | None = None, now: 
         with urllib.request.urlopen(request, timeout=20) as response:
             if response.geturl() != CATALOG_URL:
                 raise ModelPolicyError("Unexpected catalog redirect")
-            raw = response.read(MAX_CATALOG_BYTES + 1)
-        if len(raw) > MAX_CATALOG_BYTES:
-            raise ModelPolicyError("Model catalog exceeded its size limit")
-        value = json.loads(raw)
+            raw = _response_body(response, MAX_CATALOG_BYTES)
+        value = _strict_json(raw)
         if not isinstance(value, dict) or not isinstance(value.get("data"), list) or not value["data"]:
             raise ModelPolicyError("Model catalog has no model rows")
         snapshot = {"schema_version": 1, "source": CATALOG_URL, "fetched_at": dt.datetime.fromtimestamp(timestamp, dt.timezone.utc).isoformat(), "sha256": hashlib.sha256(raw).hexdigest(), "data": value["data"]}
         _atomic_json(path, snapshot)
         return snapshot
-    except (OSError, ValueError, urllib.error.URLError) as error:
+    except (OSError, ValueError, HTTPException, urllib.error.URLError) as error:
         raise ModelPolicyError("Fresh OpenRouter catalog unavailable; inference is blocked (no stale or paid fallback)") from error
 
 
@@ -221,8 +329,12 @@ def _zero_prices(pricing: object) -> None:
 
 def select_model(model_name: str | None = None, profile: str = "observe", *, refresh: bool = False, cache_path: Path | None = None, offline: bool = False, require_image: bool | None = None, snapshot: dict | None = None) -> dict:
     """Select one fixed route. Offline results are plans and cannot authorize inference."""
-    default = default_model(profile)
+    if profile not in PROFILES:
+        raise ModelPolicyError("Unknown capability profile")
+    default = default_model(profile) if model_name is None else model_name
     needs_image = profile in IMAGE_PROFILES if require_image is None else require_image
+    if temporary.is_temporary(model_name or default):
+        return _select_temporary(model_name or default, profile, offline=offline, needs_image=needs_image)
     if gateway_policy.is_gateway_model(model_name):
         try:
             core = select_model(gateway_policy.gateway_alias(model_name), profile, refresh=refresh,
@@ -283,6 +395,9 @@ def record_health(event: dict, *, path: Path | None = None) -> None:
                     "gateway_http_status", "gateway_retry_after_seconds", "gateway_reported_provider", "gateway_reported_model",
                     "gateway_metadata_status", "gateway_metadata_provenance", "request_observation_id",
                     "gateway_retry_after_observed_at", "gateway_route_metadata", "gateway_retry_blocked", "gateway_transport_status"})
+    allowed.update({"temporary_attempt_count", "temporary_dispatch_observed", "temporary_http_status",
+                    "temporary_transport_status", "temporary_lease_id", "temporary_reasoning_policy_version",
+                    "temporary_requested_reasoning_effort", "temporary_wire_reasoning_effort"})
     safe = {key: value for key, value in event.items() if key in allowed and (value is None or isinstance(value, (str, int, float, bool)))}
     safe = {key: value[:256] if isinstance(value, str) else value for key, value in safe.items()}
     safe["recorded_at"] = utc_now()
@@ -355,20 +470,16 @@ def probe_model(model_name: str, *, port: int | None = None, image: bool = False
             raise TimeoutError("Probe deadline exceeded")
         request = urllib.request.Request(f"http://127.0.0.1:{port}/v1/messages", data=json.dumps(body).encode(), headers=headers)
         with opener.open(request, timeout=remaining) as response:
-            raw = response.read(1024 * 1024 + 1)
-            if len(raw) > 1024 * 1024:
-                raise ModelPolicyError("Oversized probe response")
+            raw = _response_body(response, 1024 * 1024)
             result["http_status"] = response.status
-            return json.loads(raw)
+            return _strict_json(raw)
 
     try:
         if is_local_model(model_name) or gateway:
             request = urllib.request.Request(f"http://127.0.0.1:{port}/_harness/status")
             with opener.open(request, timeout=timeout) as response:
-                raw_status = response.read(65537)
-            if len(raw_status) > 65536:
-                raise ModelPolicyError("Oversized local proxy status")
-            status = json.loads(raw_status)
+                raw_status = _response_body(response, 65536)
+            status = _strict_json(raw_status)
             if gateway:
                 if (not isinstance(status, dict) or status.get("gateway_only") is not True
                         or status.get("gateway_model_protocol") != 1
@@ -396,7 +507,7 @@ def probe_model(model_name: str, *, port: int | None = None, image: bool = False
             content.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": _probe_image(rgb)}})
         messages += [{"role": "assistant", "content": blocks}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": calls[0]["id"], "content": content}]}]
         second = call({"model": "sonnet", "max_tokens": 2048, "stream": False, "messages": messages, "tools": tools, "tool_choice": {"type": "none"}})
-        answer = json.loads("".join(block["text"] for block in _probe_content(second) if block["type"] == "text"))
+        answer = _strict_json("".join(block["text"] for block in _probe_content(second) if block["type"] == "text"))
         if not isinstance(answer, dict):
             raise ModelPolicyError("Probe final JSON must be an object")
         result["tool_roundtrip"] = answer.get("nonce") == nonce
@@ -407,7 +518,7 @@ def probe_model(model_name: str, *, port: int | None = None, image: bool = False
         if error.code == 429:
             result["rate_limit_origin"] = "unknown_upstream_or_fcc_recovery"
         error.close()
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, HTTPException, KeyError, TypeError) as error:
         result["error_type"] = type(error).__name__
         if isinstance(error, TimeoutError):
             result["status"] = "timeout"
