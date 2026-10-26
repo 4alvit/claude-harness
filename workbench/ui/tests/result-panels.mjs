@@ -145,7 +145,11 @@ async function fixture(t, setup = {}) {
   });
   await context.routeWebSocket('**/*', (route) => { errors.push('Unexpected WebSocket'); route.close(); });
   const page = await context.newPage(); page.on('pageerror', (error) => errors.push(error.message));
-  if (setup.clock) await page.clock.install({ time: new Date('2026-10-21T12:00:00Z') });
+  if (setup.clock) {
+    await page.clock.install({ time: new Date('2026-10-21T12:00:00Z') });
+    // Freeze before application boot, without fast-forwarding an existing poll.
+    await page.clock.pauseAt(new Date('2026-10-21T12:01:00Z'));
+  }
   if (setup.websocket) await page.routeWebSocket('**/api/terminals/**/ws?*', (route) => {
     assert.equal(new URL(route.url()).origin, origin.replace('http:', 'ws:'));
     return setup.websocket(route);
@@ -786,18 +790,32 @@ test('opening a retained task during host failure waits for fresh detail before 
 
 test('scheduler integration follows idle, active, retry and visibility cadence', async (t) => {
   const f = await fixture(t, { jobs: [], clock: true }), { page } = f;
-  await page.clock.pauseAt(new Date('2026-10-21T12:01:00Z'));
-  await page.waitForLoadState('networkidle');
+  // A finished response does not mean refreshState has consumed it and reached
+  // its scheduling finally block. Observe timer installation without changing
+  // callbacks or delays; networkidle alone cannot establish this boundary.
+  await page.evaluate(() => {
+    const schedule = window.setTimeout;
+    window.pollScheduleCount = 0;
+    window.setTimeout = (callback, delay, ...args) => {
+      const id = schedule(callback, delay, ...args);
+      if ([3000, 6000, 12000, 15000, 24000, 30000].includes(delay)) window.pollScheduleCount++;
+      return id;
+    };
+  });
+  const scheduled = () => page.evaluate(() => window.pollScheduleCount);
+  const settled = (before) => page.waitForFunction((count) => window.pollScheduleCount > count, before);
   const tick = async (ms, expectRead = false) => {
+    const previous = await scheduled();
     const response = expectRead ? page.waitForResponse((item) => new URL(item.url()).pathname === '/api/state') : null;
     await page.clock.runFor(ms);
-    if (response) { await (await response).finished(); await page.waitForLoadState('networkidle'); }
+    if (response) { await (await response).finished(); await settled(previous); }
   };
   const count = () => f.requests.filter((path) => path === '/api/state').length;
   const refresh = async () => {
+    const previous = await scheduled();
     await Promise.all([page.waitForResponse((response) => new URL(response.url()).pathname === '/api/state'),
       page.evaluate(() => window.dispatchEvent(new Event('online')))]);
-    await page.waitForLoadState('networkidle');
+    await settled(previous);
   };
   await refresh(); let before = count();
   await tick(14999); assert.equal(count(), before, 'idle stays quiet before 15s');
@@ -818,12 +836,13 @@ test('scheduler integration follows idle, active, retry and visibility cadence',
     document.dispatchEvent(new Event('visibilitychange'));
   });
   before = count(); await tick(60000); assert.equal(count(), before, 'hidden view cancels scheduled polling');
+  const previous = await scheduled();
   await Promise.all([page.waitForResponse((response) => new URL(response.url()).pathname === '/api/state'),
     page.evaluate(() => {
       Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
       document.dispatchEvent(new Event('visibilitychange'));
     })]);
-  await page.waitForLoadState('networkidle');
+  await settled(previous);
   assert.equal(count(), before + 1, 'visible refreshes immediately');
   assert.deepEqual(f.mutations, []);
 });
