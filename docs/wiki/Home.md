@@ -20,6 +20,7 @@ only the capabilities your tasks need.
 - [Android through ARTEMIS](../ARTEMIS.md): optional device tools, installation, target isolation and evidence limits.
 
 - [Evidence efficiency](../EVIDENCE_EFFICIENCY.md): measured payloads and portable evaluations.
+- [Harness experiments](../HARNESS_EXPERIMENTS.md): compare bounded strategies against a retained baseline and fixed task.
 - [Weekly source review](../UPSTREAM_REVIEW_2026_10_19.md): selected upstream ideas and their limits.
 
 This wiki is versioned with the code under `docs/wiki`; it works in a clone and

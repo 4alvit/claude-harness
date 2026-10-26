@@ -17,6 +17,7 @@ de Claude; no se necesitan FCC, OpenCode ni agy.
 - [Operación y recuperación](Operations.md): tareas, actualizaciones, modelo local y gateway.
 - [Idiomas](Languages.md): traducciones de la interfaz y la documentación.
 - [Desarrollo y publicación](Development.md): pruebas, revisiones y CI.
+- [Experimentos de estrategias](../HARNESS_EXPERIMENTS.md): pruebas limitadas con una tarea fija y una estrategia inicial de referencia.
 - [Preguntas frecuentes](FAQ.md): capacidades, límites y verificación de resultados.
 
 Las páginas temáticas y las referencias técnicas enlazadas están en inglés.
