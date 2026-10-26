@@ -137,6 +137,54 @@ class MediaJobsTests(unittest.TestCase):
                 self.store.submit()
         self.assertEqual(len(self.calls("create")), 0)
 
+    def assert_expiry_during_account_check(self, expiry):
+        self.prepare()
+        quoted = self.store.quote()
+        approved = self.store.approve(quoted["request_sha256"], quoted["quote_sha256"], 3,
+                                      expires_in=1800 if expiry == "quote" else 1)
+        clock = [quoted["quote"]["at"]]
+        account = self.store.account
+
+        def delayed_account(record):
+            value = account(record)
+            clock[0] = (quoted["quote"]["at"] + 601 if expiry == "quote"
+                        else approved["approval"]["expires_at"])
+            return value
+
+        with mock.patch("higgsfield_jobs.time.time", side_effect=lambda: clock[0]), \
+                mock.patch.object(self.store, "account", side_effect=delayed_account):
+            with self.assertRaisesRegex(ValueError, "expired"):
+                self.store.submit()
+        self.assertEqual(self.store.status()["status"], "approved")
+        self.assertEqual(len(self.calls("create")), 0)
+
+    def test_approval_expiring_during_account_check_never_dispatches(self):
+        self.assert_expiry_during_account_check("approval")
+
+    def test_quote_expiring_during_account_check_never_dispatches(self):
+        self.assert_expiry_during_account_check("quote")
+
+    def test_expiry_during_final_binary_check_preserves_attempt_without_dispatch(self):
+        approved = self.approved()
+        clock = [approved["quote"]["at"]]
+        checks = []
+
+        def delayed_identity(path):
+            checks.append(path)
+            if len(checks) == 2:
+                clock[0] = approved["approval"]["expires_at"]
+            return approved["cli_sha256"]
+
+        with mock.patch("higgsfield_jobs.time.time", side_effect=lambda: clock[0]), \
+                mock.patch("higgsfield_jobs.cli_identity", side_effect=delayed_identity):
+            with self.assertRaisesRegex(ValueError, "expired"):
+                self.store.submit()
+        self.assertEqual(len(checks), 2)
+        self.assertEqual(self.store.status()["status"], "submission_unknown")
+        self.assertEqual(len(self.calls("create")), 0)
+        with self.assertRaisesRegex(ValueError, "never-attempted"):
+            self.store.submit()
+
     def test_failed_requote_revokes_previous_approval(self):
         self.approved()
         self.config(bad_quote=True)
