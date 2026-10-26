@@ -6,6 +6,14 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — dependency compatibility updates
+
+- Update optional test/runtime pins to Pillow 13.0.0 and pypdf 6.21.2, and the
+  reverse adapter's transitive fast-uri package to 3.1.9. Keep REA, Ajv and the
+  separately verified ARTEMIS helper pins unchanged.
+- Add real PDF and PNG boundary regressions. Record the isolated Python install
+  and differential offline npm qualification, including fresh-install limits.
+
 ## Unreleased — working-screen clarity and optional interface review
 
 - Keep the workspace heading and main actions before the attention queue.
