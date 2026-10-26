@@ -16,6 +16,18 @@ The reviewed contract pins 207 operation names, the complete catalog hash and
 seven bundled guide hashes, six prompt names and the prompt catalog/source hashes in `reverse/extended-contract.json`; the large
 upstream schemas are retrieved from the installed package on demand.
 
+The optional runtime explicitly overrides Zod to **4.6.6** to address
+[GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5).
+REA remains 6.7.0. This changes the generated catalog hash: nullable primitive
+unions use JSON Schema type arrays, and affected timestamps require seconds.
+When supplying `compare_web_captures` inputs, use an observed timestamp such as
+`2026-10-25T12:30:00Z` or `2026-10-25T12:30:00.123Z`; a minute-only value such as
+`2026-10-25T12:30Z` is rejected. Do not invent missing precision in retained
+observations. REA's ordinary producers use `Date.toISOString()` and include
+seconds. Tool names, descriptions and the six prompt templates are unchanged.
+The reviewed contract hash includes these changes; do not disable the catalog
+check or replace its hash for an unreviewed dependency tree.
+
 For bounded static JavaScript/Electron work, keep using
 [`reverse` and `reverse-javascript`](REVERSE_ENGINEERING.md). That profile still
 has four static operations over captured inputs. Neither REA profile is added

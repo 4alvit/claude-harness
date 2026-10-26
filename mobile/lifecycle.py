@@ -5,9 +5,11 @@ import argparse
 import configparser
 from contextlib import contextmanager
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import selectors
 import signal
@@ -21,8 +23,10 @@ import time
 REVISION = "351ca8422f7b5b54e80a9c1ce03a222e02415b6b"
 REPOSITORY = "https://github.com/google/artemis.git"
 OWNER = "claude-harness-artemis-v1"
-DEPENDENCIES = {"adbutils": "2.12.0", "mcp": "1.29.0", "pillow": "12.3.0"}
+DEPENDENCIES = {"adbutils": "2.12.0", "mcp": "1.29.0", "pillow": "13.0.0"}
 ROOT = Path(__file__).resolve().parents[1]
+OVERLAY_DIR = Path(__file__).resolve().parent / "pillow-overlay"
+PILLOW_OVERLAY = json.loads((OVERLAY_DIR / "manifest.json").read_text())
 CHILDREN = {"runtime", "python", "cache", "installation.json", "runtime.lock"}
 MAX_COMMAND_OUTPUT_BYTES = 16 * 1024 * 1024
 
@@ -265,8 +269,83 @@ def _validate_git_config(runtime: Path) -> None:
         raise LifecycleError("ARTEMIS checkout must not be bare")
 
 
-def install(root: Path = ROOT) -> dict:
+def _host_platform() -> dict:
+    system, machine = platform.system(), platform.machine().lower()
+    architecture = {"aarch64": "arm64", "amd64": "x86_64"}.get(machine, machine)
+    runtime, version = ("macos", platform.mac_ver()[0]) if system == "Darwin" else platform.libc_ver()
+    return {"system": system, "architecture": architecture, "runtime": runtime, "version": version}
+
+
+def _compatible_wheel(wheel: dict) -> bool:
+    host, target = _host_platform(), wheel["platform"]
+    try:
+        version = tuple(int(part) for part in host["version"].split(".")[:2])
+        minimum = tuple(int(part) for part in target["minimum_version"].split("."))
+    except (ValueError, AttributeError):
+        return False
+    return (len(version) == 2 and version >= minimum
+            and all(host[key] == target[key] for key in ("system", "architecture", "runtime")))
+
+
+def _pillow_wheel(path: Path | None) -> tuple[dict, bytes]:
+    """Snapshot one explicitly supplied, reviewed wheel before installation writes."""
+    if path is None or not path.is_absolute():
+        raise LifecycleError("Supply --pillow-wheel with an absolute path to a reviewed Pillow 13.0.0 wheel")
+    wheel = next((item for item in PILLOW_OVERLAY["wheels"] if item["filename"] == path.name), None)
+    if wheel is None:
+        raise LifecycleError("Pillow wheel filename is not in mobile/pillow-overlay/manifest.json")
+    if not _compatible_wheel(wheel):
+        raise LifecycleError("Pillow wheel is incompatible with this host, or its OS/libc version could not be confirmed")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or info.st_size != wheel["size"]
+                or info.st_size > 8 * 1024 * 1024):
+            raise LifecycleError("Pillow wheel must be an owned, unlinked regular file of the reviewed size")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            data = stream.read(wheel["size"] + 1)
+        if len(data) != wheel["size"] or hashlib.sha256(data).hexdigest() != wheel["sha256"]:
+            raise LifecycleError("Pillow wheel does not match its reviewed SHA256")
+        return wheel, data
+    finally:
+        os.close(fd)
+
+
+def _overlay_identity(wheel: dict) -> dict:
+    return {"schema_version": 1, "version": DEPENDENCIES["pillow"],
+            "filename": wheel["filename"], "sha256": wheel["sha256"],
+            "upstream_lock_sha256": PILLOW_OVERLAY["upstream_lock_sha256"]}
+
+
+def _reviewed_receipt(receipt: dict | None) -> bool:
+    return bool(receipt and receipt.get("dependencies") == DEPENDENCIES
+                and any(receipt.get("pillow_overlay") == _overlay_identity(wheel)
+                        for wheel in PILLOW_OVERLAY["wheels"]))
+
+
+def _check_upstream_lock(runtime: Path) -> None:
+    path = runtime / "uv.lock"
+    _regular(path, private=False)
+    if (path.stat().st_size > MAX_COMMAND_OUTPUT_BYTES
+            or hashlib.sha256(path.read_bytes()).hexdigest() != PILLOW_OVERLAY["upstream_lock_sha256"]):
+        raise LifecycleError("ARTEMIS upstream lockfile does not match the reviewed revision")
+
+
+def _runtime_dependencies(python: Path, runtime: Path, env: dict[str, str]) -> dict:
+    probe = "import sys,json,importlib.metadata as m; import adbutils,PIL,mcp; " \
+            "assert sys.version_info[:2] == (3,12); " \
+            "assert PIL.__version__ == m.version('pillow'); " \
+            "print(json.dumps({n:m.version(n) for n in ['adbutils','mcp','pillow']}))"
+    versions = json.loads(_command([str(python), "-I", "-c", probe], cwd=runtime, env=env, timeout=30))
+    if versions != DEPENDENCIES:
+        raise LifecycleError("ARTEMIS dependencies do not match the reviewed lockfile plus Pillow overlay")
+    return versions
+
+
+def install(root: Path = ROOT, *, pillow_wheel: Path | None = None) -> dict:
     _require_process_controls()
+    wheel, wheel_data = _pillow_wheel(pillow_wheel)
     managed = _state(root, create=True)
     with _lease(managed):
         receipt = _receipt(managed)
@@ -296,16 +375,21 @@ def install(root: Path = ROOT) -> dict:
             _command(git + ["checkout", "--quiet", "--detach", REVISION], cwd=runtime, env=env)
             if _command(git + ["rev-parse", "HEAD"], cwd=runtime, env=env) != REVISION:
                 raise LifecycleError("ARTEMIS checkout does not match the pinned revision")
+            _check_upstream_lock(runtime)
             _command(["uv", "sync", "--frozen", "--no-dev", "--no-default-groups",
                       "--managed-python", "--python", "3.12"], cwd=runtime, env=env)
             python = runtime / ".venv" / "bin" / "python"
-            probe = "import sys,json,importlib.metadata as m; import adbutils,PIL,mcp; " \
-                    "assert sys.version_info >= (3,12); " \
-                    "print(json.dumps({n:m.version(n) for n in ['adbutils','mcp','pillow']}))"
-            versions = json.loads(_command([str(python), "-I", "-c", probe], cwd=runtime, env=env, timeout=30))
-            if versions != DEPENDENCIES:
-                raise LifecycleError("ARTEMIS dependencies do not match the reviewed lockfile")
-            receipt.update(state="installed", dependencies=versions)
+            with tempfile.TemporaryDirectory(prefix="pillow-overlay-", dir=managed / "cache") as directory:
+                snapshot = Path(directory) / wheel["filename"]
+                snapshot.write_bytes(wheel_data)
+                snapshot.chmod(0o600)
+                _command(["uv", "pip", "install", "--python", str(python), "--offline",
+                          "--no-index", "--no-deps", "--require-hashes", "--only-binary", ":all:",
+                          "--find-links", directory, "-r", str(OVERLAY_DIR / "requirements.txt")],
+                         cwd=runtime, env=env)
+            _check_upstream_lock(runtime)
+            versions = _runtime_dependencies(python, runtime, env)
+            receipt.update(state="installed", dependencies=versions, pillow_overlay=_overlay_identity(wheel))
             _atomic_json(managed / "installation.json", receipt)
         except BaseException:
             receipt["state"] = "failed"
@@ -323,9 +407,10 @@ def status(root: Path = ROOT) -> dict:
     managed = _state(root)
     with _lease(managed, shared=True):
         receipt = _receipt(managed)
-        installed = bool(receipt and receipt["state"] == "installed"
+        installed = bool(receipt and receipt["state"] == "installed" and _reviewed_receipt(receipt)
                          and (managed / "runtime" / ".venv" / "bin" / "python").is_file())
     return {"installed": installed, "revision": REVISION if receipt else None,
+            "requires_update": bool(receipt and not _reviewed_receipt(receipt)),
             "device_verified": False}
 
 
@@ -382,13 +467,14 @@ def launch(argv: list[str], root: Path = ROOT) -> None:
     managed = _state(root)
     with _lease(managed, shared=True) as fd:
         receipt = _receipt(managed)
-        if not receipt or receipt["state"] != "installed":
-            raise LifecycleError("Run bin/setup-artemis install before starting ARTEMIS")
+        if not receipt or receipt["state"] != "installed" or not _reviewed_receipt(receipt):
+            raise LifecycleError("Run bin/setup-artemis install --pillow-wheel /absolute/reviewed.whl before starting ARTEMIS")
         python = managed / "runtime" / ".venv" / "bin" / "python"
         if not python.is_file():
             raise LifecycleError("ARTEMIS interpreter is missing; rerun bin/setup-artemis install")
-        os.set_inheritable(fd, True)
         env = _environment(managed)
+        _runtime_dependencies(python, managed / "runtime", env)
+        os.set_inheritable(fd, True)
         # Only this validated, held lease may be carried into bounded worker children.
         env["ARTEMIS_RUNTIME_LOCK_FD"] = str(fd)
         os.execve(python, [str(python), "-I", str(root / "mobile" / "artemis_mcp.py"), *argv],
@@ -398,7 +484,9 @@ def launch(argv: list[str], root: Path = ROOT) -> None:
 def main(argv: list[str] | None = None, *, root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    for command in ("install", "status", "uninstall"):
+    sub.add_parser("install").add_argument("--pillow-wheel", type=Path,
+        help="Absolute path to a reviewed CPython 3.12 Pillow 13.0.0 wheel")
+    for command in ("status", "uninstall"):
         sub.add_parser(command)
     for command in ("check", "probe"):
         sub.add_parser(command, help="Check local prerequisites" if command == "check" else
@@ -424,7 +512,10 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT) -> int:
             launch(["--config", str(path), args.command], root)
             return 0
         with _interrupt_cleanup():
-            result = configure(args, root) if args.command == "configure" else globals()[args.command](root)
+            if args.command == "install":
+                result = install(root, pillow_wheel=args.pillow_wheel)
+            else:
+                result = configure(args, root) if args.command == "configure" else globals()[args.command](root)
         print(json.dumps(result, sort_keys=True))
         return 0
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:

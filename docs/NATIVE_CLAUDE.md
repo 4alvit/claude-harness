@@ -547,8 +547,9 @@ are rejected in native mode because their current web adapter imports FCC;
 there is no hidden FCC installation to make them work.
 
 [ARTEMIS Android tools](ARTEMIS.md) add optional device observation and interaction
-on macOS or Linux. Install with `python3 bin/setup-artemis install`, configure one
-explicit Android API 24+ target and its existing helper credentials, then select
+on macOS or Linux. Follow the [verified Pillow wheel overlay procedure](ARTEMIS.md#install-configure-start-and-remove)
+and run `python3 bin/setup-artemis install --pillow-wheel /absolute/path/to/the-reviewed-wheel.whl`,
+then configure one explicit Android API 24+ target and its existing helper credentials and select
 `--profile mobile-observe` or `--profile mobile` in setup and task commands.
 The runtime has its own Python environment; native workspace installation still
 needs no ARTEMIS, ADB, FCC, OpenCode or agy. The worker receives only its selected

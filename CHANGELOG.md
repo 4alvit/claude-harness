@@ -6,6 +6,22 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — installed dependency checks
+
+- Report and enforce the reviewed Pillow 13.0.0 / pypdf 6.21.2 baseline before
+  document/image operations. Keep protocol discovery and stdlib diagrams
+  available without optional document packages.
+- Make artifact diagnostics and their MCP handshake use the selected profile's
+  interpreter and environment; a patched lockfile is not an installed update.
+- Override the optional REA runtime's Zod dependency to 4.6.6 and qualify its
+  ordinary schemas and protocol metadata separately from the upstream version.
+- Apply a hash-pinned Pillow 13.0.0 wheel overlay to the optional ARTEMIS
+  installation; preserve its upstream lock and refuse legacy unpatched runtime
+  receipts. Installation now requires an explicit verified `--pillow-wheel`.
+- Document explicit artifact interpreter selection and drained shared-runtime
+  updates. Preserve Codex's bundled environment and distinguish rollback copies
+  from approved environments for processing new inputs.
+
 ## Unreleased — stable desktop policy fixtures
 
 - Keep the synthetic client open until expected replies arrive, instead of
@@ -16,7 +32,8 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 
 - Update optional test/runtime pins to Pillow 13.0.0 and pypdf 6.21.2, and the
   reverse adapter's transitive fast-uri package to 3.1.9. Keep REA, Ajv and the
-  separately verified ARTEMIS helper pins unchanged.
+  ARTEMIS upstream revision unchanged; the separate reviewed Pillow overlay
+  updates its managed Python runtime.
 - Add real PDF and PNG boundary regressions. Record the isolated Python install
   and differential offline npm qualification, including fresh-install limits.
 

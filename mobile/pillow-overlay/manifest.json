@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "package": "Pillow",
+  "version": "13.0.0",
+  "source": "https://pypi.org/pypi/Pillow/13.0.0/json",
+  "requires_python": ">=3.11",
+  "upstream_revision": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+  "upstream_lock_sha256": "2c63863dd5827482d7e206a887219c6438ce61dc494d9cc596f862378decc19a",
+  "wheels": [
+    {
+      "filename": "pillow-13.0.0-cp312-cp312-macosx_10_13_x86_64.whl",
+      "sha256": "67c8d44ad89fa7eb88de5d6ef6199b1e03dd24974f85a67639fc8badb801fe79",
+      "size": 5568643,
+      "url": "https://files.pythonhosted.org/packages/7a/b8/58d79332229482eb0d27c82973850808c19d37e5bdc14443d3417bd373f5/pillow-13.0.0-cp312-cp312-macosx_10_13_x86_64.whl",
+      "platform": {
+        "system": "Darwin",
+        "architecture": "x86_64",
+        "runtime": "macos",
+        "minimum_version": "10.13"
+      }
+    },
+    {
+      "filename": "pillow-13.0.0-cp312-cp312-macosx_11_0_arm64.whl",
+      "sha256": "fc481f742ccda20e9ed760b8f978dff50f2a4e9bc253ac167fb0a05b0783ef52",
+      "size": 4852329,
+      "url": "https://files.pythonhosted.org/packages/39/4b/f2ed53d83aa44ac19599ac0a54897f867fafb95f406980d1e24083f8cbe3/pillow-13.0.0-cp312-cp312-macosx_11_0_arm64.whl",
+      "platform": {
+        "system": "Darwin",
+        "architecture": "arm64",
+        "runtime": "macos",
+        "minimum_version": "11.0"
+      }
+    },
+    {
+      "filename": "pillow-13.0.0-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl",
+      "sha256": "8bf295fe459343bc6093c8e5e0df60bfa189e0fcb775a22e2c2488fdeccc6c0d",
+      "size": 6519309,
+      "url": "https://files.pythonhosted.org/packages/3b/bb/9e30e8ed18c20800ee327a12107d5249ad8dc444867b3adfcc21654e3c71/pillow-13.0.0-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl",
+      "platform": {
+        "system": "Linux",
+        "architecture": "arm64",
+        "runtime": "glibc",
+        "minimum_version": "2.27"
+      }
+    },
+    {
+      "filename": "pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "sha256": "42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca",
+      "size": 7144542,
+      "url": "https://files.pythonhosted.org/packages/e6/99/fdf65cc539e266ab93546c261bdf98411fe165c6e4e13f9dbf597097192b/pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "platform": {
+        "system": "Linux",
+        "architecture": "x86_64",
+        "runtime": "glibc",
+        "minimum_version": "2.27"
+      }
+    },
+    {
+      "filename": "pillow-13.0.0-cp312-cp312-musllinux_1_2_aarch64.whl",
+      "sha256": "4bd024d567eca931b668978d672dba914d4b8e2628e2c3073a2ad178de8a2620",
+      "size": 6618042,
+      "url": "https://files.pythonhosted.org/packages/26/9b/f38b7c4d8f599537e2d1a6d546cec9beef7536ff8f5c49a3f9c78179d8ac/pillow-13.0.0-cp312-cp312-musllinux_1_2_aarch64.whl",
+      "platform": {
+        "system": "Linux",
+        "architecture": "arm64",
+        "runtime": "musl",
+        "minimum_version": "1.2"
+      }
+    },
+    {
+      "filename": "pillow-13.0.0-cp312-cp312-musllinux_1_2_x86_64.whl",
+      "sha256": "23edf4ec4b6f4f240e8df6e4985e9ee2ced86474632433e55fb1e2548744bf40",
+      "size": 7228137,
+      "url": "https://files.pythonhosted.org/packages/a8/7c/45ee28531f89ee4582967d8a17f7a26d71ca64cd902b93c269590cd60a00/pillow-13.0.0-cp312-cp312-musllinux_1_2_x86_64.whl",
+      "platform": {
+        "system": "Linux",
+        "architecture": "x86_64",
+        "runtime": "musl",
+        "minimum_version": "1.2"
+      }
+    }
+  ]
+}
