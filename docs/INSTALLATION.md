@@ -978,3 +978,9 @@ macOS launchd/Linux user-systemd timer. Create a reviewed job, test one occurren
 and then install the timer with explicit store and optional Telegram config paths.
 Keep credentials in private files, not service environment blocks. Stop this timer
 as well as Workbench and MCP clients before changing its recorded checkout.
+
+## Optional visual-asset commands
+
+[Visual assets](VISUAL_ASSETS.md) use Python 3.11+ without extra packages.
+[Higgsfield jobs](HIGGSFIELD.md) are a separate experimental operator adapter.
+Setup does not install its CLI, authenticate, upload assets or spend credits.
