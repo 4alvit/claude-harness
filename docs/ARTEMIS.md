@@ -129,6 +129,13 @@ sessions. This affects only the Harness-managed runtime, not a separately
 installed ARTEMIS checkout or running pilot.
 `status` reports recorded installation state; `check` and actual launch also
 verify the selected runtime. Neither command establishes device acceptance.
+Direct MCP initialization and catalog discovery remain available without
+Pillow or a target configuration. Direct text-only helper operations do not use
+the image decoder. Screenshot operations require the reviewed Pillow version
+before configuration/dispatch and again before image transport and decoding;
+failure must not be reported as an uncertain dispatched action. The managed
+launcher still requires its complete reviewed runtime, even for a text-only
+task.
 Its local cache, interpreter and ownership receipt stay under `.state/artemis`.
 It does not use npm, start a device service or register an MCP server globally.
 
