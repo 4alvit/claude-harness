@@ -194,6 +194,34 @@ popup blocking, owned cleanup, and MCP cancellation while navigation is pending.
 Without the opt-in flag, real browser cases are reported as skipped; passing the
 offline tests does not establish installed-browser readiness.
 
+The Python wrapper in `tests/test_headless.py` runs both the adapter and fixture
+lifecycle suites once, with the existing 120-second deadline. It streams merged
+stdout/stderr in 16 KiB chunks into a private temporary `output.log`, capped at
+8 MiB. Exceeding that cap fails the test; it never silently accepts truncated
+output. Timeout, output overflow, abnormal leader exit and cancellation by
+SIGTERM or Ctrl-C trigger cleanup of the owned process group, with a separate five-second bound for reaping the
+direct child. Exit observation uses `waitid` with `WNOWAIT`, preserving the
+leader until abnormal group cleanup even if descendants have closed their
+output pipes. If ownership cannot be confirmed, no group signal is sent and
+the check fails. Cleanup errors remain visible alongside the original failure.
+Cancellation preserves the signal or interruption outcome after cleanup and
+prints the retained log location. The temporary SIGTERM handler is restored;
+these controls belong to the Python test wrapper, not the production adapter.
+An inherited output pipe does not extend the original deadline. This wrapper
+requires the project's POSIX process controls: use Python 3.13+ on macOS or
+3.11+ on Linux, as described in [development requirements](DEVELOPMENT.md#tests-and-acceptance).
+
+Failures print the raw log path and at most 16 KiB of UTF-8-safe diagnostic
+tail. An overflow log contains the bounded prefix, explicitly identified in the
+error. Successful logs are removed. Failure logs remain under the system
+temporary directory for inspection until the operator or runner removes them;
+this is a per-run cap, not a global retention quota or automatic artifact upload.
+Run `python3 -m unittest discover -s tests -p 'test_headless*.py' -v` to check the
+wrapper and its timeout, output-limit and process-cleanup fixtures. Direct Node
+commands above do not use the Python capture wrapper. This bounds parent-side
+output retention, not total Node/Chromium or Pod memory; actual CI memory still
+requires measurement.
+
 - `MISSING_RUNTIME` / `UNREVIEWED_RUNTIME`: install the pinned package, or correct
   `HEADLESS_PLAYWRIGHT_ROOT`. An arbitrary newer version is deliberately refused.
 - `MISSING_BROWSER` from `--check`: use the same `PLAYWRIGHT_BROWSERS_PATH` for
