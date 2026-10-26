@@ -83,6 +83,15 @@ describes the retained view rather than claiming that the project never had a
 job. Snapshot status records the last successful complete refresh; a connection
 failure leaves that snapshot visible and identifies it as stale.
 
+A malformed state response also leaves the previous usable snapshot and its
+timestamp intact. The timestamp advances only after the replacement can be
+rendered. Data-dependent views render before terminal reconciliation so a
+rejected snapshot does not reset an established terminal connection.
+Closing plan details or losing authentication invalidates outstanding
+detail requests; an older response cannot replace a reopened plan or change
+its available actions. A newly opened dialog can request current data without
+waiting for a previous request to time out.
+
 These changes use the existing API and components. They add no chart library,
 external font, runtime CDN or second browser driver. The four translated
 catalogs maintain the English, Russian, German, Spanish and French interface.

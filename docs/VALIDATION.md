@@ -1,5 +1,38 @@
 # Validation on this Mac
 
+## 2026-10-25 — Workbench snapshot and plan-session audit
+
+A three-agent follow-up to `8dbdeb4` fixed malformed snapshots advancing the
+refresh timestamp or corrupting retained state, and late plan-detail/action
+responses modifying a reopened dialog after authentication changed. Snapshot
+admission checks record shapes; failed rendering restores the prior data,
+workspace selection and timestamp. Data views render before terminal
+reconciliation, preserving established connections when a snapshot is rejected.
+
+The production-build browser suite passed **29 tests in 14.754 seconds**,
+including five new cases. They cover invalid rows and nested fields, partial
+render rollback, terminal continuity, late plan details and late plan actions.
+All **16 localization/static tests** passed. Independent review reran six
+focused browser cases and a separate two-terminal scenario: the selected second
+terminal kept its original socket, received a status event and accepted input
+after rollback; no unexpected API mutation occurred. New race tests wait for
+the relevant response and UI state instead of network-wide idleness.
+
+The full fixture suite ran **1,526 tests in 344.683 seconds**: 1,502 passed and
+24 optional cases were skipped, with no failures or errors.
+
+The retained/stale desktop screenshot was inspected. The complete initial
+JavaScript graph is **344,039 bytes**, or **89,629 bytes gzip**: **1,711 bytes
+(0.50%)** and **626 bytes (0.70%)** above `e750a74`, respectively. See the
+[capture and method](UI_PERFORMANCE.md). Documentation checks covered
+**119 Markdown files with zero issues**.
+
+Browser checks used the existing pinned Playwright 1.62.1 and Chromium shell
+1234, synthetic loopback data and no live jobs/models. This establishes the
+tested snapshot and session behavior, not transactional recovery from failures
+inside the terminal engine itself. The installed Workbench and MCP services
+were unchanged.
+
 ## 2026-10-25 — Taste-inspired working-screen review
 
 Developed from `e750a74` in a separate worktree after reviewing Taste Skill

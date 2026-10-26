@@ -23,9 +23,10 @@ translation framework or CDN dependency was added.
 ## 2026-10-25 — working-screen clarity
 
 The [interface review changes](APP_INTERFACE_REVIEW.md) increased the initial
-JavaScript import graph from **342,328 to 343,233 bytes**, a difference of
-**905 bytes (0.26%)**. Per-file gzip level 9 totals increased from **89,003 to
-89,303 bytes**, or **300 bytes (0.34%)**. Both builds used Node 26.8.2 and the
+JavaScript import graph from **342,328 to 344,039 bytes**, a difference of
+**1,711 bytes (0.50%)**. Per-file gzip level 9 totals increased from **89,003 to
+89,629 bytes**, or **626 bytes (0.70%)**. These totals include the follow-up
+snapshot rollback and plan-session fixes. Both builds used Node 26.8.2 and the
 same existing pinned dependencies. Baseline source was `e750a74`; the
 [machine-readable capture](assets/taste-ui-metrics.json) records the complete
 revision and individual static assets. These independent captures do not
