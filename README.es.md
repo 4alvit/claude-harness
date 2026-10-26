@@ -33,6 +33,8 @@ El [flujo opcional de recursos visuales](docs/VISUAL_ASSETS.md) conserva el dise
 
 La [introducción opcional al proyecto](docs/PROJECT_ONBOARDING.md) explica código seleccionado y propone un ejercicio. Las [nuevas comprobaciones](docs/LEARNHARNESS_ADOPTION.md) revisan los límites de arquitectura y la vigencia de las métricas de contexto guardadas.
 
+El [flujo opcional de revisión de interfaces](docs/APP_INTERFACE_REVIEW.md) mejora las pantallas de trabajo con datos coherentes, estados claros y comprobaciones acotadas en el navegador.
+
 ## Por dónde empezar
 
 - **¿Quiere ver el progreso y los reintentos limitados?** Use la [consola de tareas](docs/CONSOLE.md) (guía en inglés).

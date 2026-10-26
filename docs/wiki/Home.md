@@ -42,3 +42,4 @@ See [wiki maintenance and export](../WIKI.md) before publishing a separate copy.
 - [Bounded source audits](../SOURCE_AUDITS.md): selected source snapshots, explicit scope and a second independent model review.
 
 - [Project onboarding and learning-inspired checks](../LEARNHARNESS_ADOPTION.md)
+- [Application interface review](../APP_INTERFACE_REVIEW.md)

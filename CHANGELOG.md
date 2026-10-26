@@ -6,6 +6,16 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — working-screen clarity and optional interface review
+
+- Keep the workspace heading and main actions before the attention queue.
+  Match attention counts to the selected scope and describe empty retained
+  job views without inferring the project's complete history.
+- Show the last successful Workbench snapshot time and stale state after
+  refresh failures, preserving the last useful observation.
+- Add an explicitly selected, compact `app-interface-review` workflow with
+  production-build checks, responsive states and bounded independent review.
+
 ## Unreleased — architecture checks and explicit project learning
 
 - Add static checks for selected pure/native/browser import boundaries.
