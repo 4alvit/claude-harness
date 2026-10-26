@@ -168,12 +168,9 @@ class TimerTests(unittest.TestCase):
         with mock.patch.object(telegram_delivery, 'TelegramOutbox', return_value=outbox):
             service.deliver_completed(store, self.state, '/config')
             service.deliver_completed(store, self.state, '/config')
-        self.assertEqual(outbox.enqueue.call_count, 2)
-        social, summary = [call.args for call in outbox.enqueue.call_args_list]
+        self.assertEqual(outbox.enqueue.call_count, 1)
+        social = outbox.enqueue.call_args.args
         self.assertIn('stars 1 → 2', social[1])
-        self.assertIn('failed', summary[1])
-        self.assertIn('Final observation still unavailable', summary[1])
-        self.assertNotIn('Earlier partial observation', summary[1])
         self.assertEqual((self.state / 'delivery.cursor').read_text(), '1')
 
     def test_same_social_event_in_both_attempts_and_final_result_is_enqueued_once(self):
@@ -192,11 +189,70 @@ class TimerTests(unittest.TestCase):
         outbox.flush.return_value = []
         with mock.patch.object(telegram_delivery, 'TelegramOutbox', return_value=outbox):
             service.deliver_completed(store, self.state, '/config')
-        self.assertEqual(outbox.enqueue.call_count, 2)
-        social, summary = [call.args for call in outbox.enqueue.call_args_list]
+        self.assertEqual(outbox.enqueue.call_count, 1)
+        social = outbox.enqueue.call_args.args
         self.assertIn('new follower: reader', social[1])
-        self.assertIn('succeeded', summary[1])
-        self.assertIn('Final observation complete', summary[1])
+
+    def test_quiet_v2_review_and_repeated_incident_advance_without_alert(self):
+        rows = [{'sequence': i, 'occurrence_id': 'quiet-' + str(i), 'state': state,
+                 'result': {'host_notification': {'version': 2, 'policy': 'inventory_owned_review',
+                                                  'notify': False}}}
+                for i, state in enumerate(('succeeded', 'failed'), 1)]
+        store = mock.Mock()
+        store.list_runs.return_value = rows
+        outbox = mock.Mock()
+        with mock.patch.object(telegram_delivery, 'TelegramOutbox', return_value=outbox):
+            service.deliver_completed(store, self.state, '/config')
+        outbox.enqueue.assert_not_called()
+        self.assertEqual((self.state / 'delivery.cursor').read_text(), '2')
+
+    def test_new_review_incident_has_context_link_without_health_counters(self):
+        row = {'state': 'failed', 'occurrence_id': 'occurrence-' + 'a' * 32,
+               'result': {'host_task_label_version': 1, 'host_task_label': 'fixture/project',
+                          'host_notification': {'version': 2, 'policy': 'inventory_owned_review', 'notify': True},
+                          'report': {'summary': 'INVENTED_BUG'}}}
+        text = service.summarize_run(row)
+        self.assertIn('automated review did not complete', text)
+        self.assertIn('https://github.com/fixture/project', text)
+        self.assertNotIn('INVENTED_BUG', text)
+        self.assertNotIn('Failed 0', text)
+
+    def test_inventory_text_is_frozen_before_delivery_and_reused_after_cursor_loss(self):
+        store = recurring_tasks.RecurringStore(self.state)
+        job = store.create({'kind': 'github-maintenance', 'interval_seconds': 3600,
+                            'task': {'owners': ['fixture']}}, 'inventory')['job_id']
+        frozen = 'fixture/repo: CI failed. Inspect https://github.com/fixture/repo/actions/runs/9'
+        with mock.patch('recurring_alerts.github_alert_text', return_value=frozen):
+            run = store.tick(job, executor=lambda *_: {'status': 'succeeded', 'replay_safe': True,
+                'notify': True, 'host_github_alert_text': 'FORGED', 'host_github_alert_version': 999})['run']
+        self.assertEqual(run['result']['host_github_alert_text'], frozen)
+        outbox = mock.Mock()
+        with mock.patch.object(telegram_delivery, 'TelegramOutbox', return_value=outbox), \
+                mock.patch('recurring_alerts.github_alert_text', side_effect=AssertionError('must not regenerate')):
+            service.deliver_completed(store, self.state, '/config')
+            (self.state / 'delivery.cursor').unlink()
+            service.deliver_completed(store, self.state, '/config')
+        self.assertEqual([call.args[1] for call in outbox.enqueue.call_args_list], [frozen, frozen])
+
+    def test_real_inventory_freezes_first_attempt_ci_link_when_retry_has_no_delta(self):
+        clock = [10000.0]
+        store = recurring_tasks.RecurringStore(self.state, clock=lambda: clock[0])
+        job = store.create({'kind': 'github-maintenance', 'interval_seconds': 3600,
+                            'task': {'owners': ['fixture']}, 'max_attempts': 2,
+                            'backoff_seconds': 2}, 'inventory')['job_id']
+        event = {'kind': 'workflow_changed', 'repository': 'fixture/repo', 'id': 42,
+                 'run_attempt': 1, 'status': 'completed', 'conclusion': 'failure'}
+        store.tick(job, executor=lambda *_: {'status': 'retryable_failure', 'replay_safe': True,
+                   'notify': True, 'events': [event]})
+        clock[0] += 2
+        run = store.tick(job, executor=lambda *_: {'status': 'succeeded', 'replay_safe': True,
+                   'notify': False, 'events': []})['run']
+        self.assertIn('/fixture/repo/actions/runs/42', run['result']['host_github_alert_text'])
+        outbox = mock.Mock()
+        with mock.patch.object(telegram_delivery, 'TelegramOutbox', return_value=outbox):
+            service.deliver_completed(store, self.state, '/config')
+        self.assertEqual(outbox.enqueue.call_count, 1)
+        self.assertIn('/fixture/repo/actions/runs/42', outbox.enqueue.call_args.args[1])
 
     def test_summary_uses_state_limits_message_and_omits_report(self):
         run = {'job_id': 'j', 'state': 'succeeded', 'result': {'report': 'PRIVATE_FULL_REPORT', 'summary': 'x' * 5000}}
