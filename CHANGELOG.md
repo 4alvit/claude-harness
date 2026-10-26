@@ -333,6 +333,16 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 - Add an isolated multi-client CPU benchmark and document safe stopping,
   resumption, ownership and measurement limits.
 
+## Unreleased — optional source graph context
+
+- Add `bin/graph-context` to turn existing Graphify 0.9.95 extraction evidence
+  into source-checked advisory attachments of at most 30,000 bytes. Preserve
+  explicit path scope, file hashes, recorded link direction and coverage gaps.
+- Reject stale/mismatched inputs, unsafe paths and missing source locations.
+  Keep graph relation claims and producer-asserted revision provenance separate
+  from source-byte verification. No runtime registration, extractor dependency,
+  default workflow or mandatory CI behavior changes.
+
 ## Unreleased — installation recovery, languages and documentation
 
 - Add a real Workbench task-form screenshot and perspective hero to the five

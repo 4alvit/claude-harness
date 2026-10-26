@@ -2418,6 +2418,32 @@ integration review confirmed that the preserved fixture dependency was the
 only tree difference from the earlier candidate. The PR can be updated by
 fast-forward without replacing its branch or duplicating the original fix.
 
+## 2026-10-24 — optional graph context
+
+The opt-in adapter was developed in a separate worktree from `56fc0f8`.
+Twenty-three synthetic tests pass for file/hash/revision binding, malformed input,
+scope and symlink rejection, coverage exclusions and the 30,000-byte output cap.
+They do not run Graphify, a model, a production worker or an installer.
+
+Two retained Graphify 0.9.95 public-repository extractions were read without
+re-extracting source or network access. The adapter checked the original file
+hash inventory and preserved the extraction's producer-asserted commit:
+
+- `ha-homelab/terraform-cloudflare-home-assistant` at
+  `febb03b9fd56bb51a0c4d12d845a1a4e21abd6ae`, selecting `main.tf`: 12 relations,
+  8,904 output bytes, 0.0402 seconds. One missing module endpoint location and
+  five unsupported relations were omitted explicitly.
+- `4alvit/dbus-service-template` at
+  `23b80c0aae94f9b57c706dde1df954f41611eb18`, selecting
+  `scripts/render_template.py`: 10 relations, 8,231 output bytes, 0.1215 seconds.
+  Forty-one unsupported relations and 18 unaccepted origins were omitted.
+
+These single-run timings measure local context conversion and two source hash
+passes, not extraction speed or model quality. Source locations are verified;
+graph semantics, complete call coverage and authenticated upstream provenance
+are not established by the adapter. No installed harness source, running pool,
+MCP configuration or existing CI was changed for these checks.
+
 ## 2026-10-15 — installer recovery, five languages and documentation
 
 Developed from `1ce53905e8e0911023401dc7203039b6085c4c31` in a separate
