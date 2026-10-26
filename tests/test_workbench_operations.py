@@ -124,14 +124,18 @@ class OwnerOperationsTests(unittest.TestCase):
         fake_python = special / "python"
         captured = self.root / "captured.json"
         fake_python.write_text("#!" + sys.executable + "\nimport json,os,sys\n"
-                               "open(os.environ['CAPTURE'], 'w').write(json.dumps(sys.argv[1:]))\n")
+                               "with open(os.environ['CAPTURE'], 'w') as output:\n"
+                               "    output.write(json.dumps(sys.argv[1:]))\n")
         fake_python.chmod(0o700)
         self.service()
         with patch("workbench.launcher.service_configuration"):
             app = install_application(special, self.state, home=self.root, python=fake_python)
             self.assertEqual(install_application(special, self.state, home=self.root, python=fake_python), app)
-        subprocess.run([str(app / "Contents/MacOS/launcher")], check=True, timeout=10,
-                       env={**os.environ, "CAPTURE": str(captured)})
+        result = subprocess.run([str(app / "Contents/MacOS/launcher")], check=True, timeout=10,
+                                capture_output=True, text=True,
+                                env={**os.environ, "CAPTURE": str(captured),
+                                     "PYTHONWARNINGS": "error::ResourceWarning"})
+        self.assertEqual(result.stderr, "", result.stderr)
         self.assertEqual(json.loads(captured.read_text()), ["-m", "workbench.service", "launch", "--state-dir", str(self.state)])
         self.assertFalse((special / "injected").exists())
         self.assertEqual(plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"], APP_ID)
