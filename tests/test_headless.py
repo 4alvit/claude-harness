@@ -16,7 +16,11 @@ OUTPUT_LOG_BYTES = 8 * 1024 * 1024
 
 
 class _HeadlessTermination(KeyboardInterrupt):
-    """Unwind through owned-process cleanup before restoring SIGTERM."""
+    """Unwind through owned-process cleanup before restoring a stop signal."""
+
+    def __init__(self, signum):
+        super().__init__()
+        self.signum = signum
 
 
 def output_tail(output):
@@ -48,16 +52,19 @@ def run_headless_checks(command, *, timeout=120, max_output_bytes=OUTPUT_LOG_BYT
     cause = None
     cancelled = None
     spawning = False
+    cleaning = False
 
-    def terminate(_signum, _frame):
+    def terminate(signum, _frame):
         nonlocal cancelled
         if cancelled is None:
-            cancelled = _HeadlessTermination()
-            # Popen must return its owned handle before cancellation unwinds.
-            if not spawning:
+            cancelled = _HeadlessTermination(signum)
+            # Popen must return its owned handle, and cleanup must finish using
+            # that handle, before cancellation can unwind either operation.
+            if not spawning and not cleaning:
                 raise cancelled
 
-    previous_terminate = signal.signal(signal.SIGTERM, terminate)
+    previous_handlers = {signum: signal.signal(signum, terminate)
+                         for signum in (signal.SIGTERM, signal.SIGINT)}
     try:
         with log_path.open("xb", buffering=0) as log:
             os.chmod(log_path, 0o600)
@@ -113,9 +120,11 @@ def run_headless_checks(command, *, timeout=120, max_output_bytes=OUTPUT_LOG_BYT
             except KeyboardInterrupt as error:
                 # Remember cancellation before cleanup, so a cleanup error
                 # cannot turn it into an ordinary failed test.
-                cancelled = error
+                if cancelled is None:
+                    cancelled = error
                 raise
             finally:
+                cleaning = True
                 try:
                     if process is not None and process.returncode is None:
                         # Do not poll/reap before killing an abnormal run: the
@@ -136,15 +145,18 @@ def run_headless_checks(command, *, timeout=120, max_output_bytes=OUTPUT_LOG_BYT
         if failure is None and process.returncode != 0:
             failure = f"Headless test process exited with code {process.returncode}."
     except KeyboardInterrupt as error:
-        cancelled = error
+        if cancelled is None:
+            cancelled = error
     except Exception as error:
         failure = ((failure + " ") if failure else "") + (
             f"Headless test execution or cleanup failed ({type(error).__name__}).")
         cause = error
     finally:
-        signal.signal(signal.SIGTERM, previous_terminate)
+        for signum, handler in previous_handlers.items():
+            signal.signal(signum, handler)
     if cancelled is not None:
-        reason = "SIGTERM" if isinstance(cancelled, _HeadlessTermination) else "KeyboardInterrupt"
+        reason = ("SIGTERM" if isinstance(cancelled, _HeadlessTermination)
+                  and cancelled.signum == signal.SIGTERM else "KeyboardInterrupt")
         failure = f"Headless test process cancelled by {reason}." + (" " + failure if failure else "")
     if failure is not None:
         try:
@@ -159,8 +171,8 @@ def run_headless_checks(command, *, timeout=120, max_output_bytes=OUTPUT_LOG_BYT
             if isinstance(cancelled, _HeadlessTermination):
                 # Preserve the caller's original signal behavior, including
                 # the default signal exit status, after cleanup and evidence.
-                signal.raise_signal(signal.SIGTERM)
-                raise SystemExit(128 + signal.SIGTERM)
+                signal.raise_signal(cancelled.signum)
+                raise SystemExit(128 + cancelled.signum)
             raise cancelled
         raise AssertionError(diagnostic) from cause
     shutil.rmtree(directory)

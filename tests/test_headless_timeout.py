@@ -188,47 +188,99 @@ class HeadlessTimeoutTests(unittest.TestCase):
     def test_ctrl_c_cleans_owned_group_and_retains_cancellation_diagnostics(self):
         self.check_wrapper_cancellation(signal.SIGINT, "cancelled by KeyboardInterrupt")
 
-    def test_previous_sigterm_handler_is_restored_after_success_and_failure(self):
+    def test_previous_signal_handlers_are_restored_after_success_and_failure(self):
         def previous(_signum, _frame):
             raise AssertionError("No signal expected in restoration fixture")
 
-        original = signal.signal(signal.SIGTERM, previous)
+        originals = {signum: signal.signal(signum, previous)
+                     for signum in (signal.SIGTERM, signal.SIGINT)}
         try:
             self.run_child("pass")
-            self.assertIs(signal.getsignal(signal.SIGTERM), previous)
+            for signum in originals:
+                self.assertIs(signal.getsignal(signum), previous)
             with self.assertRaisesRegex(AssertionError, "exited with code 7"):
                 self.run_child("raise SystemExit(7)")
-            self.assertIs(signal.getsignal(signal.SIGTERM), previous)
+            for signum in originals:
+                self.assertIs(signal.getsignal(signum), previous)
         finally:
-            signal.signal(signal.SIGTERM, original)
+            for signum, handler in originals.items():
+                signal.signal(signum, handler)
 
     def test_sigterm_during_spawn_waits_for_owned_handle_before_cleanup(self):
+        self.check_deferred_signals("spawn", signal.SIGTERM)
+
+    def test_sigint_during_spawn_waits_for_owned_handle_before_cleanup(self):
+        self.check_deferred_signals("spawn", signal.SIGINT)
+
+    def test_sigterm_during_cleanup_preserves_owned_group_stop(self):
+        self.check_deferred_signals("cleanup", signal.SIGTERM)
+
+    def test_sigint_during_cleanup_preserves_owned_group_stop(self):
+        self.check_deferred_signals("cleanup", signal.SIGINT)
+
+    def test_first_signal_is_preserved_during_cleanup(self):
+        self.check_deferred_signals("cleanup", signal.SIGINT, signal.SIGTERM)
+
+    def check_deferred_signals(self, phase, *signals):
         spawned = []
         original_spawn = subprocess.Popen
+        original_waitid = os.waitid
+        original_killpg = os.killpg
+        injected = False
+        delivered = []
 
-        def spawn_then_cancel(*args, **kwargs):
+        def cancel():
+            nonlocal injected
+            if not injected:
+                injected = True
+                for signum in signals:
+                    os.kill(os.getpid(), signum)
+
+        def spawn(*args, **kwargs):
             process = original_spawn(*args, **kwargs)
             spawned.append(process)
-            os.kill(os.getpid(), signal.SIGTERM)
+            if phase == "spawn":
+                cancel()
             return process
 
-        def previous(_signum, _frame):
-            raise SystemExit(73)
+        def cancel_during_cleanup(*args, **kwargs):
+            # This child keeps stdout open until the deadline. The first
+            # waitid therefore occurs inside cleanup, before the group stop.
+            if phase == "cleanup":
+                cancel()
+            return original_waitid(*args, **kwargs)
 
-        original = signal.signal(signal.SIGTERM, previous)
+        def previous(signum, _frame):
+            delivered.append(signum)
+            raise SystemExit(70 + signum)
+
+        originals = {signum: signal.signal(signum, previous)
+                     for signum in (signal.SIGTERM, signal.SIGINT)}
         stderr = io.StringIO()
         try:
-            with patch.object(target.subprocess, "Popen", side_effect=spawn_then_cancel), redirect_stderr(stderr):
+            with patch.object(target.subprocess, "Popen", side_effect=spawn), \
+                    patch.object(target.os, "waitid", side_effect=cancel_during_cleanup), \
+                    patch.object(target.os, "killpg", side_effect=original_killpg) as stop, \
+                    redirect_stderr(stderr):
                 with self.assertRaises(SystemExit) as raised:
-                    self.run_child("import time; time.sleep(10)")
-            self.assertEqual(raised.exception.code, 73)
-            self.assertIs(signal.getsignal(signal.SIGTERM), previous)
+                    self.run_child("import time; time.sleep(10)", timeout=.05)
+            self.assertTrue(injected)
+            self.assertEqual(raised.exception.code, 70 + signals[0])
+            self.assertEqual(delivered, [signals[0]])
+            for signum in originals:
+                self.assertIs(signal.getsignal(signum), previous)
             self.assertEqual(len(spawned), 1)
+            stop.assert_called_once_with(spawned[0].pid, signal.SIGKILL)
             self.assertEqual(spawned[0].returncode, -signal.SIGKILL)
-            self.assertIn("cancelled by SIGTERM", stderr.getvalue())
+            self.assertTrue(spawned[0].stdout.closed)
+            reason = "SIGTERM" if signals[0] == signal.SIGTERM else "KeyboardInterrupt"
+            self.assertIn("cancelled by " + reason, stderr.getvalue())
+            if phase == "cleanup":
+                self.assertIn("exceeded 0.05 seconds", stderr.getvalue())
             self.assertIn(str(self.saved_log()), stderr.getvalue())
         finally:
-            signal.signal(signal.SIGTERM, original)
+            for signum, handler in originals.items():
+                signal.signal(signum, handler)
             for process in spawned:
                 if process.poll() is None:
                     process.kill()

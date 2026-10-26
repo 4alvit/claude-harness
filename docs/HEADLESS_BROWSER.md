@@ -204,8 +204,10 @@ direct child. Exit observation uses `waitid` with `WNOWAIT`, preserving the
 leader until abnormal group cleanup even if descendants have closed their
 output pipes. If ownership cannot be confirmed, no group signal is sent and
 the check fails. Cleanup errors remain visible alongside the original failure.
-Cancellation preserves the signal or interruption outcome after cleanup and
-prints the retained log location. The temporary SIGTERM handler is restored;
+Cancellation received during process creation or cleanup is deferred until the
+owned process handle is available and group cleanup finishes. The first signal
+is preserved, even if another stop signal arrives. The wrapper prints the
+retained log location and restores both temporary SIGTERM and SIGINT handlers;
 these controls belong to the Python test wrapper, not the production adapter.
 An inherited output pipe does not extend the original deadline. This wrapper
 requires the project's POSIX process controls: use Python 3.13+ on macOS or
