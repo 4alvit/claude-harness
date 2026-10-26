@@ -12,12 +12,13 @@ await initializeLanguage();
 const $ = (id) => document.getElementById(id);
 const state = { projects: [], providers: [], terminals: [], jobs: [], commands: [], plans: [], environments: [], environment_capability: {}, csrf_token: '' };
 let projectId = null, authenticated = false, refreshing = false, refreshAgain = false;
+let lastSnapshotAt = null, snapshotConnected = false;
 let activeTerminal = null, socket = null, terminal = null, fitAddon = null, terminalObserver = null;
 let reconnectTimer = null, retryCount = 0, terminalGeneration = 0;
 let terminalStatusPresentation = null, terminalOverlayMessage = '';
 let jobPanel = null, jobPanelLoad = null, jobOpenGeneration = 0, closeTerminalId = null, jobAttempt = null, signatures = {};
 let comparisonPanel = null, comparisonLoad = null, jobOrigin = null;
-let selectedPlan = null, planDetailBusy = false, planActionBusy = false, planAttempt = null, planFormProject = null, environmentFormProject = null, environmentAttempt = null;
+let selectedPlan = null, planGeneration = 0, planDetailBusy = false, planActionBusy = false, planAttempt = null, planFormProject = null, environmentFormProject = null, environmentAttempt = null;
 let fileEnvironmentId = null;
 let attentionPage = 0, attentionProject = null;
 let authGeneration = 0, accessGeneration = 0, accessData = null, accessLoading = false, accessActionBusy = false, accessConfirmation = null;
@@ -110,13 +111,16 @@ function replaceCards(container, elements) {
   if (key) elements.find((item) => item.dataset.cardKey === key)?.focus({ preventScroll: true });
 }
 function renderAttention(items) {
-  $('attention-count').textContent = items.length;
-  const active = state.jobs.filter((job) => runningJobStates.has(jobStatus(job))).length;
-  $('attention-overview').textContent = t("All workspaces · Active jobs: {jobs} · Workspaces: {workspaces}", { jobs: active, workspaces: state.projects.length });
   const currentOnly = $('attention-project-filter').value === 'current';
   if (currentOnly && attentionProject !== projectId) attentionPage = 0;
   attentionProject = projectId;
   const filtered = currentOnly ? items.filter(({ item }) => String(item.project_id) === String(projectId)) : items;
+  $('attention-count').textContent = filtered.length;
+  const active = (currentOnly ? projectJobs() : state.jobs).filter((job) => runningJobStates.has(jobStatus(job))).length;
+  $('attention-overview').textContent = currentOnly ? t("Current workspace · Active jobs: {jobs}", { jobs: active }) : t("All workspaces · Active jobs: {jobs} · Workspaces: {workspaces}", { jobs: active, workspaces: state.projects.length });
+  const empty = String(items.length === 0), center = $('attention-center');
+  if (center.dataset.empty !== empty) center.open = empty === 'false';
+  center.dataset.empty = empty;
   attentionPage = Math.min(attentionPage, Math.max(0, Math.ceil(filtered.length / 12) - 1));
   const offset = attentionPage * 12, visible = filtered.slice(offset, offset + 12);
   $('attention-range').textContent = filtered.length ? t("{first}–{last} of {total}", { first: offset + 1, last: Math.min(offset + 12, filtered.length), total: filtered.length }) : t('No items need attention');
@@ -185,14 +189,23 @@ async function api(path, options = {}) {
 }
 function connectionHealth(connected) {
   hostConnected = connected;
+  snapshotConnected = connected;
+  const offline = !connected && navigator.onLine === false;
   $('host-dot').className = `status-dot ${connected ? 'live' : 'amber'}`;
-  $('host-status').textContent = connected ? t('Connected to host') : t('Host disconnected');
+  $('host-status').textContent = connected ? t('Connected to host') : offline ? t('Browser offline') : t('Refresh unavailable');
   $('connection-banner').hidden = connected;
-  if (!connected) $('connection-banner').textContent = t('Connection interrupted. Reconnecting to the host; existing sessions may still be running.');
+  if (!connected) $('connection-banner').textContent = offline ? t('Browser offline. Displayed observations may be outdated; jobs and terminal sessions may still be running on the host.') : t('Could not refresh observations. Retrying; displayed data may be outdated. Existing jobs and terminal sessions may still be running.');
+  $('snapshot-status').dataset.state = connected ? 'current' : lastSnapshotAt ? 'stale' : 'unavailable';
+  const observed = $('snapshot-time');
+  observed.textContent = lastSnapshotAt ? t("Last refreshed {time}", { time: lastSnapshotAt.toLocaleString(getLocale(), { timeZoneName: 'short' }) }) : t('No successful refresh yet.');
+  if (lastSnapshotAt) observed.dateTime = lastSnapshotAt.toISOString(); else observed.removeAttribute('datetime');
 }
 function showLogin(message = '') {
   clearTimeout(stateRefreshTimer);
   authGeneration++; jobOpenGeneration++; jobPanel?.close(); comparisonPanel?.close(); jobOrigin = null; state.csrf_token = ''; accessData = null;
+  resetPlanView();
+  lastSnapshotAt = null; snapshotConnected = false;
+  connectionHealth(false);
   authenticated = false; disposeTerminal(); $('app').hidden = true; $('boot-screen').hidden = true; $('login-screen').hidden = false;
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   formError('login-error', message); setTimeout(() => $('login-token').focus(), 0);
@@ -204,13 +217,23 @@ async function refreshState() {
   try {
     const data = await api('/api/state');
     if (generation !== authGeneration || observationGeneration !== hostObservationGeneration) return;
-    for (const key of ['projects', 'providers', 'terminals', 'jobs', 'commands', 'plans', 'environments']) state[key] = Array.isArray(data[key]) ? data[key] : [];
+    const next = workspaceSnapshot(data), previous = { ...state }, previousProject = projectId, wasAuthenticated = authenticated;
+    const previousTerminals = new Map(selectedTerminals), previousAttention = [attentionPage, attentionProject, $('attention-center').open];
+    Object.assign(state, next); authenticated = true;
+    try {
+      if (!project()) { projectId = state.projects[0]?.id ?? null; signatures = {}; }
+      render();
+    } catch (error) {
+      Object.assign(state, previous); projectId = previousProject; authenticated = wasAuthenticated;
+      selectedTerminals.clear(); for (const [id, terminalId] of previousTerminals) selectedTerminals.set(id, terminalId);
+      [attentionPage, attentionProject] = previousAttention; signatures = {};
+      render(); $('attention-center').open = previousAttention[2];
+      throw error;
+    }
     stateRefreshFailures = 0;
-    state.environment_capability = data.environment_capability || {};
-    state.csrf_token = data.csrf_token || ''; state.version = data.version || ''; authenticated = true;
+    lastSnapshotAt = new Date();
     $('app').hidden = false; $('boot-screen').hidden = true; $('login-screen').hidden = true; connectionHealth(true);
-    if (!project()) { projectId = state.projects[0]?.id ?? null; signatures = {}; }
-    render(); jobPanel?.refresh();
+    jobPanel?.refresh();
     if ($('plan-detail-dialog').open && selectedPlan) refreshPlanDetail();
   } catch (error) {
     if (generation !== authGeneration || observationGeneration !== hostObservationGeneration) return;
@@ -231,6 +254,18 @@ function scheduleStateRefresh() {
   const delay = stateRefreshDelay({ authenticated, visible: document.visibilityState === 'visible',
     failures: stateRefreshFailures, inspecting: $('job-detail-dialog').open || $('plan-detail-dialog').open, state });
   if (delay !== null) stateRefreshTimer = setTimeout(refreshState, delay);
+}
+function workspaceSnapshot(data) {
+  const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const records = (value) => Array.isArray(value) && value.every(record);
+  const collections = ['projects', 'providers', 'terminals', 'jobs', 'commands', 'plans', 'environments'];
+  if (!record(data) || collections.some((key) => !records(data[key])) || typeof data.csrf_token !== 'string' || !data.csrf_token
+    || [...data.providers, ...data.commands].some((row) => row.project_types != null && !Array.isArray(row.project_types))
+    || data.plans.some((row) => typeof row.status !== 'string' || (row.steps != null && !records(row.steps)))) {
+    throw new Error(t('The host returned an incomplete workspace snapshot.'));
+  }
+  return { ...Object.fromEntries(collections.map((key) => [key, data[key]])), csrf_token: data.csrf_token,
+    version: data.version || '', environment_capability: record(data.environment_capability) ? data.environment_capability : {} };
 }
 function render() {
   const current = project(), terminals = projectTerminals(), jobs = projectJobs(), name = current?.name || t('No workspace configured');
@@ -254,7 +289,9 @@ function render() {
   $('workspace-totals').textContent = t("Terminals: {terminals} · Active jobs: {jobs}", { terminals: terminals.length, jobs: activeJobs });
   document.title = current ? `${name} · Harness Workbench` : 'Harness Workbench';
   const attention = attentionItems();
-  renderProjects(attention); renderAttention(attention); renderProviders(); renderTerminals(); renderJobs(); renderPlans(); renderEnvironments();
+  renderProjects(attention); renderAttention(attention); renderProviders(); renderJobs(); renderPlans(); renderEnvironments();
+  // Reconcile live terminal connections only after the data-driven renderers succeed.
+  renderTerminals();
 }
 function renderProjects(attention) {
   if (!changed('projects', [projectId, state.projects, state.terminals.map((item) => item.project_id), attention.map(({ key, item }) => [key, item.project_id])])) return;
@@ -328,8 +365,8 @@ function renderJobs() {
     card.addEventListener('click', () => openJob(job)); return card;
   });
   if (!elements.length) {
-    const empty = el('div', 'jobs-empty'), button = el('button', 'text-button', t('Start your first job')); button.append(icon('arrow')); button.disabled = !projectReady(); button.addEventListener('click', openJobForm);
-    empty.append(icon('bolt'), el('h3', '', t('A little help goes a long way.')), el('p', '', t('Hand off a focused task to an available provider. Review the output here.')), button); elements.push(empty);
+    const empty = el('div', 'jobs-empty'), button = el('button', 'text-button', t('New job')); button.append(icon('arrow')); button.disabled = !projectReady(); button.addEventListener('click', openJobForm);
+    empty.append(icon('bolt'), el('h3', '', t('No jobs in this view')), el('p', '', t('There are no jobs for this workspace in the current snapshot. Older history may be omitted.')), button); elements.push(empty);
   }
   replaceCards($('job-list'), elements);
 }
@@ -355,11 +392,14 @@ function renderPlans() {
   if (!cards.length) cards.push(el('p', 'workflow-empty', t('Start with an objective. The planner proposes a dependency map; you decide when the workers begin.')));
   $('plan-list').replaceChildren(...cards);
 }
-function openPlan(plan) { selectedPlan = plan.id || plan.plan_id; formError('plan-detail-error', ''); renderPlanDetail(plan); $('plan-detail-dialog').showModal(); refreshPlanDetail(); scheduleStateRefresh(); }
+function resetPlanView() { planGeneration++; selectedPlan = null; planDetailBusy = false; planActionBusy = false; delete signatures['plan-detail']; }
+function currentPlanView(id, generation, auth) { return authenticated && auth === authGeneration && generation === planGeneration && selectedPlan === id && $('plan-detail-dialog').open; }
+function openPlan(plan) { resetPlanView(); selectedPlan = plan.id || plan.plan_id; formError('plan-detail-error', ''); renderPlanDetail(plan); $('plan-detail-dialog').showModal(); refreshPlanDetail(); scheduleStateRefresh(); }
 async function refreshPlanDetail() {
-  if (planDetailBusy || !selectedPlan) return; const id = selectedPlan; planDetailBusy = true;
-  try { const payload = await api(`/api/plans/${encodeURIComponent(id)}`); if (selectedPlan === id && $('plan-detail-dialog').open) renderPlanDetail(payload.plan || payload); }
-  catch (error) { if (selectedPlan === id) formError('plan-detail-error', error); } finally { planDetailBusy = false; }
+  if (planDetailBusy || !selectedPlan) return; const id = selectedPlan, generation = planGeneration, auth = authGeneration; planDetailBusy = true;
+  try { const payload = await api(`/api/plans/${encodeURIComponent(id)}`); if (currentPlanView(id, generation, auth)) renderPlanDetail(payload.plan || payload); }
+  catch (error) { if (currentPlanView(id, generation, auth)) formError('plan-detail-error', error); }
+  finally { if (currentPlanView(id, generation, auth)) planDetailBusy = false; }
 }
 function jobLink(id, label) {
   const button = el('button', 'text-button', label); button.type = 'button'; button.append(icon('arrow'));
@@ -794,16 +834,20 @@ $('terminal-paste').addEventListener('click', async () => {
 });
 $('terminal-interrupt').addEventListener('click', () => sendInput('\u0003')); $('terminal-reconnect').addEventListener('click', () => { retryCount = 0; connectTerminal(); });
 for (const button of $('terminal-keyboard').querySelectorAll('button')) button.addEventListener('click', () => sendInput(button.dataset.key.replace(/\\u001b/g, '\u001b').replace(/\\u0003/g, '\u0003').replace(/\\u0004/g, '\u0004').replace(/\\t/g, '\t')));
-$('plan-detail-dialog').addEventListener('close', () => { selectedPlan = null; scheduleStateRefresh(); });
+$('plan-detail-dialog').addEventListener('close', () => { if (!$('plan-detail-dialog').open) resetPlanView(); scheduleStateRefresh(); });
 $('job-detail-dialog').addEventListener('close', scheduleStateRefresh);
 for (const action of ['run', 'cancel', 'accept']) $(`plan-${action}`).addEventListener('click', async () => {
-  if (!selectedPlan || planActionBusy) return; const id = selectedPlan; planActionBusy = true;
+  if (!selectedPlan || planActionBusy) return; const id = selectedPlan, generation = planGeneration, auth = authGeneration; planActionBusy = true;
   for (const name of ['run', 'cancel', 'accept']) $(`plan-${name}`).disabled = true; formError('plan-detail-error', '');
   try {
     await api(`/api/plans/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: {} });
-    await refreshPlanDetail(); await refreshState(); toast(action === 'run' ? t('Plan started. Each step receives a fresh bounded context.') : action === 'accept' ? t('Plan result marked as reviewed and accepted.') : t('Plan cancellation requested.'));
-  } catch (error) { if (selectedPlan === id) formError('plan-detail-error', error); }
-  finally { planActionBusy = false; for (const name of ['run', 'cancel', 'accept']) $(`plan-${name}`).disabled = false; }
+    if (!currentPlanView(id, generation, auth)) return;
+    await refreshPlanDetail();
+    if (!currentPlanView(id, generation, auth)) return;
+    await refreshState();
+    if (currentPlanView(id, generation, auth)) toast(action === 'run' ? t('Plan started. Each step receives a fresh bounded context.') : action === 'accept' ? t('Plan result marked as reviewed and accepted.') : t('Plan cancellation requested.'));
+  } catch (error) { if (currentPlanView(id, generation, auth)) formError('plan-detail-error', error); }
+  finally { if (currentPlanView(id, generation, auth)) { planActionBusy = false; for (const name of ['run', 'cancel', 'accept']) $(`plan-${name}`).disabled = false; } }
 });
 window.addEventListener('online', () => { refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); });
 window.addEventListener('offline', () => { hostObservationGeneration++; connectionHealth(false); jobPanel?.markUnavailable(); setTerminalStatus('Offline · waiting to reconnect', 'amber'); });
@@ -827,7 +871,7 @@ window.addEventListener('hashchange', connectOnOpen);
 connectOnOpen();
 onLocaleChange(() => {
   signatures = {};
-  if (authenticated) { render(); if (accessData) renderAccess(accessData); }
+  if (authenticated) { render(); connectionHealth(snapshotConnected); if (accessData) renderAccess(accessData); }
   updateTaskCount(); updatePlanCount();
   if (terminalStatusPresentation) {
     const { message, kind, authored } = terminalStatusPresentation;

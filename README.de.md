@@ -33,6 +33,8 @@ Der optionale [Workflow für Grafiken](docs/VISUAL_ASSETS.md) speichert freigege
 
 Die optionale [Projekteinführung](docs/PROJECT_ONBOARDING.md) erklärt ausgewählten Quellcode und schlägt eine Übung vor. [Ergänzende Prüfungen](docs/LEARNHARNESS_ADOPTION.md) kontrollieren Architekturgrenzen und die Aktualität gespeicherter Kontextmessungen.
 
+Der optionale [Ablauf zur Oberflächenprüfung](docs/APP_INTERFACE_REVIEW.md) verbessert Arbeitsansichten mit konsistenten Daten, klaren Zuständen und begrenzten Browserprüfungen.
+
 ## Einstieg
 
 - **Fortschritt und begrenzte Wiederholungen sehen?** Nutzen Sie die [Aufgabenkonsole](docs/CONSOLE.md) (englische Anleitung).

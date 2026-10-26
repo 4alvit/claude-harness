@@ -33,6 +33,8 @@ Optional [visual assets](docs/VISUAL_ASSETS.md) keep approved styling and check 
 
 Optional [project onboarding](docs/PROJECT_ONBOARDING.md) explains selected source and proposes one exercise. [Learning-inspired checks](docs/LEARNHARNESS_ADOPTION.md) cover architecture boundaries and retained context-usage freshness.
 
+Use the optional [interface review workflow](docs/APP_INTERFACE_REVIEW.md) to improve working screens with consistent data, clear states and bounded browser checks.
+
 ## Start here
 
 - **Want to see progress and bounded retries?** Use the [terminal console](docs/CONSOLE.md).
