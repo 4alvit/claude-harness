@@ -19,6 +19,8 @@ profile, limits, and run evidence are supplied together.
 
 ## Available packs
 
+- [project-onboarding](../skills/project-onboarding/SKILL.md): a bounded source-backed lesson and exercise, selected only for learning. See [invocation and limits](PROJECT_ONBOARDING.md).
+
 - [repository-research](../skills/repository-research/SKILL.md): inspect existing
   code, dependencies and tests before proposing reuse, extension or new code.
   Its [read-only recipe](RESEARCH_WORKFLOWS.md) works with both backends.
