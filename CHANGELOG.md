@@ -6,6 +6,12 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — stable desktop policy fixtures
+
+- Keep the synthetic client open until expected replies arrive, instead of
+  accidentally starting transport shutdown during native startup. Preserve
+  production deadlines and add a delayed-start regression.
+
 ## Unreleased — dependency compatibility updates
 
 - Update optional test/runtime pins to Pillow 13.0.0 and pypdf 6.21.2, and the
