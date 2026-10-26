@@ -7,6 +7,7 @@ Claude Harness coordinates bounded CLI tasks with retained evidence and
 independent review. Start with the route that matches your machine, then add
 only the capabilities your tasks need.
 
+- [Visual assets](../VISUAL_ASSETS.md): approved styling, SVG checks and [optional cloud jobs](../HIGGSFIELD.md).
 - [Getting started](Getting-started.md): native Claude, FCC and first checks.
 - [Architecture](Architecture.md): control surfaces, execution routes and diagrams.
 - [Process and results](Process-and-results.md): an end-to-end delivery example and measured UI payloads.
