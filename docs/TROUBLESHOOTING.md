@@ -914,6 +914,39 @@ permission failure. The relevant subsystem guides contain targeted recovery:
 Do not rerun installers, reset permissions or add a broader profile on every
 failure. Repair the specific dependency, then repeat a scoped observable task.
 
+## Source requirements are patched but the runtime is not
+
+Updating Git or a lockfile does not replace packages already installed, and
+updating packages does not replace modules already loaded by a running process.
+Treat source revision, selected interpreter and running process as three separate
+checks. An older environment may pass ordinary functional tests while still
+matching published security advisory ranges.
+
+For the artifact adapter, inspect `artifacts/artifacts-mcp check` using the
+intended `HARNESS_ARTIFACT_PYTHON`. Compare its executable and dependency report
+with the selected profile's `mcpServers.artifacts` command and environment.
+The reviewed baseline is Pillow 13.0.0 and pypdf 6.21.2; missing, older or
+unrecognized versions cannot establish compatibility. Initialization and tool
+discovery do not establish document-processing readiness. The stdlib diagram
+tool does not parse documents or images.
+
+Use an explicitly selected, application-owned patched environment if the
+default Codex bundle is older. Do not patch the Codex bundle or remove the
+version guard. Persist the expanded interpreter path in the generated artifact
+profiles and the intended parent environment, then repeat diagnostics and a
+small synthetic document task. See [installation](INSTALLATION.md#artifacts-research-and-services).
+
+For a shared FCC environment, identify and drain all consumers before replacing
+packages. Preserve its exact pre-upgrade contents for recovery and label any
+known vulnerable versions in the restore notes. Validate dependencies, restart
+the stopped consumers, and repeat a bounded functional check. Do not count a
+healthy HTTP endpoint as proof that a different artifact interpreter was used.
+
+The optional ARTEMIS helper has its own pinned upstream lock and interpreter.
+Changing the main FCC environment does not patch it; a changed version constant
+alone does not update its lock. Review and qualify that environment separately
+before using it. No hardware probe is needed to compare installed versions.
+
 ## Collect diagnostics without publishing private state
 
 Keep full evidence local. A useful issue or PR can include the Git revision,

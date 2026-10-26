@@ -1,5 +1,61 @@
 # Validation records
 
+## 2026-10-25 — dependency source and installed-runtime audit
+
+A read-only advisory review distinguished repository pins from the selected
+interpreter. The source requires Pillow 13.0.0 and pypdf 6.21.2, while the
+existing shared FCC environment had Pillow 12.3.0 / pypdf 6.19.0 and the default
+bundled artifact environment had Pillow 12.3.0 / pypdf 6.10.0. Those versions
+match fetched advisory ranges. Version matches do not establish that every
+vulnerability is reachable on this platform. Passing earlier ordinary PDF/PNG
+fixtures did not establish that those environments were patched.
+
+The artifact adapter now reports a single reviewed minimum-version policy and
+checks it before document/image work in both the server and worker. Protocol
+initialization, discovery and the stdlib SVG path remain available. The doctor
+uses the selected profile's command and environment for both the diagnostic
+and MCP handshake. Seventy focused tests passed with the prepared application
+runtime, including real synthetic documents, blocked old metadata, explicit
+interpreter selection, native behavior and inherited client environments.
+Preparation and source checks do not mean running services have been migrated.
+
+REA's explicit Zod 4.6.6 override was verified against official npm metadata and
+SHA-512 integrity. REA 6.7.0, Ajv 8.20.0 and fast-uri 3.1.9 remain unchanged.
+A clean offline Zod-only install and a complete-lock dry-run passed; this is not
+a claim of a fresh full REA installation. The actual MCP SDK validator compiled
+all 414 input/output schemas and accepted all 217 supplied ordinary examples
+before and after the change. Independent comparison of the 207-tool catalog
+found only nullable primitive union serialization, generated output-schema
+identifiers, and 24 timestamp patterns changing to require explicit seconds.
+The eight affected input fields belong to `compare_web_captures`; ordinary
+upstream producers include seconds. The reviewed catalog hash was updated
+only after this comparison. All names, descriptions and six prompt templates
+were retained. Three real protocol tests passed with the new contract; these
+read metadata/prompts and do not establish target-analysis or engine acceptance.
+
+
+## 2026-10-25 — optional ARTEMIS decoder overlay qualification
+
+The pinned upstream ARTEMIS lock contains Pillow 12.3.0. The managed installer
+now requires a separately supplied, reviewed Pillow 13.0.0 CPython 3.12 wheel.
+Its filename, size, SHA-256 and host compatibility are checked before state
+creation or an existing installation is changed. The upstream lock hash is
+checked around the unchanged frozen sync and the offline, no-dependency wheel
+overlay. The receipt records both identities; managed launch checks actual
+installed versions, while direct adapter entry points also reject old Pillow
+before target configuration or screenshot transport access.
+
+The lifecycle, MCP, protocol, targeting and helper-runner modules passed
+**108 tests with zero skips** on the prepared application runtime. A separate
+CPython 3.12.14 arm64 environment installed the official wheel offline with
+hash verification; **eight real PNG/runtime tests passed**, and the native
+extension was confirmed as Mach-O arm64. Independent review found and fixed
+wrong-host wheel acceptance before mutation; **seven additional targeted
+checks passed with site-packages disabled**. Unknown OS/libc versions are
+conservatively rejected. These results do not claim an actual managed ARTEMIS
+installation, Linux wheel execution, helper deployment or device acceptance.
+The separate running pilot and all devices were left untouched.
+
 ## 2026-10-25 — desktop policy fixture lifecycle correction
 
 The full suite at `7a23aeefa949e9e16a80034ce971bcf2f9b8b09e` ran 2,555 tests
