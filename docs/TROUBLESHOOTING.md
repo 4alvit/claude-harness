@@ -922,9 +922,11 @@ Treat source revision, selected interpreter and running process as three separat
 checks. An older environment may pass ordinary functional tests while still
 matching published security advisory ranges.
 
-For the artifact adapter, inspect `artifacts/artifacts-mcp check` using the
-intended `HARNESS_ARTIFACT_PYTHON`. Compare its executable and dependency report
-with the selected profile's `mcpServers.artifacts` command and environment.
+For the artifact adapter's FCC wrapper, inspect `artifacts/artifacts-mcp check`
+using the intended `HARNESS_ARTIFACT_PYTHON`. Generated native profiles invoke
+Python directly: use their `mcpServers.artifacts.command` with
+`artifacts/artifacts_mcp.py check` from the checkout. Compare the executable and
+dependency report with the selected profile's command and environment.
 The reviewed baseline is Pillow 13.0.0 and pypdf 6.21.2; missing, older or
 unrecognized versions cannot establish compatibility. Initialization and tool
 discovery do not establish document-processing readiness. The stdlib diagram
@@ -932,9 +934,11 @@ tool does not parse documents or images.
 
 Use an explicitly selected, application-owned patched environment if the
 default Codex bundle is older. Do not patch the Codex bundle or remove the
-version guard. Persist the expanded interpreter path in the generated artifact
-profiles and the intended parent environment, then repeat diagnostics and a
-small synthetic document task. See [installation](INSTALLATION.md#artifacts-research-and-services).
+version guard. Persist the expanded interpreter path in the FCC wrapper's
+environment or the native profile's direct Python command. Changing only the
+wrapper variable cannot repair a native command. Start fresh artifact workers,
+then repeat diagnostics and a small synthetic document task. See
+[installation](INSTALLATION.md#artifacts-research-and-services).
 
 For a shared FCC environment, identify and drain all consumers before replacing
 packages. Preserve its exact pre-upgrade contents for recovery and label any

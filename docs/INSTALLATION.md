@@ -312,8 +312,8 @@ task ownership does not survive every reconnect/reload. See
 
 ### Artifacts, research and services
 
-For artifacts, persist `HARNESS_ARTIFACT_PYTHON` with the absolute path of the
-qualified interpreter above. Otherwise the launcher defaults to the user's bundled Codex Python under
+For artifacts using the FCC wrapper, persist `HARNESS_ARTIFACT_PYTHON` with the
+absolute path of the qualified interpreter above. Otherwise that wrapper defaults to the user's bundled Codex Python under
 `~/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3`.
 That fallback is a location, not a guarantee of current dependencies. Do not
 modify Codex's bundled environment to repair Harness. Select a separate
@@ -323,12 +323,22 @@ operations reject versions below the reviewed Pillow 13.0.0 and pypdf 6.21.2
 baseline. Passing that baseline is not a claim that every dependency is free of
 vulnerabilities.
 
-For a durable worker-specific setting, set
+For a durable FCC worker-specific setting, set
 `mcpServers.artifacts.env.HARNESS_ARTIFACT_PYTHON` in each generated profile that
 contains artifacts (`mcp.artifacts.json` and `mcp.full.json`). Use the same
 absolute path in the parent MCP environment for diagnostics and direct CLI
-calls. JSON values must contain the expanded path, not `$HOME` or `~`. The
-doctor checks the selected profile's command and environment. Keep these local
+calls.
+
+Generated `claude-native` profiles invoke Python directly. Set
+`mcpServers.artifacts.command` in `mcp.artifacts.json` to the qualified
+interpreter and preserve the `artifacts/artifacts_mcp.py` script argument.
+Setting only `HARNESS_ARTIFACT_PYTHON` cannot change that direct command;
+native mode does not support `full`. From the checkout, check this runtime with
+`/absolute/path/to/qualified/python artifacts/artifacts_mcp.py check`.
+
+JSON values must contain expanded paths, not `$HOME` or `~`. The doctor checks
+the selected profile's command and environment; start fresh artifact workers
+to load a changed runtime. Keep these local
 configuration files private; record and reapply this deliberate override if
 setup regenerates them. Do not regenerate an existing coordinator pool to
 change the artifact interpreter.
@@ -451,8 +461,9 @@ Inventory all persisted selectors; changing a shell export alone is insufficient
 
 - Set `FCC_PYTHON` for the owned proxy and every FCC worker launcher. Reporting
   has its own `HARNESS_REPORTING_PYTHON` selector and must be reviewed too.
-- Set the artifact server's `HARNESS_ARTIFACT_PYTHON`. Generated evidence,
-  semantic and REA profiles may have an explicit Python `command`; review those
+- Select the artifact interpreter through its wrapper's `HARNESS_ARTIFACT_PYTHON`
+  or its direct Python `command`, as described above. Generated evidence,
+  semantic and REA profiles may also have an explicit Python `command`; review those
   commands and the corresponding entries in `mcp.full.json` individually.
 - Workbench provider jobs inherit a deliberately small environment. Put the
   intended selectors in the explicit `providers.fcc.env` and
