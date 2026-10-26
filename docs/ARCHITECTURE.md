@@ -39,6 +39,12 @@ installations. Workbench is not required for stdio delegation. See
 [operations/runtime](OPERATIONS_AND_RUNTIME.md), [coordinator](COORDINATOR.md)
 and [Workbench](WORKBENCH.md).
 
+## Optional existing-browser adapter
+
+The [Browsentic integration](BROWSENTIC.md) adds a separate, explicitly selected profile. The Python adapter filters the upstream MCP catalog to seven text tools, bounds requests/results and closes an ambiguous session without replaying mutations. The existing desktop lock coordinates harness workers; independent upstream clients and human actions remain outside that lock. The upstream side panel is a separate controller, not a Workbench job interface. No frontend bundle or ordinary worker context is enlarged.
+
+![Optional adapter and evidence boundaries](assets/browsentic-flow.svg)
+
 ## Execution and model identity
 
 Native Claude uses the installed Claude CLI and the installation's selected
