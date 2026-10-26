@@ -385,6 +385,16 @@ still advance the durable delivery cursor. The policy applies to newly completed
 factory reviews; historical completions and already queued outbox text are not
 rewritten, and complete results remain available locally.
 
+The aggregate GitHub inventory notice also excludes routine workflow changes:
+successful, neutral, cancelled and skipped completions, and valid pending/running
+states, do not trigger or occupy its Telegram summary. Full events, counts and
+snapshots remain in the local audit report. A clean initial baseline is quiet;
+initial failed or unknown workflows, scanning findings and Renovate candidates
+still notify. Unknown or inconsistent states, observation errors and maintenance
+actions retain their notification handling. Requested social changes and issue
+status changes (including closure), PR changes and scanning changes remain
+visible. This filter changes neither the inventory nor the retry/cursor rules.
+
 Evidence is limited to 512 KiB per
 repository. This is a bounded first assessment rather than an exhaustive audit.
 Inspect the retained report before creating a scoped implementation/review

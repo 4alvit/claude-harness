@@ -35,6 +35,7 @@ class FakeClient:
         self.branch_protected = False
         self.other_pulls = []
         self.issues = []
+        self.runs = []
         self.followers = [{"login": "alice"}]
         self.repo = {"full_name": REPO, "archived": False, "private": True, "default_branch": "main", "forks_count": 0, "stargazers_count": 3}
 
@@ -48,7 +49,7 @@ class FakeClient:
         if endpoint == "users/owner":
             return {"type": "User"}
         if endpoint.endswith("/actions/runs?per_page=100"):
-            return {"workflow_runs": []}
+            return {"workflow_runs": deepcopy(self.runs)}
         if endpoint.endswith("/pulls/1"):
             return deepcopy(self.pull)
         if endpoint == "repos/owner/repo":
@@ -125,7 +126,7 @@ class GitHubMaintenanceTests(unittest.TestCase):
         self.assertFalse([x for x in self.client.calls if x[1] != "GET"])
 
     def test_repeat_only_reports_actual_changes(self):
-        self.assertTrue(self.run_task()["notify"])
+        self.assertFalse(self.run_task()["notify"])
         unchanged = self.run_task()
         self.assertEqual([], unchanged["events"])
         self.assertFalse(unchanged["notify"])
@@ -135,6 +136,109 @@ class GitHubMaintenanceTests(unittest.TestCase):
         self.assertTrue(result["notify"])
         self.assertEqual({"stars_changed", "new_follower"}, {x["kind"] for x in result["events"]})
         self.assertEqual([], self.run_task()["events"])
+
+    @staticmethod
+    def workflow(identifier, status="completed", conclusion="success", workflow_id=1):
+        return {"id": identifier, "workflow_id": workflow_id, "name": "CI " + str(identifier),
+                "head_branch": "main", "head_sha": str(identifier).zfill(40),
+                "status": status, "conclusion": conclusion, "run_attempt": 1,
+                "html_url": "https://github.com/owner/repo/actions/runs/" + str(identifier)}
+
+    def test_routine_workflow_changes_are_quiet_but_keep_full_local_evidence(self):
+        self.client.runs = [self.workflow(1)]
+        self.assertFalse(self.run_task()["notify"])
+        states = [("completed", value) for value in ("success", "neutral", "cancelled", "skipped")]
+        states += [(value, None) for value in ("queued", "in_progress", "waiting", "pending", "requested")]
+        for identifier, (status, conclusion) in enumerate(states, 2):
+            with self.subTest(status=status, conclusion=conclusion):
+                self.client.runs = [self.workflow(identifier, status, conclusion)]
+                report = self.run_task()
+                self.assertFalse(report["notify"])
+                self.assertEqual(len(report["events"]), 1)
+                self.assertEqual(report["events"][0]["id"], identifier)
+                self.assertEqual(report["counts"]["events"], 1)
+                self.assertIn("1 changes;", report["summary"])
+                self.assertNotIn(self.client.runs[0]["html_url"], report["notification_text"])
+                saved = gh._load(self.directory / "report.json", {})
+                self.assertEqual(saved["events"], report["events"])
+                snapshot = gh._load(self.directory / "snapshot.json", {})
+                self.assertEqual(snapshot["repositories"][REPO]["latest_runs"]["1:main"]["id"], identifier)
+
+    def test_failed_unknown_and_inconsistent_workflow_changes_stay_visible(self):
+        self.run_task()
+        states = [("completed", value) for value in ("failure", "timed_out", "startup_failure", "action_required", None)]
+        states += [("unknown", None), ("in_progress", "failure")]
+        for identifier, (status, conclusion) in enumerate(states, 1):
+            with self.subTest(status=status, conclusion=conclusion):
+                self.client.runs = [self.workflow(identifier, status, conclusion)]
+                report = self.run_task()
+                self.assertTrue(report["notify"])
+                self.assertIn(self.client.runs[0]["html_url"], report["notification_text"])
+
+    def test_mixed_workflow_notice_excludes_success_without_losing_failure(self):
+        self.run_task()
+        self.client.runs = [self.workflow(1), self.workflow(2, conclusion="failure", workflow_id=2)]
+        report = self.run_task()
+        self.assertTrue(report["notify"])
+        self.assertEqual(report["counts"]["events"], 2)
+        self.assertIn("2 changes;", report["summary"])
+        self.assertIn("1 relevant changes;", report["notification_text"])
+        self.assertNotIn(self.client.runs[0]["html_url"], report["notification_text"])
+        self.assertIn(self.client.runs[1]["html_url"], report["notification_text"])
+
+    def test_social_and_issue_changes_survive_many_routine_workflow_changes(self):
+        self.client.issues = [{"number": 1, "state": "open", "title": "fixture", "html_url": "https://github.com/owner/repo/issues/1"}]
+        self.run_task()
+        self.client.issues = []
+        self.client.runs = [self.workflow(i, workflow_id=i) for i in range(1, 26)]
+        self.client.repo["stargazers_count"] += 1
+        self.client.followers.append({"login": "bob"})
+        report = self.run_task()
+        self.assertTrue(report["notify"])
+        self.assertEqual(report["counts"]["events"], 28)
+        self.assertIn('"after": "closed"', report["notification_text"])
+        self.assertIn('"kind": "stars_changed"', report["notification_text"])
+        self.assertIn('"kind": "new_follower"', report["notification_text"])
+        self.assertNotIn('"kind": "workflow_changed"', report["notification_text"])
+
+    def test_clean_baseline_is_quiet_but_actionable_and_unknown_baselines_notify(self):
+        for label, run, pull, alert in [
+            ("clean", self.workflow(1), None, None),
+            ("failed", self.workflow(1, conclusion="failure"), None, None),
+            ("unknown", self.workflow(1, status="unknown", conclusion=None), None, None),
+            ("renovate", None, {**self.client.pull, "number": 1, "title": "Update dependency"}, None),
+            ("scanning", None, None, {"number": 1, "rule": {"id": "rule"}, "html_url": "https://github.com/owner/repo/security/code-scanning/1"}),
+        ]:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                client = FakeClient()
+                client.runs = [run] if run else []
+                original = client.pages
+                def pages(endpoint, **kwargs):
+                    if pull and endpoint.endswith("/pulls?state=open"):
+                        return [pull]
+                    if alert and endpoint.endswith("/code-scanning/alerts?state=open"):
+                        return [alert]
+                    return original(endpoint, **kwargs)
+                client.pages = pages
+                report = gh.run_maintenance(self.config, directory, client=client)
+                self.assertTrue(report["baseline"])
+                self.assertEqual(report["notify"], label != "clean")
+                if label == "unknown":
+                    self.assertIn("1 unclassified workflow states need review", report["notification_text"])
+                    self.assertNotIn("unclassified", report["summary"])
+
+    def test_nonworkflow_event_kinds_remain_visible(self):
+        self.run_task()
+        for kind in ("stars_changed", "forks_changed", "new_fork", "new_follower", "follower_removed",
+                     "issue_changed", "pull_request_changed", "code_scanning_opened",
+                     "code_scanning_no_longer_open", "future_event"):
+            with self.subTest(kind=kind):
+                event = {"kind": kind, "repository": REPO}
+                with mock.patch.object(gh, "diff_snapshots", return_value=[event]):
+                    report = self.run_task()
+                self.assertTrue(report["notify"])
+                self.assertEqual(report["events"], [event])
+                self.assertIn('"kind": "' + kind + '"', report["notification_text"])
 
     def test_missing_followers_preserves_baseline(self):
         self.run_task()
