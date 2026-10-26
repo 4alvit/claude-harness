@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="470" viewBox="0 0 1120 470" role="img" aria-labelledby="title desc">
+  <title id="title">Browser observation and one-time action cycle</title>
+  <desc id="desc">An authorized task selects full or compact observation. Local guards validate identity, context and the allowed operation before one dispatch. Bounded readiness leads to a new observation; independent checks establish the result. Uncertain dispatch is inspected, never automatically replayed.</desc>
+  <defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0 0L9 4.5L0 9" fill="#64748b"/></marker></defs>
+  <rect width="1120" height="470" rx="20" fill="#0f172a"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="36" y="48" font-size="26" font-weight="700" fill="#f8fafc">Smaller observations. Explicit action boundaries.</text>
+    <text x="36" y="78" font-size="16" fill="#cbd5e1">Existing tools and task scope · no new model service · acceptance stays independent</text>
+    <g stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#arrow)"><path d="M266 170H304"/><path d="M550 170H588"/><path d="M834 170H872"/><path d="M978 230V280H718V307"/><path d="M590 352H550"/></g>
+    <rect x="36" y="120" width="230" height="110" rx="12" fill="#164e63"/>
+    <rect x="306" y="120" width="244" height="110" rx="12" fill="#1e3a8a"/>
+    <rect x="590" y="120" width="244" height="110" rx="12" fill="#4c1d95"/>
+    <rect x="874" y="120" width="210" height="110" rx="12" fill="#065f46"/>
+    <rect x="590" y="310" width="260" height="100" rx="12" fill="#164e63"/>
+    <rect x="306" y="310" width="244" height="100" rx="12" fill="#065f46"/>
+    <g font-size="19" font-weight="650" fill="#f8fafc"><text x="54" y="153">Observe</text><text x="324" y="153">Validate locally</text><text x="608" y="153">Dispatch once</text><text x="892" y="153">Wait briefly</text><text x="608" y="341">Observe the result</text><text x="324" y="341">Verify independently</text></g>
+    <g font-size="15" fill="#e2e8f0"><text x="54" y="184">Full reading or viewport</text><text x="54" y="207">Bounded text and targets</text><text x="324" y="184">Identity, context, operation</text><text x="324" y="207">Visible and uncovered</text><text x="608" y="184">Consume the snapshot</text><text x="608" y="207">Preserve the receipt</text><text x="892" y="184">Widget readiness</text><text x="892" y="207">Report timeout honestly</text><text x="608" y="370">Fresh state and evidence</text><text x="608" y="392">Never infer success from DONE</text><text x="324" y="370">Check every task condition</text><text x="324" y="392">Record remaining unknowns</text></g>
+    <text x="36" y="451" font-size="16" fill="#fbbf24">Uncertain dispatch → inspect existing state; do not automatically replay the action.</text>
+  </g>
+</svg>

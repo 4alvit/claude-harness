@@ -1,0 +1,142 @@
+--- a/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/HierarchyDumper.java
++++ b/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/HierarchyDumper.java
+@@ -1,3 +1,5 @@
++// Modified by the Claude Harness project on 2026-10-18.
++// Changes: strict input-focus selection and revalidation before text actions.
+ package com.artemis.helper;
+
+ import android.accessibilityservice.AccessibilityService;
+@@ -20,6 +22,7 @@
+ import java.util.Collections;
+ import java.util.Comparator;
+ import java.util.HashSet;
++import java.util.IdentityHashMap;
+ import java.util.List;
+ import java.util.Map;
+ import java.util.Set;
+@@ -778,55 +781,48 @@
+     }
+
+     /**
+-     * Finds the currently focused or editable input node for text entry.
+-     * Window roots are enumerated once and recycled; only the returned node stays alive.
++     * Returns a unique safe input focus, never a first-editable fallback.
++     * An additional focused node (including an IME root) is ambiguous even if
++     * it is not editable. Callers must still bind the intended package/window.
+      */
+     public static AccessibilityNodeInfo findInputNode(AccessibilityService service) {
+         List<RawRootEntry> roots = getActiveRawRoots(service);
+-        AccessibilityNodeInfo found = null;
++        Set<AccessibilityNodeInfo> owned = Collections.newSetFromMap(new IdentityHashMap<>());
++        for (RawRootEntry entry : roots) owned.add(entry.root);
++        AccessibilityNodeInfo candidate = null;
++        AccessibilityNodeInfo returned = null;
+         try {
+             for (RawRootEntry entry : roots) {
+-                try {
+-                    AccessibilityNodeInfo focused = entry.root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+-                    if (focused != null) {
+-                        found = focused;
+-                        return found;
+-                    }
+-                } catch (Throwable ignored) {}
+-            }
+-            for (RawRootEntry entry : roots) {
+-                AccessibilityNodeInfo editable = findFirstEditable(entry.root, 0);
+-                if (editable != null) {
+-                    found = editable;
+-                    return found;
+-                }
+-            }
++                AccessibilityNodeInfo focused = entry.root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
++                if (focused == null) continue;
++                owned.add(focused);
++                if (candidate != null) return null;
++                candidate = focused;
++            }
++            if (candidate == null || !candidate.refresh() || !isSafeTextInput(candidate)) {
++                return null;
++            }
++            returned = candidate;
++            return returned;
++        } catch (RuntimeException unavailable) {
+             return null;
+         } finally {
+-            for (RawRootEntry entry : roots) {
+-                if (entry.root != found) {
+-                    safeRecycle(entry.root);
+-                }
+-            }
+-        }
+-    }
+-
+-    private static AccessibilityNodeInfo findFirstEditable(AccessibilityNodeInfo node, int depth) {
+-        if (node == null || depth > MAX_DEPTH) return null;
+-        try {
+-            if (node.isEditable() && node.isFocusable() && node.isEnabled() && node.isVisibleToUser()) {
+-                return node;
+-            }
+-            int count = node.getChildCount();
+-            for (int i = 0; i < count; i++) {
+-                AccessibilityNodeInfo child = childOf(node, i);
+-                if (child != null) {
+-                    AccessibilityNodeInfo res = findFirstEditable(child, depth + 1);
+-                    if (res != null) return res;
+-                    safeRecycle(child);
+-                }
+-            }
+-        } catch (Throwable ignored) {}
+-        return null;
++            for (AccessibilityNodeInfo node : owned) {
++                if (node != returned) safeRecycle(node);
++            }
++        }
++    }
++
++    static boolean isSafeTextInput(AccessibilityNodeInfo node) {
++        if (node == null || !node.isFocused() || !node.isEditable()
++                || !node.isEnabled() || !node.isVisibleToUser()) {
++            return false;
++        }
++        for (AccessibilityNodeInfo.AccessibilityAction action : node.getActionList()) {
++            if (action != null && action.getId() == AccessibilityNodeInfo.ACTION_SET_TEXT) {
++                return true;
++            }
++        }
++        return false;
+     }
+ }
+--- a/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/GestureController.java
++++ b/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/GestureController.java
+@@ -1,3 +1,5 @@
++// Modified by the Claude Harness project on 2026-10-18.
++// Changes: strict input-focus selection and revalidation before text actions.
+ package com.artemis.helper;
+
+ import android.accessibilityservice.AccessibilityService;
+@@ -72,7 +74,7 @@
+     }
+
+     /**
+-     * Sets (or, with {@code append}, extends) the text of the focused / first editable field.
++     * Sets (or, with {@code append}, extends) a unique safe focused input field.
+      * ACTION_SET_TEXT replaces the whole content; appending mirrors what typing through an
+      * IME does, which is the contract the host's send_text has always had.
+      */
+@@ -98,7 +100,15 @@
+             }
+             Bundle args = new Bundle();
+             args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
+-            return inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
++            // Re-evaluate all input focuses after constructing the value. A changed
++            // focus must refuse the action, never redirect it to a different field.
++            AccessibilityNodeInfo current = HierarchyDumper.findInputNode(service);
++            try {
++                if (current == null || !inputNode.equals(current)) return false;
++                return current.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
++            } finally {
++                if (current != null && current != inputNode) HierarchyDumper.safeRecycle(current);
++            }
+         } catch (Throwable t) {
+             Log.w(TAG, "performAction ACTION_SET_TEXT failed", t);
+             return false;

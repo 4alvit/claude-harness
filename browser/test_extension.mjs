@@ -9,7 +9,7 @@ function fixture() {
   const events = [];
   const chrome = {
     storage: {session: {get: async () => structuredClone(state), set: async next => {state = structuredClone(next);}}},
-    runtime: {getManifest: () => ({version: "1.1.0"})},
+    runtime: {getManifest: () => ({version: "1.2.0"})},
     permissions: {getAll: async () => ({origins: []})},
     tabs: {
       get: async id => { if (!tabs.has(id)) throw Error("No tab"); return {...tabs.get(id)}; },
@@ -42,10 +42,12 @@ assert.throws(() => sessionId("__proto__"));
 
 const f = fixture();
 const status = await f.act("browser_status");
-assert.equal(status.extensionVersion, "1.1.0");
+assert.equal(status.extensionVersion, "1.2.0");
 assert.deepEqual(status.availableTools, [...TOOLS].sort());
 assert.equal(status.capabilities.formSubmit, true);
 assert.equal(status.capabilities.trustedKeyboard, false);
+assert.equal(status.capabilities.interactiveSnapshot, true);
+assert.equal(status.capabilities.autocompleteReadiness, true);
 await assert.rejects(f.act("browser_close", {tabId:1}), /not owned/);
 await assert.rejects(f.act("browser_open", {url:"https://example.com"}, "task-a", "observe"), /Observe/);
 assert.equal(f.events.length, 0, "denials occur before UI mutations");
@@ -103,6 +105,45 @@ await assert.rejects(cancel.controller.act("browser_open", {url:"https://example
 assert.equal(cancel.events.length, 1, "cancellation after create prevents later group mutations");
 assert.equal((await cancel.controller.readState()).owners[10], "task", "partial new tab ownership retained for recovery");
 assert.equal(pageOperation("browser_click", {}, Date.now()-1).error.includes("expired"), true);
+
+// Readiness retries only snapshots, remains bounded and obeys cancellation.
+const ready = fixture();
+const readyTab = await ready.act("browser_open", {url:"https://fixture.test"});
+const scripts = [];
+let polls = 0, neverReady = false, cancelRead = false;
+ready.chrome.scripting.executeScript = async request => {
+  scripts.push(request.args);
+  const [method, args] = request.args;
+  if (method === "browser_fill") return [{result:{dispatched:true, _readinessToken:"private-token"}}];
+  assert.equal(request.world, "ISOLATED");
+  if (args._readinessToken) {
+    polls++;
+    if (cancelRead) cancelled = true;
+    const status = args._readinessTimeout ? "timeout" : neverReady || polls < 3 ? "waiting" : "ready";
+    return [{result:{...(status === "waiting" ? {} : {snapshotId:"ready-snapshot"}), readiness:{condition:"autocomplete_options",status}}}];
+  }
+  return [{result:{snapshotId:"plain-snapshot",readiness:{condition:null,status:"not_applicable"}}}];
+};
+const fillArgs = {tabId:readyTab.id,snapshotId:"observed",elementId:"e1",value:"query"};
+assert(!Object.hasOwn(await ready.act("browser_fill", fillArgs), "_readinessToken"));
+const readyResult = await ready.act("browser_snapshot", {tabId:readyTab.id,mode:"interactive"});
+assert.equal(readyResult.readiness.status, "ready");
+assert(readyResult.readiness.waitedMs >= 25);
+assert.equal(scripts.filter(args => args[0] === "browser_fill").length, 1, "observation never replays fill");
+const plain = await ready.act("browser_snapshot", {tabId:readyTab.id});
+assert.equal(plain.readiness.status, "not_applicable"); assert.equal(plain.readiness.waitedMs, 0);
+await ready.act("browser_fill", fillArgs); neverReady = true;
+const timeoutResult = await ready.act("browser_snapshot", {tabId:readyTab.id});
+assert.equal(timeoutResult.readiness.status, "timeout");
+assert(timeoutResult.readiness.waitedMs >= 200 && timeoutResult.readiness.waitedMs < 3000);
+assert(scripts.filter(args => args[0] === "browser_snapshot").length < 20, "bounded polling must terminate");
+await ready.act("browser_fill", fillArgs); cancelRead = true; cancelled = false;
+const beforeCancel = scripts.length;
+await assert.rejects(ready.controller.act("browser_snapshot", {tabId:readyTab.id}, "task-a", "control", check), /cancelled/);
+assert.equal(scripts.length, beforeCancel + 1, "cancelled wait performs no further page evaluation");
+cancelRead = false; neverReady = false;
+assert.equal((await ready.act("browser_snapshot", {tabId:readyTab.id})).readiness.status, "ready", "read-only cancellation preserves pending readiness");
+await assert.rejects(ready.act("browser_snapshot", {tabId:readyTab.id,mode:"invalid"}), /mode/);
 
 // DOM fingerprint regression: same node reused with a different field label.
 const input = {tagName:"INPUT", type:"text", labels:[{innerText:"Old purpose"}], innerText:"", disabled:false, readOnly:false, isConnected:true,

@@ -20,6 +20,30 @@ import tool_capabilities as capabilities
 
 
 class CapabilityTests(unittest.TestCase):
+    def test_mobile_scope_is_optional_and_hierarchy_can_use_a_text_model(self):
+        runner = runpy.run_path(str(ROOT / 'bin/harness'))
+        setup = runpy.run_path(str(ROOT / 'bin/setup'))
+        import execution_backend
+        for profile in ('mobile', 'mobile-observe'):
+            self.assertIn(profile, execution_backend.NATIVE_PROFILES)
+            self.assertNotIn(profile, setup['DEFAULT_PROFILES'])
+            hierarchy = ['mcp__artemis__get_ui_hierarchy']
+            required = capabilities.requirements(profile, hierarchy)
+            self.assertFalse(required['requires_image'])
+            self.assertFalse(required['desktop_lock'])
+            self.assertEqual(capabilities.allowed_modes(profile, hierarchy), ['read', 'act'])
+            self.assertEqual(model_policy.select_model(None, profile, offline=True,
+                             require_image=False)['alias'], 'north')
+        self.assertEqual(len(runner['permitted_tools']('mobile')), 13)
+        self.assertEqual(set(runner['permitted_tools']('mobile-observe')),
+                         {'mcp__artemis__get_ui_hierarchy', 'mcp__artemis__take_screenshot'})
+        self.assertTrue(capabilities.requirements('mobile', ['mcp__artemis__take_screenshot'])['requires_image'])
+        self.assertNotIn('read', capabilities.allowed_modes('mobile', ['mcp__artemis__tap']))
+        self.assertNotIn('artemis', setup['configurations']('fcc')['mcp.full.json'])
+        self.assertFalse(any('artemis' in tool for tool in runner['permitted_tools']('full')))
+        with self.assertRaises(ValueError):
+            runner['selected_tools']('mobile-observe', 'mcp__artemis__tap')
+
     def test_evidence_profile_is_text_only_and_does_not_expand_other_runs(self):
         selected = ['mcp__evidence__evidence_index', 'mcp__evidence__evidence_search', 'mcp__evidence__evidence_read']
         requirements = capabilities.requirements('evidence', selected)

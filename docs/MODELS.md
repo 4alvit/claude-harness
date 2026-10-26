@@ -5,11 +5,21 @@ must exist in a recent public catalog, advertise the required capabilities, and
 have exactly zero for **every** advertised price. No configured FCC fallback is
 retained. A failure never causes the harness to switch models or replay the task.
 
+For an offer that is free only until a particular date, see
+[temporary model routes](TEMPORARY_MODEL_ROUTES.md). A promotion needs separate
+price, expiry and compatibility review; refreshing the catalog does not
+automatically add a new ID or install an expiring preference.
+
 An explicit `--backend fcc --model local` instead uses the optional pinned
 Qwen3-Coder model through a separate Ollama-backed proxy on port 18083.
 It validates local model metadata without fetching the OpenRouter catalog.
 See [local installation, selection and limits](LOCAL_MODELS.md). Native Claude
 uses its [own authentication and models](NATIVE_CLAUDE.md#authentication-and-model-selection).
+
+For discovery beyond the approved registry, use the separate
+[provider candidate catalog](PROVIDER_CANDIDATES.md). Its entries are unverified
+suggestions, not additional `--model` values. Importing a catalog does not change
+this route policy, its freshness checks or its exact-zero-price requirements.
 
 ## Choosing a model
 
@@ -68,10 +78,17 @@ bin/models list --offline
 ```
 
 A catalog is fresh for six hours. Missing, malformed or stale metadata triggers
-one bounded HTTPS fetch; if fetching fails, live inference is blocked. Metadata
-with a future timestamp is rejected. The proxy rechecks eligibility on each
-request, so a long run cannot keep relying on an expired launch-time snapshot.
+one bounded HTTPS fetch; if fetching fails, live inference is blocked. A retrieval
+timestamp more than 60 seconds in the future is rejected. The proxy rechecks
+eligibility on each request, so a long run cannot keep relying on an expired launch-time snapshot.
 Use `refresh` when an immediate recheck is needed.
+
+Both fresh catalogs and cached snapshots reject duplicate JSON fields,
+nonfinite numbers and numeric underflow to zero before checking prices. A
+nonzero literal such as `1e-999` cannot become a free price through float
+rounding. The cache must be a regular file and is read within the same 12 MiB
+limit as a fresh catalog; a FIFO cannot block catalog inspection. Invalid cached
+data triggers the one fresh fetch described above, not stale-data acceptance.
 
 Both `prompt` and `completion` prices are required. Every other published price
 must also be finite and exactly zero. Unknown, negative, nonzero, missing,
@@ -263,6 +280,13 @@ color PNG inside that result. A second request uses the alias `sonnet` and must
 return strict JSON with the correct nonce and, when requested, color. The same
 per-run model header governs both requests. Probe failures are recorded without
 raw response bodies; there is no fallback or repeated probe.
+Catalog, proxy-status and probe reads check both their byte bound and declared
+HTTP body length. A valid JSON prefix in a truncated body cannot establish a
+usable catalog or a passed probe; malformed chunk termination also fails.
+Duplicate fields, nonfinite numbers and invalid or excessive JSON nesting are
+rejected in proxy status and probe answers. If the first response is invalid,
+the second probe request is not sent. These checks do not turn socket timeouts
+into a hard deadline for every DNS, TLS or response-header operation.
 `bin/models` uses the installed FCC interpreter when available. Only probing
 needs FCC imports: it reads the existing local proxy authentication in memory,
 without migrating settings or printing credentials, and refuses redirects.

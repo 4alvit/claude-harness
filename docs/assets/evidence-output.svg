@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 470" role="img" aria-labelledby="title desc">
+<title id="title">Verified evidence payload comparison</title><desc id="desc">Complete reading: 105085 bytes in 13 calls. Focused lookup: 3237 bytes in 3 calls. Both verify the same line; only complete reading reads all source bytes. Offline fixture, not token measurement.</desc>
+<style>text{font-family:Arial,Helvetica,sans-serif;fill:#172b45}.title{font-size:30px;font-weight:700}.label{font-size:19px;font-weight:700}.detail{font-size:16px;fill:#40546c}.tick{font-size:14px;fill:#52647c}</style>
+<rect width="1200" height="470" rx="18" fill="#f8faff"/><rect width="1200" height="7" fill="#087f75"/>
+<text x="40" y="54" class="title">The same verified line, less returned data</text>
+<text x="40" y="88" class="detail">Offline comparison · 1,200-line multilingual source · 92,419 source bytes · 19 October 2026</text>
+<path d="M270.0 124V280" stroke="#dbe3ef"/><text x="270.0" y="308" text-anchor="middle" class="tick">0 kB</text>
+<path d="M455.0 124V280" stroke="#dbe3ef"/><text x="455.0" y="308" text-anchor="middle" class="tick">30 kB</text>
+<path d="M640.0 124V280" stroke="#dbe3ef"/><text x="640.0" y="308" text-anchor="middle" class="tick">60 kB</text>
+<path d="M825.0 124V280" stroke="#dbe3ef"/><text x="825.0" y="308" text-anchor="middle" class="tick">90 kB</text>
+<path d="M1010.0 124V280" stroke="#dbe3ef"/><text x="1010.0" y="308" text-anchor="middle" class="tick">120 kB</text>
+<text x="40" y="171" class="label">Complete reading</text><rect x="270" y="145" width="648.024" height="42" rx="5" fill="#175cd3"/><text x="933.024" y="172" class="label">105,085 B · 13 calls</text>
+<text x="40" y="256" class="label">Focused lookup</text><rect x="270" y="230" width="19.962" height="42" rx="5" fill="#087f75"/><text x="304.962" y="257" class="label">3,237 B · 3 calls</text>
+<text x="270" y="339" class="detail">Successful canonical JSON payload bytes; axis starts at zero.</text>
+<rect x="40" y="366" width="1120" height="78" rx="10" fill="#e8f8f4"/>
+<text x="60" y="394" class="label">Both satisfy the exact-line contract. Focused lookup is not a complete read.</text>
+<text x="60" y="423" class="detail">Excludes MCP framing, errors, other tools and provider history. No model tokens or quality measured.</text></svg>

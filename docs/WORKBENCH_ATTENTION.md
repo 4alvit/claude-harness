@@ -7,6 +7,10 @@ provider calls or frontend dependencies.
 
 ## Use the panel
 
+The [task progress view](WORKBENCH_TASK_FLOW.md) explains the observed execution
+stage and next action when you open a job, including a link to a blocking job.
+It keeps output observations separate from a worker's report and owner acceptance.
+
 Open Workbench and expand **Attention**. Review inspection/error items first,
 then completed jobs and plan proposals. Select an item to switch to its project
 and open the existing job or plan details. The **All workspaces** and current

@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "upstream": {
+    "repository": "https://github.com/google/artemis",
+    "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+    "license": "Apache-2.0",
+    "license_sha256": "4fde6a96f857a2b976714d620efc29ccb7209810a36992a5343bcfe0240b6826"
+  },
+  "patch": {
+    "file": "input-focus.patch",
+    "sha256": "4749c297c40fc3d8955092686da11e08ec72a1f497f44b25d759a56143aa37fa",
+    "source_files": [
+      {
+        "path": "packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/HierarchyDumper.java",
+        "upstream_sha256": "7b767da811a45d721334690f90542461b3b830dda583c3bd6218fc2c19e7aca3",
+        "patched_sha256": "7a81a9a8e20e2a38b785ddc37af92fb39fd0333813b5dc4dc846fde12a164b02"
+      },
+      {
+        "path": "packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/GestureController.java",
+        "upstream_sha256": "bac64080d683677e446e52330f320575bc4f19239f9c0238167032785a73c3e9",
+        "patched_sha256": "87985175bc2bade87298cda937a7ef6f0f4fb5f3b0995a54c3df112652d56de3"
+      }
+    ],
+    "behavioral_patch_sha256": "68d307f92b1ff759d5d816d5d978c1718a63faecfb55e02769a6eef6f1760960",
+    "modification_notice": "Each modified Java file begins with a prominent Claude Harness project modification notice dated 2026-10-18.",
+    "build_patch_sha256": "82bb36982ac30f8c0483a92b2f5ab7225de4d5b9f1fbbeea30cacf5eef2aae0d",
+    "serialization_note": "Four blank context lines omit the optional space marker for repository whitespace checks; git apply produces the exact previously built Java source."
+  },
+  "build": {
+    "script": "packages/artemis-accessibility-helper/build_apk.sh",
+    "script_sha256": "8d836a58b28be9dd8202d6ba44ef803d89e60d1e1643a3aee7ac14949d882c5e",
+    "jdk": "17.0.20.1",
+    "sdk_platform": 36,
+    "build_tools": "36.0.0",
+    "target_sdk": 35,
+    "gradle_build_exercised": false,
+    "byte_for_byte_reproducibility_claimed": false
+  },
+  "observed_artifact": {
+    "package": "com.artemis.helper",
+    "version_name": "1.2.0",
+    "version_code": 6,
+    "protocol_version": 2,
+    "apk_sha256": "fc4b4ef6b89211ca07d108e0c9cae67ac3b5469ec20f2f52ab619a8e6abf352f",
+    "apk_bytes": 33257,
+    "signing_certificate_sha256": "7b76b9a7d018130d9c6b752edab40c6cde27b15199853e954e3f7a0ae42b9dc4",
+    "original_bundled_apk_sha256": "133e373fe03615c251cd74b03a38539c844d09a074954bca2d2dde6684561969",
+    "signature_matches_original_bundled_apk": true
+  },
+  "validation": {
+    "full_source_build": "passed",
+    "signature_alignment_zip_checks": "passed",
+    "offline_java_fixture_cases": 23,
+    "offline_java_fixture_failures": 0,
+    "real_device_type_and_clear": "not_qualified",
+    "note": "The candidate input attempt was unconfirmed; its correlated helper log showed first-selector rejection before performAction. Subsequent observations remained empty. Successful physical typing and nonempty clearing are not qualified.",
+    "comments_only_delta_from_reviewed_behavior": "passed: removing the added leading notice from each file leaves exactly the previous reviewed Java bytes"
+  },
+  "compatibility": {
+    "command_server_changed": false,
+    "protocol_changed": false,
+    "permissions_changed": false,
+    "harness_focus_guard_changed": false,
+    "default_harness_runtime_pin_changed": false
+  },
+  "device_diagnostic": {
+    "separate_apk_sha256": "555583602bf4096e4a46fa037a6f62d81ceabd4f729d42ab52205a296c6d7c53",
+    "base_apk_sha256": "fc4b4ef6b89211ca07d108e0c9cae67ac3b5469ec20f2f52ab619a8e6abf352f",
+    "diagnostic_delta_sha256": "23e1e5cb17ab46e7550eccf0adb3ba645d51efb2218bda46381fb974da673a39",
+    "purpose": "Temporary authenticated dump observation with fixed scalar selector logs; no action dispatch.",
+    "observed": {
+      "roots": 1,
+      "find_focus_present": true,
+      "refresh_succeeded": true,
+      "refreshed_node_focused": false,
+      "selector_accepted": false,
+      "nearby_xml_focused_editable_nodes": 1
+    },
+    "interpretation": "The refreshed node failed the existing focus guard. XML and selection observations do not establish identical node identity or atomic state, or the underlying platform/application cause.",
+    "instrumentation_included_in_this_patch": false,
+    "physical_input_qualified": false
+  }
+}

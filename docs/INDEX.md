@@ -8,6 +8,9 @@ remain the worker's default guidance.
 
 ## Start here, diagrams and languages
 
+- [Application interface review](APP_INTERFACE_REVIEW.md): optional compact
+  workflow, Taste Skill adoption, Workbench state checks and visual verification.
+
 - [Workbench screenshots](screenshots/README.md): real UI, synthetic data, flat
   originals and a repeatable perspective rendering procedure.
 
@@ -37,14 +40,62 @@ remain the worker's default guidance.
   translated and untranslated content, README parity and contributor checks.
   [Language manifest](i18n/languages.json) lists maintained README/guide paths.
 
+- [ARTEMIS Android tools](ARTEMIS.md): explicit target configuration, observation and action profiles, lifecycle, bounded examples and troubleshooting.
+
+- [Optional Browsentic](BROWSENTIC.md): explicit native/FCC profile, direct npm installation, browser pairing, small tool catalog and timeout recovery.
+
 ## Install, operate and publish
+
+- [Bounded source audits](SOURCE_AUDITS.md): freeze selected tracked files,
+  prepare a read-only review with model fallback and independently check a
+  previous report against the same source hashes.
+- [Verified backup exclusions](INSTALLATION.md#step-2-disconnect-stop-and-back-up):
+  preserve operational state while identifying reproducible model and cache
+  copies that can safely be left out of an upgrade archive.
+
+- [Browser efficiency and action guards](BROWSER_EFFICIENCY.md): compact interaction snapshots, exact DOM identity, bounded readiness and verification limits.
+
+- [DeepSeek Harness adoption](DEEPSEEK_ADOPTION.md): verified repetition diagnostics, existing overlap and explicit boundaries.
+- [Optional dsh-pet companion](DSH_PET.md): source assessment, status semantics and a separately reviewed bridge proposal.
+- [Android mirroring with scrcpy](ANDROID_MIRRORING.md): pinned optional installation, explicit device selection, viewing and control.
+
+- [Task progress and next actions](WORKBENCH_TASK_FLOW.md): host-derived stages,
+  quiet observation, explicit review and the Harness Studio source assessment.
+
+- [Terminal console and automatic retries](CONSOLE.md): live stages, bounded
+  attempts, cancellation and a small review example.
+
+- [Source beta releases](RELEASES.md): reproducible archives, integrity checking,
+  explicit prerelease publication and the distinction from qualified releases.
+
+- [Provider candidates](PROVIDER_CANDIDATES.md): offline discovery, pinned source
+  updates, qualification gaps and a measured catalog inventory. Discovery does
+  not activate a model or change routing.
+
+- [Approved visual assets](VISUAL_ASSETS.md): local styling, selective invalidation and SVG checks.
+- [Optional Higgsfield jobs](HIGGSFIELD.md): explicit credit budgets and recovery without duplicate paid jobs.
+
+- [Optional Graphify source context](GRAPH_CONTEXT.md): source-checked graph
+  attachments, extraction provenance, bounded output and explicit coverage gaps.
 
 - [Routing observations and optional gateway](MODEL_ROUTING.md): bounded health
   reports, request/route provenance, isolated OmniRoute pilot, installation,
   comparison protocol and recovery without changing native/local defaults.
 
+- [Temporary model offers](TEMPORARY_MODEL_ROUTES.md): verify promotional
+  pricing and UTC expiry, qualify a route, configure a bounded routing lease
+  and preserve the baseline when temporary preference ends.
+
+- [Run liveness and bounded read-only retry](RUN_LIVENESS.md): optional output
+  watchdogs, verified local closure, one conserved budget and separate attempt
+  evidence.
+
+- [UnoRouter synthetic pilot](UNOROUTER_PILOT.md): optional catalog inspection,
+  exact model/group selection, zero-price preflight, private credential setup,
+  deterministic protocol probes and troubleshooting without default-route changes.
+
 - [Optional local FCC model](LOCAL_MODELS.md): pinned Apple Silicon Ollama,
-  Qwen3-Coder installation, Metal verification, offline routing, context limits,
+  registry installation or pinned local GGUF import/rollback, Metal verification, offline routing, context limits,
   model selection and troubleshooting.
 - [FCC configuration migration for local models](LOCAL_MODEL_FCC_MIGRATION.md):
   explicit schema 1 to 2 recovery, private backup, unchanged settings checks and
@@ -75,6 +126,9 @@ remain the worker's default guidance.
 - [Workbench attention](WORKBENCH_ATTENTION.md): cross-project review queue,
   observed wait reasons and output timing, durable failure-review notes, scope,
   upgrades and troubleshooting.
+- [Daily and weekly upstream review, 24 October 2026](UPSTREAM_REVIEW_2026_10_24.md): captured rankings, source comparisons, optional input budgets and bounded report correction hints.
+- [Weekly upstream review, 19 October 2026](UPSTREAM_REVIEW_2026_10_19.md): source-verified shortlist, adoption decisions and implementation limits.
+- [Evidence output efficiency](EVIDENCE_EFFICIENCY.md): verified byte accounting, an offline comparison and low-context task guidance.
 - [Upstream review, 12 October 2026](UPSTREAM_REVIEW_2026_10_12.md): today's
   source snapshot, FCC compatibility gaps, context-mode overlap and bounded
   follow-up experiments; separates proposals from installed capabilities.
@@ -98,6 +152,12 @@ remain the worker's default guidance.
 
 ## Coordinate and verify workers
 
+- [LearnHarness ideas](LEARNHARNESS_ADOPTION.md): architecture checks, usage freshness and explicit learning mode.
+- [Project onboarding](PROJECT_ONBOARDING.md): read-only lessons and practice with source evidence.
+
+- [Harness strategy experiments](HARNESS_EXPERIMENTS.md): fixed goals, bounded
+  native/FCC trials, an eligible baseline, explicit selection, learning review
+  and whole-experiment evaluation.
 - [Selected Odysseus ideas](ODYSSEUS_ADOPTION.md): independent implementation,
   architecture, context cost and installation boundaries.
 - [Finite campaign scheduler](CAMPAIGNS.md): native host CLI, persisted limits,
@@ -147,6 +207,8 @@ remain the worker's default guidance.
   persistence, context and independent acceptance.
 - [Durable code workflows](CODE_WORKFLOWS.md): immutable code candidates,
   bounded implementation/review/repair, host checks and restart recovery.
+- [Coordinator idle operation](COORDINATOR_PERFORMANCE.md): shared maintenance
+  ownership, safe stopping, strict runtime guards and repeatable CPU measurement.
 - [Coordinator API](COORDINATOR_API.md): exact fields/defaults/bounds, state
   machine, browser continuation, compact handoffs, event cursors, memory and recovery.
 - [Results](RESULTS.md): structured reports, process status and acceptance.
@@ -195,3 +257,5 @@ Private `.runs`, `.state`, `runs` and external `output` references in validation
 documents identify local historical evidence. They are not missing installation
 files and are not distributed by a Git clone. A checked source link or successful
 fixture run does not reproduce those live observations automatically.
+
+- [Recurring tasks and model fallback](RECURRING_TASKS.md): local timers, frozen analysis inputs, bounded retries and durable Telegram delivery.

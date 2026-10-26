@@ -7,6 +7,11 @@ The runner still inspects the CLI result event and process exit. Neither a tool
 receipt, a successful process exit, nor a worker's `succeeded` claim independently
 proves that the application task met its acceptance criteria.
 
+The opt-in [liveness and read-only retry controller](RUN_LIVENESS.md) retains
+every attempt separately. An existing report blocks automatic replay, even if
+the worker later fails to finish its farewell. Activity or successful local
+cleanup never upgrades a self-report to independent acceptance.
+
 ## Worker contract
 
 Finish all task actions and checks, then publish one report through `report_result`. Use these
@@ -53,6 +58,42 @@ again. The worker contract permits at most two validation-only corrections for
 between reporting attempts. Omit `next_action` when no next step is needed;
 empty strings and null remain invalid. A reporting error never justifies
 repeating an application mutation.
+
+### Bounded correction hints
+
+For recognized report-argument errors, the unsuccessful tool response also
+contains a compact `correction` object. For example, claiming success without
+observed evidence returns:
+
+```json
+{
+  "field": "/evidence",
+  "rule": "observed_evidence_required",
+  "scope": "report_arguments_only",
+  "repeat_task_actions": false,
+  "preserve_observed_facts": true
+}
+```
+
+`field` is a fixed schema path; the empty string means the whole report.
+`rule` names the failed condition, such as `required_fields`, `bounded_text_list`
+or `source_citation_schema`. These values never echo submitted property names,
+source text or model prose. They are hints for the existing limited correction
+attempts, not a new automatic retry loop or additional permission.
+
+Preserve the observations while correcting their representation. If evidence
+was not obtained, choose an accurate non-success outcome; do not invent
+evidence. If blockers remain, do not remove them to make `succeeded` validate.
+Only arguments change between these attempts; task actions are not replayed.
+
+Missing required evidence claims receive a field hint, but receipt integrity,
+context identity and existing-report errors do not. A missing hint is not
+permission to keep retrying. Successful responses and report schemas are
+unchanged, so the extra metadata consumes context only on an applicable error.
+It improves error localization; it does not establish that a model will repair
+its report, or that a valid report is factually correct. The guidance flags are
+not an enforcement mechanism for revised prose or otherwise permitted tool
+calls; existing host acceptance and tool permissions still govern those checks.
 
 ## Runner behavior and review
 

@@ -75,6 +75,109 @@ if 'late-exit' in task:
 '''
 
 
+class EvidenceReadTests(unittest.TestCase):
+    def test_reader_enforces_utf8_byte_limit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "evidence.json"
+            raw = '{"text":"é"}'.encode("utf-8")
+            path.write_bytes(raw)
+            self.assertEqual(jobs._read_json(path, len(raw)), {"text": "é"})
+            with self.assertRaisesRegex(ValueError, "bounded regular evidence"):
+                jobs._read_json(path, len(raw) - 1)
+
+    def test_reader_rejects_growth_after_descriptor_validation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "evidence.json"
+            path.write_text("{}")
+            original_fstat = os.fstat
+            changed = False
+
+            def grow_after_stat(fd):
+                nonlocal changed
+                value = original_fstat(fd)
+                if not changed:
+                    changed = True
+                    path.write_text(json.dumps({"text": "x" * 4096}))
+                return value
+
+            with mock.patch.object(os, "fstat", side_effect=grow_after_stat):
+                with self.assertRaisesRegex(ValueError, "Evidence file changed"):
+                    jobs._read_json(path, 20)
+            self.assertTrue(changed)
+
+    def test_reader_rejects_same_size_rewrite_after_descriptor_validation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "evidence.json"
+            path.write_text('{"n":1}')
+            original_fstat = os.fstat
+            changed = False
+
+            def rewrite_after_stat(fd):
+                nonlocal changed
+                value = original_fstat(fd)
+                if not changed:
+                    changed = True
+                    path.write_text('{"n":2}')
+                    os.utime(path, ns=(value.st_atime_ns, value.st_mtime_ns + 1_000_000_000))
+                return value
+
+            with mock.patch.object(os, "fstat", side_effect=rewrite_after_stat):
+                with self.assertRaisesRegex(ValueError, "Evidence file changed"):
+                    jobs._read_json(path)
+            self.assertTrue(changed)
+
+    def test_replacement_at_open_cannot_follow_link_wait_for_fifo_or_leak_descriptor(self):
+        # Bound this in a separate process: an ordinary blocking open of the
+        # replacement FIFO would otherwise hang the complete regression suite.
+        script = r'''
+import os, sys
+from pathlib import Path
+from unittest import mock
+sys.path.insert(0, sys.argv[1])
+import coordinator_jobs as jobs
+root = Path(sys.argv[2])
+path = root / "evidence.json"
+target = root / "target.json"
+target.write_text('{"private":"must-not-be-followed"}')
+original_open = os.open
+for kind in ("fifo", "symlink", "directory"):
+    path.write_text("{}")
+    opened = []
+    def replace_before_open(name, *args, **kwargs):
+        if Path(name) == path:
+            path.unlink()
+            if kind == "fifo":
+                os.mkfifo(path)
+            elif kind == "directory":
+                path.mkdir()
+            else:
+                path.symlink_to(target)
+        fd = original_open(name, *args, **kwargs)
+        opened.append(fd)
+        return fd
+    with mock.patch.object(os, "open", side_effect=replace_before_open):
+        try:
+            jobs._read_json(path)
+        except (OSError, ValueError):
+            pass
+        else:
+            raise AssertionError("Replacement evidence must be rejected")
+    for fd in opened:
+        try:
+            os.fstat(fd)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("Rejected evidence descriptor must be closed")
+    path.rmdir() if kind == "directory" else path.unlink()
+'''
+        with tempfile.TemporaryDirectory() as temporary:
+            result = subprocess.run([sys.executable, "-c", script,
+                                     str(Path(jobs.__file__).parent), temporary],
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+
 class CoordinatorJobsTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -192,6 +295,99 @@ class CoordinatorJobsTests(unittest.TestCase):
         self.assertEqual(self.submit()["job_id"], value["job_id"])
         self.assertFalse((self.harness / "launches").exists())
 
+    def test_invalid_uncertain_hint_preserves_other_job_and_deadline_progress(self):
+        with mock.patch.object(self.store, "_launch") as launch:
+            damaged = self.submit(key="damaged")
+            lost = self.submit(key="lost")
+            expired = self.submit(key="expired")
+            self.store._uncertain(damaged["job_id"], "Retain the original uncertainty")
+            original = self.store._job(damaged["job_id"])
+            lock = self.store._directory(damaged["job_id"]) / "worker.lock"
+            os.mkfifo(lock)
+            try:
+                with self.store._db() as db:
+                    db.execute("UPDATE jobs SET dispatch_time=0 WHERE job_id=?", (lost["job_id"],))
+                    request = json.loads(self.store._job(expired["job_id"], db)["request"])
+                    request["dispatch_deadline"] = time.time() - 1
+                    db.execute("UPDATE jobs SET request=? WHERE job_id=?",
+                               (json.dumps(request), expired["job_id"]))
+                launch.reset_mock()
+                result = self.store.tick()
+                self.assertEqual(result["deferred_jobs"], [damaged["job_id"]])
+                self.assertEqual(self.store._job(lost["job_id"])["state"], "uncertain")
+                self.assertEqual(self.store._job(expired["job_id"])["state"], "failed")
+                self.assertEqual(self.store._job(damaged["job_id"]), original)
+                launch.assert_not_called()
+
+                # Repeated corrupt hints neither rewrite uncertainty nor hash
+                # source every two seconds. The reservation remains occupied.
+                self.store._terminal(lost["job_id"], "cancelled", "Synthetic fixture cleanup")
+                with mock.patch.object(self.store.runtime, "assert_current", side_effect=AssertionError("Idle runtime hash")):
+                    for _ in range(3):
+                        self.assertEqual(self.store.tick()["deferred_jobs"], [damaged["job_id"]])
+                self.assertEqual(self.store._job(damaged["job_id"]), original)
+            finally:
+                lock.unlink()
+            # Repairing the invalid hint restores normal inspection, never a
+            # replay of the uncertain job.
+            self.assertNotIn("deferred_jobs", self.store.tick())
+            self.assertEqual(self.store._job(damaged["job_id"])["state"], "uncertain")
+            launch.assert_not_called()
+
+    def test_uninspectable_evidence_retries_periodically_but_stale_runtime_stops_tick(self):
+        with mock.patch.object(self.store, "_launch"):
+            job = self.submit()
+        self.store._uncertain(job["job_id"], "Synthetic interrupted dispatch")
+        self.store.tick()
+        (self.store._directory(job["job_id"]) / "runner-exit.json").write_text("{}")
+        with mock.patch.object(self.store, "_reconcile", side_effect=OSError("private-path-canary")) as reconcile:
+            self.assertEqual(self.store.tick()["deferred_jobs"], [job["job_id"]])
+            self.assertEqual(self.store.tick(), {"dispatched": []})
+            self.assertEqual(reconcile.call_count, 1)
+            _, due = self.store._uncertain_observations[job["job_id"]]
+            with mock.patch.object(jobs.time, "monotonic", return_value=due + 1):
+                self.assertEqual(self.store.tick()["deferred_jobs"], [job["job_id"]])
+            self.assertEqual(reconcile.call_count, 2)
+        self.store._uncertain_observations.clear()
+        with mock.patch.object(self.store, "_reconcile", side_effect=jobs.runtime_identity.RuntimeMismatchError("stale")), \
+             mock.patch.object(self.store, "_dispatch_queued") as dispatch:
+            with self.assertRaises(jobs.runtime_identity.RuntimeMismatchError):
+                self.store.tick()
+            dispatch.assert_not_called()
+        self.assertEqual(self.store._job(job["job_id"])["state"], "uncertain")
+
+    def test_evidence_reader_normalizes_parser_recursion_failure(self):
+        evidence = self.harness / "nested.json"
+        evidence.write_text("{}")
+        # Python versions differ in their JSON parser's nesting limit. Exercise
+        # the normalization even on runtimes that accept the deep fixture below.
+        with mock.patch.object(jobs.json, "loads", side_effect=RecursionError("private-parser-canary")):
+            with self.assertRaisesRegex(ValueError, "Evidence JSON nesting exceeds the parser limit") as raised:
+                jobs._read_json(evidence)
+        self.assertNotIn("private-parser-canary", str(raised.exception))
+
+    def test_deep_evidence_preserves_uncertainty_and_other_queue_deadlines(self):
+        with mock.patch.object(self.store, "_launch") as launch:
+            damaged = self.submit(key="deep-evidence")
+            self.store._uncertain(damaged["job_id"], "Retain the original uncertainty")
+            original = self.store._job(damaged["job_id"])
+            with mock.patch.object(self.store, "_dispatch_queued"):
+                expired = self.submit(key="expired-after-deep-evidence", dispatch_deadline=time.time() - 1)
+            run = self.harness / ".runs" / damaged["run_id"]
+            run.mkdir(parents=True)
+            status = run / "status.json"
+            # Valid JSON of only 4 KiB exceeds Python 3.11's parser recursion
+            # limit despite satisfying the evidence reader's byte bound.
+            status.write_text('{"x":' + '[' * 2000 + '0' + ']' * 2000 + '}')
+            try:
+                launch.reset_mock()
+                self.store.tick()
+                self.assertEqual(self.store._job(damaged["job_id"]), original)
+                self.assertEqual(self.store._job(expired["job_id"])["state"], "failed")
+                launch.assert_not_called()
+            finally:
+                status.unlink()
+
     def test_detached_runner_survives_worker_crash_and_is_reconciled(self):
         value = self.submit(task="slow")
         row = self.started(value["job_id"])
@@ -252,16 +448,25 @@ class CoordinatorJobsTests(unittest.TestCase):
         (self.workspace / "gateway.log").write_text(text)
         session = evidence_receipts._adapter().Session(self.workspace, artifacts)
         source = session.call("evidence_index", {"path": "gateway.log"})
-        session.call("evidence_read", {"source_id": source["source_id"]})
+        read_response = session.call("evidence_read", {"source_id": source["source_id"]})
         path = directory / "result.json"
         result = json.loads(path.read_text())
         result["worker_report"]["evidence_claims"] = [{"source_id": source["source_id"], "read_complete": True,
             "citations": [{"byte_start": 8, "byte_end": len(text), "quote": text[8:], "line_start": 2, "line_end": 2}]}]
-        result["evidence_verification"] = {"claims_verified": False, "narrative_verified": True}
+        result["evidence_verification"] = {"claims_verified": False, "narrative_verified": True,
+                                           "usage": {"admitted_responses": 999, "model_tokens_measured": True}}
         path.write_text(json.dumps(result))
         observed = self.store._run_evidence(row)
         self.assertTrue(observed["worker_report"]["truncated"])
         verified = observed["evidence_verification"]
+        usage = verified.pop("usage")
+        self.assertEqual(usage["admitted_responses"], 2)
+        self.assertEqual(usage["responses_by_tool"], {"evidence_index": 1, "evidence_read": 1})
+        self.assertEqual(usage["canonical_payload_utf8_bytes"],
+                         len(evidence_receipts.encoded(source)) + len(evidence_receipts.encoded(read_response)))
+        self.assertEqual(usage["unique_returned_source_bytes"], len(text.encode("utf-8")))
+        self.assertFalse(usage["model_tokens_measured"])
+        self.assertFalse(usage["delivery_acknowledged"])
         self.assertEqual(verified, {"status": "verified", "claims_verified": True, "source_count": 1,
                                    "citation_count": 1, "narrative_verified": False, "independently_accepted": False})
         context_path = directory / jobs.run_reports.CONTEXT_FILE
@@ -288,6 +493,7 @@ class CoordinatorJobsTests(unittest.TestCase):
         self.assertEqual(failed["task_outcome"], "unverified")
         self.assertEqual(failed["evidence_verification"]["status"], "invalid")
         self.assertFalse(failed["evidence_verification"]["claims_verified"])
+        self.assertIsNone(failed["evidence_verification"]["usage"])
 
     def test_completed_task_outcome_must_match_the_validated_report(self):
         job = self.submit()

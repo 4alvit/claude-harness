@@ -39,6 +39,7 @@ export function summarize(tab, owned) {
 
 export function makeController(chrome) {
   const storage = chrome.storage.session;
+  const pendingReadiness = new Map();
   async function readState() {
     const result = await storage.get("harness");
     return result.harness || {owners: {}, sessions: {}};
@@ -67,7 +68,7 @@ export function makeController(chrome) {
     const state = await readState();
     state.sessions[session] = {lastSeen: Date.now()};
     await save(state);
-    if (method === "browser_status") return {connected: true, session, profile, extensionVersion: chrome.runtime.getManifest().version, availableTools: [...TOOLS].sort(), capabilities: {tabGroups: true, historyNavigation: true, pageScroll: true, nativeSelect: true, nativeCheck: true, formSubmit: true, trustedKeyboard: false, arbitraryScript: false, fileUpload: false, screenshot: false}, grantedOrigins: (await chrome.permissions.getAll()).origins || []};
+    if (method === "browser_status") return {connected: true, session, profile, extensionVersion: chrome.runtime.getManifest().version, availableTools: [...TOOLS].sort(), capabilities: {tabGroups: true, historyNavigation: true, pageScroll: true, nativeSelect: true, nativeCheck: true, formSubmit: true, interactiveSnapshot: true, autocompleteReadiness: true, trustedKeyboard: false, arbitraryScript: false, fileUpload: false, screenshot: false}, grantedOrigins: (await chrome.permissions.getAll()).origins || []};
     if (method === "browser_tabs") {
       if (a.scope !== undefined && !["owned", "all"].includes(a.scope)) throw Error("scope must be owned or all");
       const tabs = (await chrome.tabs.query({})).filter(t => !t.incognito && (a.scope === "all" || state.owners[t.id] === session));
@@ -121,6 +122,7 @@ export function makeController(chrome) {
     }
     if (method === "browser_close") {
       await mutate(() => chrome.tabs.remove(tab.id));
+      pendingReadiness.delete(tab.id);
       delete state.owners[tab.id];
       await save(state);
       return {tabId: tab.id, closed: true};
@@ -128,6 +130,7 @@ export function makeController(chrome) {
     // Do not inspect the previous document while navigation is still pending.
     // A short cancellable wait also makes newly opened tabs useful to CLI agents.
     if (method === "browser_snapshot") {
+      if (a.mode !== undefined && !["full", "interactive"].includes(a.mode)) throw Error("Snapshot mode must be full or interactive");
       const until = Date.now() + 4000;
       while ((tab.status === "loading" || tab.pendingUrl) && Date.now() < until) {
         assertLive();
@@ -145,16 +148,44 @@ export function makeController(chrome) {
     if (method !== "browser_snapshot") {
       if (typeof a.snapshotId !== "string" || (method !== "browser_scroll" && typeof a.elementId !== "string") || (a.elementId !== undefined && typeof a.elementId !== "string")) throw Error("Use snapshotId and elementId from a fresh browser_snapshot; elementId is optional only for document scrolling");
     }
-    let results;
-    try {
-      results = await mutate(() => chrome.scripting.executeScript({target: {tabId: tab.id}, func: pageOperation, args: [method, a, expiresAt, tab.url], world: "ISOLATED"}));
-    } catch (error) {
-      if (/permission|cannot access contents|cannot access a chrome|missing host/i.test(error.message)) throw Error(`${error.message}. For page access, click this extension on that tab, or use its Allow this site button; then take a fresh snapshot.`);
-      throw error;
+    const run = async arguments_ => {
+      let results;
+      try {
+        results = await mutate(() => chrome.scripting.executeScript({target: {tabId: tab.id}, func: pageOperation, args: [method, arguments_, expiresAt, tab.url], world: "ISOLATED"}));
+      } catch (error) {
+        if (/permission|cannot access contents|cannot access a chrome|missing host/i.test(error.message)) throw Error(`${error.message}. For page access, click this extension on that tab, or use its Allow this site button; then take a fresh snapshot.`);
+        throw error;
+      }
+      const result = results[0]?.result;
+      if (!result) throw Error("No page result; the tab may have navigated");
+      if (result.error) throw Error(result.error);
+      return result;
+    };
+    const started = Date.now();
+    const snapshotArgs = {...a, _readinessToken: pendingReadiness.get(tab.id)};
+    let result = await run(method === "browser_snapshot" ? snapshotArgs : a);
+    let waited = false;
+    // Only read-only observation is repeated. Every poll checks cancellation and
+    // navigation, and the final snapshot distinguishes timeout from readiness.
+    while (method === "browser_snapshot" && result.readiness?.status === "waiting") {
+      waited = true;
+      assertLive();
+      const remaining = 200 - (Date.now() - started);
+      if (remaining > 0) await new Promise(resolve => setTimeout(resolve, Math.min(25, remaining)));
+      assertLive();
+      const current = await owned(state, session, tab.id);
+      if (current.status === "loading" || current.pendingUrl || current.url !== tab.url) throw Error("Page changed while waiting for autocomplete; take a fresh snapshot and verify its URL");
+      result = await run({...snapshotArgs, _readinessTimeout: Date.now() - started >= 200});
     }
-    const result = results[0]?.result;
-    if (!result) throw Error("No page result; the tab may have navigated");
-    if (result.error) throw Error(result.error);
+    if (method === "browser_snapshot") {
+      assertLive();
+      if (result.readiness) result.readiness.waitedMs = waited ? Date.now() - started : 0;
+      pendingReadiness.delete(tab.id);
+    } else {
+      pendingReadiness.delete(tab.id);
+      if (result._readinessToken) pendingReadiness.set(tab.id, result._readinessToken);
+      delete result._readinessToken;
+    }
     return result;
   }
   async function adopt(session, tabId) {
@@ -178,28 +209,129 @@ export function pageOperation(method, a, expiresAt = Date.now() + 25000, expecte
   const visible = el => {
     const rect = el.getBoundingClientRect();
     const style = getComputedStyle(el);
-    return rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none";
+    return rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none" &&
+      !el.closest?.('[aria-hidden="true"],[inert]') && (!el.checkVisibility || el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}));
   };
-  const name = el => (el.getAttribute("aria-label") || el.labels?.[0]?.innerText || el.getAttribute("placeholder") || el.innerText || el.getAttribute("title") || "").trim().slice(0, 180);
-  const disabled = el => Boolean(el.disabled || el.matches?.(":disabled") || el.closest?.("[inert]"));
+  const intersectsViewport = rect => rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth;
+  const hitTest = el => {
+    const r = el.getBoundingClientRect();
+    if (!intersectsViewport(r)) return false;
+    const x = (Math.max(0, r.left) + Math.min(innerWidth, r.right)) / 2;
+    const y = (Math.max(0, r.top) + Math.min(innerHeight, r.bottom)) / 2;
+    return el.contains(document.elementFromPoint(x, y));
+  };
+  // The compact view and private context guards never read field values or
+  // editable contents. Cap both output and traversal of unusually large pages.
+  const readText = (root, viewport, limit) => {
+    if (!root) return {text: "", truncated: false};
+    const walker = document.createTreeWalker(root, 4), range = viewport ? document.createRange() : null;
+    const chunks = []; let node, length = 0, visited = 0, truncated = false;
+    while ((node = walker.nextNode())) {
+      if (++visited > 10000) { truncated = true; break; }
+      const parent = node.parentElement, value = node.textContent.trim();
+      if (!value || !parent || parent.closest('script,style,noscript,template,input,textarea,select,[contenteditable]') || !visible(parent)) continue;
+      if (viewport) {
+        range.selectNodeContents(node);
+        if (![...range.getClientRects()].some(intersectsViewport)) continue;
+      }
+      const remaining = limit - length;
+      if (value.length > remaining) { chunks.push(value.slice(0, remaining)); truncated = true; break; }
+      chunks.push(value); length += value.length + 1;
+      if (length >= limit) { truncated = true; break; }
+    }
+    return {text: chunks.join("\n").slice(0, limit), truncated};
+  };
+  const labelText = label => {
+    if (!label) return "";
+    if (!label.childNodes) return label.innerText || "";
+    // A wrapping label contains the control too; option text is not its label.
+    const read = node => {
+      if (node.nodeType === 3) return node.textContent || "";
+      if (node.nodeType !== 1) return "";
+      if (["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(node.tagName) || node.isContentEditable || node.getAttribute?.("contenteditable") === "true") return "";
+      const style = getComputedStyle(node);
+      if (style.display === "none" || style.visibility === "hidden") return "";
+      if (node.tagName === "BR") return " ";
+      const text = [...node.childNodes].map(read).join("");
+      // Preserve rendered word boundaries without splitting adjacent inline text.
+      return /^(block|flow-root|flex|grid|list-item|table(?:-.*)?)$/.test(style.display) ? ` ${text} ` : text;
+    };
+    return read(label).replace(/\s+/g, " ").trim();
+  };
+  const editableContents = el => el.tagName === "TEXTAREA" || el.isContentEditable || el.getAttribute("contenteditable") === "true";
+  const elementText = el => editableContents(el) ? "" : el.querySelector?.("textarea,[contenteditable]") ? readText(el, false, 180).text : el.innerText || "";
+  const name = el => (el.getAttribute("aria-label") || labelText(el.labels?.[0]) || el.getAttribute("placeholder") || elementText(el) || el.getAttribute("title") || "").trim().slice(0, 180);
+  const disabled = el => Boolean(el.disabled || el.matches?.(":disabled") || el.closest?.('[inert],[aria-disabled="true"]'));
+  const writable = el => ["INPUT", "TEXTAREA"].includes(el.tagName) && !el.readOnly && el.getAttribute("aria-readonly") !== "true" && (el.tagName === "TEXTAREA" || ["text", "search", "email", "url", "tel", "number"].includes(el.type));
+  const submittable = el => Boolean(el.form) && (["TEXTAREA", "SELECT"].includes(el.tagName) || (el.tagName === "BUTTON" && el.type === "submit") || (el.tagName === "INPUT" && ["text", "search", "email", "url", "tel", "number", "checkbox", "radio", "submit"].includes(el.type)));
+  const hasScrollContainer = el => {
+    for (let parent = el; parent && parent !== document.body && parent !== document.documentElement; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if ((parent.scrollWidth > parent.clientWidth && /auto|scroll/.test(style.overflowX)) || (parent.scrollHeight > parent.clientHeight && /auto|scroll/.test(style.overflowY))) return true;
+    }
+    return false;
+  };
+  const operations = el => {
+    if (disabled(el)) return [];
+    const result = ["browser_click"];
+    if (hasScrollContainer(el)) result.push("browser_scroll");
+    if (writable(el)) result.push("browser_fill");
+    if (el.tagName === "SELECT" && !el.multiple) result.push("browser_select");
+    if (el.tagName === "INPUT" && ["checkbox", "radio"].includes(el.type)) result.push("browser_check");
+    if (submittable(el)) result.push("browser_submit");
+    return result;
+  };
   const options = el => [...el.options].slice(0, 100).map(option => ({value: option.value.length <= 2000 ? option.value : null, label: option.label.slice(0, 180), selected: option.selected, disabled: Boolean(option.disabled || option.parentElement?.disabled)}));
   // Attribute reads avoid named form controls shadowing action/method properties.
   // Bind the base URL too: a new <base> can change an unchanged relative action.
   const formIdentity = el => el.form ? [document.baseURI, ...["id", "action", "method", "target", "enctype", "novalidate"].map(attribute => el.form.getAttribute(attribute)), ...["formaction", "formmethod", "formtarget", "formenctype", "formnovalidate"].map(attribute => el.getAttribute(attribute)), ["BUTTON", "INPUT"].includes(el.tagName) && el.type === "submit" ? el.value : null] : [];
-  const fingerprint = el => JSON.stringify([el.tagName, el.getAttribute("id"), el.getAttribute("name"), el.getAttribute("type"), el.getAttribute("role"), name(el), el.getAttribute("href"), el.tagName === "A" ? el.href : null, el.innerText?.slice(0, 160), formIdentity(el), el.tagName === "SELECT" ? [el.options.length, options(el)] : null, ["checkbox", "radio"].includes(el.type) ? [el.checked, el.indeterminate] : null]);
+  const fingerprint = (el, includeExpanded = true) => JSON.stringify([el.tagName, el.getAttribute("id"), el.getAttribute("name"), el.getAttribute("type"), el.getAttribute("role"), name(el), el.getAttribute("href"), el.tagName === "A" ? el.href : null, elementText(el).slice(0, 160), formIdentity(el), el.tagName === "SELECT" ? [el.options.length, options(el)] : null, ["checkbox", "radio"].includes(el.type) ? [el.checked, el.indeterminate] : null, Boolean(el.readOnly), ...["aria-readonly", "aria-checked", "aria-selected"].map(key => el.getAttribute(key)), includeExpanded ? el.getAttribute("aria-expanded") : null]);
+  const contexts = new Map();
+  const context = el => {
+    const scope = el.closest?.('form,dialog,[role="dialog"],article,li,tr,[role="row"]') || el.parentElement;
+    if (!contexts.has(scope)) contexts.set(scope, readText(scope, false, 20000));
+    const value = contexts.get(scope);
+    return [scope, value.text, value.truncated];
+  };
   const scrollState = () => ({x: globalThis.scrollX || 0, y: globalThis.scrollY || 0, width: globalThis.innerWidth || 0, height: globalThis.innerHeight || 0, documentWidth: document.documentElement?.scrollWidth || 0, documentHeight: document.documentElement?.scrollHeight || 0});
   if (method === "browser_snapshot") {
-    const nodes = [...document.querySelectorAll("a[href],button,input,textarea,select,[role=button],[role=link],[contenteditable=true],[tabindex],[role=region]")].filter(visible).slice(0, 200);
+    const mode = a.mode ?? "full";
+    if (!["full", "interactive"].includes(mode)) return {error: "Snapshot mode must be full or interactive"};
+    const pending = globalThis.__claudeHarnessReadiness;
+    let readiness = {condition: null, status: "not_applicable"};
+    if (pending || a._readinessToken) {
+      readiness = {condition: "autocomplete_options", status: "document_changed"};
+      if (pending && (!a._readinessToken || pending.token === a._readinessToken)) {
+        const field = pending.element;
+        readiness.status = "target_changed";
+        if (field.isConnected && visible(field) && !disabled(field) && fingerprint(field, false) === pending.fingerprint) {
+          const ids = `${field.getAttribute('aria-controls') || ''} ${field.getAttribute('aria-owns') || ''}`.split(/\s+/).filter(Boolean);
+          const roots = ids.map(id => document.getElementById(id)).filter(Boolean);
+          const options = roots.flatMap(root => [...root.querySelectorAll('[role="option"]')]);
+          readiness.status = options.some(option => visible(option) && !disabled(option) && intersectsViewport(option.getBoundingClientRect())) ? "ready" : a._readinessTimeout ? "timeout" : "waiting";
+        }
+      }
+      if (readiness.status === "waiting") return {readiness};
+    }
+    globalThis.__claudeHarnessReadiness = null;
+    const candidates = [...document.querySelectorAll("a[href],button,input,textarea,select,[role=button],[role=link],[role=option],[role=combobox],[role=tab],[role=checkbox],[role=radio],[role=switch],[role=menuitem],[role=gridcell],[contenteditable=true],[tabindex],[role=region]")].filter(el => visible(el) && (mode === "full" || intersectsViewport(el.getBoundingClientRect())));
+    const nodes = candidates.slice(0, 200);
     const id = crypto.randomUUID();
     let optionBudget = 200;
     const rows = nodes.map((el, index) => {
       const shownOptions = el.tagName === "SELECT" ? options(el).slice(0, optionBudget) : undefined;
       optionBudget -= shownOptions?.length || 0;
-      return {elementId: `e${index + 1}`, tag: el.tagName.toLowerCase(), role: el.getAttribute("role"), type: el.getAttribute("type"), name: name(el), disabled: disabled(el), href: el.tagName === "A" ? el.href : undefined, formAvailable: Boolean(el.form), invalid: Boolean(el.willValidate && !el.validity.valid), checked: ["checkbox", "radio"].includes(el.type) ? Boolean(el.checked) : undefined, indeterminate: el.type === "checkbox" ? Boolean(el.indeterminate) : undefined, options: shownOptions, optionsTruncated: el.tagName === "SELECT" ? el.options.length > shownOptions.length : undefined, multiple: el.tagName === "SELECT" ? Boolean(el.multiple) : undefined};
+      const contextTruncated = context(el)[2];
+      const optionCounts = new Map();
+      if (shownOptions) for (const option of el.options) optionCounts.set(option.value, (optionCounts.get(option.value) || 0) + 1);
+      const selectable = shownOptions?.some(option => option.value !== null && !option.disabled && optionCounts.get(option.value) === 1);
+      const supportedOperations = operations(el).filter(operation => (!contextTruncated || operation === "browser_scroll") && (operation !== "browser_select" || selectable));
+      return {elementId: `e${index + 1}`, tag: el.tagName.toLowerCase(), role: el.getAttribute("role"), type: el.getAttribute("type"), name: name(el), disabled: disabled(el), supportedOperations, contextTruncated, href: el.tagName === "A" ? el.href : undefined, formAvailable: Boolean(el.form), invalid: Boolean(el.willValidate && !el.validity.valid), checked: ["checkbox", "radio"].includes(el.type) ? Boolean(el.checked) : undefined, indeterminate: el.type === "checkbox" ? Boolean(el.indeterminate) : undefined, options: shownOptions, optionsTruncated: el.tagName === "SELECT" ? el.options.length > shownOptions.length : undefined, multiple: el.tagName === "SELECT" ? Boolean(el.multiple) : undefined};
     });
-    globalThis.__claudeHarnessSnapshot = {id, nodes, fingerprints: nodes.map(fingerprint), optionValues: rows.map(row => row.options?.map(option => option.value).filter(value => value !== null)), url: location.href, created: Date.now()};
+    globalThis.__claudeHarnessSnapshot = {id, nodes, fingerprints: nodes.map(el => fingerprint(el)), contexts: nodes.map(context), operations: rows.map(row => row.supportedOperations), optionValues: rows.map(row => row.options?.map(option => option.value).filter(value => value !== null)), url: location.href, created: Date.now()};
     // innerText excludes hidden inputs; input values, passwords and cookies are never read.
-    return {snapshotId: id, url: location.href, title: document.title, text: (document.body?.innerText || "").slice(0, 20000), elements: rows, truncated: nodes.length >= 200, frame: "main", scroll: scrollState()};
+    const text = mode === "interactive" ? readText(document.body, true, 6000) : {text: (document.body?.innerText || "").slice(0, 20000), truncated: (document.body?.innerText || "").length > 20000};
+    return {snapshotId: id, url: location.href, title: document.title, text: text.text, textTruncated: text.truncated, mode, elements: rows, truncated: candidates.length > nodes.length, frame: "main", scroll: scrollState(), readiness};
   }
   const snap = globalThis.__claudeHarnessSnapshot;
   if (!snap || snap.id !== a.snapshotId || snap.url !== location.href || Date.now() - snap.created > 120000) return {error: "Snapshot is missing, stale or belongs to another navigation; take a fresh snapshot"};
@@ -207,7 +339,16 @@ export function pageOperation(method, a, expiresAt = Date.now() + 25000, expecte
   const index = match ? Number(match[1]) - 1 : -1;
   const el = snap.nodes[index];
   if (!(method === "browser_scroll" && a.elementId === undefined) && (!el || !el.isConnected || !visible(el) || disabled(el) || fingerprint(el) !== snap.fingerprints[index])) return {error: "Element changed or is unavailable; take a fresh snapshot"};
+  if (el) {
+    const [scope, text, truncated] = context(el);
+    if (method !== "browser_scroll" && (truncated || snap.contexts[index][2])) return {error: "Element context is too large to validate safely; take a fresh snapshot or use another supported interaction"};
+    if (scope !== snap.contexts[index][0] || text !== snap.contexts[index][1]) return {error: "Element context changed; take a fresh snapshot"};
+    if (!snap.operations[index].includes(method) || !operations(el).includes(method)) return {error: "Operation is not supported by this observed element; take a fresh snapshot"};
+    if (method !== "browser_scroll" && !hitTest(el)) return {error: "Element is outside the viewport or covered; scroll if needed and take a fresh snapshot"};
+  }
+  if (Date.now() >= expiresAt) return {error: "Browser request expired before input; take a fresh snapshot"};
   globalThis.__claudeHarnessSnapshot = null; // A snapshot authorizes one action only.
+  globalThis.__claudeHarnessReadiness = null;
   if (method === "browser_scroll") {
     const amount = a.amount ?? 600;
     if (!Number.isInteger(amount) || amount < 1 || amount > 2000 || !["up", "down", "left", "right"].includes(a.direction)) return {error: "Invalid scroll direction or amount"};
@@ -234,10 +375,12 @@ export function pageOperation(method, a, expiresAt = Date.now() + 25000, expecte
   if (method === "browser_fill") {
     if (!["INPUT", "TEXTAREA"].includes(el.tagName) || el.readOnly || (el.tagName === "INPUT" && !["text", "search", "email", "url", "tel", "number"].includes(el.type))) return {error: "Only ordinary writable text fields are supported; password, file and hidden inputs are excluded"};
     const proto = el.tagName === "INPUT" ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+    const pending = el.getAttribute("role") === "combobox" ? {element: el, fingerprint: fingerprint(el, false), token: crypto.randomUUID()} : null;
     Object.getOwnPropertyDescriptor(proto, "value").set.call(el, a.value);
     el.dispatchEvent(new Event("input", {bubbles: true}));
     el.dispatchEvent(new Event("change", {bubbles: true}));
-    return {dispatched: true, characters: a.value.length, valueMatchesInput: el.value === a.value, verifyWith: "browser_snapshot", retrySafe: false};
+    globalThis.__claudeHarnessReadiness = pending;
+    return {dispatched: true, characters: a.value.length, valueMatchesInput: el.value === a.value, verifyWith: "browser_snapshot", retrySafe: false, ...(pending ? {_readinessToken: pending.token} : {})};
   }
   if (method === "browser_select") {
     if (el.tagName !== "SELECT" || el.multiple) return {error: "Only native single-select controls are supported"};

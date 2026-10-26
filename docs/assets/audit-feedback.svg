@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" role="img" aria-labelledby="title desc">
+  <title id="title">Bounded inputs, useful report feedback</title>
+  <desc id="desc">Selected source, scope metadata and a previous report count toward an explicit byte ceiling. An excess stops preparation without truncation. A bounded worker submits a report. Recognized argument errors allow limited corrections without repeating actions. A valid report still needs independent review; bytes are not tokens and validity is not correctness.</desc>
+  <defs>
+    <linearGradient id="accent"><stop stop-color="#175cd3"/><stop offset=".5" stop-color="#087f75"/><stop offset="1" stop-color="#6941c6"/></linearGradient>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8" fill="#52647c"/></marker>
+  </defs>
+  <style>
+    text{font-family:Arial,Helvetica,sans-serif;fill:#172b45}
+    .title{font-size:28px;font-weight:700}.label{font-size:20px;font-weight:700}
+    .body{font-size:16px;fill:#40546c}.small{font-size:14px;fill:#40546c}
+    .arrow{fill:none;stroke:#52647c;stroke-width:2;marker-end:url(#arrow)}
+  </style>
+  <rect width="1200" height="560" rx="18" fill="#f8faff"/>
+  <rect width="1200" height="7" fill="url(#accent)"/>
+  <text x="36" y="54" class="title">Keep inputs deliberate. Make report errors actionable.</text>
+  <text x="36" y="85" class="body">Two small host-side changes; existing evidence and acceptance checks stay in place.</text>
+  <rect x="36" y="126" width="248" height="158" rx="12" fill="#eef4ff" stroke="#175cd3"/>
+  <text x="54" y="158" class="label">1. Size the package</text>
+  <text x="54" y="190" class="body">Exact UTF-8 input bytes:</text>
+  <text x="54" y="215" class="body">source + scope manifest</text>
+  <text x="54" y="240" class="body">+ copied previous report</text>
+  <text x="54" y="267" class="small">Explicit limit; 2 MiB default</text>
+  <path d="M284 205H321" class="arrow"/>
+  <rect x="324" y="126" width="248" height="158" rx="12" fill="#e8f8f4" stroke="#087f75"/>
+  <text x="342" y="158" class="label">2. Run within scope</text>
+  <text x="342" y="190" class="body">After explicit scheduling:</text>
+  <text x="342" y="215" class="body">read retained evidence</text>
+  <text x="342" y="240" class="body">and submit observations</text>
+  <text x="342" y="267" class="small">Normal context / time limits</text>
+  <path d="M572 205H609" class="arrow"/>
+  <rect x="612" y="126" width="248" height="158" rx="12" fill="#f3efff" stroke="#6941c6"/>
+  <text x="630" y="158" class="label">3. Validate the report</text>
+  <text x="630" y="190" class="body">Schema and selected</text>
+  <text x="630" y="215" class="body">evidence predicates</text>
+  <text x="630" y="240" class="body">must still pass</text>
+  <text x="630" y="267" class="small">Record once; no replacement</text>
+  <path d="M860 205H897" class="arrow"/>
+  <rect x="900" y="126" width="264" height="158" rx="12" fill="#eef4ff" stroke="#175cd3"/>
+  <text x="918" y="158" class="label">4. Check independently</text>
+  <text x="918" y="190" class="body">Inspect conclusions against</text>
+  <text x="918" y="215" class="body">source, tests and the goal</text>
+  <text x="918" y="240" class="body">before accepting results</text>
+  <text x="918" y="267" class="small">Valid format is not correctness</text>
+  <path d="M160 284V329" class="arrow"/>
+  <rect x="36" y="332" width="420" height="116" rx="12" fill="#fff5e6" stroke="#a34b08"/>
+  <text x="54" y="365" class="label">Over budget? Stop before writing.</text>
+  <text x="54" y="395" class="body">Select a smaller scope; preserve complete inputs.</text>
+  <text x="54" y="421" class="body">No silent truncation and no worker launched.</text>
+  <path d="M736 284V329" class="arrow"/>
+  <rect x="540" y="332" width="624" height="116" rx="12" fill="#fff0f3" stroke="#be3455"/>
+  <text x="558" y="365" class="label">Argument error? Give a fixed field / rule hint.</text>
+  <text x="558" y="395" class="body">Correction guidance: preserve facts; do not replay task actions.</text>
+  <text x="558" y="421" class="body">Integrity errors are not suggestions to rewrite evidence.</text>
+  <text x="36" y="493" class="label">Input bytes ≠ total model context. Report validity ≠ independent acceptance.</text>
+  <text x="36" y="525" class="body">Original Python changes only: no new dependency, JavaScript, default worker instruction or tool schema.</text>
+</svg>

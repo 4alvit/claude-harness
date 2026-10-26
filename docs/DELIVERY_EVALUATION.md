@@ -13,11 +13,15 @@ report all 72 version-2 attempts, including failures. They are observations of
 that frozen cohort, not an expected pass rate for new work.
 
 The corpus is pinned by `corpus.sha256`; changing either file is an explicit
-reviewed dataset revision. Evaluator/prompt version 2 explicitly
+reviewed dataset revision. Evaluator **version 3** adds explicit FCC/native
+backend selection, a side-effect-free plan and bounded controller cleanup.
+The corpus remains version 1 and the prompt remains version 2. Prompt version 2 explicitly
 requires a string containing serialized JSON, exact quote-kind values and the
 shortest complete supporting sentence. Earlier unversioned attempts used
 ambiguous wording for the summary type and quote values; retain them as a
 separate baseline and do not combine them into version 2 success rates.
+Keep version-3 cohorts separate from historical version-2 results as well;
+an unchanged prompt does not make different evaluators interchangeable.
 Expected answers remain in the host process, outside
 each worker's fresh fixture directory. Workers receive only the question, source
 filenames and the output schema. Each attempt uses the actual `bin/harness`
@@ -35,6 +39,36 @@ report for each. It starts zero model runs; it must not be reported as a model
 benchmark. The unit suite also covers changed citations, duplicate facts/keys,
 wrong-source evidence, nonfinite numbers and missing coverage.
 
+## Plan before dispatch
+
+Validate the complete requested matrix before any model is called:
+
+```bash
+python3 evals/delivery/evaluate.py --plan \
+  --backend fcc --models north nemotron --repeat 3 --timeout 120
+
+python3 evals/delivery/evaluate.py --plan \
+  --backend claude-native --auth subscription --models sonnet \
+  --repeat 1 --case billing-day --timeout 120
+```
+
+The first plan contains 72 attempts; the second contains one. Both report
+`model_attempts: 0`. Planning reads and checks the frozen corpus and request
+syntax, prints the selected tools, hashes and bounds, and creates no attempt
+directory. It needs only standard-library Python; it does not import FCC,
+launch Claude, verify credentials, resolve the installed model catalog or
+check provider availability. `--offline` instead tests the deterministic
+validator and cannot be combined with `--plan`.
+
+Select 1–16 unique models, 1–10 repeats and a finite timeout of 1–600 seconds.
+Each repeated `--case` must name a distinct frozen case. The CLI validates the
+whole selection before dispatching its first attempt. FCC defaults to `north`
+and `nemotron`; native defaults to `sonnet` with subscription authentication.
+The backend defaults explicitly to `fcc`, independent of the installation's
+default. For planning and live runs, `--auth` is accepted only with
+`claude-native`; choose `api` explicitly for an API installation. Planning is
+not a price or quota check.
+
 ## Live pilot
 
 First complete [installation](INSTALLATION.md) and proxy preflight. Use the
@@ -42,8 +76,8 @@ reviewed FCC Python so the launcher sees its installed packages:
 
 ```bash
 ~/.local/share/uv/tools/free-claude-code/bin/python evals/delivery/evaluate.py \
-  --models north nemotron --repeat 3 --timeout 120 \
-  --output .state/delivery-evaluations-v2
+  --backend fcc --models north nemotron --repeat 3 --timeout 120 \
+  --output .state/delivery-evaluations-v3
 ```
 
 This requests **72 sequential attempts**: 12 tasks × 2 explicitly chosen routes
@@ -51,18 +85,36 @@ This requests **72 sequential attempts**: 12 tasks × 2 explicitly chosen routes
 
 ```bash
 ~/.local/share/uv/tools/free-claude-code/bin/python evals/delivery/evaluate.py \
-  --models north --repeat 1 --case billing-day --timeout 120
+  --backend fcc --models north --repeat 1 --case billing-day --timeout 120
 ```
 
-There is no model call until the command is run. Select only registered/free
-routes admitted by current model policy. A route failure stays visible; neither
+For a configured [native-only installation](NATIVE_CLAUDE.md), use its Python
+and installed Claude CLI; no FCC, OpenCode or agy installation is required:
+
+```bash
+.venv/bin/python evals/delivery/evaluate.py \
+  --backend claude-native --auth subscription --models sonnet \
+  --repeat 1 --case billing-day --timeout 120 \
+  --output .state/delivery-evaluations-v3-native
+```
+
+Removing `--case billing-day` selects all twelve cases. Native calls use the
+selected authenticated account and its normal usage limits; they are not free
+FCC routes. Use `--auth api` only for an intentionally configured API account.
+Live runs require Python with `waitid`/`WNOWAIT` (3.13+ on macOS, 3.11+ on
+Linux, as in the native setup guide). A missing primitive is rejected before
+an attempt directory or worker is created. The same corpus, prompt, `Read`
+restriction and six-turn limit apply to both backends.
+
+Commands without `--plan` or `--offline` make model calls. For FCC, select only
+registered/free routes admitted by current model policy. A route failure stays visible; neither
 an alternate model nor a report-recovery stage runs automatically. Concurrent
 ordinary harness work may influence latency, so record the execution conditions
 when comparing pilots. Fixture workspaces are copied local directories, not an
 OS security sandbox.
 
 Every attempt gets a unique private directory under
-`.state/delivery-evaluations-v2/` (or explicit `--output`), with `intent.json` written
+`.state/delivery-evaluations-v3/` (or explicit `--output`), with `intent.json` written
 before dispatch, task text, fixture files, captured launcher logs and
 `result.json`. The actual model run is retained separately in `.runs/<run-id>`.
 A crash may leave only intent/partial logs; count that incomplete attempt in a
@@ -74,7 +126,8 @@ validator source SHA-256, prompt version/template SHA-256 and exact generated
 task SHA-256. Evaluator/validator fingerprints are captured when the evaluator
 process imports them; do not edit active code during a benchmark.
 
-Metrics also include exact corpus hash, route alias, wall time, process status/exit,
+Metrics also include requested backend/authentication, exact corpus hash, model
+name or route alias, wall time, process status/exit,
 report presence, source consistency, individual factual failures and pass/fail.
 `repair_attempts` and `parent_interventions` are zero for this automatic baseline.
 Manual subsequent recovery should be reported separately with its recovery/run
@@ -83,7 +136,7 @@ usage is preserved as `cli_reported_usage`, with
 `usage_is_provider_verified:false`; it is not verified provider billing or an
 exact measurement of the initial context. Task UTF-8 bytes are labelled bytes.
 
-The automatic pass condition requires exit zero, completed process, unchanged
+The automatic pass condition requires no recorded error, exit zero, completed process, unchanged
 sources and every expected fact. `independently_accepted:false` remains explicit.
 For broader capability comparisons, add separately reviewed browser, artifact,
 and edit/check fixtures; do not extrapolate this read-only corpus.
@@ -95,7 +148,8 @@ The checked-in `promptfoo_provider.py` uses the official
 [Python provider interface](https://www.promptfoo.dev/docs/providers/python/)
 `call_api(prompt, options, context)` and calls the same `run_case` function.
 `promptfoo.config.json` compares `north` and `nemotron` on all twelve cases with
-concurrency one. `harnessTimeoutSeconds` bounds the worker in seconds; the
+concurrency one. That adapter retains its FCC backend; use the direct Python
+CLI for native comparisons. `harnessTimeoutSeconds` bounds the worker in seconds; the
 separate Promptfoo `timeout` is in milliseconds. Its only assertion consumes our deterministic `passed` value;
 it does not ask a model to grade another model.
 
@@ -128,3 +182,33 @@ canonical 72-attempt pilot and works without Node or Promptfoo.
   only as a reviewed dataset change.
 - Interrupted attempt: inspect its recorded run ID before running more work;
   do not infer cancellation from an interrupted parent process alone.
+- Malformed result: a non-object result, non-object `claude_result` or rejected
+  JSON is retained as a failed attempt, not silently omitted from the denominator.
+- Timeout, Ctrl-C or SIGTERM in the direct CLI: the evaluator allows the harness
+  controller a bounded ten-second cooperative shutdown before final process-group
+  cleanup. It observes the child without reaping it before signalling. This gives
+  the controller time to stop its separately grouped worker. An in-flight SIGTERM
+  interruption is recorded as `error: "SIGTERM"` and `termination_signal: 15`; the
+  CLI exits with status 143 after preserving the failed-attempt receipt.
+  Repeated SIGTERM during cleanup does not restart or
+  interrupt that cleanup. The previous signal handler is restored afterward.
+  If SIGTERM arrives while an already computed final result is being persisted,
+  that attempt can retain its completed outcome while the CLI exits 143 and stops
+  the matrix. A late termination does not rewrite a completed attempt's receipt.
+- Library callers: main-thread `run_case` calls use the same scoped SIGTERM
+  handling, recorded as `sigterm_handling: "scoped_main_thread"`. Calls from other
+  threads retain their existing API behavior and record
+  `sigterm_handling: "caller_owned_non_main_thread"`; Python delivers process
+  signals to the main thread, so the embedding application must manage shutdown.
+  Do not assume a threaded Promptfoo/library call has the direct CLI's SIGTERM
+  receipt guarantee.
+- SIGKILL, arbitrary detached descendants and uninterruptible OS processes are
+  outside cooperative shutdown guarantees. Inspect retained logs and the recorded
+  run ID before deciding whether a fresh attempt is safe.
+- A failure while creating the attempt directory or writing evidence can leave
+  only partial records, including no final receipt. Check the original I/O error
+  and any retained intent/logs; absence of a receipt is not a successful result.
+
+For a model-free comparison of returned source volume, run the separate
+[evidence output benchmark](EVIDENCE_EFFICIENCY.md#reproduce-the-offline-comparison).
+Its payload bytes are a different measurement from factual delivery success.

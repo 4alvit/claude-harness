@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 590" role="img" aria-labelledby="title description">
+  <title id="title">Application screens: from observed state to verified changes</title>
+  <desc id="description">An optional workflow identifies the user's task and actual data, checks current and exceptional states, makes focused changes, verifies the production build at three widths and receives independent review. Up to three repair passes fit within the existing budget. Unknown data stays unknown. No upstream runtime is added.</desc>
+  <defs><marker id="arrow" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0 0 10 4 0 8" fill="#526681"/></marker></defs>
+  <rect width="1200" height="590" rx="20" fill="#f4f7fc"/>
+  <g font-family="system-ui, sans-serif" fill="#15283e">
+    <text x="48" y="60" font-size="29" font-weight="700">A working screen starts with a real task</text>
+    <text x="48" y="96" font-size="17" fill="#465d78">Optional skill · existing design and tools · bounded repair · independent review</text>
+    <g transform="translate(48 137)">
+      <rect width="335" height="145" rx="14" fill="#e0ebff"/>
+      <text x="22" y="36" font-size="21" font-weight="650">Observe</text>
+      <text x="22" y="73" font-size="17">User action, workspace, API source</text>
+      <text x="22" y="103" font-size="17">Current view and retained sample</text>
+    </g>
+    <g transform="translate(432 137)">
+      <rect width="335" height="145" rx="14" fill="#d9f2e9"/>
+      <text x="22" y="36" font-size="21" font-weight="650">Improve</text>
+      <text x="22" y="73" font-size="17">Title, controls, consistent counts</text>
+      <text x="22" y="103" font-size="17">Fix up to three material problems</text>
+    </g>
+    <g transform="translate(816 137)">
+      <rect width="335" height="145" rx="14" fill="#fff0cf"/>
+      <text x="22" y="36" font-size="21" font-weight="650">Verify</text>
+      <text x="22" y="73" font-size="17">Production build + screenshots</text>
+      <text x="22" y="103" font-size="17">1440 / 768 / 390 px + keyboard</text>
+    </g>
+    <path d="M387 209h36" fill="none" stroke="#526681" stroke-width="2.5" marker-end="url(#arrow)"/>
+    <path d="M771 209h36" fill="none" stroke="#526681" stroke-width="2.5" marker-end="url(#arrow)"/>
+    <rect x="48" y="319" width="1103" height="76" rx="12" fill="#fff" stroke="#d4deeb"/>
+    <text x="70" y="350" font-size="18" font-weight="650">Exercise states, not only the happy path</text>
+    <text x="70" y="378" font-size="17" fill="#465d78">Loading · empty · zero · unknown · failed refresh · stale snapshot · successful result</text>
+    <rect x="48" y="425" width="1103" height="110" rx="14" fill="#182e49"/>
+    <text x="70" y="461" font-size="21" fill="#fff" font-weight="650">Independent review → accept or repair within the same budget</text>
+    <text x="70" y="497" font-size="17" fill="#d7e5f6">Maximum three repair passes. Missing evidence remains explicit. No fabricated production metrics.</text>
+    <text x="48" y="568" font-size="14" fill="#526681">Workflow diagram, not measured performance or a claim of automatic acceptance.</text>
+  </g>
+</svg>

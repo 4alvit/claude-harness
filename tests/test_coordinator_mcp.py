@@ -31,6 +31,10 @@ class ProtocolTests(unittest.TestCase):
         self.store.runtime_status.return_value = {"instance_id": "instance", "pid": 1, "started_at": "now",
                                                  "source_matches_loaded": True, "mutation_allowed": True,
                                                  "pool_compatible": True}
+        self.store.capabilities.return_value.update(
+            runtime=self.store.runtime_status.return_value,
+            queue_progress="One elected coordinator maintains queued jobs and crash recovery",
+            max_wait_seconds=30)
         self.server = mcp.Server(self.store)
 
     def request(self, method, params=None, identity=1):
@@ -48,6 +52,10 @@ class ProtocolTests(unittest.TestCase):
         value = json.loads(result["result"]["content"][0]["text"])
         self.assertEqual(value["protocol_version"], 1)
         self.assertEqual(value["max_wait_seconds"], 20)
+        self.assertEqual(value["runtime"], self.store.capabilities.return_value["runtime"])
+        self.assertEqual(value["queue_progress"], self.store.capabilities.return_value["queue_progress"])
+        self.store.capabilities.assert_called_once_with()
+        self.store.runtime_status.assert_not_called()
 
     def test_unknown_and_oversized_inputs_do_not_dispatch(self):
         self.request("initialize")
@@ -128,6 +136,43 @@ class ProtocolTests(unittest.TestCase):
                 self.assertTrue(rejected["isError"])
             self.assertFalse((state / "jobs").exists())
 
+    def test_deferred_job_warning_is_bounded_and_keeps_protocol_responsive(self):
+        sys.path.insert(0, str(ROOT / "bin"))
+        from mcp_client import MCPClient
+        fixture = textwrap.dedent("""
+            from pathlib import Path
+            import sys
+            import types
+            class Store:
+                def __init__(self, state_dir, **kwargs):
+                    self.state_dir = state_dir
+                    self.state_dir.mkdir()
+                def tick(self):
+                    with (self.state_dir / 'ticks').open('a') as stream:
+                        stream.write('.')
+                    return {'dispatched': [], 'deferred_jobs': ['private-job-canary']}
+            sys.modules['coordinator_jobs'] = types.SimpleNamespace(Store=Store)
+            sys.path.insert(0, sys.argv.pop(1))
+            import coordinator_mcp
+            coordinator_mcp.main()
+        """)
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryFile() as errors:
+            state = Path(temporary) / "state"
+            command = [sys.executable, "-c", fixture, str(ROOT / "lib"),
+                       "--allow-root", temporary, "--state-dir", str(state)]
+            with MCPClient(command, timeout=5, stderr=errors) as client:
+                client.initialize()
+                deadline = time.monotonic() + 7
+                ticks = state / "ticks"
+                while not ticks.exists() or len(ticks.read_text()) < 2:
+                    self.assertLess(time.monotonic(), deadline, "Maintenance did not continue after a deferred job")
+                    time.sleep(.02)
+                self.assertEqual(client.request("ping"), {})
+            errors.seek(0)
+            output = errors.read().decode()
+            self.assertEqual(output.count("Coordinator job reconciliation deferred"), 1)
+            self.assertNotIn("private-job-canary", output)
+
 
     def test_stdio_wait_saturation_preserves_bounded_control_capacity(self):
         sys.path.insert(0, str(ROOT / "bin"))
@@ -146,6 +191,7 @@ class ProtocolTests(unittest.TestCase):
             class Store:
                 def __init__(self, state_dir, **kwargs):
                     self.state = state_dir
+                    self.state_dir = state_dir
                     self.state.mkdir()
 
                 def assert_runtime_current(self):
@@ -200,11 +246,16 @@ class ProtocolTests(unittest.TestCase):
             with MCPClient(command, timeout=5) as client:
                 client.initialize()
 
+                def send_frame(frame):
+                    # Initialization leaves stdin nonblocking. Direct FileIO
+                    # writes may return None under pressure and lose a frame.
+                    client._send(frame, deadline=time.monotonic() + client.timeout,
+                                 method="saturation fixture")
+
                 def send(identity, method="tools/call", **params):
-                    client.process.stdin.write(json.dumps({
+                    send_frame(json.dumps({
                         "jsonrpc": "2.0", "id": identity, "method": method, "params": params,
-                    }) + "\n")
-                    client.process.stdin.flush()
+                    }))
 
                 def receive(identities):
                     pending = set(identities)
@@ -260,10 +311,9 @@ class ProtocolTests(unittest.TestCase):
                 send("bad-params", arguments={}, name="harness_wait")
                 # Envelope errors must remain protocol errors during saturation;
                 # invalid IDs must not be copied into an overload response.
-                client.process.stdin.write('{"jsonrpc":"2.0","id":true,"method":"tools/call"}\n')
-                client.process.stdin.write('{"jsonrpc":"2.0","id":"bad-envelope","method":"tools/call","params":[]}\n')
-                client.process.stdin.write('{"jsonrpc":"2.0","method":"tools/call","params":{"name":"harness_wait"}}\n')
-                client.process.stdin.flush()
+                send_frame('{"jsonrpc":"2.0","id":true,"method":"tools/call"}')
+                send_frame('{"jsonrpc":"2.0","id":"bad-envelope","method":"tools/call","params":[]}')
+                send_frame('{"jsonrpc":"2.0","method":"tools/call","params":{"name":"harness_wait"}}')
                 responses = receive(["excess-control", "excess-wait-again", "list", "bad-params", None, "bad-envelope"])
                 self.assertEqual(responses["excess-control"]["error"]["code"], -32000)
                 self.assertIn("2 control", responses["excess-control"]["error"]["message"])

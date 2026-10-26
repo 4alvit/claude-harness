@@ -2,6 +2,10 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
+[Perfil opcional Browsentic: instalación explícita, siete herramientas de texto y límites del navegador activo.](docs/BROWSENTIC.md)
+
+[Ideas de DeepSeek y diagnóstico de evidencias](docs/DEEPSEEK_ADOPTION.md) · [Compañero dsh-pet opcional](docs/DSH_PET.md) · [Pantalla Android con scrcpy](docs/ANDROID_MIRRORING.md) · [Importar un GGUF local y revertir](docs/LOCAL_MODELS.md). Guías detalladas en inglés.
+
 ![Formulario de tareas de Workbench en perspectiva con datos ficticios.](docs/screenshots/workbench-hero.png)
 
 Interfaz real de Workbench · datos de demostración · [Captura original](docs/screenshots/workbench-task.jpg) · [Cómo reproducirla](docs/screenshots/README.md)
@@ -15,7 +19,30 @@ Basta con **Claude Code nativo** en macOS o Linux. El backend **FCC** permite ru
 gratuitas de nube elegidas explícitamente y un modelo local opcional en Apple Silicon.
 El modo nativo no necesita FCC, OpenCode, agy ni una pasarela.
 
+La [integración opcional de ARTEMIS para Android](docs/ARTEMIS.md) añade `mobile-observe` y `mobile` para un dispositivo configurado explícitamente. Requiere instalación y configuración independientes; no amplía los perfiles ni el contexto inicial predeterminados.
+
+[Medir la salida de evidencia y comparar native/FCC](docs/EVIDENCE_EFFICIENCY.md) — guía en inglés.
+
+[Comparar estrategias de agentes](docs/HARNESS_EXPERIMENTS.md): experimentos native/FCC limitados, con un objetivo fijo, una referencia inicial conservada y selección explícita por el coordinador. Guía en inglés.
+
+[Ofertas temporales de modelos](docs/TEMPORARY_MODEL_ROUTES.md): verificar precio y vencimiento, probar la ruta y conservar el proveedor habitual. Guía en inglés.
+
+[Betas del código fuente y comprobación de integridad](docs/RELEASES.md): contenido de la versión preliminar y validaciones pendientes (en inglés).
+
+[Observaciones compactas y validación de acciones del navegador](docs/BROWSER_EFFICIENCY.md): identidad del DOM, disponibilidad y verificación independiente (referencia en inglés).
+
+[Proveedores candidatos](docs/PROVIDER_CANDIDATES.md): catálogo sin conexión, actualizaciones con verificación de origen y evaluación antes de habilitar un modelo (guía en inglés).
+
+El [flujo opcional de recursos visuales](docs/VISUAL_ASSETS.md) conserva el diseño aprobado y verifica los archivos SVG. Los [trabajos de Higgsfield](docs/HIGGSFIELD.md) requieren un presupuesto explícito de créditos; la generación en la nube está desactivada por defecto.
+
+La [introducción opcional al proyecto](docs/PROJECT_ONBOARDING.md) explica código seleccionado y propone un ejercicio. Las [nuevas comprobaciones](docs/LEARNHARNESS_ADOPTION.md) revisan los límites de arquitectura y la vigencia de las métricas de contexto guardadas.
+
+El [flujo opcional de revisión de interfaces](docs/APP_INTERFACE_REVIEW.md) mejora las pantallas de trabajo con datos coherentes, estados claros y comprobaciones acotadas en el navegador.
+
 ## Por dónde empezar
+
+- **¿Quiere ver el progreso y los reintentos limitados?** Use la [consola de tareas](docs/CONSOLE.md) (guía en inglés).
+- **¿Qué ocurre con una tarea de Workbench?** La [vista de progreso](docs/WORKBENCH_TASK_FLOW.md) muestra la etapa observada, los bloqueos y el siguiente paso de revisión (guía en inglés).
 
 - [Instalación en español](docs/i18n/es/INSTALLATION.md) y [operación y diagnóstico](docs/i18n/es/OPERATIONS.md).
 - [Guía nativa completa](docs/NATIVE_CLAUDE.md), [instalación FCC](docs/INSTALLATION.md) y [campañas de mantenimiento](docs/REPOSITORY_MAINTENANCE.md).
@@ -186,10 +213,16 @@ ni identificadores API. [Política de idiomas](docs/INTERNATIONALIZATION.md).
 
 ## Modelos e integraciones opcionales
 
+[Seis flujos REA bajo demanda](docs/REA_PROMPTS.md) (guía en inglés).
+
 - [Modelo local](docs/LOCAL_MODELS.md): Ollama para Apple Silicon, comprobación
   Metal, `install`/`start`/`stop`/`uninstall` y selección explícita FCC `--model local`.
 - [Rutas y piloto OmniRoute](docs/MODEL_ROUTING.md): evidencias de transporte,
   identidad solicitada frente a declarada por la pasarela y rutas `gateway:*`.
+- [Piloto sintético de UnoRouter](docs/UNOROUTER_PILOT.md) (guía en inglés): pruebas
+  opcionales con modelo y grupo de proveedor fijos, verificación de precio cero
+  y sin reintentos automáticos. Solo envía datos sintéticos incorporados; no
+  requiere Cline ni cambiar la ruta predeterminada.
 - [Chrome](browser/README.md), [navegador headless](docs/HEADLESS_BROWSER.md) y
   [escritorio](docs/NATIVE_ACCESS.md), cada uno con sus permisos.
 - [Artefactos](artifacts/README.md), [Office](docs/OFFICE_DELIVERY.md),
@@ -268,3 +301,6 @@ que falten en una clonación normal.
 ## Selección del runner de CI
 
 Consulta [RUNNERS.md](RUNNERS.md) para cambiar entre GitHub-hosted y runners self-hosted efímeros, verificar el cambio y retirar los runners anteriores.
+
+- [Tareas periódicas, cambio de modelo y entrega por Telegram](docs/RECURRING_TASKS.md)
+- [Auditoría de archivos seleccionados y segunda revisión independiente](docs/SOURCE_AUDITS.md) — guía en inglés.

@@ -53,8 +53,9 @@ configuration paths between checkouts.
 
 Evidence uses the Python standard library. Its standalone launcher accepts
 `HARNESS_EVIDENCE_PYTHON`; generated configuration uses the setup interpreter
-or explicit `FCC_PYTHON`. Office delivery uses the existing
-`HARNESS_ARTIFACT_PYTHON` stack. `HARNESS_SOFFICE` is needed only for conversion
+or explicit `FCC_PYTHON`. Office delivery uses the selected artifact runtime:
+the [FCC wrapper environment or native Python command](INSTALLATION.md#artifacts-research-and-services).
+`HARNESS_SOFFICE` is needed only for conversion
 or explicit spreadsheet recalculation. Poppler performs PDF rendering; the
 artifact readiness check still requires it and a supported font even for a
 text-only artifact subset. See [native presentations](NATIVE_PRESENTATIONS.md).

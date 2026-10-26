@@ -5,6 +5,11 @@ integration is installed. Start with [installation](INSTALLATION.md), the
 [native-only guide](NATIVE_CLAUDE.md), or the [wiki](wiki/Home.md). The precise
 CLI and MCP contracts remain in their component references.
 
+Run `python3 scripts/check-architecture.py` to check selected pure-core,
+native-backend and browser import boundaries. The [boundary guide](LEARNHARNESS_ADOPTION.md#architecture-checks)
+describes the intentionally limited scope; this is a dependency regression
+check, not runtime isolation or proof of all architectural properties.
+
 ![Parents, execution routes and independent evidence review](assets/architecture.svg)
 
 ## Two control surfaces, explicit execution routes
@@ -34,6 +39,12 @@ installations. Workbench is not required for stdio delegation. See
 [operations/runtime](OPERATIONS_AND_RUNTIME.md), [coordinator](COORDINATOR.md)
 and [Workbench](WORKBENCH.md).
 
+## Optional existing-browser adapter
+
+The [Browsentic integration](BROWSENTIC.md) adds a separate, explicitly selected profile. The Python adapter filters the upstream MCP catalog to seven text tools, bounds requests/results and closes an ambiguous session without replaying mutations. The existing desktop lock coordinates harness workers; independent upstream clients and human actions remain outside that lock. The upstream side panel is a separate controller, not a Workbench job interface. No frontend bundle or ordinary worker context is enlarged.
+
+![Optional adapter and evidence boundaries](assets/browsentic-flow.svg)
+
 ## Execution and model identity
 
 Native Claude uses the installed Claude CLI and the installation's selected
@@ -60,6 +71,13 @@ Routing observations retain bounded metadata, completion/error state and retry
 guidance; they do not record prompt bodies or certify model quality. See
 [model routing](MODEL_ROUTING.md) and [local models](LOCAL_MODELS.md).
 
+The local route resolves its active model from a verified installation record.
+`local_model_import` stages a pinned GGUF, checks its hash/template, creates
+Ollama tags and verifies the v2 manifests before atomically selecting them.
+The previous record and weights remain available for a verified rollback.
+`local_model_runtime` owns the server; `model_policy` binds each request to the
+selected configuration. Import is an operator action, not a worker tool.
+
 ## Dispatch, recovery and acceptance
 
 ![Bounded delivery loop and inspection after uncertain execution](assets/delivery-cycle.svg)
@@ -78,6 +96,11 @@ may have a failed task outcome or an invalid report. Report validation checks
 the retained run identity and evidence binding. Optional evidence contracts
 check specific pinned-source predicates. None proves arbitrary model prose.
 
+Receipt replay also computes the [DeepSeek-inspired repetition diagnostic](DEEPSEEK_ADOPTION.md).
+An exact tool/argument/source/result chain can suggest redundant reads, but
+does not infer stalled work, trigger retries or alter acceptance. The console
+replays it only on an explicit `evidence` command.
+
 Host checks execute against the retained candidate and record observable
 results. An independent reviewer inspects the code and those results. Only
 then should the host record acceptance and perform authorized publication.
@@ -86,7 +109,29 @@ a maintenance loop from silently redefining its goal. See
 [code workflows](CODE_WORKFLOWS.md), [campaigns](CAMPAIGNS.md) and
 [repository maintenance](REPOSITORY_MAINTENANCE.md).
 
+## Compare strategies within a fixed contract
+
+The optional [harness experiment controller](HARNESS_EXPERIMENTS.md) sits above
+the same workflow engine. A reviewed finite plan supplies the common task,
+source revision, checks and limits, plus short strategy variants. Each trial
+uses a fresh workflow; implementation, review and permitted repairs remain
+subject to the existing job and evidence machinery. The unchanged baseline
+remains eligible for selection. A composed strategy receives a new trial
+rather than inheriting its parents' results.
+
+The controller retains trial results and job reservations for an explicit host
+decision. It neither ranks model prose as truth nor promotes instructions,
+accepts a code change, pushes or deploys. Reusable lessons pass through the
+existing [learning review](LEARNING_REVIEW.md) and ordinary reviewed edits.
+External parent calls used to propose or discuss strategies are outside its
+job counter and must be included separately in cost comparisons. The module
+adds no browser payload or default worker instruction pack.
+
 ## Keep context and browser payload bounded
+
+For an existing run, the optional [context observation command](LEARNHARNESS_ADOPTION.md#retained-context-observations)
+reports completed-response usage and freshness from its retained log. It never
+substitutes that past usage for the current request size or admission budget.
 
 ![Illustrative complete-request admission budget](assets/context-budget.svg)
 
@@ -106,7 +151,9 @@ per-request admission checks. See [native context limits](NATIVE_CLAUDE.md#direc
 
 Skills and optional tool schemas are loaded when selected, rather than putting
 every manual into startup context. A bounded handoff carries selected evidence
-between stages. The repository's documentation, wiki, translations and SVGs
+between stages. [Evidence output accounting](EVIDENCE_EFFICIENCY.md) reconstructs
+response counts and canonical UTF-8 payload sizes from verified receipts. It
+does not add fields to worker tool responses or count model tokens. The repository's documentation, wiki, translations and SVGs
 are operator resources and are not injected into worker prompts.
 
 Workbench's result/comparison panels and non-default locale data are separate
@@ -117,7 +164,59 @@ retained evidence. See [context budgets](CONTEXT_BUDGET.md) and
 The [measured UI payload comparison](UI_PERFORMANCE.md) records the initial
 bundle cost separately from the optional locale catalog.
 
+## Provider discovery and runtime admission
+
+The optional `bin/provider-candidates` command reads a separately pinned data
+catalog on the host. It exposes source provenance, bounded discovery results and
+qualification gaps. Provider descriptions, model IDs, capacities and quota text
+are third-party claims; they cannot modify the reviewed runtime registry or
+authorize a model request.
+
+Discovery has no link to worker startup instructions, MCP tool catalogs or
+Workbench assets. An explicitly fetched catalog remains a candidate source
+until the operator selects it for inspection. Provider-specific protocol tests,
+current account/pricing checks and independently accepted tasks are separate
+steps. See [provider candidates](PROVIDER_CANDIDATES.md) for the process diagram,
+inventory and source-maintenance contract.
+
+## Browser observation and action identity
+
+The Chrome extension offers full reading and an optional compact viewport view
+through the same snapshot tool. Operation-compatible targets and local context
+checks narrow the next action without expanding site permission or task scope.
+A bounded combobox observation wait can avoid asking a model to choose before
+suggestions exist; readiness and timeout remain observations, not acceptance.
+
+The headless adapter retains exact document and node references alongside its
+semantic bindings. An identical DOM replacement or same-URL reload cannot
+inherit a prior snapshot. These references remain inside the owned browser
+session and are released on replacement, consumption and close. The worker still
+uses bounded snapshots and observed selectors; no arbitrary evaluation is exposed.
+
+See [browser efficiency and action guards](BROWSER_EFFICIENCY.md) for the
+Jev-inspired design assessment, contract, test method and remaining limits.
+
+## Optional Android adapter
+
+[ARTEMIS](ARTEMIS.md) runs in a separate, explicitly installed Python environment. The `mobile-observe` and `mobile` profiles start a stdio adapter for one configured Android target. A session lock, repeated identity checks and a bound ADB transport connect both helper HTTP and screenshots to that target. The adapter does not use upstream discovery, automatic helper repair, global rules or the autonomous planner.
+
+Only the selected mobile tools add schema and instruction context. `full`, workspace jobs, the five parent MCP tools and browser JavaScript gain no mobile payload. Device ownership is separate from the desktop lock; external ADB clients are outside this coordination boundary. See the operator guide for timeouts, evidence limits and private image handling.
+
+The optional [scrcpy operator window](ANDROID_MIRRORING.md) has a separate
+pinned runtime and explicit serial, view/control mode and lifetime. It shares
+an authorized ADB connection but does not acquire the ARTEMIS session lease;
+manual input must be coordinated with device workers. The [dsh-pet assessment](DSH_PET.md)
+proposes an external status companion, not another task authority or a loaded
+Workbench dependency.
+
 ## State and authority
+
+The [task progress view](WORKBENCH_TASK_FLOW.md) is a read-only projection of
+these boundaries. `JobManager._observation` computes versioned guidance from
+host state; the lazy job panel translates its phase/action codes and links to
+verified blocking job IDs. Guidance is not saved as state or interpreted as a
+command. The browser's adaptive polling reads state without waking a model.
+Missing or stale observations never grant acceptance or automatic replay.
 
 Tracked source includes implementation, public examples, tests and operator
 documentation. `.state`, `.runs`, `runs`, generated `mcp*.json`, credentials,
@@ -176,8 +275,51 @@ open chat reconnected. The authoritative sequence is
 
 ## Maintaining these diagrams
 
-Run `python3 scripts/docs.py render` to regenerate the tracked SVGs, then
+Run `python3 scripts/docs.py render` to regenerate the scripted SVGs, then
 `python3 scripts/docs.py check` to validate links, diagram structure and language
-entry points. Sources are ordinary Python/SVG, with no graphics package, CDN or
-runtime dependency. Review changed labels against the implementation; a diagram
-is explanatory documentation, not an executable policy.
+entry points. The [strategy-experiment diagram](assets/harness-experiments.svg)
+is maintained directly as SVG; the renderer leaves it unchanged. Sources are
+ordinary Python/SVG, with no graphics package, CDN or runtime dependency.
+Review changed labels against the implementation; a diagram is explanatory
+documentation, not an executable policy.
+
+## Recurring host maintenance
+
+The optional [schedule store](RECURRING_TASKS.md) owns immutable job policy,
+occurrence deadlines, attempt reservations and frozen evidence snapshots. Its
+process lease prevents overlapping host executions. The existing runner still
+validates each selected backend/model and emits the result evidence. A separate
+GitHub adapter performs typed API operations under revision/check/review gates;
+model output is never interpreted as a shell command or merge authorization.
+Completion-order sequence numbers feed a durable Telegram outbox. Delivery
+acknowledgements and retries never change task acceptance or repeat remote writes.
+All components are host-only Python; default worker context and the UI bundle
+do not grow. Ordinary OpenRouter requests use individually owned HTTP transports;
+closure receipts require response/pool cleanup and settled dispatch, preserving
+uncertainty on incomplete cancellation. Operator reconciliation can re-enable
+future model occurrences after verified local shutdown, while the original run
+and its acceptance state remain unchanged.
+
+The optional compact triage projection retains its full source envelope by
+hash. At completion the host rechecks both the frozen task input and the
+projection before attaching counts and freshness to the result. These facts
+precede the model's unverified advice; missing scan data remains unknown.
+An acknowledged replacement Telegram summary can supersede uncertain notices
+for the same recipient without replaying them or rewriting their delivery history.
+
+[Source-audit preparation](SOURCE_AUDITS.md) is a separate host operation. It
+freezes explicitly selected tracked text files, HEAD and hashes, then creates a
+read-only model-analysis specification. A second package may include an
+untrusted prior report for independent review. Neither preparation nor reviewer
+agreement grants write access, test success or task acceptance.
+
+## Optional visual production
+
+The [visual-asset workflow](VISUAL_ASSETS.md) stores project-scoped approved
+slots and artifact dependency revisions. Deterministic checks produce source
+evidence; rendered review remains separate. The optional
+[Higgsfield operator adapter](HIGGSFIELD.md) handles cloud credit quotes and
+durable single-dispatch tracking. Neither command adds a worker MCP tool,
+changes model routing nor loads cloud schemas into default worker context.
+
+![Visual production boundaries](assets/visual-assets.svg)

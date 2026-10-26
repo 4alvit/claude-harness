@@ -85,7 +85,8 @@ class LocalModelLifecycleTests(unittest.TestCase):
         if path == "/api/tags":
             return {"models": [{"name": name, "digest": digest}
                                for name, digest in self.inventory.items()]}
-        self.assertIn(payload["model"], (runtime.MODEL, runtime.SOURCE_MODEL))
+        self.assertIn(payload["model"], (runtime.MODEL, runtime.SOURCE_MODEL,
+                                         runtime.IMPORTED_MODEL, runtime.IMPORTED_SOURCE_MODEL))
         if path == "/api/show":
             return {"capabilities": ["completion", "tools"]}
         if path == "/api/generate":
@@ -189,6 +190,20 @@ class LocalModelLifecycleTests(unittest.TestCase):
         self.stop.assert_called_once_with(self.root, expected_state=self.owner)
         self.assertFalse(self.running)
         self.assertFalse(self.config_path.exists())
+        self.assert_preserved()
+
+    def test_imported_uninstall_keeps_legacy_rollback_models(self):
+        active = {**config(), "schema_version": 2, "model": runtime.IMPORTED_MODEL,
+                  "source_model": runtime.IMPORTED_SOURCE_MODEL, "source_digest": "b" * 64,
+                  "source_kind": "local_gguf", "gguf_sha256": runtime.IMPORTED_GGUF_SHA256,
+                  "gguf_bytes": runtime.IMPORTED_GGUF_BYTES}
+        runtime._write_json(self.config_path, active)
+        self.inventory.update({active["model"]: active["model_digest"],
+                               active["source_model"]: active["source_digest"]})
+        result = lifecycle.uninstall(self.root)
+        self.assertEqual(result["removed"], [runtime.IMPORTED_MODEL, runtime.IMPORTED_SOURCE_MODEL])
+        self.assertEqual(self.inventory[runtime.MODEL], config()["model_digest"])
+        self.assertEqual(self.inventory[runtime.SOURCE_MODEL], runtime.SOURCE_DIGEST)
         self.assert_preserved()
 
     def test_both_digests_are_checked_before_first_unload(self):

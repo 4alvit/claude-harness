@@ -102,8 +102,8 @@ def uninstall(root=runtime.ROOT) -> dict:
         return {"operation": "uninstall", "status": "not_configured", "changed": False,
                 "removed": [], "runtime_retained": True}
     config = runtime.load_config(root)
-    targets = ((runtime.MODEL, config["model_digest"]),
-               (runtime.SOURCE_MODEL, config["source_digest"]))
+    targets = ((config["model"], config["model_digest"]),
+               (config["source_model"], config["source_digest"]))
     removed = []
     with _server_for_uninstall(root) as owned:
         models = _inventory()

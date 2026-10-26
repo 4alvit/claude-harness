@@ -47,14 +47,26 @@ CLI mode and native model selection, without the FCC catalog or proxy.
 
 The optional `reverse` profile adds four static REA operations for captured JavaScript/Electron applications. It is deliberately absent from `full` and requires an explicit selection. See [installation, limits and prompts](REVERSE_ENGINEERING.md).
 
-The separate [`reverse-extended` profile](REA_EXTENDED.md) exposes three wrapper
-tools for the pinned full REA catalog: `rea_catalog`, `rea_execute` and
-`rea_result`. Schemas and guides are retrieved on demand. Catalog/result reads
+The separate [`reverse-extended` profile](REA_EXTENDED.md) exposes four wrapper
+tools for the pinned full REA catalog: `rea_catalog`, `rea_execute`,
+`rea_result` and `rea_prompt`. Schemas, guides and the [six official workflows](REA_PROMPTS.md)
+are retrieved on demand. Prompt/catalog/result reads
 support `read`; `rea_execute` requires `act` and reserves the desktop because
 upstream operations can execute or attach to applications. This optional
 profile is absent from `full`, has no native Bash tool and is not a sandbox.
 
+The optional [`browsentic` profile](BROWSENTIC.md) provides seven text-only tools through a filtered local MCP adapter. It is absent from default setup and `full`, works with native/FCC workers, and reserves the shared desktop lock. It does not provide the Chrome bridge's per-task tab ownership or headless origin isolation.
+
 ## Read, edit and act
+
+The optional [ARTEMIS profiles](ARTEMIS.md) add two device observation tools in
+`mobile-observe` and thirteen atomic tools in `mobile`. Both are available to
+native and FCC workers, and excluded from default setup and `full`.
+`mcp__artemis__get_ui_hierarchy` is text-only; `mcp__artemis__take_screenshot`
+requires an image-capable route. Both can be selected in `read` mode. Device
+actions require `act`; a separate device-session lock serializes cooperating
+workers without reserving the Mac desktop. Offline discovery does not contact
+the device. Local readiness and explicit target probing remain separate checks.
 
 Profile discovery returns each tool's `coordinator_modes`, `read_only`,
 `requires_image` and server, alongside the exact names. These describe admission,

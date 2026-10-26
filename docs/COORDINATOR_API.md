@@ -390,7 +390,9 @@ current job state.
 - `resolved_uncertain`: a trusted host operator recorded inspection and released
   the slot. The outcome remains uncertain and unverified; this is terminal.
 
-Connected, initialized MCP servers reconcile and dispatch on a two-second tick.
+One elected, initialized MCP server per pool reconciles and dispatches on a
+two-second tick. Other clients retain their protocol connections without
+duplicating background maintenance; another client takes over when the owner exits.
 Detached workers can outlive a parent client. If every client disconnects, queued
 dispatch requires one to reconnect; this is not an always-running daemon.
 The pool reserves only one job with selected Chrome/Peekaboo tools (or `full`
@@ -469,7 +471,8 @@ duplicated outcome fields prevent successful reconciliation. A nonzero runner
 exit observed after result publication leaves the effective outcome unverified.
 
 For receipt-backed evidence runs, `result.evidence_verification` contains
-`status`, `claims_verified`, `source_count` and `citation_count`, plus
+`status`, `claims_verified`, `source_count`, `citation_count` and
+[receipt-derived `usage`](EVIDENCE_EFFICIENCY.md), plus
 `narrative_verified: false` and `independently_accepted: false`. The coordinator
 recomputes these fields from retained receipts; it does not trust a stored
 verification flag. Generic runs use null. Full canonical source/citation facts

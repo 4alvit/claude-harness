@@ -1,11 +1,17 @@
 # Optional local models for FCC
 
-The harness can run text and tool tasks through a local **Qwen3-Coder 30B**
-model instead of a cloud model. This is an explicit FCC route, selected with
+The harness can run text and tool tasks through a reviewed local model:
+the original **Qwen3-Coder 30B** or the explicitly imported **Qwen3.8 27B GGUF**
+described below. This is an explicit FCC route, selected with
 `--backend fcc --model local`. It is optional: installing the harness does not
 download model weights or start a model server.
 
-This guide describes the reviewed **Ollama 0.40.3** runtime and one pinned model.
+Ollama's `:cloud` models are a different route and require internet access.
+They do not replace these local weights or work offline. See
+[temporary cloud-model offers](TEMPORARY_MODEL_ROUTES.md) for the evaluation
+and expiry procedure.
+
+This guide describes the reviewed **Ollama 0.40.3** runtime and two pinned model choices.
 The local route remains **experimental**. It does not promise that a local
 model matches Claude on arbitrary tasks.
 Use bounded work, independent checks, and the existing reporting and acceptance
@@ -31,7 +37,104 @@ FCC or Ollama. `--backend claude-native --model local` is not the local-model
 route. Installing this optional runtime does not change the saved installation
 backend, cloud defaults, or existing coordinator execution policies.
 
-## Pinned model and resource policy
+## Import the reviewed Qwen3.8 GGUF
+
+This optional replacement accepts exactly the reviewed file, not arbitrary
+models inferred from their filenames:
+
+- Filename: `Qwen3.8-27B-TurboFCFusion-735-882-Here-Uncen-NEO-CODER-MAX-MTP-Q4_K_M.gguf`.
+- SHA-256: `bc7a6cf2bcc78d1190aaf04d1ab1c5cb845b6ff23aa0e7d24fe0d2ea6d3a7c7c`.
+- Size: **18,498,573,856 bytes**. GGUF architecture: `qwen35`;
+  file type: **Q4_K_M**, a mixed 4-bit quantization, not uniform 4-bit tensors.
+- The internal name is `Qwen3.8 27B Brainwaves NM HERETIC BR LOA1`, which differs
+  from the filename. Neither name establishes the fine-tune's provenance or quality.
+- Source tag: `harness-qwen3.8:27b-q4km-source`;
+  active tag: `harness-qwen3.8:27b-q4km-64k`.
+- The existing `--backend fcc --model local` selector follows the active saved
+  configuration. The exact new reference is `ollama/harness-qwen3.8:27b-q4km-64k`.
+
+First stop local FCC requests/proxy, leaving no active tasks. Start the owned
+Ollama server, then import from the stable installation directory:
+
+```bash
+bin/proxy stop --local-only
+bin/local-model serve
+bin/local-model import "$HOME/Downloads/Qwen3.8-27B-TurboFCFusion-735-882-Here-Uncen-NEO-CODER-MAX-MTP-Q4_K_M.gguf"
+bin/local-model verify
+bin/proxy start --local-only
+bin/models probe --model local
+```
+
+If the optional runtime is not installed yet, run `bin/setup-local-model install`
+before `serve`. It installs the pinned runtime without downloading the old model.
+Importing needs no model download: it requires a regular local file with the
+exact size and SHA-256 above. On macOS it stages an **APFS copy-on-write clone**
+in the private Ollama blob store and verifies the staged bytes and embedded
+tool template. A clone failure stops the import; there is no full-copy fallback
+and no deletion of old weights to reclaim space. Keep the download and model
+store on a clone-capable volume. Clones have independent file identities; later
+changes to the downloaded file do not change the staged bytes.
+
+Progress goes to stderr immediately and every 30 seconds, including stage,
+verified GiB and elapsed time. Each create request is bounded to three minutes;
+the overall import has a 30-minute deadline. Failed attempts preserve the active
+configuration. A completed blob/tag can be reused on an explicit retry.
+
+Both tags are created directly from the local content-addressed blob. Before
+activation, the helper verifies the owned server, both tag digests, bounded
+local manifests and their exact GGUF layer, architecture, quantization, declared
+tool support and context. The schema-2 configuration is then written atomically.
+Ollama 0.40.3 uses `models/manifests-v2/ollama.com/library/` tag symlinks;
+verification accepts only the exact relative link to the API-reported manifest
+digest in `models/blobs/`, then opens that bounded regular JSON file without
+following symlinks and checks its SHA-256 and pinned GGUF layer.
+Routine verification checks manifests and blob size without hashing 18.5 GB on
+every request; an explicit import rechecks the full blob digest. Do not modify
+the private blob store outside the lifecycle commands.
+
+The replacement keeps the existing **65,536-token context**, **4,096-token
+completion cap**, text-only tool policy, one loaded model and one parallel
+generation. The embedded chat template is pinned by hash. Thinking is disabled
+by the local FCC request settings. `draft_num_predict=0` deliberately disables
+speculative decoding: the file contains an MTP prediction block, but this is
+not evidence of an MTP speedup. No vision projector is installed. The model's
+256K metadata is not the configured context. Native runtime support and declared
+tools do not establish live generation quality; perform the tool roundtrip and
+bounded task checks in this guide, and inspect memory pressure/Metal placement.
+
+### Roll back without downloading
+
+The first replacement saves the old configuration as
+`.state/local-model/previous-config.json` and retains its model tags and blobs.
+Repeated imports/repairs of the same new model preserve that backup. To switch:
+
+```bash
+bin/proxy stop --local-only
+bin/local-model serve
+bin/local-model rollback
+bin/local-model verify
+bin/proxy start --local-only
+```
+
+Rollback verifies the retained previous tags before switching and saves the
+current selection as the new previous record, so another explicit rollback can
+switch back. Missing old tags prevent rollback; a saved configuration alone is
+not proof that the old installation is usable. An initial import without any
+prior configuration has no rollback target. Import does not delete either model.
+`uninstall` removes only the two currently selected tags and the active config,
+preserving the other model's tags. To keep using the previous model, roll back
+and leave it installed. `uninstall` always removes the active selection; it is
+not a command for deleting the inactive replacement.
+
+After a replacement, refresh an existing ordinary FCC model-picker registration
+using the [registration procedure below](#ordinary-fcc-model-picker); restart
+the local-only proxy so its model fingerprint matches the new selection. An
+explicit old model reference fails when the new model is active, instead of
+silently changing the requested model. `install` reuses an active verified
+import; if that import is damaged, it fails with an explicit repair instruction
+instead of downloading or selecting the old registry model.
+
+## Original pinned model and resource policy
 
 The reviewed settings are deliberately fixed together:
 
@@ -290,7 +393,7 @@ an M5-specific binary, special M5 optimization, a throughput target or a
 particular memory footprint. Keep measured values and their task/context
 conditions in [Validation](VALIDATION.md).
 
-The October 13 live check observed ARM64 `llama-server`, Metal placement of
+The October 13 check of **Qwen3-Coder 30B** observed ARM64 `llama-server`, Metal placement of
 49/49 layers, `100% GPU`, a 65,536-token allocation, Flash Attention and a
 3,264 MiB Q8 KV cache. Ollama reported 22,040,029,428 bytes allocated on the
 GPU. A short warm sample generated 178 tokens at about 82.29 tokens/second;
@@ -311,6 +414,7 @@ FCC_PYTHON="${FCC_PYTHON:-$HOME/.local/share/uv/tools/free-claude-code/bin/pytho
 "$FCC_PYTHON" -m unittest \
   tests.test_local_model_runtime \
   tests.test_local_model_lifecycle \
+  tests.test_local_model_import \
   tests.test_local_model_policy \
   tests.test_local_fcc_server
 ```
@@ -418,7 +522,7 @@ This is **local inference, not a whole-machine network sandbox**. In particular:
   Process identity and configuration checks prevent accidental cross-routing;
   they do not defend against another program with the same user's authority.
 
-A live file task passed with an additional macOS sandbox on the FCC launcher
+An October 13 Qwen3-Coder file task passed with an additional macOS sandbox on the FCC launcher
 and its Claude/reporting children; a non-loopback connection returned `EPERM`.
 The parent harness remained outside that sandbox for process-ownership checks,
 and the Mac itself remained online. This was an explicit validation fixture,
@@ -472,6 +576,10 @@ The exact full model reference can also be passed through the ordinary FCC
 launcher:
 
 ```bash
+# Imported Qwen3.8 GGUF
+fcc-claude --model ollama/harness-qwen3.8:27b-q4km-64k
+
+# Original Qwen3-Coder, if its retained tag is deliberately selected
 fcc-claude --model ollama/harness-qwen3-coder:30b-64k
 ```
 

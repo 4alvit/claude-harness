@@ -48,6 +48,7 @@ MAX_TASK_BYTES = 32 * 1024
 MAX_CRITERIA_BYTES = 8 * 1024
 MAX_OUTSTANDING = 100
 START_GRACE_SECONDS = 10
+UNCERTAIN_AUDIT_SECONDS = 60
 
 # Freeze before any Store is constructed; cached modules cannot relabel themselves.
 _RUNTIME = runtime_identity.capture(SOURCE_ROOT, {"lib/coordinator_jobs.py": sys._getframe().f_code})
@@ -61,11 +62,32 @@ def _json(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
+def _read_evidence_bytes(path, limit):
+    # Validate and read one descriptor: a path-level stat followed by a second
+    # open can race a growing file or a FIFO/symlink replacement. The byte cap
+    # remains effective even when a producer changes the file after fstat.
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    fd = os.open(path, flags)
+    try:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or before.st_size > limit:
+            raise ValueError("Expected a bounded regular evidence file")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            raw = stream.read(limit + 1)
+        after = os.fstat(fd)
+        if (len(raw) > limit or (before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+                != (after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
+            raise ValueError("Evidence file changed while being read")
+    finally:
+        os.close(fd)
+    return raw
+
+
 def _read_json(path, limit=262144):
-    path = Path(path)
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > limit:
-        raise ValueError("Expected a bounded regular JSON evidence file")
-    value = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        value = json.loads(_read_evidence_bytes(path, limit).decode("utf-8"))
+    except RecursionError as error:
+        raise ValueError("Evidence JSON nesting exceeds the parser limit") from error
     if not isinstance(value, dict):
         raise ValueError("Evidence must be a JSON object")
     return value
@@ -139,6 +161,8 @@ class Store:
         self.runtime = _RUNTIME
         self.runtime.assert_current()
         self._initializing = True
+        self._maintenance_lock = threading.Lock()
+        self._uncertain_observations = {}
         self.harness_root = Path(harness_root).expanduser().resolve(strict=True)
         self.execution = execution_backend.resolve_settings(self.harness_root, backend, auth)
         if self.execution["backend"] == "claude-native":
@@ -304,7 +328,7 @@ class Store:
                 "max_task_utf8_bytes": MAX_TASK_BYTES, "max_acceptance_utf8_bytes": MAX_CRITERIA_BYTES,
                 "max_wait_seconds": 30, "filesystem_not_sandbox": True,
                 "dispatch": "at-most-once; uncertain jobs are never automatically retried",
-                "queue_progress": "submit dispatches available slots; a coordinator background tick services queued jobs and crash recovery",
+                "queue_progress": "submit dispatches available slots; one elected coordinator per pool maintains queued jobs and crash recovery",
                 "desktop_concurrency": 1,
                 "independent_acceptance": "Coordinator must verify evidence; self-reports are not acceptance",
                 "nested_coordinator": False,
@@ -318,7 +342,7 @@ class Store:
     def submit(self, *, task, workdir, idempotency_key, profile=None, only_tools=None,
                model=None, timeout=None, max_turns=None, acceptance_criteria="", mode=None, base_commit=None,
                continue_browser_from=None, handoff_from=None, candidate_id=None, dispatch_deadline=None,
-               skills=None, recipe=None, evidence_contract=None):
+               skills=None, recipe=None, evidence_contract=None, expected_skill_hashes=None):
         self.assert_runtime_current()
         recipe_intent = {"task": task, "profile": profile, "mode": mode,
                          "only_tools": sorted(only_tools) if isinstance(only_tools, (list, tuple)) and all(isinstance(t, str) for t in only_tools) else only_tools,
@@ -331,6 +355,14 @@ class Store:
             evidence_task_contracts.validate_contract(evidence_contract)
             evidence_contract = json.loads(_json(evidence_contract))
             recipe_intent["evidence_contract"] = evidence_contract
+        if expected_skill_hashes is not None:
+            if (not isinstance(expected_skill_hashes, dict)
+                    or any(not isinstance(name, str) or not isinstance(value, str)
+                           or not re.fullmatch(r"[0-9a-f]{64}", value)
+                           for name, value in expected_skill_hashes.items())):
+                raise ValueError("expected_skill_hashes must map selected skill names to SHA-256 hashes")
+            expected_skill_hashes = dict(expected_skill_hashes)
+            recipe_intent["expected_skill_hashes"] = expected_skill_hashes
         # Recipe definitions may evolve after submission. Compare the original
         # caller intent before reading a new recipe or skill version on retries.
         if recipe is not None and isinstance(idempotency_key, str) and isinstance(workdir, (str, Path)):
@@ -396,6 +428,10 @@ class Store:
             request["evidence_contract"] = evidence_contract
         if skills:
             request["skills"] = list(skills)
+        if expected_skill_hashes is not None:
+            if set(expected_skill_hashes) != set(skills):
+                raise ValueError("expected_skill_hashes must match the selected skill names")
+            request["expected_skill_hashes"] = expected_skill_hashes
         if selected_recipe:
             request["recipe"] = recipe
         if dispatch_deadline is not None:
@@ -440,6 +476,10 @@ class Store:
                 require_image=tool_capabilities.requirements(profile, only_tools)["requires_image"])["fcc_model"]
         if skills:
             request["pinned_skills"] = local_skills.snapshot(local_skills.load_selected(self.harness_root / "skills", list(skills)))
+        if expected_skill_hashes is not None and {
+                item["name"]: item["sha256"] for item in request.get("pinned_skills", [])
+        } != expected_skill_hashes:
+            raise ValueError("Selected skill bytes changed since the host approved this request")
         if selected_recipe:
             request["recipe_snapshot"] = selected_recipe
         if candidate_id is not None:
@@ -860,9 +900,8 @@ class Store:
             raise ValueError("Runner evidence appeared before this job was claimed")
         expected_task = self._task_text(request)
         task_path = directory / "task.md"
-        if (task_path.is_symlink() or not task_path.is_file()
-                or task_path.stat().st_size > MAX_TASK_BYTES + MAX_CRITERIA_BYTES + stage_handoff.MAX_TEXT_BYTES + 512
-                or task_path.read_bytes() != expected_task.encode("utf-8")):
+        if (_read_evidence_bytes(task_path, MAX_TASK_BYTES + MAX_CRITERIA_BYTES + stage_handoff.MAX_TEXT_BYTES + 512)
+                != expected_task.encode("utf-8")):
             raise ValueError("Runner task evidence does not match the submitted task")
         continuation = request.get("browser_continuation")
         if status.get("continued_browser_from") != (continuation["run_id"] if continuation else None):
@@ -963,6 +1002,7 @@ class Store:
                                 "claims_verified": verification.get("claims_verified") is True,
                                 "source_count": len(verification.get("sources", [])),
                                 "citation_count": sum(len(claim["citations"]) for claim in verification.get("claims", [])),
+                                "usage": verification.get("usage"),
                                 "narrative_verified": False, "independently_accepted": False}
             compact = None
             if isinstance(report, dict):
@@ -1081,6 +1121,11 @@ class Store:
         self._uncertain(job_id, "Dispatch ownership was lost; execution may have started. No automatic replay; inspect the run and worktree")
 
     def _uncertain(self, job_id, reason):
+        # Repeated observation is not a state change and must not acquire a
+        # writer transaction, update the WAL or rehash runtime source.
+        row = self._job(job_id)
+        if row["state"] in TERMINAL or row["state"] == "uncertain":
+            return
         with self._db() as db:
             self._begin_write(db)
             row = self._job(job_id, db)
@@ -1089,46 +1134,139 @@ class Store:
                 self._event(db, job_id, "uncertain", {"reason": reason})
             self._commit_write(db)
 
+    def _uncertain_observation(self, row):
+        """Cheap wakeup hints, never evidence of success or lost ownership.
+
+        Rich file metadata detects ordinary late evidence/repair; shared lock
+        probes detect owners exiting without changing a file. A periodic full
+        audit also covers provenance outside these two evidence directories.
+        Every actual reconciliation still validates the original evidence.
+        """
+        directory = self.state_dir / "jobs" / row["job_id"]
+        run = self.harness_root / ".runs" / row["run_id"]
+        paths = [directory, run]
+        paths += [directory / name for name in ("launch-contract.json", "prelaunch-failure.json", "runner-exit.json")]
+        paths += [run / name for name in ("status.json", "result.json", "task.md", "command.json", "worker-report.json")]
+        signature = [row["updated_at"], row["cancel_requested"]]
+        for path in paths:
+            try:
+                value = path.lstat()
+                signature.append((value.st_dev, value.st_ino, value.st_mode, value.st_size,
+                                  value.st_mtime_ns, value.st_ctime_ns))
+            except FileNotFoundError:
+                signature.append(None)
+        for name in ("worker.lock", "execution.lock"):
+            try:
+                fd = os.open(directory / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+            except FileNotFoundError:
+                signature.append(False)
+                continue
+            try:
+                value = os.fstat(fd)
+                if not stat.S_ISREG(value.st_mode) or value.st_uid != os.getuid() or value.st_nlink != 1:
+                    raise ValueError("Job ownership probe requires an owned regular lock file")
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    signature.append(False)
+                except BlockingIOError:
+                    signature.append(True)
+            finally:
+                os.close(fd)
+        return tuple(signature)
+
     def tick(self):
-        """Reconcile and reserve capacity atomically, then launch outside the DB."""
-        self.assert_runtime_current()
-        with self._db() as db:
-            rows = [dict(row) for row in db.execute("SELECT * FROM jobs WHERE state IN ('dispatching','running','cancelling','uncertain')")]
-        for row in rows:
-            self._reconcile(row)
-        return self._dispatch_queued()
+        """Reconcile actionable work, reserve atomically, launch outside the DB.
+
+        An idle tick reads only job state and optional uncertainty wakeup hints.
+        It neither opens a writer nor performs runtime content verification.
+        Mutation paths retain their complete runtime and pool checks.
+        """
+        if not self._maintenance_lock.acquire(blocking=False):
+            return {"dispatched": []}
+        try:
+            with self._db(readonly=True) as db:
+                rows = [dict(row) for row in db.execute("SELECT * FROM jobs WHERE state IN ('dispatching','running','cancelling','uncertain')")]
+            uncertain = {row["job_id"] for row in rows if row["state"] == "uncertain"}
+            self._uncertain_observations = {key: value for key, value in self._uncertain_observations.items() if key in uncertain}
+            deferred = []
+            for row in rows:
+                observation = None
+                try:
+                    if row["state"] == "uncertain":
+                        observation = self._uncertain_observation(row)
+                        previous, due = self._uncertain_observations.get(row["job_id"], (None, 0))
+                        if observation == previous and time.monotonic() < due:
+                            continue
+                    self._reconcile(row)
+                    if row["state"] == "uncertain":
+                        observation = self._uncertain_observation(row)
+                except runtime_identity.RuntimeMismatchError:
+                    raise  # A stale participant must stop every mutation.
+                except (OSError, ValueError):
+                    # A broken ownership/evidence file reserves this job's
+                    # slot, not the whole pool. Never reconcile an unreadable
+                    # ownership hint as if it proved the owner had exited.
+                    self._uncertain(row["job_id"], "Job evidence or ownership could not be checked; inspect retained files")
+                    deferred.append(row["job_id"])
+                if observation is not None:
+                    # A readable, unchanged hint still gets a periodic retry
+                    # when richer evidence could not be inspected this time.
+                    self._uncertain_observations[row["job_id"]] = (
+                        observation, time.monotonic() + UNCERTAIN_AUDIT_SECONDS)
+                else:
+                    self._uncertain_observations.pop(row["job_id"], None)
+            result = self._dispatch_queued()
+            if deferred:
+                result["deferred_jobs"] = deferred
+            return result
+        finally:
+            self._maintenance_lock.release()
+
+    def _dispatch_candidates(self, db):
+        active = db.execute("SELECT request FROM jobs WHERE state IN ('dispatching','running','cancelling','uncertain')").fetchall()
+        capacity = max(0, self.max_running - len(active))
+        def desktop_request(row):
+            request = json.loads(row["request"])
+            return tool_capabilities.requirements(request["profile"], request["only_tools"])["desktop_lock"]
+        desktop_busy = any(desktop_request(row) for row in active)
+        queued = db.execute("SELECT job_id,request FROM jobs WHERE state='queued' ORDER BY created_at LIMIT 100").fetchall()
+        expired, reserved = [], []
+        for row in queued:
+            request = json.loads(row["request"])
+            if request.get("dispatch_deadline") is not None and request["dispatch_deadline"] - time.time() < .1:
+                expired.append(row["job_id"])
+                continue
+            if not capacity:
+                continue
+            desktop = tool_capabilities.requirements(request["profile"], request["only_tools"])["desktop_lock"]
+            if desktop and desktop_busy:
+                continue
+            desktop_busy = desktop_busy or desktop
+            capacity -= 1
+            reserved.append(row["job_id"])
+        return expired, reserved
 
     def _dispatch_queued(self):
+        # This snapshot is only an idle fast path. Any available work is
+        # selected again under BEGIN IMMEDIATE, preserving shared reservations.
+        with self._db(readonly=True) as db:
+            if not db.execute("SELECT 1 FROM jobs WHERE state='queued' LIMIT 1").fetchone():
+                return {"dispatched": []}
+            expired, reserved = self._dispatch_candidates(db)
+        if not expired and not reserved:
+            return {"dispatched": []}
         self.assert_runtime_current()
-        reserved = []
         with self._db() as db:
             self._begin_write(db)
-            active = db.execute("SELECT request FROM jobs WHERE state IN ('dispatching','running','cancelling','uncertain')").fetchall()
-            capacity = max(0, self.max_running - len(active))
-            def desktop_request(row):
-                request = json.loads(row["request"])
-                return tool_capabilities.requirements(request["profile"], request["only_tools"])["desktop_lock"]
-            desktop_busy = any(desktop_request(row) for row in active)
-            queued = db.execute("SELECT job_id,request FROM jobs WHERE state='queued' ORDER BY created_at LIMIT 100").fetchall()
-            for row in queued:
-                request = json.loads(row["request"])
-                if request.get("dispatch_deadline") is not None and request["dispatch_deadline"] - time.time() < .1:
-                    reason = "Workflow time budget expired before dispatch; no runner was started"
-                    db.execute("UPDATE jobs SET state='failed',reason=?,updated_at=? WHERE job_id=?",
-                               (reason, _now(), row["job_id"]))
-                    self._event(db, row["job_id"], "failed", {"reason": reason})
-                    continue
-                if not capacity:
-                    continue
-                desktop = tool_capabilities.requirements(request["profile"], request["only_tools"])["desktop_lock"]
-                if desktop and desktop_busy:
-                    continue
-                desktop_busy = desktop_busy or desktop
-                capacity -= 1
-                job_id = row["job_id"]
+            expired, reserved = self._dispatch_candidates(db)
+            for job_id in expired:
+                reason = "Workflow time budget expired before dispatch; no runner was started"
+                db.execute("UPDATE jobs SET state='failed',reason=?,updated_at=? WHERE job_id=?",
+                           (reason, _now(), job_id))
+                self._event(db, job_id, "failed", {"reason": reason})
+            for job_id in reserved:
                 db.execute("UPDATE jobs SET state='dispatching',dispatch_time=?,updated_at=? WHERE job_id=?", (time.time(), _now(), job_id))
                 self._event(db, job_id, "dispatching")
-                reserved.append(job_id)
             self._commit_write(db)
         for job_id in reserved:
             try:

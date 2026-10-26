@@ -6,6 +6,405 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — installed dependency checks
+
+- Report and enforce the reviewed Pillow 13.0.0 / pypdf 6.21.2 baseline before
+  document/image operations. Keep protocol discovery and stdlib diagrams
+  available without optional document packages.
+- Make artifact diagnostics and their MCP handshake use the selected profile's
+  interpreter and environment; a patched lockfile is not an installed update.
+- Override the optional REA runtime's Zod dependency to 4.6.6 and qualify its
+  ordinary schemas and protocol metadata separately from the upstream version.
+- Apply a hash-pinned Pillow 13.0.0 wheel overlay to the optional ARTEMIS
+  installation; preserve its upstream lock and refuse legacy unpatched runtime
+  receipts. Installation now requires an explicit verified `--pillow-wheel`.
+- Document explicit artifact interpreter selection and drained shared-runtime
+  updates. Preserve Codex's bundled environment and distinguish rollback copies
+  from approved environments for processing new inputs.
+
+## Unreleased — stable desktop policy fixtures
+
+- Keep the synthetic client open until expected replies arrive, instead of
+  accidentally starting transport shutdown during native startup. Preserve
+  production deadlines and add a delayed-start regression.
+
+## Unreleased — dependency compatibility updates
+
+- Update optional test/runtime pins to Pillow 13.0.0 and pypdf 6.21.2, and the
+  reverse adapter's transitive fast-uri package to 3.1.9. Keep REA, Ajv and the
+  ARTEMIS upstream revision unchanged; the separate reviewed Pillow overlay
+  updates its managed Python runtime.
+- Add real PDF and PNG boundary regressions. Record the isolated Python install
+  and differential offline npm qualification, including fresh-install limits.
+
+## Unreleased — working-screen clarity and optional interface review
+
+- Keep the workspace heading and main actions before the attention queue.
+  Match attention counts to the selected scope and describe empty retained
+  job views without inferring the project's complete history.
+- Show the last successful Workbench snapshot time and stale state after
+  refresh failures, preserving the last useful observation.
+- Add an explicitly selected, compact `app-interface-review` workflow with
+  production-build checks, responsive states and bounded independent review.
+
+## Unreleased — architecture checks and explicit project learning
+
+- Add static checks for selected pure/native/browser import boundaries.
+- Add a bounded read-only context-observation command, distinguishing completed
+  provider reports from stale, estimated, aggregate or missing measurements.
+- Add an optional read-only project-onboarding recipe and compact skill. Normal
+  coding tasks do not become lessons, and answers never become trusted memory
+  automatically. Preserve default tools, budgets and initial UI JavaScript.
+
+## Unreleased — approved visual assets and optional media jobs
+
+- Add local approved palette, typography and logo slots with revisions,
+  dependency tracking and deterministic SVG source checks. Keep rendered
+  visual review separate from source checks.
+- Add an opt-in operator Higgsfield adapter for quotes, explicit credit budgets,
+  durable submission state and polling without automatic replay. Response
+  mappings require review; offline fixtures do not prove live compatibility.
+- Add a compact skill, English references, a five-language local example,
+  translated README entry points and a static SVG diagram. No default worker
+  tool, Workbench JavaScript or mandatory package is added.
+
+## Unreleased — bounded headless test logs
+
+- Stream headless fixture stdout/stderr to an owned 8 MiB temporary log instead
+  of accumulating an unlimited subprocess buffer. Keep the 120-second deadline
+  and fail on output overflow with a retained raw-log path and bounded tail.
+- Stop the owned process group on timeout/overflow and abnormal leader exit,
+  including silent descendants and inherited-pipe hangs. Observe exit without
+  reaping until group cleanup; retain cleanup errors and refuse group signaling
+  if ownership cannot be verified. Remove successful logs; retain failure logs.
+  Handle SIGTERM and Ctrl-C through the same cleanup, retaining cancellation
+  diagnostics and the original signal outcome.
+  This does not change runtime code, the browser matrix or measured Pod limits.
+
+## Unreleased — focused input budgets and report correction hints
+
+- Add optional `harness-source-audit prepare --max-input-bytes`, counting exact
+  UTF-8 source, manifest and prior-report bytes before creating a package.
+  Preserve the 2 MiB default and reject excess without truncating evidence.
+- Add fixed field/rule hints to recognized report-argument errors, instructing
+  workers to preserve facts without replaying actions. Keep existing correction
+  limits, integrity checks and exclusive writes. Successful responses and tool
+  schemas are unchanged.
+- Record the [24 October daily and weekly upstream review](docs/UPSTREAM_REVIEW_2026_10_24.md),
+  selected adaptations and limits. Add no dependencies or JavaScript.
+
+## Unreleased — optional Browsentic
+
+- Add an explicit native/FCC browser profile with seven text tools, filtered MCP access, bounded calls/results and no automatic replay after ambiguous failures.
+- Keep default/full profiles and Workbench JavaScript unchanged; coordinate harness browser workers through the existing desktop lock.
+- Add optional direct npm installation, offline readiness, synthetic protocol/profile tests and an illustrated [operator guide](docs/BROWSENTIC.md). Browser pairing and live qualification remain separate.
+
+## Unreleased — recurring maintenance and Telegram
+
+- Validate browser acceptance against the actual registered Node test plan,
+  replacing an obsolete 20-scenario assertion that rejected the current
+  34-scenario suite. Preserve completion, failure, skip and runtime checks.
+- Add opt-in compact repository triage with immutable full-source receipts,
+  separate failure/cancellation/skipping counts and host-verified observations
+  in automatic notices. Unknown scanning remains unknown. Keep model advice in
+  the retained draft until separate review rather than republishing unverified
+  conclusions in Telegram.
+- Allow uncertain Telegram notices to be superseded by an API-acknowledged
+  summary for the same recipient, preserving original uncertainty and history.
+- Add a read-only backup planner that verifies narrow reproducible exclusions
+  and records restoration sources instead of copying every model and cache.
+- Prepare bounded source audits from explicitly selected tracked files, with
+  source hashes, read-only model retries and a separate second-review package.
+- Add persistent recurring host jobs with per-occurrence budgets, frozen input
+  snapshots, explicit model chains, bounded retry delays and uncertainty stops.
+- Add macOS launchd and Linux user-systemd timer installation without adding
+  default worker context, JavaScript or a runtime dependency.
+- Observe GitHub repository/issue/CI/security state and star/fork/follower changes;
+  optionally approve and merge verified same-source Renovate pin updates with
+  current revision, check and review gates.
+- Add private, durable Telegram delivery with deduplication, confirmed message
+  IDs, rate-limit backoff and separate recovery for uncertain sends.
+- Verify owned process-group cleanup for runners carrying lifetime leases;
+  test actual native-runner completion and model switching with local fixtures.
+- Record actual ordinary OpenRouter stream closure before permitting retries;
+  retain uncertain occurrences and explicit host stop-verification receipts.
+- See [recurring tasks](docs/RECURRING_TASKS.md),
+  [GitHub maintenance](docs/GITHUB_MAINTENANCE.md) and [Telegram](docs/TELEGRAM.md).
+
+## 0.1.0-beta.4 — source preview preparation (2026-10-24)
+
+- Collect the reviewed changes below in a versioned source preview, with a
+  separate-checkout operator guide, offline catalog examples and explicit
+  asset verification and rollback instructions. See the
+  [beta.4 guide](docs/releases/0.1.0-beta.4.md).
+- Isolate each invalid-instruction fixture in its own fresh workspace while
+  retaining the five-second timeout and all rejection checks. Wait for owned
+  iframe readiness in browser fixtures while asserting pre-load origin refusal
+  and stale-target rejection.
+- Document diagnosis of parked ARC pools, resource requests and shared quota,
+  including the need for fresh checks on stacked PRs after capacity recovers.
+- This record does not assert publication, merge or installation. The final
+  release notes identify the exact source and extracted-artifact results;
+  required remote CI remains a separate qualification gate.
+
+## Unreleased — provider candidate discovery
+
+- Add a standalone, standard-library provider candidate catalog with readable
+  terminal output, bounded JSON inspection and exact source provenance.
+- Keep imported entries separate from approved runtime routes. Catalog reads
+  require no account or model call; a candidate cannot change defaults, install
+  a temporary preference or authorize inference.
+- Bundle reviewed CC0 catalog data and support explicitly pinned updates with
+  a required SHA-256. Retain quota/capacity descriptions as unverified claims.
+- Document qualification, troubleshooting and source maintenance with generated
+  SVG diagrams and an inventory chart. See [provider candidates](docs/PROVIDER_CANDIDATES.md).
+
+## Unreleased — compact browser observations and stronger action identity
+
+- Bind headless actions to the exact observed document and DOM nodes. Reject
+  identical replacements and same-URL document/frame reloads before dispatch;
+  release retained references when observations are replaced or consumed.
+- Add an optional interactive viewport snapshot to the Chrome extension, with
+  explicit operation choices and bounded text while retaining full-mode reading.
+- Check target context and occlusion before browser actions; observe bounded
+  combobox readiness without replaying input or treating a timeout as success.
+- Keep independent task acceptance, exact site scope and normal model routing.
+  No new runtime dependencies or Workbench JavaScript are introduced. See
+  [browser efficiency](docs/BROWSER_EFFICIENCY.md) for usage and measured limits.
+
+## Unreleased — local GGUF replacement and focused upstream adoption
+
+- Add a pinned local GGUF import with progress output, exact artifact and template
+  checks, atomic model selection and a verified rollback record. Keep the
+  `--model local` route explicit and preserve the original model weights.
+- Diagnose consecutive identical evidence responses using verified receipts;
+  show the counters with `bin/harness-console evidence --run RUN_ID` without
+  changing task acceptance, automatic retries or worker context.
+- Add an optional pinned scrcpy installer and bounded `view`/`control` commands
+  with explicit device selection. Document DeepSeek Harness adoption and the
+  separate, optional dsh-pet companion assessment.
+- Show unavailable telemetry explicitly instead of false zero activity in the
+  terminal console when a run has no liveness receipt.
+- Add no JavaScript or default worker tools. A dsh-pet bridge is a documented
+  proposal, not an installed or implemented integration.
+
+## Unreleased — Workbench task progress and quiet observation
+
+- Add a lazy task progress panel with host-derived stages, next actions and
+  links to blocking jobs, while keeping reports separate from owner acceptance.
+- Replace premature review badges on jobs without a report with their actual
+  report availability. Withdraw guidance when current observations fail.
+- Refresh active work and open inspectors responsively, back off idle or
+  disconnected views, and pause hidden-tab polling without replaying tasks.
+- Withdraw guidance immediately on browser offline events, reject responses
+  started before the disconnect, and require fresh detail before showing
+  guidance for a cached task opened while disconnected. Treat idle running
+  VMs like idle terminals instead of forcing active-rate metadata polling.
+- Keep guidance in all five interface languages and document the independent
+  adaptation of Harness Studio's task cards and quiet-observation principles.
+
+## Unreleased — terminal console and bounded retry attempts
+
+- Preserve failed cleanup as an unverified terminal outcome, bound local
+  process inspection, and leave time for the report worker to stop. Show
+  missing or inconsistent final results explicitly in the console with existing
+  diagnostic paths, including historical runs that never wrote a result.
+- Reserve part of the existing time, turn and dispatch budget for one report-only
+  completion from verified source reads. Keep the original failure immutable,
+  validate citations independently, and display a separate `reported` outcome
+  without promoting it to task acceptance.
+- Track cancellation before response headers and non-success HTTP cleanup using
+  per-request owned temporary transports. Await local cleanup before sealing its
+  receipt; preserve uncertainty after close failure or interruption.
+- Add a live terminal console for read-only FCC tasks and observation of existing
+  native/FCC runs. Show attempts, remaining time, content-free activity, reports
+  and stop reasons; keep model output separate from independent acceptance.
+- Add an explicit per-attempt timeout and up to three retries within one shared
+  time/tool/model budget. Verify local closure and frozen inputs before retrying
+  an eligible timeout. Preserve the low-level controller's zero-retry default.
+- Record wall-clock timeout provenance, preserve failed-attempt evidence, and
+  document cancellation, concise task design and a synthetic review example.
+- Reconcile delayed local close receipts within the existing deadline; show
+  closure pending separately from confirmed closure and cancellation.
+
+## Unreleased — bounded strategy experiments
+
+- Add an optional host CLI to compare an unchanged baseline and reviewed
+  strategy variants through existing implementation/check/review workflows.
+  Pin the source commit, acceptance criteria, configured models, tool ceilings
+  and selected skill hashes; retain failed trials and bounded job reservations.
+- Keep baseline and insufficient-evidence decisions available. Compositions
+  receive their own trials, and selection references every attempted trial.
+  Selection does not install instructions or certify independent acceptance.
+- Add verification-only reuse of check receipts under their lease, preventing
+  disappeared evidence from triggering command replay during review/selection.
+- Preserve existing workflow and campaign fingerprints when the new source and
+  skill fields retain their historical defaults, including pending-child recovery.
+- Provide a reproducible native Claude tariff-window fixture, documentation,
+  a static SVG and navigation in all five supported documentation languages.
+  The feature adds no dependencies, frontend JavaScript or startup MCP tools.
+
+## Unreleased — temporary model routes
+
+- Add finite, profile-scoped FCC route preferences for the reviewed Ollama
+  MiniMax M3.1 Flash promotion and explicitly selected zero-price OpenRouter
+  models. Normal aliases, explicit model selections, direct native Claude and
+  local inference keep their existing routing contracts.
+- Bind each temporary selector to its model, expiry and other immutable lease
+  fields. Recheck the lease before dispatch and while reading responses;
+  expired or disabled pinned requests stop without a silent provider switch.
+- Recheck OpenRouter catalog prices at each temporary dispatch and send
+  explicit zero-price provider constraints with provider fallback disabled.
+  Leave persistent FCC defaults and credentials unchanged.
+- Request low reasoning effort for the exact temporary Ollama MiniMax M3.1
+  Flash route in conversion, admission preview and final transport, retaining
+  thinking and tool history within the existing context/output limits.
+  Record requested and outgoing effort separately from provider compliance.
+  Correct the earlier documentation claim that this always-thinking model
+  could be made non-thinking through Claude CLI settings.
+- Add the opt-in experimental Ollama `reasoning` capacity preset: 131,072
+  context tokens, 8,192 output tokens and a 90-second response-header
+  deadline. Keep the conservative default, existing lease identities,
+  OpenRouter limits, run deadlines and expiry policy unchanged. Two bounded
+  repository triages completed under the larger preset; independent review
+  still rejected or deferred three of four proposals. This is not a proven
+  fix for earlier incomplete runs or qualification for complete audits.
+- Document registration, private state, proxy readiness, workflow selection,
+  expiry, data handling and troubleshooting, with an accessible SVG and links
+  from all five README languages. Direct synthetic API smoke results are
+  recorded separately from independently checked bounded editing and the
+  shell-enabled trial that failed task acceptance.
+
+## 0.1.0-beta.3 — source preview (2026-10-20)
+
+- Combine the reviewed coordinator, browser, optional Android, bounded-reader
+  and evidence-evaluation changes in one integration candidate.
+- Preserve partial-write, interruption and concurrent-output transport tests
+  while removing a duplicate persistent-backpressure regression.
+- Keep optional Android installer subprocess ownership across SIGINT/SIGTERM,
+  defer repeated signals during cleanup and bound child reaping.
+- Add reproducible source-preview archives, a file manifest and offline
+  integrity verification. A beta preview does not qualify CI or platforms.
+- Avoid Git batch pipe deadlocks during packaging and fail missing-object
+  builds without implicit network access or local replacement-ref substitution.
+- Preserve browser label word boundaries around line breaks and block content;
+  changed labels still invalidate stale action targets.
+- Validate documentation directly from a source archive without Git, excluding
+  dependencies and runtime directories; preserve genuine checkout errors.
+- Update the Workbench HTTP dependency to aiohttp 3.14.4.
+
+## Unreleased — evidence efficiency and portable evaluation
+
+- Recompute admitted evidence response counts, canonical UTF-8 payload bytes and
+  unique returned source bytes from verified receipts. Expose the numeric usage
+  in the existing coordinator result; missing or invalid evidence stays unknown.
+- Add an offline, exact-line comparison of complete reading and focused retrieval.
+  No model requests, dependencies, worker prompt or JavaScript changes are needed.
+- Extend the frozen delivery evaluator to explicitly selected native Claude and
+  FCC, with a no-execution matrix plan and recorded backend/authentication intent.
+  Preserve the corpus and prompt contract; retain failed attempts and bounded
+  controller cleanup. Evaluator v3 results remain separate from historical v2.
+- Handle SIGTERM during main-thread evaluation with bounded controller cleanup
+  and retained interruption evidence; stop the remaining evaluation matrix.
+  Repeated SIGTERM does not interrupt cleanup. Library calls from other threads
+  retain their caller-owned signal handling, recorded in each attempt.
+- Publish the weekly source review, usage guide and measured SVG comparison.
+- Retry transient backpressure when writing to a local provider's nonblocking
+  stdin, retaining pending bytes and the original deadline while draining output.
+
+## Unreleased — optional ARTEMIS Android tools
+
+- Add `mobile-observe` and `mobile` for native Claude and FCC workers, with exact
+  tool selection, conditional image routing and compact on-demand instructions.
+  Default profiles, `full`, parent MCP tools and browser JavaScript are unchanged.
+- Add an explicitly installed, pinned ARTEMIS environment and private target
+  configuration. Installation, local checks, target probes and removal are
+  separate operations; existing global MCP entries and device services remain
+  operator-managed.
+- Bind helper requests and screenshots to a verified Android transport, keep a
+  device-session lock, validate current window/focus scope, bound outputs and
+  preserve uncertain action outcomes without retries or automatic repair.
+- Document lifecycle, native/FCC examples, helper requirements, diagrams,
+  troubleshooting and validation limits, with all five README entry points.
+
+## Unreleased — Linux runner qualification
+
+- Explicitly apply private `0700` permissions to run and artifact directories,
+  including on Kubernetes volumes whose parent directories carry `setgid`.
+- Handle both SIGINT and SIGTERM in the optional gateway CLI, even when a
+  background launcher passed down ignored signals. Stop owned commands, retain
+  the interrupted installation receipt and restore the caller's signal handlers.
+- Make cancellation-fixture PID publication atomic and make the concurrent
+  stale-runtime test independent of filesystem timestamp granularity.
+
+## Unreleased — catalog, evidence and transport audit
+
+- Reject ambiguous or numerically lossy OpenRouter catalog JSON before checking
+  free pricing; bound cached input and reject nonregular cache files. Apply
+  strict JSON checks to synthetic probes, reject incomplete catalog/status/probe
+  HTTP bodies, and reject nonfinite JSON/SSE values.
+- Read coordinator JSON and task evidence through a single nonblocking regular
+  file descriptor with byte limits and change detection. Preserve uncertainty
+  when evidence cannot be verified. Reuse the authoritative capability summary
+  instead of rescanning runtime state and replacing its queue description.
+- Reject truncated service response bodies, recheck the body budget between
+  incremental reads, and close response resources on failures. Never replay an
+  API write to recover a missing response.
+- Keep Workbench health and connection diagnostics usable with malformed or
+  deeply nested JSON, without exposing response content or rewriting config.
+
+## Unreleased — optional UnoRouter evaluation
+
+- Explain where UnoRouter complements FCC and document the dedicated inference
+  key creation path, account consent and private storage procedure.
+- Add a separate, dependency-free UnoRouter pilot for fixed synthetic tasks,
+  with public catalog inspection and an explicit model/provider-group choice.
+  Keep FCC worker routing, installed services and startup instructions unchanged.
+- Require current free-route checks and explicit data-use acknowledgement before
+  a probe. Send at most one inference request per invocation, with no automatic
+  retries or paid fallback; never execute returned code or tool calls.
+- Reject catalog numbers that underflow to floating-point zero, so an extremely
+  small nonzero price cannot qualify as a free route. Reject them before reading
+  credentials or attempting inference, while preserving genuine decimal zero.
+- Check synthetic responses against local expectations and distinguish those
+  results from provider identity, live availability and full task acceptance.
+  Document setup, limits, failure handling and localized entry points.
+
+## Unreleased — inexpensive idle coordinator
+
+- Revalidate maintenance lock identity after acquisition, reject nonregular
+  pool database paths before SQLite opens them, and keep a malformed job's
+  ownership hints from blocking maintenance of unrelated jobs. Unreadable
+  ownership retains its reservation; runtime mismatches still stop mutations.
+- Bound diagnostic MCP message size, pending messages, request transport waits
+  and shutdown. Reject malformed output without copying that output into
+  errors, and report elapsed request deadlines as `TimeoutError`.
+- Handle temporary pipe backpressure in local service commands without losing
+  pending input, restarting the worker or extending its deadline.
+- Route private CI to the configured self-hosted k3s runner with no hosted
+  fallback. Restrict admission to same-repository PRs and default-branch runs,
+  exclude `syn` from infrastructure placement, and isolate each job's Python
+  packages in a fresh temporary environment.
+- Share background queue maintenance across stdio clients using one permanent
+  kernel lock per pool, with owner handoff on disconnect or process exit.
+- Avoid writer transactions and runtime content scans when no work is
+  actionable. Preserve uncertain reservations, inspect evidence/ownership
+  changes and periodically audit unchanged uncertain work without replay.
+- Cache source digests for read-only diagnostics while retaining complete
+  content verification before mutations and the permanent stale-runtime latch.
+- Add an isolated multi-client CPU benchmark and document safe stopping,
+  resumption, ownership and measurement limits.
+
+## Unreleased — optional source graph context
+
+- Add `bin/graph-context` to turn existing Graphify 0.9.95 extraction evidence
+  into source-checked advisory attachments of at most 30,000 bytes. Preserve
+  explicit path scope, file hashes, recorded link direction and coverage gaps.
+- Reject stale/mismatched inputs, unsafe paths and missing source locations.
+  Keep graph relation claims and producer-asserted revision provenance separate
+  from source-byte verification. No runtime registration, extractor dependency,
+  default workflow or mandatory CI behavior changes.
+
 ## Unreleased — installation recovery, languages and documentation
 
 - Add a real Workbench task-form screenshot and perspective hero to the five
