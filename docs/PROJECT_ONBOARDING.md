@@ -27,6 +27,7 @@ task does not wait for answers:
   "idempotency_key":"onboarding-context-v1",
   "recipe":"project-onboarding",
   "workdir":"/absolute/path/to/claude-harness",
+  "acceptance_criteria":"Explain skill selection versus tool permission using cited source locations; include one exercise with its solution separated; identify missing evidence; make no file changes or claims about the learner's understanding.",
   "task":"Explain the difference between selecting a skill and granting a tool. I know Python but am new to this harness. Read the relevant parts of docs/SKILLS.md, lib/skills.py and lib/task_recipes.py. Give a three-step explanation with source locations, then one exercise predicting whether a read-only recipe can add Bash. Put the answer and source evidence after a clearly marked solution heading. Do not run commands, change files or claim that I completed the exercise."
 }
 ```
@@ -51,8 +52,18 @@ python3 bin/harness run --backend claude-native --auth subscription \
 Add `--dry-run` to inspect preparation without launching a model. An existing
 native installation needs its normal Claude authentication and Python runtime
 (3.13+ on macOS, 3.11+ on Linux). See [native setup](NATIVE_CLAUDE.md).
-For FCC use `--backend fcc` and an explicitly reviewed model from
-[the local model catalog](MODELS.md); this skill does not add a free provider.
+For FCC, omit the native-only `--auth` option and select an explicitly reviewed
+model from [the local model catalog](MODELS.md). For example, after checking
+that `north` is currently eligible:
+
+```bash
+python3 bin/harness run --backend fcc \
+  --model north --profile workspace --workdir /absolute/path/to/project \
+  --only-tools Read,Glob,Grep --skill project-onboarding \
+  --timeout 240 --max-turns 12 --task-file /absolute/path/to/lesson.txt
+```
+
+This skill does not add a free provider or establish a model's availability.
 
 For a person answering in the terminal:
 
