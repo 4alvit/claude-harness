@@ -1,0 +1,49 @@
+{
+  "date": "2026-10-25",
+  "baseline_commit": "e750a74b6d20ee40c65b6c656f1c9665fba36af5",
+  "candidate": "Taste working-screen clarity implementation",
+  "node": "v26.8.2",
+  "method": "Same dependencies and build command; app.js plus static import closure; gzip level9 mtime0 per file; excludes lazy chunks, HTML and CSS",
+  "before": {
+    "initial_assets": [
+      {
+        "file": "app.js",
+        "bytes": 339456,
+        "gzip_bytes": 87447
+      },
+      {
+        "file": "chunk-DDUDA4F6.js",
+        "bytes": 2328,
+        "gzip_bytes": 1219
+      },
+      {
+        "file": "chunk-EK7ODJWE.js",
+        "bytes": 544,
+        "gzip_bytes": 337
+      }
+    ],
+    "initial_js_bytes": 342328,
+    "initial_js_gzip_bytes": 89003
+  },
+  "after": {
+    "initial_assets": [
+      {
+        "file": "app.js",
+        "bytes": 340361,
+        "gzip_bytes": 87747
+      },
+      {
+        "file": "chunk-EK7ODJWE.js",
+        "bytes": 544,
+        "gzip_bytes": 337
+      },
+      {
+        "file": "chunk-N2X2DIO7.js",
+        "bytes": 2328,
+        "gzip_bytes": 1219
+      }
+    ],
+    "initial_js_bytes": 343233,
+    "initial_js_gzip_bytes": 89303
+  }
+}

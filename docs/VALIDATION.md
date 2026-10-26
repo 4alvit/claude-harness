@@ -1,5 +1,48 @@
 # Validation on this Mac
 
+## 2026-10-25 — Taste-inspired working-screen review
+
+Developed from `e750a74` in a separate worktree after reviewing Taste Skill
+v2.1.5 at `12af471f627f866411b4bd785b19646d3672784c`. Three agents covered
+upstream research, interface changes, browser regressions and independent
+review. No upstream executable code, large prompt bundle, style library or
+browser driver was imported.
+
+The full frozen-source fixture suite ran **1,526 tests in 323.218 seconds**:
+1,502 passed and 24 optional cases were skipped, with no failures or errors.
+
+All **24 production-build browser tests passed** in 13.171 seconds, including
+four new cases. They check the workspace heading and keyboard-operable action
+before the attention queue at 1440/768/390 px, filtered attention counts,
+honest empty-view copy, and retention of rows and snapshot time during pending,
+failed or malformed refreshes. Recovery, stale-state language switching and
+timestamp clearing after authentication loss are also covered. Independent
+review reran six focused browser cases and all **16 localization/static tests**,
+with no remaining blocking findings. A later change only added an empty-view
+screenshot; that case was rerun successfully.
+
+The tests used the existing pinned Playwright 1.62.1 and its matching Chromium
+headless shell 1234 from the installed checkout's `.vendor/playwright` directory.
+An initial launch using the default browser cache failed before any test body;
+setting the correct existing browser path resolved it without a download,
+dependency change or version substitution. The fixture serves the production
+build on loopback with synthetic data; it does not run models or modify live
+jobs. Desktop/mobile, stale-state and translated screenshots were inspected.
+The accessible workflow SVG was rendered and inspected separately.
+
+The initial JavaScript import graph grew by **905 bytes (0.26%)**, or **300
+bytes with per-file gzip (0.34%)**; see [measurements](UI_PERFORMANCE.md).
+The optional skill loaded successfully at 1,958 UTF-8 bytes; an empty skill
+selection remains empty. Documentation validation checked **119 Markdown
+files with zero issues**. The preceding architecture checker also accepted
+this tree's selected six Python and eight browser files.
+
+These results establish the stated fixtures and observed layouts, not a general
+visual-quality benchmark or complete accessibility certification. Upstream
+`inspect.mjs` was reviewed but not executed. The installed harness and active
+MCP/Workbench services were not changed. Source push, CI, deployment and live
+acceptance remain separate steps.
+
 ## 2026-10-25 — directory identity checks and CI failure follow-up
 
 An isolated checkout of `56fc0f86fbe212196c469ef2b4ee2c6170ece1c3` received

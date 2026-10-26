@@ -8,6 +8,9 @@ remain the worker's default guidance.
 
 ## Start here, diagrams and languages
 
+- [Application interface review](APP_INTERFACE_REVIEW.md): optional compact
+  workflow, Taste Skill adoption, Workbench state checks and visual verification.
+
 - [Workbench screenshots](screenshots/README.md): real UI, synthetic data, flat
   originals and a repeatable perspective rendering procedure.
 

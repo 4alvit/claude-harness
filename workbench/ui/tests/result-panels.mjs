@@ -22,7 +22,7 @@ async function fixture(t, setup = {}) {
   const jobs = setup.jobs || ['a', 'b', 'running', 'uncertain'].map((id) => ({ id: `job-${id}`, project_id: 'workspace', provider_id: 'fcc',
     task: `Task ${id.toUpperCase()}`, status: ['running', 'uncertain'].includes(id) ? id : 'completed',
     output: `RAW-${id.toUpperCase()}`, created_at: '2026-10-09T12:00:00Z', exit_code: 0 }));
-  const state = { authenticated: true, failResult: false, failArtifact: false, jobs, requests, held, errors, mutations,
+  const state = { authenticated: true, failState: false, statePayload: null, failResult: false, failArtifact: false, jobs, requests, held, errors, mutations,
     projects: setup.projects || [{ id: 'workspace', name: setup.projectName || 'Fixture workspace', path: '/fixture', isolation: 'host' }],
     providers: setup.providers || [{ id: 'fcc', name: 'FCC', available: true, cost_class: 'fixture' }], plans: setup.plans || [],
     comparisons: [], deliveries: [], comparisonRequests: [], failNextComparisonResponse: false };
@@ -78,8 +78,14 @@ async function fixture(t, setup = {}) {
       }
       return send(response, comparison);
     }
-    if (url.pathname === '/api/state') return send(response, { csrf_token: 'fixture-csrf', projects: state.projects,
-      providers: state.providers, jobs, terminals: setup.terminals || [], commands: setup.commands || [], plans: state.plans, environments: [], environment_capability: { available: false } });
+    if (url.pathname === '/api/state') {
+      const complete = (status) => status || state.failState
+        ? send(response, { error: 'State fixture temporarily unavailable' }, status || 503)
+        : send(response, state.statePayload ?? { csrf_token: 'fixture-csrf', projects: state.projects,
+          providers: state.providers, jobs, terminals: setup.terminals || [], commands: setup.commands || [], plans: state.plans, environments: [], environment_capability: { available: false } });
+      if (held.has('state')) { held.set('state', complete); return; }
+      return complete();
+    }
     if (url.pathname.startsWith('/api/plans/')) {
       const plan = state.plans.find((item) => item.id === url.pathname.split('/')[3]);
       return send(response, plan || { error: 'Missing plan' }, plan ? 200 : 404);
@@ -175,6 +181,8 @@ test('session expiry clears private results; an old 401 cannot sign out a new se
   f.held.set('artifacts:job-a:note', null); await page.getByRole('button', { name: 'Preview notes.txt', exact: true }).click();
   await f.close(); f.state.authenticated = false; await page.locator('#open-access').click(); await page.waitForSelector('#login-screen:not([hidden])');
   assert.equal(await page.locator('#job-result-panel').textContent(), ''); assert.equal(await page.locator('#job-detail-output').textContent(), '');
+  assert.equal(await page.locator('#snapshot-time').getAttribute('datetime'), null);
+  assert.equal(await page.locator('#snapshot-status').getAttribute('data-state'), 'unavailable');
   await page.locator('#login-token').fill('fixture-only'); await page.locator('#login-form [type=submit]').click(); await page.waitForSelector('#app:not([hidden])');
   await f.open('B'); await page.getByText('REPORT-job-b', { exact: false }).waitFor(); await f.release('artifacts:job-a:note', 401);
   await page.waitForLoadState('networkidle'); assert.equal(await page.locator('#app').isVisible(), true); assert.equal(await page.locator('#job-detail-dialog').isVisible(), true);
@@ -205,17 +213,118 @@ function observedJob(id, status, project_id = 'workspace', extra = {}) {
     output: 'Fixture process output', ...extra };
 }
 
+test('workspace identity and primary action precede attention at desktop, tablet and phone widths', async (t) => {
+  const jobs = Array.from({ length: 15 }, (_, i) => observedJob(`attention-${i}`, 'failed', 'workspace', {
+    reason: 'Review the retained result before deciding what to retry.',
+  }));
+  const f = await fixture(t, { jobs }), { page } = f;
+  for (const [width, height] of [[1440, 900], [768, 1024], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => scrollTo(0, 0));
+    const layout = await page.evaluate(() => {
+      const heading = document.querySelector('.workspace-heading').getBoundingClientRect();
+      const title = document.querySelector('#project-name').getBoundingClientRect();
+      const attention = document.querySelector('#attention-center').getBoundingClientRect();
+      const action = document.querySelector('#new-job'), rect = action.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      return { headingBottom: heading.bottom, attentionTop: attention.top, titleTop: title.top,
+        titleBottom: title.bottom, actionBottom: rect.bottom, actionVisible: hit === action || action.contains(hit),
+        pageWidth: document.documentElement.scrollWidth, viewportWidth: innerWidth };
+    });
+    assert.ok(layout.headingBottom <= layout.attentionTop, `${width}px: workspace context precedes the queue`);
+    assert.ok(layout.titleTop >= 0 && layout.titleBottom <= height, `${width}px: title is on the first screen`);
+    assert.ok(layout.actionBottom <= height && layout.actionVisible, `${width}px: primary action is visible and uncovered`);
+    assert.ok(layout.pageWidth <= layout.viewportWidth + 1, `${width}px: no document overflow`);
+    await page.locator('#new-job').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#job-dialog[open]');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#job-dialog[open]', { state: 'detached' });
+    await f.screenshot(`workspace-frame-${width}.png`);
+  }
+  assert.deepEqual(f.mutations, []);
+});
+
+test('an empty retained view reports zero without claiming this is the first job', async (t) => {
+  const f = await fixture(t, { jobs: [] }), { page } = f;
+  assert.equal(await page.locator('#job-count').textContent(), '0');
+  assert.equal(await page.locator('#attention-count').textContent(), '0');
+  assert.equal(await page.locator('#job-list h3').textContent(), 'No jobs in this view');
+  assert.doesNotMatch(await page.locator('#job-list').textContent(), /first job/i);
+  assert.match(await page.locator('#job-list').textContent(), /snapshot|recent|retained/i);
+  assert.match(await page.locator('#workspace-totals').textContent(), /Active jobs: 0/);
+  assert.equal(await page.locator('#attention-center > summary').isVisible(), true);
+  assert.equal(await page.locator('#attention-list').isVisible(), false);
+  await f.screenshot('workspace-empty-view.png');
+  await page.locator('#job-list').getByRole('button', { name: 'New job', exact: true }).click();
+  await page.waitForSelector('#job-dialog[open]');
+  assert.deepEqual(f.mutations, []);
+});
+
+test('pending and failed refreshes preserve the last successful snapshot until recovery', async (t) => {
+  const f = await fixture(t, { jobs: [observedJob('retained', 'running')] }), { page } = f;
+  await page.waitForSelector('#snapshot-status[data-state="current"]');
+  const original = await page.locator('#snapshot-time').getAttribute('datetime');
+  assert.ok(Number.isFinite(Date.parse(original)), 'successful refresh exposes a machine-readable time');
+  f.held.set('state', null);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  assert.equal(await page.locator('#job-list .job-card').count(), 1);
+  assert.equal(await page.locator('#snapshot-time').getAttribute('datetime'), original);
+  f.state.failState = true;
+  f.jobs.push(observedJob('after-recovery', 'completed'));
+  await f.release('state', 503);
+  await page.waitForSelector('#snapshot-status[data-state="stale"]');
+  assert.equal(await page.locator('#snapshot-time').getAttribute('datetime'), original);
+  assert.equal(await page.locator('#connection-banner').isVisible(), true);
+  assert.equal(await page.locator('#job-list .job-card').count(), 1);
+  assert.match(await page.locator('#job-list').textContent(), /Task retained/);
+  assert.doesNotMatch(await page.locator('#job-list').textContent(), /after-recovery/);
+  await f.screenshot('workspace-stale-snapshot.png');
+  f.state.failState = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForSelector('#snapshot-status[data-state="current"]');
+  await page.waitForFunction((old) => document.querySelector('#snapshot-time').dateTime !== old, original);
+  assert.equal(await page.locator('#connection-banner').isVisible(), false);
+  assert.equal(await page.locator('#job-list .job-card').count(), 2);
+  assert.equal(await page.locator('#attention-count').textContent(), '1');
+  assert.deepEqual(f.mutations, []);
+});
+
+test('a malformed successful response cannot erase a retained snapshot or refresh its timestamp', async (t) => {
+  const f = await fixture(t, { jobs: [observedJob('retained', 'running')] }), { page } = f;
+  await page.waitForSelector('#snapshot-status[data-state="current"]');
+  const original = await page.locator('#snapshot-time').getAttribute('datetime');
+  f.state.statePayload = { csrf_token: 'fixture-csrf', projects: [], providers: [], jobs: {} };
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForSelector('#snapshot-status[data-state="stale"]');
+  assert.equal(await page.locator('#snapshot-time').getAttribute('datetime'), original);
+  assert.match(await page.locator('#job-list').textContent(), /Task retained/);
+  assert.equal(await page.locator('#job-count').textContent(), '1');
+  await page.locator('.topbar-meta [data-locale-select]').selectOption('ru');
+  await page.waitForFunction(() => document.documentElement.lang === 'ru');
+  assert.equal(await page.locator('#snapshot-time').getAttribute('datetime'), original);
+  assert.equal(await page.locator('#snapshot-status').getAttribute('data-state'), 'stale');
+  f.state.statePayload = null;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForSelector('#snapshot-status[data-state="current"]');
+  assert.match(await page.locator('#job-list').textContent(), /Task retained/);
+  assert.deepEqual(f.mutations, []);
+});
+
 test('attention spans projects, preserves explicit acceptance and avoids duplicate plan reviews', async (t) => {
   const jobs = [observedJob('review', 'completed'), observedJob('inspect', 'uncertain', 'energy'),
     observedJob('accepted', 'accepted', 'energy', { independently_accepted: true }),
     observedJob('resolved', 'failed', 'energy', { error_code: 'operator_resolved', resolved_at: 123 }),
-    observedJob('child', 'completed', 'energy'), observedJob('planner', 'completed', 'energy')];
+    observedJob('child', 'completed', 'energy'), observedJob('planner', 'completed', 'energy'),
+    observedJob('running-harness', 'running'), observedJob('running-energy', 'running', 'energy'),
+    observedJob('queued-energy', 'queued', 'energy')];
   const plans = [{ id: 'accepted-plan', title: 'Reviewed plan', project_id: 'energy', provider_id: 'fcc', status: 'accepted',
     steps: [{ id: 'step', title: 'Reviewed step', status: 'completed', job_id: 'child' }] },
   { id: 'proposal', title: 'Review energy proposal', objective: 'Review energy proposal', project_id: 'energy', provider_id: 'fcc', status: 'ready',
     planner_job_id: 'planner', steps: [], budgets: {} }];
   const f = await fixture(t, { projects: workspaces, jobs, plans }), { page } = f;
   assert.equal(await page.locator('#attention-count').textContent(), '3');
+  assert.equal(await page.locator('#attention-overview').textContent(), 'All workspaces · Active jobs: 3 · Workspaces: 2');
   assert.equal(await page.locator('.attention-item').count(), 3);
   assert.equal(await page.locator('.attention-item').first().getAttribute('data-attention-key'), 'job:inspect');
   assert.deepEqual(await page.locator('.project-attention-count').allTextContents(), ['1', '2']);
@@ -226,6 +335,8 @@ test('attention spans projects, preserves explicit acceptance and avoids duplica
   await f.close();
   await page.locator('#attention-project-filter').selectOption('current');
   assert.equal(await page.locator('.attention-item').count(), 2);
+  assert.equal(await page.locator('#attention-count').textContent(), '2');
+  assert.equal(await page.locator('#attention-overview').textContent(), 'Current workspace · Active jobs: 2');
   await page.locator('[data-attention-key="plan:proposal"]').click();
   await page.waitForSelector('#plan-detail-dialog[open]');
   await page.locator('#plan-detail-dialog').getByText('Review energy proposal', { exact: true }).waitFor();
@@ -246,6 +357,7 @@ test('attention pagination keeps long untrusted titles inert and fits mobile', a
   assert.equal(await page.locator('#attention-range').textContent(), '13–15 of 15');
   await page.locator('#attention-project-filter').selectOption('current');
   assert.equal(await page.locator('.attention-item').count(), 0);
+  assert.equal(await page.locator('#attention-count').textContent(), '0');
   await page.locator('#attention-project-filter').selectOption('all');
   assert.equal(await page.locator('.attention-item').count(), 12);
   assert.equal(await page.locator('#attention-list img').count(), 0);

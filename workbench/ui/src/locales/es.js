@@ -1,5 +1,17 @@
 // Authored UI only. English source keys are the fallback; never translate evidence.
 export default {
+  "Current workspace · Active jobs: {jobs}": "Espacio de trabajo actual · Tareas activas: {jobs}",
+  "Browser offline": "Navegador sin conexión",
+  "Refresh unavailable": "Actualización no disponible",
+  "Browser offline. Displayed observations may be outdated; jobs and terminal sessions may still be running on the host.": "El navegador está sin conexión. Los datos mostrados pueden estar desactualizados; las tareas y las sesiones de terminal pueden seguir ejecutándose en el host.",
+  "Could not refresh observations. Retrying; displayed data may be outdated. Existing jobs and terminal sessions may still be running.": "No se pudieron actualizar los datos. Se reintentará; los datos mostrados pueden estar desactualizados. Las tareas y las sesiones de terminal existentes pueden seguir ejecutándose.",
+  "Last refreshed {time}": "Última actualización: {time}",
+  "No successful refresh yet.": "Aún no se ha actualizado correctamente.",
+  "The host returned an incomplete workspace snapshot.": "El host devolvió datos incompletos del espacio de trabajo.",
+  "No jobs in this view": "No hay tareas en esta vista",
+  "There are no jobs for this workspace in the current snapshot. Older history may be omitted.": "La vista actual no contiene tareas de este espacio de trabajo. Es posible que no se muestre el historial más antiguo.",
+  "Active work and recent history": "Trabajo activo e historial reciente",
+  "All active and unresolved jobs, plus recent history. Older jobs may not appear.": "Todas las tareas activas y sin resolver, más el historial reciente. Es posible que no se muestren las tareas antiguas.",
   "Language": "Idioma",
   "Interface language": "Idioma de la interfaz",
   "Language could not be loaded. Refresh the page and try again.": "No se pudo cargar el idioma. Actualice la página e inténtelo de nuevo.",

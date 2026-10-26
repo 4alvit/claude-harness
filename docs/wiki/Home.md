@@ -18,3 +18,5 @@ only the capabilities your tasks need.
 This wiki is versioned with the code under `docs/wiki`; it works in a clone and
 on the repository website. The canonical technical manuals remain in `docs/`.
 See [wiki maintenance and export](../WIKI.md) before publishing a separate copy.
+
+- [Application interface review](../APP_INTERFACE_REVIEW.md)
