@@ -330,6 +330,13 @@ def diff_snapshots(previous, current):
     return events
 
 
+def _workflow_needs_attention(run):
+    """Only known routine states are quiet; unknown responses remain visible."""
+    status, conclusion = run.get("status"), run.get("conclusion")
+    return not ((status == "completed" and conclusion in ("success", "neutral", "cancelled", "skipped"))
+                or (status in ("queued", "in_progress", "waiting", "pending", "requested") and conclusion is None))
+
+
 def files_digest(files):
     """Bind every changed path, blob SHA and complete patch to a host review."""
     rows = []
@@ -631,10 +638,23 @@ def run_maintenance(config, state_dir, *, deadline=None, client=None):
         mutation = any(x.get("mutation_started") for x in actions)
         uncertain = any("uncertain" in x["state"] for x in actions)
         counts = {"repositories": len(current["repositories"]), "inventory_repositories": len(repos), "failed_workflows": sum(x["kind"] == "failed_workflow" for x in findings), "renovate_candidates": sum(x["kind"] == "renovate_candidate" for x in findings), "open_code_scanning": sum(len(x) for x in current["code_scanning"].values()), "events": len(events), "errors": len(errors), "merged": sum(x["state"] == "merged" for x in actions)}
-        summary = ("Baseline established. " if not previous else "Observation refreshed. ") + f"{counts['repositories']}/{counts['inventory_repositories']} repositories; {counts['events']} changes; {counts['renovate_candidates']} Renovate candidates; {counts['failed_workflows']} latest failed runs; {counts['open_code_scanning']} open scanning alerts; {counts['errors']} unavailable sections."
-        detail_lines = [json.dumps(x, ensure_ascii=False, sort_keys=True) for x in events[:20]]
-        report = {"schema_version": 1, "status": "uncertain" if uncertain else ("failed" if mutation and errors else "retryable_failure" if errors else "succeeded"), "replay_safe": not mutation, "baseline": not bool(previous), "counts": counts, "summary": summary, "notification_text": summary + ("\n" + "\n".join(detail_lines) if detail_lines else ""), "events": events, "findings": findings, "actions": actions, "errors": errors, "observed_at": current["observed_at"], "requests": getattr(client, "requests", None), "ci_history_scope": "latest 100 runs per repository, latest record per workflow/branch"}
-        report["notify"] = not bool(previous) or bool(events) or errors != previous_report.get("errors", []) or actions != previous_report.get("actions", [])
+        summary_prefix = ("Baseline established. " if not previous else "Observation refreshed. ") + f"{counts['repositories']}/{counts['inventory_repositories']} repositories; "
+        summary_suffix = f"{counts['renovate_candidates']} Renovate candidates; {counts['failed_workflows']} latest failed runs; {counts['open_code_scanning']} open scanning alerts; {counts['errors']} unavailable sections."
+        summary = summary_prefix + f"{counts['events']} changes; " + summary_suffix
+        # Keep the complete audit stream, including routine workflow changes,
+        # while excluding those changes from both Telegram text and its trigger.
+        notification_events = [event for event in events
+                               if event.get("kind") != "workflow_changed" or _workflow_needs_attention(event)]
+        attention_workflows = sum(_workflow_needs_attention(run)
+                                  for data in current["repositories"].values() for run in data["latest_runs"].values())
+        unclassified_workflows = attention_workflows - counts["failed_workflows"]
+        notification_summary = summary_prefix + f"{len(notification_events)} relevant changes; " + summary_suffix
+        if unclassified_workflows:
+            notification_summary += f" {unclassified_workflows} unclassified workflow states need review."
+        detail_lines = [json.dumps(x, ensure_ascii=False, sort_keys=True) for x in notification_events[:20]]
+        report = {"schema_version": 1, "status": "uncertain" if uncertain else ("failed" if mutation and errors else "retryable_failure" if errors else "succeeded"), "replay_safe": not mutation, "baseline": not bool(previous), "counts": counts, "summary": summary, "notification_text": notification_summary + ("\n" + "\n".join(detail_lines) if detail_lines else ""), "events": events, "findings": findings, "actions": actions, "errors": errors, "observed_at": current["observed_at"], "requests": getattr(client, "requests", None), "ci_history_scope": "latest 100 runs per repository, latest record per workflow/branch"}
+        baseline_attention = not previous and (bool(findings) or attention_workflows > 0)
+        report["notify"] = bool(baseline_attention or notification_events or errors != previous_report.get("errors", []) or actions != previous_report.get("actions", []))
         _save(directory / "report.json", report)
         return report
 
