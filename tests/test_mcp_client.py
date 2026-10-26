@@ -13,6 +13,16 @@ import mcp_client
 
 
 class DiagnosticClientTests(unittest.TestCase):
+    def test_explicit_environment_overrides_only_child_and_default_inherits(self):
+        source = ("import json,os,sys; request=json.loads(sys.stdin.readline()); "
+                  "print(json.dumps({'id':request['id'],'result':{'marker':os.environ['MCP_ENV_FIXTURE']}}),flush=True)")
+        with mock.patch.dict(os.environ, {'MCP_ENV_FIXTURE': 'parent'}):
+            for environment, expected in ((None, 'parent'), (dict(os.environ, MCP_ENV_FIXTURE='selected'), 'selected')):
+                with self.subTest(expected=expected), mcp_client.MCPClient(
+                        [sys.executable, '-u', '-c', source], timeout=2, env=environment) as client:
+                    self.assertEqual(client.request('test')['marker'], expected)
+                self.assertEqual(os.environ['MCP_ENV_FIXTURE'], 'parent')
+
     def client(self, code, timeout=2):
         client = mcp_client.MCPClient([sys.executable, "-u", "-c", code], timeout=timeout)
         self.addCleanup(client.close)
