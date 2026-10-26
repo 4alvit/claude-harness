@@ -71,7 +71,7 @@ def notification_facts(document, events):
             signals.append(['maintenance', {key: action.get(key) for key in
                             ('number', 'head_sha', 'state', 'blockers', 'url', 'cleanup')}])
     quiet_events = {'stars_changed', 'forks_changed', 'new_fork', 'new_follower', 'follower_removed',
-                    'repository_added', 'workflow_changed', 'code_scanning_opened', 'code_scanning_no_longer_open'}
+                    'repository_added', 'workflow_changed', 'code_scanning_opened', 'code_scanning_changed', 'code_scanning_no_longer_open'}
     for event in events:
         if not isinstance(event, dict):
             raise ValueError('Observation events must be objects')

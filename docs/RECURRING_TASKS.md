@@ -340,60 +340,53 @@ pilot before rotating a large live queue: model compliance is not guaranteed.
 
 For factory-generated compact jobs, completion recomputes `host_observations`
 from the immutable source envelope and verifies it against the frozen input and
-input manifest. Executor-supplied values for this field are discarded. Automatic
-Telegram notices contain these sample counts, scanning availability and scope,
-plus a safe occurrence reference when available. They do not repeat the model's
-unreviewed narrative, which may contradict the host facts. The complete draft
-remains unchanged in the local run and needs separate review before its advice
-is sent through the explicit [reviewed-summary workflow](TELEGRAM.md#test-inspect-and-send).
-A missing or changed source cannot produce a trusted host summary; model-report
-notifications then use a neutral retained-draft/review-needed notice instead.
-This verifies the deterministic projection, not the model's prose;
-`narrative_verified` and `independently_accepted` remain false.
+input manifest. These facts and the complete model draft remain in local history.
+They do not prove that the model's prose is correct: `narrative_verified` and
+`independently_accepted` remain false.
 
-Factory-generated compact reviews are quiet when the verified observation needs
-no intervention, including their first clean baseline and a clean recovery.
-Completion stores a host-owned `host_notification` decision alongside the full
-local result. New or changed failed/action-required workflows, scanning findings,
-maintenance blockers, and explicit issue/PR changes notify. Pending, cancelled,
-skipped and successful workflows, successful merges and closed issues do not
-create an alert by themselves. An open PR alone is not proof of a blocker.
+### Quiet notifications with useful links
 
-Signals are compared with the preceding completed review of the same job using
-the full retained rows, including rows omitted from the compact display. Changed
-run or alert identities are detected even when counts stay the same. Timestamps,
-model wording and unrelated successful runs do not repeat an unchanged finding;
-resolving one finding does not repeat another. A finding that disappears and
-later returns notifies again. These comparisons survive service restarts.
+The GitHub inventory is the sole source of automatic repository alerts.
+Successful factory model reviews always remain local: they reread the same
+inventory and do not establish additional verified facts. Consequently, a model
+change, review-generation rotation or upgrade from an older notification format
+cannot announce all existing failed CI runs again. Ordinary PR activity is not
+an intervention request, and a `succeeded` model run is not an alert.
 
-Execution failures, unavailable or invalid evidence, stale metadata, and failed
-configured scanning remain visible on every occurrence. Host policy records
-`code_scanning_requested` separately from freshness: scanning outside the
-configured scope does not prevent a quiet review and is never described as zero
-findings. Historical evidence without that scope flag remains visible. This
-policy does not claim complete repository or historical coverage.
-Account-level follower collection errors remain in the retained evidence and
-inventory notification; they do not generate a notice for every otherwise
-current repository. Unknown global errors and errors attributed to a repository
-still prevent its review from being quiet.
+Inventory notices contain a concrete reason, a short next step and a canonical
+GitHub link to the affected workflow run, PR, issue or scanning alert. The compact
+notice includes at most five items; full observations, including routine CI
+changes, remain in the local report. Cancelled, skipped, pending and successful
+workflow changes, closed issues and resolved scanning alerts do not request
+intervention. Requested star, fork and follower changes keep their separate
+compact notices. New issues, failed CI, new scanning findings, explicit dependency
+blockers and observation failures remain visible.
 
-Executor-supplied notification decisions are discarded. The saved host decision
-takes precedence over an earlier model retry's generic completion notification;
-the final failed/uncertain state always stays visible. Inventory notifications
-and social events retain their existing retry handling. Suppressed completions
-still advance the durable delivery cursor. The policy applies to newly completed
-factory reviews; historical completions and already queued outbox text are not
-rewritten, and complete results remain available locally.
+The host composes the notice from every attempt in the occurrence, preserving a
+problem first seen before a retry advanced the inventory snapshot. It deduplicates
+repeated facts and accounts for explicit resolution in a later attempt. Remote
+text cannot supply arbitrary links: links are constructed from validated repository
+names and positive GitHub identifiers. Model prose, counters of old failures and
+unrelated successful runs are not included. Completion freezes the text in
+`host_github_alert_text` with `host_github_alert_version`; delivery retries reuse
+those bytes instead of rendering a different message for the same outbox key.
 
-The aggregate GitHub inventory notice also excludes routine workflow changes:
-successful, neutral, cancelled and skipped completions, and valid pending/running
-states, do not trigger or occupy its Telegram summary. Full events, counts and
-snapshots remain in the local audit report. A clean initial baseline is quiet;
-initial failed or unknown workflows, scanning findings and Renovate candidates
-still notify. Unknown or inconsistent states, observation errors and maintenance
-actions retain their notification handling. Requested social changes and issue
-status changes (including closure), PR changes and scanning changes remain
-visible. This filter changes neither the inventory nor the retry/cursor rules.
+Factory review execution failures are separate operational incidents. Their
+`host_notification` version 2 policy, `inventory_owned_review`, records the state
+and host reason. The first incident or a changed reason notifies; consecutive
+identical failures stay quiet, including after a restart. A successful review
+clears that incident baseline. The notice identifies the review problem and
+links to the repository; it does not label the repository's code as defective.
+Executor-supplied notification fields are discarded. Arbitrary manually created
+model tasks retain their existing completion policy.
+
+Suppressed completions still advance the durable delivery cursor. The policy
+applies to new completions. Historical results and already queued outbox text
+are not rewritten, and uncertain Telegram deliveries are never blindly replayed.
+Before replacing installed source, wait for both execution and Telegram delivery
+to finish: a completed model run does not mean the service's delivery phase has
+finished. Stop the timer only after its execution and delivery leases are idle,
+then follow the normal backup and service restart procedure.
 
 Evidence is limited to 512 KiB per
 repository. This is a bounded first assessment rather than an exhaustive audit.

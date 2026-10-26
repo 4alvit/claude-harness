@@ -394,7 +394,8 @@ class RecurringStore:
         # Persist presentation identity once. Never re-label old completions at
         # delivery time: their outbox key may already bind the original bytes.
         result = {key: value for key, value in result.items()
-                  if key not in {"host_task_label", "host_task_label_version", "host_observations", "host_notification"}}
+                  if key not in {"host_task_label", "host_task_label_version", "host_observations", "host_notification",
+                                 "host_github_alert_text", "host_github_alert_version"}}
         if row['spec']['kind'] == 'model-analysis':
             result.pop('notify', None)
         label = self._notification_label(db, row)
@@ -407,22 +408,32 @@ class RecurringStore:
         if state == "retryable_failure":
             state = "failed" if result["replay_safe"] else "uncertain"
             result = {**result, "status": state, "reason": "attempts_or_time_exhausted" if state == "failed" else "replay_not_safe"}
-        if row['spec']['kind'] == 'model-analysis' and label is not None:
-            # This durable decision belongs to the host, not to any attempt.
-            # Missing/old/changed evidence always falls back to a visible notice.
-            facts = result.get('host_observations', {}).get('notification', {})
-            decision = {'version': 1, 'notify': True, 'reason': 'execution_or_evidence_incomplete'}
-            if state == 'succeeded' and facts.get('complete') is True:
+        from recurring_analysis import PROMPT, TRIAGE_PROMPT
+        task = row['spec']['task']
+        if (row['spec']['kind'] == 'model-analysis' and label is not None
+                and task.get('prompt') in {PROMPT, TRIAGE_PROMPT}
+                and task.get('input_files') == ['github-evidence.json']):
+            # Inventory owns GitHub alerts. A successful reread cannot establish
+            # new host facts, including after a policy upgrade or generation.
+            decision = {'version': 2, 'policy': 'inventory_owned_review',
+                        'notify': False, 'reason': 'inventory_owned_review'}
+            if state != 'succeeded':
+                reason = result.get('reason')
+                incident = {'state': state, 'reason': reason if isinstance(reason, str) and reason else 'unspecified'}
                 previous = db.execute('SELECT result FROM runs WHERE run_id=?', (row['last_run'],)).fetchone()
                 previous = json.loads(previous[0]).get('host_notification', {}) if previous and previous[0] else {}
-                signals = facts['signals']
-                prior = previous.get('signals', []) if isinstance(previous, dict) and previous.get('version') == 1 else []
-                if not isinstance(prior, list) or not all(isinstance(item, str) and re.fullmatch(r'[0-9a-f]{64}', item) for item in prior):
-                    prior = []
-                changed = bool(set(signals) - set(prior))
-                decision.update(notify=changed, signals=signals,
-                                reason='new_findings' if changed else 'unchanged_findings' if signals else 'no_action')
+                repeated = (isinstance(previous, dict) and previous.get('version') == 2
+                            and previous.get('policy') == 'inventory_owned_review'
+                            and previous.get('incident') == incident)
+                decision.update(notify=not repeated, incident=incident,
+                                reason='unchanged_review_incident' if repeated else 'review_incident')
             result['host_notification'] = decision
+        if row['spec']['kind'] == 'github-maintenance':
+            from recurring_alerts import github_alert_text
+            attempts = [{'result': json.loads(attempt[0])} for attempt in db.execute(
+                'SELECT result FROM attempts WHERE run_id=? AND result IS NOT NULL ORDER BY number', (run_id,))]
+            result.update(host_github_alert_text=github_alert_text({
+                'state': state, 'result': result, 'attempt_records': attempts}), host_github_alert_version=1)
         db.execute("UPDATE runs SET state=?,result=?,finished_at=? WHERE run_id=?", (state, _json(result), now, run_id))
         db.execute("INSERT OR IGNORE INTO completions(run_id) VALUES(?)", (run_id,))
         paused = state == "uncertain"

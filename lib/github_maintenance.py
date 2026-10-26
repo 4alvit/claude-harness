@@ -325,6 +325,10 @@ def diff_snapshots(previous, current):
         old = previous["code_scanning"][name]
         for number in sorted(set(alerts) - set(old)):
             events.append({"kind": "code_scanning_opened", "repository": name, **alerts[number]})
+        for number in sorted(set(alerts) & set(old)):
+            if any(alerts[number].get(field) != old[number].get(field)
+                   for field in ('rule', 'severity', 'message', 'location')):
+                events.append({"kind": "code_scanning_changed", "repository": name, **alerts[number]})
         for number in sorted(set(old) - set(alerts)):
             events.append({"kind": "code_scanning_no_longer_open", "repository": name, "number": int(number)})
     return events
@@ -451,6 +455,13 @@ def inspect_renovate(client, repository, number, receipt=None, *, auto_review_pi
     aggregate_failed = statuses.get("total_count", len(contexts)) > 0 and statuses.get("state") != "success"
     if aggregate_failed or any(x.get("status") != "completed" or x.get("conclusion") != "success" for x in checks) or any(x.get("state") != "success" for x in contexts):
         reasons.append("ci_not_all_success")
+    waiting_only = ('ci_not_all_success' in reasons and bool(checks or contexts)
+                    and statuses.get('state') in ('success', 'pending')
+                    and statuses.get('total_count', len(contexts)) <= len(contexts)
+                    and all((x.get('status') == 'completed' and x.get('conclusion') == 'success')
+                            or (x.get('status') in ('queued', 'in_progress', 'waiting', 'pending', 'requested')
+                                and x.get('conclusion') is None) for x in checks)
+                    and all(x.get('state') in ('success', 'pending') for x in contexts))
     decision, unresolved = _review_threads(client, repository, number)
     if unresolved:
         reasons.append("unresolved_or_unbounded_review_threads")
@@ -458,7 +469,7 @@ def inspect_renovate(client, repository, number, receipt=None, *, auto_review_pi
         reasons.append("changes_requested")
     if not pull.get("mergeable") or pull.get("mergeable_state") not in ("clean", "blocked"):
         reasons.append("not_mergeable")
-    return {"repository": repository, "number": number, "head_sha": head, "files_sha256": digest, "files": [x["filename"] for x in files], "review_source": review_source if receipt else None, "eligible_for_approval": not reasons, "blockers": reasons, "review_decision": decision, "url": pull["html_url"]}
+    return {"repository": repository, "number": number, "head_sha": head, "files_sha256": digest, "files": [x["filename"] for x in files], "review_source": review_source if receipt else None, "eligible_for_approval": not reasons, "blockers": reasons, "review_decision": decision, "url": pull["html_url"], **({'ci_waiting_only': True} if waiting_only else {})}
 
 
 def cleanup_merged_branch(client, directory, repository, number, sha):
@@ -591,6 +602,8 @@ def run_maintenance(config, state_dir, *, deadline=None, client=None):
         except GitHubError as exc:
             errors = [{"section": "inventory", "error": str(exc)}]
             report = {"status": "retryable_failure", "replay_safe": True, "summary": str(exc), "notification_text": "GitHub maintenance could not refresh inventory: " + str(exc), "errors": errors, "actions": [], "notify": errors != previous_report.get("errors")}
+            report.update(notification_errors=[x for x in errors if x not in previous_report.get("errors", [])],
+                          notification_actions=[], notification_owners=config["owners"])
             _save(directory / "report.json", report)
             return report
         for index, (name, info) in enumerate(sorted(repos.items()), 1):
@@ -653,6 +666,14 @@ def run_maintenance(config, state_dir, *, deadline=None, client=None):
             notification_summary += f" {unclassified_workflows} unclassified workflow states need review."
         detail_lines = [json.dumps(x, ensure_ascii=False, sort_keys=True) for x in notification_events[:20]]
         report = {"schema_version": 1, "status": "uncertain" if uncertain else ("failed" if mutation and errors else "retryable_failure" if errors else "succeeded"), "replay_safe": not mutation, "baseline": not bool(previous), "counts": counts, "summary": summary, "notification_text": notification_summary + ("\n" + "\n".join(detail_lines) if detail_lines else ""), "events": events, "findings": findings, "actions": actions, "errors": errors, "observed_at": current["observed_at"], "requests": getattr(client, "requests", None), "ci_history_scope": "latest 100 runs per repository, latest record per workflow/branch"}
+        report.update(notification_errors=[x for x in errors if x not in previous_report.get("errors", [])],
+                      notification_actions=[x for x in actions if x not in previous_report.get("actions", [])],
+                      notification_owners=config["owners"])
+        if not previous:
+            report['notification_findings'] = [x for x in findings if x['kind'] != 'failed_workflow'] + [
+                {'kind': 'workflow_changed', 'repository': name, **run}
+                for name, data in current['repositories'].items() for run in data['latest_runs'].values()
+                if _workflow_needs_attention(run)]
         baseline_attention = not previous and (bool(findings) or attention_workflows > 0)
         report["notify"] = bool(baseline_attention or notification_events or errors != previous_report.get("errors", []) or actions != previous_report.get("actions", []))
         _save(directory / "report.json", report)
