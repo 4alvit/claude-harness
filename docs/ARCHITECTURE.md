@@ -198,6 +198,33 @@ Browser grants, desktop permissions, authenticated Workbench sessions and
 provider credentials retain their own authority checks. User-facing locale
 selection cannot alter those checks.
 
+### Directory and file evidence boundaries
+
+Bounded file readers share `lib/nofollow.py` for directory opens. Each open
+retains `O_DIRECTORY | O_NOFOLLOW`, checks the directory with a nonfollowing
+stat before and after opening, and compares its device, inode, mode, owner and
+group with the open descriptor. An unsupported nonfollowing stat, a symbolic
+link, or inconsistent identity fails closed; rejected descriptors are closed.
+Link counts are not identity fields because unrelated child creation can
+legitimately change them. Leaf readers retain their own regular-file, size,
+ownership, hard-link and mutation checks where applicable.
+
+This covers artifact and evidence inputs, skill and worker instructions,
+verified memory and stage handoffs, run reports, Workbench artifact scans, and
+headless upload/output directories. The guest workspace helper is a standalone
+deployment and carries an identical copy, enforced by a source parity test.
+The helper verifies **one path component**; callers must walk untrusted
+descendants relative to pinned directory descriptors. Full installation roots
+passed by instruction/skill loaders and the guest workspace still depend on
+trusted root ancestors. The helper is not a general filesystem sandbox.
+
+When a runtime fails directory-link rejection tests, retain the failure and
+stop qualification. Do not skip the tests or infer safety from a zero process
+exit elsewhere. Local tests of the additional checks do not certify a container
+filesystem: rerun the unchanged rejection fixtures on the actual target runtime
+after source installation. Record source and runtime versions separately from
+memory or performance measurements.
+
 ## Upgrade without mixed versions
 
 Publishing a commit, installing its files and reconnecting a client are three
