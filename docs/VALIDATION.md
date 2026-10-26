@@ -1,5 +1,31 @@
 # Validation on this Mac
 
+## 2026-10-25 — LearnHarness adoption follow-up audit
+
+A three-agent audit of `9bcfd89` found and fixed concrete gaps in the new
+observation, dependency-checking and onboarding contracts. Compaction start and
+the first explicit model identity now make prior response usage historical.
+Local Python package directories, including standard-library name collisions,
+are explicitly rejected by the flat-module checker. JavaScript import scanning
+no longer copies the remaining token list for each export.
+
+The published MCP onboarding example now supplies `acceptance_criteria` and is
+exercised through the public operation registry; the FCC example omits the
+native-only `--auth` flag. All **53 focused tests** passed. An independent
+comparison of **208 mixed-syntax and real-source cases** found identical import
+references and dynamic-import detections before and after the scanning change.
+The native stdlib lane ran **281 tests in 35.129 seconds**: 277 passed and four
+optional cases were skipped, with no failures or errors.
+
+The full frozen-source fixture suite ran **1,579 tests in 353.264 seconds**:
+1,555 passed and 24 optional cases were skipped, with no failures or errors.
+
+Documentation validation checked **120 Markdown files with zero issues**; the
+architecture command checked six selected Python and eight browser files with
+no violations. No live model call, browser bundle change or installed-service
+update was made by this follow-up. These checks do not establish all possible
+runtime imports or the size of a future model request.
+
 ## 2026-10-25 — selected LearnHarness adoption
 
 Developed from `e750a74` in an isolated worktree. Two implementation agents and

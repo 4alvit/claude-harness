@@ -180,33 +180,36 @@ def js_tokens(source: str) -> list[Token]:
 
 def browser_imports(source: str) -> tuple[list[Import], list[int]]:
     tokens = js_tokens(source)
+    size = len(tokens)
     imports, dynamic = [], []
     for index, token in enumerate(tokens):
         if token.kind != "name" or token.value not in {"import", "export", "require"}:
             continue
         if index and tokens[index - 1].value == ".":
             continue
-        following = tokens[index + 1:]
-        if not following:
+        start = index + 1
+        if start == size:
             continue
-        if token.value in {"import", "require"} and following[0].value == "(":
-            if len(following) > 2 and following[1].kind == "string" and following[2].value in {")", ","}:
-                imports.append(Import(following[1].value, token.line))
+        following = tokens[start]
+        if token.value in {"import", "require"} and following.value == "(":
+            if start + 2 < size and tokens[start + 1].kind == "string" and tokens[start + 2].value in {")", ","}:
+                imports.append(Import(tokens[start + 1].value, token.line))
             else:
                 dynamic.append(token.line)
-        elif token.value == "import" and following[0].kind == "string":
-            imports.append(Import(following[0].value, token.line))
-        elif (token.value == "import" and following[0].value != "."
-              or token.value == "export" and following[0].value in {"{", "*", "type"}):
+        elif token.value == "import" and following.kind == "string":
+            imports.append(Import(following.value, token.line))
+        elif (token.value == "import" and following.value != "."
+              or token.value == "export" and following.value in {"{", "*", "type"}):
             depth = 0
-            for offset, part in enumerate(following):
+            for offset in range(start, size):
+                part = tokens[offset]
                 if part.value == ";":
                     break
                 if not depth and part.kind == "name" and part.value in {"const", "let", "function", "class", "export", "import"}:
                     break
                 if not depth and part.kind == "name" and part.value == "from":
-                    if offset + 1 < len(following) and following[offset + 1].kind == "string":
-                        imports.append(Import(following[offset + 1].value, token.line))
+                    if offset + 1 < size and tokens[offset + 1].kind == "string":
+                        imports.append(Import(tokens[offset + 1].value, token.line))
                         break
                 depth += (part.value in {"{", "["}) - (part.value in {"}", "]"})
     return imports, dynamic
@@ -230,6 +233,7 @@ def check(root: Path) -> dict:
             raise ValueError("Source exceeds 2 MiB")
         return raw.decode("utf-8")
     available = {path.stem for path in (root / "lib").glob("*.py")}
+    packages = {path.name for path in (root / "lib").glob("*") if path.is_dir()}
     def inspect_python(module):
         path = "lib/" + module + ".py"
         if module not in cache:
@@ -244,6 +248,9 @@ def check(root: Path) -> dict:
         path = "lib/" + module + ".py"
         imports, dynamic = inspect_python(module)
         for ref in imports:
+            if local_name(ref.module, packages) is not None:
+                issue(path, ref.line, "pure-core", "Local Python packages are outside the reviewed flat-module contract: " + ref.module)
+                continue
             local = local_name(ref.module, available)
             top = ref.module.split(".")[0]
             permitted = local in allowed if local is not None else top in sys.stdlib_module_names and top not in IO_MODULES
@@ -262,6 +269,9 @@ def check(root: Path) -> dict:
         imports, dynamic = inspect_python(module)
         path = "lib/" + module + ".py"
         for ref in imports:
+            if local_name(ref.module, packages) is not None:
+                issue(path, ref.line, "native-dependencies", "Local Python packages are outside the reviewed flat-module contract: " + ref.module)
+                continue
             local = local_name(ref.module, available)
             if local in PROVIDER_MODULES or ref.module.split(".")[0] == "free_claude_code":
                 issue(path, ref.line, "native-dependencies", "Native dependency reaches provider code: " + ref.module)

@@ -84,11 +84,12 @@ class Observation:
             self.session = session
         kind = event.get("type")
         if kind == "system":
-            if event.get("subtype") == "compact_boundary":
+            if (event.get("subtype") == "compact_boundary"
+                    or event.get("subtype") == "status" and event.get("status") == "compacting"):
                 self.invalidate("compaction_observed")
             elif event.get("subtype") == "init":
                 new_model = _identifier(event.get("model"))
-                if self.model is not None and new_model != self.model:
+                if new_model != self.model and (self.model is not None or self.last is not None):
                     self.invalidate("model_changed")
                 self.model = new_model
             return
