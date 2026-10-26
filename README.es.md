@@ -15,6 +15,8 @@ Basta con **Claude Code nativo** en macOS o Linux. El backend **FCC** permite ru
 gratuitas de nube elegidas explícitamente y un modelo local opcional en Apple Silicon.
 El modo nativo no necesita FCC, OpenCode, agy ni una pasarela.
 
+La [introducción opcional al proyecto](docs/PROJECT_ONBOARDING.md) explica código seleccionado y propone un ejercicio. Las [nuevas comprobaciones](docs/LEARNHARNESS_ADOPTION.md) revisan los límites de arquitectura y la vigencia de las métricas de contexto guardadas.
+
 ## Por dónde empezar
 
 - [Instalación en español](docs/i18n/es/INSTALLATION.md) y [operación y diagnóstico](docs/i18n/es/OPERATIONS.md).

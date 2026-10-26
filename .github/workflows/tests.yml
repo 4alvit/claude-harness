@@ -46,6 +46,8 @@ jobs:
           node-version: '24'
       - name: Validate documentation and language entry points
         run: python scripts/docs.py check
+      - name: Check architecture boundaries
+        run: python scripts/check-architecture.py
       - name: Install fixture dependencies
         run: |
           if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then

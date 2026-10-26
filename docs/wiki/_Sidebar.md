@@ -9,3 +9,5 @@
 - [Development](Development.md)
 - [FAQ](FAQ.md)
 - [Full index](../INDEX.md)
+
+- [Project onboarding and learning-inspired checks](../LEARNHARNESS_ADOPTION.md)

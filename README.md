@@ -15,6 +15,8 @@ Use **Claude Code alone** on macOS or Linux, or the **FCC backend** with explici
 selected free cloud routes and an optional local model on Apple Silicon macOS.
 Native Claude does not require FCC, OpenCode, agy or a gateway.
 
+Optional [project onboarding](docs/PROJECT_ONBOARDING.md) explains selected source and proposes one exercise. [Learning-inspired checks](docs/LEARNHARNESS_ADOPTION.md) cover architecture boundaries and retained context-usage freshness.
+
 ## Start here
 
 - **Only Claude Code installed?** Follow the [native operator guide](docs/NATIVE_CLAUDE.md).
