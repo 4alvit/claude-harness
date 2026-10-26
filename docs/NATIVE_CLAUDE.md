@@ -546,6 +546,10 @@ require the reviewed Apple Silicon macOS Peekaboo release. `research` and `full`
 are rejected in native mode because their current web adapter imports FCC;
 there is no hidden FCC installation to make them work.
 
+For `artifacts`, [select the qualified Python command](INSTALLATION.md#artifacts-research-and-services)
+in `mcp.artifacts.json`; the FCC wrapper's `HARNESS_ARTIFACT_PYTHON` setting does
+not change a generated native profile's direct interpreter.
+
 [ARTEMIS Android tools](ARTEMIS.md) add optional device observation and interaction
 on macOS or Linux. Follow the [verified Pillow wheel overlay procedure](ARTEMIS.md#install-configure-start-and-remove)
 and run `python3 bin/setup-artemis install --pillow-wheel /absolute/path/to/the-reviewed-wheel.whl`,

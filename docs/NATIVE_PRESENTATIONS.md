@@ -14,13 +14,19 @@ only when visual delivery is part of the task.
 
 ## Installation and quick checks
 
-Use the existing [installation procedure](INSTALLATION.md) and the artifact
-runtime selected by `HARNESS_ARTIFACT_PYTHON`; do not install a second unpinned
-Office stack. Check the actual launcher:
+Use the existing [artifact runtime selection](INSTALLATION.md#artifacts-research-and-services):
+`HARNESS_ARTIFACT_PYTHON` for the FCC wrapper, or `mcpServers.artifacts.command`
+for native Claude. Do not install a second unpinned Office stack. Check the
+selected FCC wrapper runtime:
 
 ```bash
 artifacts/artifacts-mcp check
 ```
+
+For a generated native profile, invoke its selected Python directly instead:
+`/absolute/path/to/qualified/python artifacts/artifacts_mcp.py check`.
+Run either check from the checkout; the wrapper variable does not change a
+native profile's direct Python command.
 
 `modules.pptx` and `modules.openpyxl` must be true. Creation does not require
 LibreOffice. For PDF delivery and visual review, configure `HARNESS_SOFFICE` as
