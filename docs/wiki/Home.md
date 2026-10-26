@@ -21,7 +21,8 @@ only the capabilities your tasks need.
 
 - [Evidence efficiency](../EVIDENCE_EFFICIENCY.md): measured payloads and portable evaluations.
 - [Harness experiments](../HARNESS_EXPERIMENTS.md): compare bounded strategies against a retained baseline and fixed task.
-- [Weekly source review](../UPSTREAM_REVIEW_2026_10_19.md): selected upstream ideas and their limits.
+- [Daily and weekly source review, 24 October](../UPSTREAM_REVIEW_2026_10_24.md): current selection, input budgets and report correction hints.
+- [Weekly source review, 19 October](../UPSTREAM_REVIEW_2026_10_19.md): earlier upstream ideas and their limits.
 
 This wiki is versioned with the code under `docs/wiki`; it works in a clone and
 on the repository website. The canonical technical manuals remain in `docs/`.

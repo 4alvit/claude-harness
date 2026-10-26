@@ -71,6 +71,7 @@ class SourceAuditTests(unittest.TestCase):
         self.assertEqual(spec['max_attempts'], 3)
         self.assertEqual(spec['attempt_timeout_seconds'], 300)
         self.assertEqual(result['input_bytes'], sum((self.output / name).stat().st_size for name in spec['task']['input_files']))
+        self.assertEqual(result['max_input_bytes'], audit.MAX_TOTAL)
         self.assertEqual(stat.S_IMODE(self.output.stat().st_mode), 0o700)
         self.assertTrue(all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in self.output.rglob('*') if p.is_file()))
 
@@ -117,8 +118,84 @@ class SourceAuditTests(unittest.TestCase):
                 self.assert_no_output()
         source.write_text('small')
         with mock.patch.object(audit, 'MAX_TOTAL', 16):
-            with self.assertRaises(ValueError):
-                self.prepare()
+            with self.assertRaises(audit.InputBudgetExceeded):
+                self.prepare(max_input_bytes=16)
+        self.assert_no_output()
+
+    def test_input_budget_accepts_exact_total_and_rejects_one_byte_less(self):
+        baseline = self.base / 'baseline'
+        measured = self.prepare(output=baseline)
+        budget = measured['input_bytes']
+        with self.assertRaises(audit.InputBudgetExceeded) as caught:
+            self.prepare(max_input_bytes=budget - 1)
+        self.assertEqual(caught.exception.input_bytes, budget)
+        self.assertEqual(caught.exception.max_input_bytes, budget - 1)
+        self.assert_no_output()
+
+        result = self.prepare(max_input_bytes=budget)
+        self.assertEqual(result['input_bytes'], budget)
+        self.assertEqual(result['max_input_bytes'], budget)
+        spec = json.loads((self.output / 'schedule.json').read_text())
+        for name in spec['task']['input_files']:
+            self.assertEqual((self.output / name).read_bytes(), (baseline / name).read_bytes())
+
+    def test_input_budget_includes_actual_manifest_bytes(self):
+        source_bytes = (self.repo / 'lib/example.py').stat().st_size
+        with self.assertRaises(audit.InputBudgetExceeded) as caught:
+            self.prepare(max_input_bytes=source_bytes)
+        self.assertGreater(caught.exception.input_bytes, source_bytes)
+        self.assert_no_output()
+
+    def test_input_budget_includes_copied_report_and_its_manifest_metadata(self):
+        without_report = self.prepare(output=self.base / 'without-report')['input_bytes']
+        prior = self.base / 'result.json'
+        report = {'outcome': 'succeeded', 'summary': 'PRIVATE_REPORT_CANARY',
+                  'evidence': ['a source reference'], 'changes': [], 'blockers': []}
+        prior.write_text(json.dumps({'worker_report': report, 'nonce': 'WRAPPER_CANARY'}))
+        with self.assertRaises(audit.InputBudgetExceeded) as caught:
+            self.prepare(review_report=prior, max_input_bytes=without_report)
+        self.assert_no_output()
+        self.assertNotIn('PRIVATE_REPORT_CANARY', str(caught.exception))
+        self.assertNotIn('WRAPPER_CANARY', str(caught.exception))
+        measured = self.prepare(output=self.base / 'with-report', review_report=prior)
+        self.assertEqual(caught.exception.input_bytes, measured['input_bytes'])
+        self.assertGreater(measured['input_bytes'], without_report)
+        result = self.prepare(review_report=prior, max_input_bytes=measured['input_bytes'])
+        self.assertEqual(result['input_bytes'], measured['input_bytes'])
+
+    def test_input_budget_counts_utf8_bytes_not_characters(self):
+        source = self.repo / 'lib/example.py'
+        source.write_text('label = "電力 и мощность"\n', encoding='utf-8')
+        baseline = self.base / 'unicode-baseline'
+        measured = self.prepare(output=baseline)
+        spec = json.loads((baseline / 'schedule.json').read_text())
+        characters = sum(len((baseline / name).read_text(encoding='utf-8'))
+                         for name in spec['task']['input_files'])
+        self.assertLess(characters, measured['input_bytes'])
+        with self.assertRaises(audit.InputBudgetExceeded) as caught:
+            self.prepare(max_input_bytes=characters)
+        self.assertEqual(caught.exception.input_bytes, measured['input_bytes'])
+        self.assert_no_output()
+
+    def test_invalid_input_budget_rejected_before_git_or_output(self):
+        for invalid in (True, False, 0, -1, 1.0, float('nan'), '8192', None, audit.MAX_TOTAL + 1):
+            with self.subTest(budget=invalid), mock.patch.object(audit, '_git') as git:
+                with self.assertRaisesRegex(ValueError, 'max_input_bytes must be an integer'):
+                    self.prepare(max_input_bytes=invalid)
+                git.assert_not_called()
+                self.assert_no_output()
+
+    def test_cli_input_budget_reports_safe_numeric_error_without_partial_output(self):
+        script = Path(__file__).resolve().parents[1] / 'bin/harness-source-audit'
+        process = subprocess.run([sys.executable, str(script), 'prepare', '--repo', str(self.repo),
+                                  '--file', 'lib/example.py', '--output', str(self.output),
+                                  '--model', 'north', '--max-input-bytes', '1'],
+                                 text=True, capture_output=True, timeout=10)
+        self.assertEqual(process.returncode, 2)
+        self.assertEqual(process.stdout, '')
+        self.assertRegex(process.stderr, r'Audit inputs need \d+ UTF-8 bytes; limit is 1\.')
+        self.assertNotIn('def answer', process.stderr)
+        self.assertNotIn(str(self.repo), process.stderr)
         self.assert_no_output()
 
     def test_report_only_copy_removes_wrapper_secrets_and_remains_untrusted(self):
