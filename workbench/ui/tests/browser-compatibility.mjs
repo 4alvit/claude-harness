@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { completedScenarios } from './compatibility-reporter.mjs';
+import { acceptanceTimeoutMs, completedScenarios } from './compatibility-reporter.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = path.resolve(process.env.CI_BROWSER_DIAGNOSTICS || '.compatibility/workbench');
@@ -13,11 +13,16 @@ fs.mkdirSync(output, { recursive: true });
 fs.rmSync(evidence, { force: true });
 const probe = path.join(output, 'workbench-browser.json');
 fs.rmSync(probe, { force: true });
+const timeout = acceptanceTimeoutMs(process.platform, process.env.CI_BROWSER_ENGINE || 'chromium');
+const started = performance.now();
 const test = spawnSync(process.execPath, ['--test', '--test-reporter=' + fileURLToPath(new URL('./compatibility-reporter.mjs', import.meta.url)),
   fileURLToPath(new URL('./result-panels.mjs', import.meta.url))], {
   cwd: root, env: { ...process.env, CI_BROWSER_DIAGNOSTICS: output, WORKBENCH_BROWSER_PROBE: probe },
-  encoding: 'utf8', timeout: 180_000, maxBuffer: 10 * 1024 * 1024,
+  encoding: 'utf8', timeout, maxBuffer: 10 * 1024 * 1024,
 });
+fs.writeFileSync(path.join(output, 'test-timing.json'), JSON.stringify({
+  timeout_ms: timeout, duration_ms: Math.round(performance.now() - started),
+}) + '\n');
 fs.writeFileSync(path.join(output, 'test-events.jsonl'), test.stdout || '');
 fs.writeFileSync(path.join(output, 'test-stderr.txt'), test.stderr || '');
 const events = (test.stdout || '').split('\n').filter(Boolean).map(line => JSON.parse(line));
