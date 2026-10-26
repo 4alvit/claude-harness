@@ -1,5 +1,27 @@
 # Validation records
 
+## 2026-10-25 — desktop policy fixture lifecycle correction
+
+The full suite at `7a23aeefa949e9e16a80034ce971bcf2f9b8b09e` ran 2,555 tests
+with 20 skips and one failure: the synthetic desktop policy exchange reported
+`MCP transport closed: TimeoutError`. The tracked source did not change during
+that run. Forty ordinary isolated repetitions passed. A controlled 3.25-second
+fake-native startup reproduced the same failure because the fixture immediately
+closed client stdin, starting the production transport's three-second EOF grace.
+Keeping stdin open until replies arrived passed the same delayed case. The
+original full-run scheduling delay was not captured, so that exact cause is not
+claimed as proven.
+
+The fixture now receives its expected replies before closing stdin, retaining
+its existing eight-second absolute deadline and bounded failure cleanup. The
+production transport and its timeout are unchanged. A delayed-start regression
+was added. The desktop policy, clipboard-output and action-receipt modules
+passed **30 tests, zero skips**, independently repeated in **5.617 seconds**
+using the qualified dependency environment and treating `ResourceWarning` as
+an error. Separate EOF-expiry, queued-reply and chatter-bound tests remain
+unchanged. All peers were synthetic; no desktop or hardware was operated.
+
+
 ## 2026-10-25 — optional Browsentic source integration
 
 Integrated `c65d0202a60d7d7f2cd01250ac10479c0327fffd` on top of `64a3d4b`.
