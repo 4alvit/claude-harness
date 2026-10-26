@@ -5,5 +5,8 @@
   "description": "Optional pinned REA runtime; no global agent registration.",
   "dependencies": {
     "rea-agents": "6.7.0"
+  },
+  "overrides": {
+    "zod": "4.6.6"
   }
 }
