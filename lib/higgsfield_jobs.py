@@ -137,6 +137,13 @@ def cli_identity(path):
     return hashlib.sha256(raw).hexdigest()
 
 
+def require_fresh_approval(record):
+    current = time.time()
+    if (current >= record["approval"]["expires_at"]
+            or not 0 <= current - record["quote"]["at"] <= 600):
+        raise ValueError("Approval or quote expired; obtain a fresh quote and approval")
+
+
 def run_cli(path, args, timeout):
     """Read bounded pipes without retaining or printing provider diagnostics."""
     number(timeout, "timeout", .05, 120)
@@ -275,6 +282,8 @@ class JobStore:
             raise ValueError("CLI account home changed; prepare a new intent after review")
         if cli_identity(record["cli"]) != record["cli_sha256"]:
             raise ValueError("CLI binary changed; prepare a new intent after review")
+        if args[:2] == ["generate", "create"]:
+            require_fresh_approval(record)
         return run_cli(record["cli"], args, self.timeout)
 
     def prepare(self, cli, request, pointers):
@@ -361,15 +370,14 @@ class JobStore:
             record = self.load(fd)
             if record["status"] != "approved":
                 raise ValueError("Only an approved, never-attempted intent may be submitted")
-            if (time.time() > record["approval"]["expires_at"]
-                    or not 0 <= time.time() - record["quote"]["at"] <= 600):
-                raise ValueError("Approval or quote expired; obtain a fresh quote and approval")
+            require_fresh_approval(record)
             if (record["approval"]["quote_sha256"] != digest(record["quote"])
                     or record["quote"]["intent_sha256"] != record["intent_sha256"]
                     or record["quote"]["credits"] > record["approval"]["max_credits"]):
                 raise ValueError("Quote changed after approval")
             if self.account(record) != record["quote"]["account_sha256"]:
                 raise ValueError("Account, balance or billing context changed; obtain a fresh quote")
+            require_fresh_approval(record)
             # Persist BEFORE spawning: later crashes must never authorize replay.
             record.update(status="submission_unknown", attempted_at=time.time())
             self.save(fd, record)
