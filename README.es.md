@@ -31,6 +31,8 @@ La [integración opcional de ARTEMIS para Android](docs/ARTEMIS.md) añade `mobi
 
 El [flujo opcional de recursos visuales](docs/VISUAL_ASSETS.md) conserva el diseño aprobado y verifica los archivos SVG. Los [trabajos de Higgsfield](docs/HIGGSFIELD.md) requieren un presupuesto explícito de créditos; la generación en la nube está desactivada por defecto.
 
+La [introducción opcional al proyecto](docs/PROJECT_ONBOARDING.md) explica código seleccionado y propone un ejercicio. Las [nuevas comprobaciones](docs/LEARNHARNESS_ADOPTION.md) revisan los límites de arquitectura y la vigencia de las métricas de contexto guardadas.
+
 ## Por dónde empezar
 
 - **¿Quiere ver el progreso y los reintentos limitados?** Use la [consola de tareas](docs/CONSOLE.md) (guía en inglés).
