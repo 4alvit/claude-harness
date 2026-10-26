@@ -7,10 +7,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
-from architecture_checks import MAX_SOURCE_BYTES, PURE_IMPORTS, browser_imports, check, python_imports
+from architecture_checks import MAX_SOURCE_BYTES, PURE_IMPORTS, browser_imports, check, js_tokens, python_imports
 
 
 class ArchitectureChecksTests(unittest.TestCase):
@@ -98,6 +99,29 @@ class ArchitectureChecksTests(unittest.TestCase):
                 self.write("lib/gateway_policy.py", source)
                 self.assertEqual(len(self.violations("native-dependencies")), 1)
 
+    def test_local_packages_are_explicitly_rejected_before_stdlib_classification(self):
+        for package in ("local_package", "email"):
+            self.write(f"lib/{package}/__init__.py", "from . import helpers\n")
+            self.write(f"lib/{package}/helpers.py", "VALUE = 1\n")
+            for source in (f"import {package}\n", f"from .{package} import helpers\n",
+                           f"from lib import {package}\n"):
+                for module, rule in (("task_recipes", "pure-core"), ("gateway_policy", "native-dependencies")):
+                    with self.subTest(package=package, source=source, rule=rule):
+                        self.write(f"lib/{module}.py", source)
+                        failures = self.violations(rule)
+                        self.assertEqual(len(failures), 1)
+                        self.assertEqual(failures[0]["path"], f"lib/{module}.py")
+                        self.assertIn("Local Python packages", failures[0]["message"])
+                        self.write(f"lib/{module}.py", "")
+
+    def test_local_package_is_rejected_even_when_same_named_module_exists(self):
+        self.write("lib/email.py", "VALUE = 1\n")
+        self.write("lib/email/__init__.py", "VALUE = 2\n")
+        self.write("lib/gateway_policy.py", "import email\n")
+        failures = self.violations("native-dependencies")
+        self.assertEqual(len(failures), 1)
+        self.assertIn("Local Python packages", failures[0]["message"])
+
     def test_dynamic_python_imports_are_visible_in_native_closure(self):
         for source in (
             "__import__('other')\n",
@@ -173,6 +197,25 @@ client.import('something');
         imports, dynamic = browser_imports("import {from as source} from 'node:fs';\n")
         self.assertEqual([item.module for item in imports], ["node:fs"])
         self.assertEqual(dynamic, [])
+
+    def test_export_heavy_browser_module_does_not_materialize_repeated_suffixes(self):
+        class CountedTokens(list):
+            examined = 0
+
+            def __getitem__(self, index):
+                # Count materialized elements, not platform-dependent elapsed time.
+                self.examined += len(range(*index.indices(len(self)))) if isinstance(index, slice) else 1
+                return super().__getitem__(index)
+
+        source = "".join(f"export const value{i} = {i};\n" for i in range(2000))
+        source += "import './side.js';\nexport {load} from './detail.js';\n"
+        source += "const load = import('./lazy.js');\nrequire(name);\n"
+        tokens = CountedTokens(js_tokens(source))
+        with patch("architecture_checks.js_tokens", return_value=tokens):
+            imports, dynamic = browser_imports(source)
+        self.assertEqual([item.module for item in imports], ["./side.js", "./detail.js", "./lazy.js"])
+        self.assertEqual(dynamic, [2004])
+        self.assertLess(tokens.examined, 8 * len(tokens))
 
     def test_missing_syntax_invalid_and_oversized_sources_fail(self):
         (self.root / "lib/task_recipes.py").unlink()

@@ -70,6 +70,28 @@ class ContextObservationTests(unittest.TestCase):
         self.assertEqual(result["counts"]["duplicates"], 1)
         self.assertEqual(result["counts"]["completed_responses"], 1)
 
+    def test_compaction_start_invalidates_before_boundary_or_completion(self):
+        compacting = {"type": "system", "subtype": "status", "status": "compacting", "session_id": "s1"}
+        idle = {"type": "system", "subtype": "status", "status": None, "session_id": "s1"}
+        for ending in ((), (idle,), (complete(),)):
+            with self.subTest(ending=ending):
+                self.write(complete(), compacting, *ending)
+                result = co.observe(self.root)
+                self.assertEqual(result["freshness"], "historical")
+                self.assertEqual(result["reason"], "compaction_observed")
+                self.assertEqual(result["last_complete_response"]["input_tokens"], 100)
+        self.write(complete(), compacting, idle, complete("m2", input_tokens=50))
+        result = co.observe(self.root)
+        self.assertEqual(result["freshness"], "latest_completed_response")
+        self.assertEqual(result["last_complete_response"]["input_tokens"], 50)
+
+    def test_child_compaction_status_does_not_invalidate_parent(self):
+        self.write(complete(), {"type": "system", "subtype": "status", "status": "compacting",
+                                "parent_tool_use_id": "child-tool", "session_id": "child-session"})
+        result = co.observe(self.root)
+        self.assertEqual(result["freshness"], "latest_completed_response")
+        self.assertEqual(result["counts"]["subagent_events"], 1)
+
     def test_conflicting_duplicate_keeps_original_only_as_history(self):
         self.write(complete(), complete(input_tokens=300))
         result = co.observe(self.root)
@@ -135,6 +157,25 @@ class ContextObservationTests(unittest.TestCase):
         result = co.observe(self.root)
         self.assertEqual(result["reason"], "session_changed")
         self.assertEqual(result["freshness"], "historical")
+
+    def test_first_explicit_model_invalidates_prior_unbound_usage(self):
+        event = complete()
+        del event["message"]["model"]
+        init = {"type": "system", "subtype": "init", "session_id": "s1", "model": "next-model"}
+        for ending in ((), (event,)):
+            with self.subTest(ending=ending):
+                self.write(event, init, *ending)
+                result = co.observe(self.root)
+                self.assertEqual(result["reason"], "model_changed")
+                self.assertEqual(result["freshness"], "historical")
+                self.assertEqual(result["model"], "next-model")
+                self.assertIsNone(result["last_complete_response"]["model"])
+        next_event = complete("m2")
+        next_event["message"]["model"] = "next-model"
+        self.write(event, init, next_event)
+        result = co.observe(self.root)
+        self.assertEqual(result["freshness"], "latest_completed_response")
+        self.assertEqual(result["last_complete_response"]["model"], "next-model")
 
     def test_subagent_events_do_not_switch_parent_session(self):
         self.write(complete(), {"type": "system", "subtype": "compact_boundary",

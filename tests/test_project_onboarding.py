@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -57,6 +58,19 @@ class ProjectOnboardingTests(unittest.TestCase):
         self.assertEqual([r["name"] for r in loaded], ["project-onboarding"])
         self.assertLessEqual(loaded[0]["bytes"], 2048)
         self.assertEqual(loaded[0]["sha256"], hashlib.sha256(self.skill.read_bytes()).hexdigest())
+
+    def test_published_mcp_example_passes_public_submission_contract(self):
+        document = (ROOT / "docs/PROJECT_ONBOARDING.md").read_text()
+        examples = [json.loads(block) for block in re.findall(r"```json\n(.*?)\n```", document, re.S)]
+        arguments, = [example for example in examples if "idempotency_key" in example]
+        arguments["workdir"] = str(self.work)
+        with mock.patch("model_policy.select_model", side_effect=AssertionError("Unexpected FCC route")):
+            job = build_registry(self.store).execute("coordinator.submit", arguments)
+        request = self.request(job)
+        self.assertEqual(request["acceptance_criteria"], arguments["acceptance_criteria"])
+        self.assertEqual(request["task"], arguments["task"])
+        self.assertEqual(request["only_tools"], ["Glob", "Grep", "Read"])
+        self.assertEqual((request["mode"], request["timeout"], request["max_turns"]), ("read", 240, 12))
 
     def test_lesson_cannot_enable_execution_or_extend_budgets(self):
         for i, override in enumerate(({"only_tools": ["Read", "Bash"]}, {"mode": "edit"},
