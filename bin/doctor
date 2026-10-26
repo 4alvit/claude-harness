@@ -91,8 +91,8 @@ def validate_profile_config(runner, profile, selected=None):
     return effective
 
 
-def probe_optional_backend(command, configuration, server_name):
-    """Use the same inherited and per-server environment as the selected worker."""
+def configured_backend(command, configuration, server_name):
+    """Resolve one configured process without changing the doctor's environment."""
     server = (configuration or {}).get('mcpServers', {}).get(server_name, {})
     overrides = server.get('env', {})
     if (not isinstance(overrides, dict)
@@ -106,12 +106,37 @@ def probe_optional_backend(command, configuration, server_name):
         if (not isinstance(executable, str) or not executable
                 or not isinstance(arguments, list) or any(not isinstance(value, str) for value in arguments)):
             raise ValueError('Configured MCP command and arguments must contain strings')
-        # Generated Python backends use an explicit "mcp" subcommand; the
-        # headless adapter and shell launchers instead use their default mode.
-        # Probe the configured executable and script, not another host runtime.
-        arguments = arguments[:-1] if arguments and arguments[-1] == 'mcp' else arguments
-        command = [executable, *arguments, command[-1]]
+        command = [executable, *arguments]
+    return command, environment
+
+
+def probe_optional_backend(command, configuration, server_name):
+    """Use the same inherited and per-server environment as the selected worker."""
+    configured, environment = configured_backend(command, configuration, server_name)
+    if 'command' in (configuration or {}).get('mcpServers', {}).get(server_name, {}):
+        # Replace only the optional explicit server mode with its check mode.
+        configured = configured[:-1] if len(configured) > 1 and configured[-1] == 'mcp' else configured
+        configured = [*configured, command[-1]]
+    command = configured
     return subprocess.run(command, capture_output=True, text=True, timeout=30, env=environment)
+
+
+def artifact_checks(configuration):
+    command = [str(ROOT / 'artifacts/artifacts-mcp')]
+    proc = probe_optional_backend([*command, 'check'], configuration, 'artifacts')
+    details = json.loads(proc.stdout)
+    if proc.returncode not in (0, 2) or not isinstance(details, dict):
+        raise RuntimeError('Artifact runtime dependency check failed')
+    command, environment = configured_backend(command, configuration, 'artifacts')
+    with MCPClient(command, timeout=20, env=environment) as client:
+        server = client.initialize()['serverInfo']
+        tools = sorted(tool['name'] for tool in client.request('tools/list')['tools'])
+    if tools != ['artifact_create', 'artifact_diagram', 'artifact_inspect',
+                 'artifact_office_convert', 'artifact_render_pdf', 'artifact_sheet_read']:
+        raise RuntimeError('Artifact runtime tool catalog mismatch')
+    return {'artifacts_adapter': details, 'artifacts_mcp': server, 'artifacts_tools': tools,
+            'artifacts_protocol_ready': True,
+            'artifacts_available': proc.returncode == 0 and details.get('compatible') is True}
 
 
 def selected_readiness(checks, profile, selected):
@@ -130,6 +155,10 @@ def selected_readiness(checks, profile, selected):
                  'rea_extended': checks.get('rea_extended_available'),
                  'artemis': checks.get('artemis_available'),
                  'headless': checks.get('headless_available') and checks.get('headless_scope_valid')}
+    artifact_tools = {name for name in selected if name.startswith('mcp__artifacts__')}
+    if artifact_tools == {'mcp__artifacts__artifact_diagram'}:
+        available['artifacts'] = (checks.get('artifacts_protocol_ready') is True
+            and checks.get('artifacts_adapter', {}).get('stdlib_diagram_available') is True)
     ready = ready and all(available.get(server, False) for server in required['mcp_servers'])
     if 'peekaboo' in required['mcp_servers']:
         permissions = checks.get('permissions', {})
@@ -237,7 +266,9 @@ def native_doctor(args, settings, parser):
                 continue
             server = config['mcpServers'][name]
             try:
-                if name in ('semantic', 'evidence', 'rea', 'rea_extended', 'headless', 'artifacts', 'artemis', 'browsentic'):
+                if name == 'artifacts':
+                    checks.update(artifact_checks(config))
+                elif name in ('semantic', 'evidence', 'rea', 'rea_extended', 'headless', 'artemis', 'browsentic'):
                     proc = probe_optional_backend(['--check' if name == 'headless' else 'check'], config, name)
                     details = json.loads(proc.stdout)
                     checks[name + '_adapter'] = details
@@ -446,19 +477,12 @@ def main():
     except Exception as error:
         checks['web_available'] = False
         checks['web_error'] = f'{type(error).__name__}: {error}'
-    try:
-        proc = subprocess.run([str(ROOT / 'artifacts/artifacts-mcp'), 'check'], capture_output=True, text=True, timeout=20)
-        checks['artifacts_adapter'] = json.loads(proc.stdout)
-        if proc.returncode != 0 or checks['artifacts_adapter'].get('compatible') is not True:
-            raise RuntimeError('Artifact runtime dependency check failed')
-        with MCPClient([str(ROOT / 'artifacts/artifacts-mcp')], timeout=20) as client:
-            checks['artifacts_mcp'] = client.initialize()['serverInfo']
-            checks['artifacts_tools'] = sorted(tool['name'] for tool in client.request('tools/list')['tools'])
-        checks['artifacts_available'] = checks['artifacts_tools'] == [
-            'artifact_create', 'artifact_diagram', 'artifact_inspect', 'artifact_office_convert', 'artifact_render_pdf', 'artifact_sheet_read']
-    except Exception as error:
-        checks['artifacts_available'] = False
-        checks['artifacts_error'] = f'{type(error).__name__}: {error}'
+    checks['artifacts_available'] = False
+    if 'artifacts' in requirements['mcp_servers'] and selected_config is not None:
+        try:
+            checks.update(artifact_checks(selected_config))
+        except Exception as error:
+            checks['artifacts_error'] = f'{type(error).__name__}: {error}'
     for name, command in {
         'semantic': [os.environ.get('FCC_PYTHON', sys.executable), str(ROOT / 'semantic/semantic_mcp.py'), 'check'],
         'evidence': [os.environ.get('FCC_PYTHON', sys.executable), str(ROOT / 'evidence/evidence_mcp.py'), 'check'],

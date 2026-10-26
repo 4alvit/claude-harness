@@ -2,7 +2,7 @@
   "version": "6.7.0",
   "skill_version": 42,
   "source": "https://github.com/morluto/rea/releases/tag/rea-agents-6.7.0",
-  "catalog_sha256": "d207956709cce7a2d066343c0c15f4d72d095ec9ac340a387d84656c698ff6a6",
+  "catalog_sha256": "f07b155b34817aa8a378ba3ad548bc12b8ce07095c569a7648ff6cfa6b956a05",
   "tool_names": [
     "address_name",
     "address_to_file_offset",

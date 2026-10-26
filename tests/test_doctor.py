@@ -36,6 +36,40 @@ class BrowserReadinessTests(unittest.TestCase):
 
 
 class OptionalProbeEnvironmentTests(unittest.TestCase):
+    def test_executable_named_mcp_is_not_removed_as_a_mode_argument(self):
+        configuration = {'mcpServers': {'artifacts': {'command': 'mcp', 'args': []}}}
+        with mock.patch.object(DOCTOR['subprocess'], 'run') as launch:
+            DOCTOR['probe_optional_backend'](['/unused', 'check'], configuration, 'artifacts')
+        self.assertEqual(launch.call_args.args[0], ['mcp', 'check'])
+
+    def test_artifact_check_and_protocol_use_selected_command_and_environment(self):
+        tools = ['artifact_create', 'artifact_diagram', 'artifact_inspect',
+                 'artifact_office_convert', 'artifact_render_pdf', 'artifact_sheet_read']
+        source = '''import json,os,sys
+marker=os.environ['ARTIFACT_RUNTIME_TEST_MARKER']
+if sys.argv[-1:] == ['check']:
+    print(json.dumps({'compatible': False, 'stdlib_diagram_available': True, 'marker': marker}))
+    raise SystemExit(2)
+for line in sys.stdin:
+    request=json.loads(line)
+    if 'id' not in request: continue
+    result=({'serverInfo': {'name': 'selected-artifact-fixture', 'version': marker}}
+            if request['method']=='initialize' else {'tools': [{'name': n} for n in TOOLS]})
+    print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}),flush=True)
+'''.replace('TOOLS', repr(tools))
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / 'selected artifact fixture.py'
+            script.write_text(source)
+            configuration = {'mcpServers': {'artifacts': {'command': sys.executable,
+                'args': [str(script), 'mcp'], 'env': {'ARTIFACT_RUNTIME_TEST_MARKER': 'selected'}}}}
+            with mock.patch.dict(os.environ, {'ARTIFACT_RUNTIME_TEST_MARKER': 'parent'}):
+                result = DOCTOR['artifact_checks'](configuration)
+                self.assertEqual(os.environ['ARTIFACT_RUNTIME_TEST_MARKER'], 'parent')
+        self.assertEqual(result['artifacts_adapter']['marker'], 'selected')
+        self.assertEqual(result['artifacts_mcp']['version'], 'selected')
+        self.assertFalse(result['artifacts_available'])
+        self.assertTrue(result['artifacts_protocol_ready'])
+
     def test_mobile_probe_preserves_target_and_observe_scope(self):
         configuration = {'mcpServers': {'artemis': {'command': '/harness/bin/artemis-mcp',
             'args': ['--config', '/private/target.json', '--observe', 'mcp']}}}
@@ -126,6 +160,19 @@ class ProfileReadinessTests(unittest.TestCase):
         self.assertFalse(ready['full_ready'])
         for name in ['screen_only', 'desktop', 'workspace', 'browser', 'research']:
             self.assertTrue(ready[name + '_ready'])
+
+    def test_stdlib_diagram_subset_does_not_claim_full_artifact_readiness(self):
+        self.checks['artifacts_available'] = False
+        self.checks['artifacts_protocol_ready'] = True
+        self.checks['artifacts_adapter'] = {'stdlib_diagram_available': True, 'compatible': False}
+        self.assertTrue(DOCTOR['selected_readiness'](
+            self.checks, 'artifacts', ['mcp__artifacts__artifact_diagram']))
+        self.assertFalse(DOCTOR['selected_readiness'](
+            self.checks, 'artifacts', ['mcp__artifacts__artifact_diagram', 'mcp__artifacts__artifact_inspect']))
+        self.assertFalse(DOCTOR['profile_readiness'](self.checks)['artifacts_ready'])
+        self.checks['artifacts_protocol_ready'] = False
+        self.assertFalse(DOCTOR['selected_readiness'](
+            self.checks, 'artifacts', ['mcp__artifacts__artifact_diagram']))
 
     def test_full_uses_own_config_and_actual_prerequisites(self):
         self.checks['profile_configs']['artifacts']['valid'] = False
