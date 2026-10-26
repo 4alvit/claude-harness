@@ -124,6 +124,7 @@ remain the worker's default guidance.
 - [Workbench attention](WORKBENCH_ATTENTION.md): cross-project review queue,
   observed wait reasons and output timing, durable failure-review notes, scope,
   upgrades and troubleshooting.
+- [Daily and weekly upstream review, 24 October 2026](UPSTREAM_REVIEW_2026_10_24.md): captured rankings, source comparisons, optional input budgets and bounded report correction hints.
 - [Weekly upstream review, 19 October 2026](UPSTREAM_REVIEW_2026_10_19.md): source-verified shortlist, adoption decisions and implementation limits.
 - [Evidence output efficiency](EVIDENCE_EFFICIENCY.md): verified byte accounting, an offline comparison and low-context task guidance.
 - [Upstream review, 12 October 2026](UPSTREAM_REVIEW_2026_10_12.md): today's
