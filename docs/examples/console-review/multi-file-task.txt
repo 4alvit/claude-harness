@@ -1,0 +1,9 @@
+Review only the files listed here, from the supplied immutable source snapshot:
+REPLACE_WITH_EXACT_FILENAMES
+
+Question: REPLACE_WITH_ONE_CONCRETE_BEHAVIOR_OR_DEFECT_QUESTION
+
+Call evidence_index once per selected file. Read each file within the stated scope, in pages of at most 8192 bytes, using returned next_offset values. Do not search or re-read completed inputs without a specific unresolved source question.
+Find at most two reproducible defects. For each, give the event sequence, exact source evidence, and a minimal proposed correction as text. Separate proven code behavior from hypotheses requiring undocumented platform behavior or missing runtime evidence. If no defect is established, say so and describe the remaining unknowns.
+Do not change files, execute code, browse, or claim tests ran. Previously reported incidents are context, not reproduced facts. Do not declare them fixed or disproved by a static review.
+Submit the normal structured report promptly after the necessary reading, without a long walkthrough. Keep the summary under 2200 characters and evidence at most four entries; changes must be []. Include evidence_claims for every indexed source, and use only exact source IDs and ranges returned by tools. Omit optional quote fields rather than reconstructing quotations. Incomplete work must be reported as incomplete.

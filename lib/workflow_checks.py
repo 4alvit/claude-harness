@@ -121,8 +121,19 @@ def _verify(directory, candidate, callback):
 def _cleanup():
     # Reuse the runner's pinned, unreaped-PID cleanup contract; never poll/wait
     # before its last group signal, which could target a reused process group.
-    return runpy.run_path(str(Path(__file__).resolve().parents[1] / "bin" / "harness"),
-                          run_name="workflow_check_cleanup")["terminate_group"]
+    terminate = runpy.run_path(str(Path(__file__).resolve().parents[1] / "bin" / "harness"),
+                              run_name="workflow_check_cleanup")["terminate_group"]
+
+    def cleanup(process):
+        receipt = terminate(process)
+        # The runner retains failures as receipts. Verification callers retain
+        # their exception contract so failed cleanup cannot become a passed check.
+        if (not isinstance(receipt, dict) or receipt.get("cleanup_complete") is not True
+                or receipt.get("leader_reaped") is not True):
+            raise ValueError("owned_process_cleanup_unverified")
+        return receipt
+
+    return cleanup
 
 
 def _execute(check, cwd, log_path, timeout, allowance, cancelled, lease_fd, *, deadline=None):
@@ -186,11 +197,13 @@ def _execute(check, cwd, log_path, timeout, allowance, cancelled, lease_fd, *, d
             raise
         finally:
             if process is not None:
-                _cleanup()(process)
-                while not truncated and read_chunk():
-                    pass
-                result["returncode"] = process.returncode
-                process.stdout.close()
+                try:
+                    _cleanup()(process)
+                    while not truncated and read_chunk():
+                        pass
+                    result["returncode"] = process.returncode
+                finally:
+                    process.stdout.close()
             output.flush()
             os.fsync(output.fileno())
     result.update(elapsed_seconds=round(time.monotonic() - started, 6),
@@ -217,13 +230,15 @@ def _envelope(binding, manifest_hash, receipt_id, started, results, *, status=No
 
 
 def run_checks(directory, candidate_metadata, checks, *, receipts_dir, verify_candidate=None,
-               timeout_budget_seconds=None, cancel_requested=None):
+               timeout_budget_seconds=None, cancel_requested=None, require_existing=False):
     """Run a host manifest once; reuse intact terminal evidence, never replay intent.
 
     ``directory`` is the materialized whole repository root. Commands run under
     its captured repository_subdirectory. An optional provenance callback takes
     (directory, candidate_metadata); checkout integrity is always checked too.
     ``receipts_dir`` must be unique to this workflow stage and outside checkout.
+    ``require_existing`` verifies retained evidence only, even if files disappear
+    between checks; it never enters the command-execution path.
     """
     checks = validate_checks(checks)
     binding = _candidate_binding(candidate_metadata)
@@ -260,7 +275,7 @@ def run_checks(directory, candidate_metadata, checks, *, receipts_dir, verify_ca
             return _envelope(binding, manifest_hash, receipt_id, started, [], status="uncertain",
                              reason="verification_process_still_holds_lease")
         intent_path, receipt_path = destination / "intent.json", destination / "receipt.json"
-        if intent_path.exists():
+        if intent_path.exists() or require_existing:
             try:
                 intent = _read(intent_path)
                 if intent.get("contract") != contract:

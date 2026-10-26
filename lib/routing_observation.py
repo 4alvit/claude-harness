@@ -34,7 +34,13 @@ def _json_value(raw):
         return value
     def constant(_value):
         raise ValueError("Nonfinite response value")
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=constant)
+    def number(value):
+        parsed = float(value)
+        if not math.isfinite(parsed):
+            raise ValueError("Nonfinite response value")
+        return parsed
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=pairs,
+                      parse_constant=constant, parse_float=number)
 
 
 def _header(headers, name):
@@ -62,7 +68,7 @@ def retry_after_seconds(headers, *, now=None):
 
 
 class ResponseObservation:
-    def __init__(self, *, request_kind="inference", requested_model=None):
+    def __init__(self, *, request_kind="inference", requested_model=None, payload_observer=None):
         if request_kind not in {"inference", "token_count"}:
             raise ValueError("Unknown response observation request kind")
         self.request_kind = request_kind
@@ -88,6 +94,7 @@ class ResponseObservation:
         self._message_started = False
         self._disconnected_early = False
         self._finished = None
+        self._payload_observer = payload_observer
 
     def start(self, status, headers):
         if self.status is not None:
@@ -169,6 +176,8 @@ class ResponseObservation:
                              and isinstance(value.get("content"), list)
                              and isinstance(value.get("stop_reason"), str) and bool(value["stop_reason"]))
             self._model(value.get("model"))
+            if self._payload_observer is not None and self.terminal:
+                self._payload_observer(value)
 
     def _sse(self, chunk):
         start = 0
@@ -205,6 +214,8 @@ class ResponseObservation:
             self._limit()
             return
         field, _, value = line.partition(b":")
+        if not field and self._payload_observer is not None:
+            self._payload_observer({"type": "ping"})
         if value.startswith(b" "):
             value = value[1:]
         if field == b"event":
@@ -243,6 +254,9 @@ class ResponseObservation:
                 self.terminal = True
         elif self.terminal and kind != "ping":
             self.invalid = True
+        if (self._payload_observer is not None and not self.invalid and not self.error
+                and (self._message_started or kind == "ping")):
+            self._payload_observer(value)
 
     def disconnect(self):
         # ASGI servers/test transports can report disconnect once the final
@@ -287,3 +301,108 @@ class ResponseObservation:
         self._clear_buffers()
         self._finished = result
         return dict(result)
+
+
+class ResponseActivity:
+    """Content-free progress at the converted-response boundary, before send().
+
+    This uses a separate bounded parser so downstream completion observations
+    retain their existing after-send semantics. Neither bytes nor heartbeat
+    events establish model output or successful task completion.
+    """
+
+    def __init__(self, *, clock=time.monotonic, admitted_monotonic=None):
+        self.clock = clock
+        self.values = {
+            "stage": "admitted", "admitted_monotonic": clock() if admitted_monotonic is None else admitted_monotonic,
+            **{name + "_monotonic": None for name in (
+                "headers", "first_output", "last_output", "first_meaningful",
+                "last_meaningful", "first_body", "last_body")},
+            **{name: 0 for name in ("body_bytes", "delivered_bytes", "text_events",
+                                   "tool_events", "thinking_events", "heartbeat_events")},
+        }
+        self.parser = ResponseObservation(payload_observer=self._payload)
+
+    def _increment(self, name, value=1):
+        self.values[name] = min(1_000_000_000_000, self.values[name] + value)
+
+    def _output(self, category, value):
+        if not isinstance(value, str) or not value.strip():
+            return
+        now = self.clock()
+        self._increment(category + "_events")
+        if self.values["first_output_monotonic"] is None:
+            self.values["first_output_monotonic"] = now
+        self.values["last_output_monotonic"] = now
+        if category != "thinking":
+            if self.values["first_meaningful_monotonic"] is None:
+                self.values["first_meaningful_monotonic"] = now
+            self.values["last_meaningful_monotonic"] = now
+
+    def _block(self, block):
+        if not isinstance(block, dict):
+            return
+        kind = block.get("type")
+        if kind == "text":
+            self._output("text", block.get("text"))
+        elif kind == "thinking":
+            self._output("thinking", block.get("thinking"))
+        elif kind == "tool_use" and isinstance(block.get("input"), dict):
+            self._output("tool", block.get("name"))
+
+    def _payload(self, value):
+        kind = value.get("type")
+        if not isinstance(kind, str):
+            return
+        if kind == "ping":
+            self._increment("heartbeat_events")
+        elif kind == "content_block_delta":
+            delta = value.get("delta")
+            if not isinstance(delta, dict):
+                return
+            delta_kind = delta.get("type")
+            if not isinstance(delta_kind, str):
+                return
+            category = {"text_delta": ("text", "text"),
+                        "thinking_delta": ("thinking", "thinking"),
+                        "input_json_delta": ("tool", "partial_json")}.get(delta_kind)
+            if category is not None:
+                self._output(category[0], delta.get(category[1]))
+        elif kind == "content_block_start":
+            self._block(value.get("content_block"))
+        elif kind in {"message", "message_start"}:
+            message = value.get("message") if kind == "message_start" else value
+            if isinstance(message, dict) and isinstance(message.get("content"), list):
+                for block in message["content"][:256]:
+                    self._block(block)
+
+    def headers(self, status, headers):
+        self.values.update(stage="headers", headers_monotonic=self.clock())
+        self.parser.start(status, headers)
+
+    def received(self, chunk, *, more_body):
+        if isinstance(chunk, bytes) and chunk:
+            now = self.clock()
+            if self.values["first_body_monotonic"] is None:
+                self.values["first_body_monotonic"] = now
+            self.values["last_body_monotonic"] = now
+            self.values["stage"] = "streaming"
+            self._increment("body_bytes", len(chunk))
+        self.parser.body(chunk, more_body=more_body)
+
+    def delivered(self, chunk):
+        if isinstance(chunk, bytes):
+            self._increment("delivered_bytes", len(chunk))
+
+    def snapshot(self, *, terminal=False, metrics=None):
+        metrics = metrics or {}
+        prefix = "upstream_" if "upstream_dispatch_observed" in metrics else "temporary_"
+        return {
+            **self.values, "stage": "closed" if terminal else self.values["stage"],
+            "terminal": terminal, "response_terminal_observed": self.parser.terminal,
+            "local_stream_closed": metrics.get(prefix + "local_stream_closed") is True,
+            "close_error": metrics.get(prefix + "local_stream_close_error") is True,
+            "dispatch_observed": metrics.get(prefix + "dispatch_observed") is True,
+            "remote_completion_verified": False,
+            "observation_boundary": "fcc_converted_response_before_downstream_send",
+        }

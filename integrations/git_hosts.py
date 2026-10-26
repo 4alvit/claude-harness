@@ -273,13 +273,20 @@ def run_cli(argv, environment, payload=None):
                             try:
                                 written = os.write(key.fileobj.fileno(), pending[:4096])
                                 pending = pending[written:]
+                            except (BlockingIOError, InterruptedError):
+                                # Readiness can change before the nonblocking
+                                # write; retain the suffix and original deadline.
+                                continue
                             except BrokenPipeError:
                                 pending = pending[len(pending):]
                         if not pending:
                             selector.unregister(key.fileobj)
                             key.fileobj.close()
                     else:
-                        block = os.read(key.fileobj.fileno(), 65536)
+                        try:
+                            block = os.read(key.fileobj.fileno(), 65536)
+                        except (BlockingIOError, InterruptedError):
+                            continue  # Temporary unavailability is not EOF.
                         if not block:
                             selector.unregister(key.fileobj)
                             continue

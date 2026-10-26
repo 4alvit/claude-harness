@@ -164,14 +164,16 @@ class GatewayPilotTests(unittest.TestCase):
             self.assertEqual(receipt["error"], "KeyboardInterrupt")
 
     def test_cli_interrupt_signals_stop_child_and_retain_failure(self):
-        for signum in (signal.SIGINT, signal.SIGTERM):
-            with self.subTest(signal=signum), tempfile.TemporaryDirectory() as temp:
+        for signum, ignored in ((signal.SIGINT, False), (signal.SIGTERM, False),
+                                (signal.SIGINT, True), (signal.SIGTERM, True)):
+            with self.subTest(signal=signum, inherited_ignore=ignored), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
                 pid_file = root / "child.pid"
                 command = [sys.executable, "-c", "import os, pathlib, time; "
-                    f"pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid())); time.sleep(60)"]
+                    f"pid = pathlib.Path({str(pid_file)!r}); pending = pid.with_suffix('.tmp'); "
+                    "pending.write_text(str(os.getpid())); pending.replace(pid); time.sleep(60)"]
                 program = (
-                    "import pathlib, sys\n"
+                    "import pathlib, signal, sys\n"
                     f"sys.path.insert(0, {str(Path(pilot.__file__).parent)!r})\n"
                     "import gateway_pilot as p\n"
                     f"p.ROOT = pathlib.Path({str(root)!r})\n"
@@ -180,21 +182,29 @@ class GatewayPilotTests(unittest.TestCase):
                     "p.install = lambda source=None: install(p.ROOT, source=source)\n"
                     "run = p._run\n"
                     f"p._run = lambda cmd, directory, env, log, timeout: run({command!r}, directory, env, log, 60)\n"
-                    "raise SystemExit(p.main(['install']))\n"
+                    f"signal.signal(signal.SIGINT, signal.SIG_IGN if {ignored!r} else signal.default_int_handler)\n"
+                    f"signal.signal(signal.SIGTERM, signal.SIG_IGN if {ignored!r} else signal.SIG_DFL)\n"
+                    "previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}\n"
+                    "code = p.main(['install'])\n"
+                    "assert all(signal.getsignal(sig) == handler for sig, handler in previous.items())\n"
+                    "raise SystemExit(code)\n"
                 )
                 parent = subprocess.Popen([sys.executable, "-c", program],
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                child_pid = None
                 try:
                     deadline = time.monotonic() + 10
                     while not pid_file.exists() and parent.poll() is None and time.monotonic() < deadline:
                         time.sleep(0.02)
                     self.assertTrue(pid_file.exists(), "CLI fixture did not launch its command")
+                    # Publication is atomic: readiness includes a complete PID.
+                    child_pid = int(pid_file.read_text())
                     parent.send_signal(signum)
                     _, stderr = parent.communicate(timeout=10)
                     self.assertEqual(parent.returncode, 128 + signum, stderr)
                     self.assertIn(signal.Signals(signum).name, stderr)
                     with self.assertRaises(ProcessLookupError):
-                        os.kill(int(pid_file.read_text()), 0)
+                        os.kill(child_pid, 0)
                     receipt = pilot._read(pilot.state_dir(root) / "installation.json")
                     self.assertEqual(receipt["status"], "failed")
                     self.assertTrue(receipt["interrupted"])
@@ -204,9 +214,11 @@ class GatewayPilotTests(unittest.TestCase):
                     if parent.poll() is None:
                         parent.kill()
                     parent.communicate(timeout=5)
-                    if pid_file.exists():
+                    if child_pid is None and pid_file.exists():
+                        child_pid = int(pid_file.read_text())
+                    if child_pid is not None:
                         try:
-                            os.killpg(int(pid_file.read_text()), signal.SIGKILL)
+                            os.killpg(child_pid, signal.SIGKILL)
                         except ProcessLookupError:
                             pass
 

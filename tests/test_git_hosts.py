@@ -1,10 +1,13 @@
 """Offline contracts: never access accounts, repositories or external write APIs."""
+import errno
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -185,6 +188,85 @@ class GitHostTests(unittest.TestCase):
         with mock.patch.object(hosts, "TIMEOUT", 0.1):
             with self.assertRaisesRegex(hosts.GitHostError, "timed out"):
                 hosts.run_cli([sys.executable, "-c", "import time; time.sleep(20)"], environment)
+
+    def test_cli_retries_partial_stdin_writes_without_losing_bytes(self):
+        payload = bytes(range(251)) * 97
+        write = os.write
+        attempts = 0
+
+        def interrupted_write(descriptor, data):
+            nonlocal attempts
+            attempts += 1
+            if attempts in (1, 4):
+                raise BlockingIOError(errno.EAGAIN, "synthetic readiness race")
+            if attempts == 11:
+                raise InterruptedError(errno.EINTR, "synthetic interruption")
+            return write(descriptor, data[:113])
+
+        program = "import hashlib,sys; sys.stdout.buffer.write(hashlib.sha256(sys.stdin.buffer.read()).digest())"
+        with mock.patch.object(hosts.os, "write", new=interrupted_write):
+            output, code, status = hosts.run_cli([sys.executable, "-c", program], {}, payload)
+        self.assertEqual((output, code, status), (hashlib.sha256(payload).digest(), 0, None))
+        self.assertGreater(attempts, 11)
+
+    def test_cli_retries_transient_reads_on_both_output_streams(self):
+        read = os.read
+        attempts = {}
+
+        def interrupted_read(descriptor, size):
+            # Popen's startup error pipe is blocking and outside this helper's
+            # selector loop; only inject errors into its two output streams.
+            if not os.get_blocking(descriptor):
+                attempts[descriptor] = attempts.get(descriptor, 0) + 1
+                if attempts[descriptor] == 1:
+                    raise BlockingIOError(errno.EAGAIN, "synthetic readiness race")
+                if attempts[descriptor] == 2:
+                    raise InterruptedError(errno.EINTR, "synthetic interruption")
+                size = min(size, 29)
+            return read(descriptor, size)
+
+        program = "import sys; sys.stdout.write('fixture'*2000); sys.stderr.write('HTTP 429 fixture'); sys.exit(7)"
+        with mock.patch.object(hosts.os, "read", new=interrupted_read):
+            output, code, status = hosts.run_cli([sys.executable, "-c", program], {})
+        self.assertEqual((output, code, status), (b"fixture" * 2000, 7, 429))
+        self.assertEqual(len(attempts), 2)
+        self.assertTrue(all(count > 2 for count in attempts.values()))
+
+    def test_cli_repeated_backpressure_preserves_deadline(self):
+        for direction in ("read", "write"):
+            with self.subTest(direction=direction):
+                operation = getattr(os, direction)
+                attempts = 0
+                elapsed = 0.0
+                monotonic = time.monotonic
+                started = monotonic()
+
+                def clock():
+                    # Child startup must not consume the synthetic 50ms
+                    # deadline before backpressure is exercised. Keep a real
+                    # watchdog so a broken fixture cannot wait indefinitely.
+                    if monotonic() - started >= 2:
+                        raise AssertionError("Backpressure fixture exceeded its real-time bound")
+                    return elapsed
+
+                def unavailable(descriptor, value):
+                    nonlocal attempts, elapsed
+                    if not os.get_blocking(descriptor):
+                        attempts += 1
+                        elapsed += .02
+                        raise BlockingIOError(errno.EAGAIN, "synthetic readiness race")
+                    return operation(descriptor, value)
+
+                program = "import sys; sys.stdin.buffer.read()" if direction == "write" else "print('fixture')"
+                with mock.patch.object(hosts, "TIMEOUT", .05), \
+                     mock.patch.object(hosts.time, "monotonic", new=clock), \
+                     mock.patch.object(hosts.os, direction, new=unavailable):
+                    with self.assertRaises(hosts.GitHostError) as caught:
+                        hosts.run_cli([sys.executable, "-c", program], {}, b"fixture" if direction == "write" else None)
+                self.assertEqual(caught.exception.code, "REQUEST_TIMEOUT")
+                self.assertGreater(attempts, 1)
+                self.assertLessEqual(attempts, 4)  # Both output pipes can be ready in one selector turn.
+                self.assertLess(monotonic() - started, 3)
 
 
 if __name__ == "__main__":

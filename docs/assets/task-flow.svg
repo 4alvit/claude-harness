@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="610" viewBox="0 0 1120 610" role="img" aria-labelledby="title desc">
+  <title id="title">A task view grounded in observed state</title>
+  <desc id="desc">The original task leads to host observation, a next action, and an independently reviewed result. Failed or uncertain runs require inspection. Browser refreshes do not call a model or retry tasks.</desc>
+  <defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 8 4 0 8" fill="#799d91"/></marker></defs>
+  <rect width="1120" height="610" rx="20" fill="#101e1a"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="40" y="56" fill="#edf5ef" font-size="28" font-weight="700">Follow the work. Keep the evidence.</text>
+    <text x="40" y="90" fill="#a8c2b5" font-size="17">One task, visible execution, explicit review</text>
+    <g stroke="#799d91" stroke-width="2" marker-end="url(#arrow)"><path d="M276 225h28"/><path d="M540 225h28"/><path d="M804 225h28"/></g>
+    <g fill="#20372e" stroke="#466957"><rect x="40" y="130" width="236" height="190" rx="12"/><rect x="304" y="130" width="236" height="190" rx="12"/><rect x="568" y="130" width="236" height="190" rx="12"/><rect x="832" y="130" width="248" height="190" rx="12"/></g>
+    <g font-size="19" font-weight="700" fill="#c4efd4"><text x="60" y="165">01  Goal</text><text x="324" y="165">02  Observation</text><text x="588" y="165">03  Next action</text><text x="852" y="165">04  Result</text></g>
+    <g fill="#d3e2d9" font-size="16">
+      <text x="60" y="203">Original task</text><text x="60" y="232">Workspace and provider</text><text x="60" y="261">Bounded assignment</text>
+      <text x="324" y="203">Queued / executing</text><text x="324" y="232">Output and elapsed time</text><text x="324" y="261">Stopping is not stopped</text>
+      <text x="588" y="203">Wait or open blocker</text><text x="588" y="232">Inspect retained output</text><text x="588" y="261">Review actual evidence</text>
+      <text x="852" y="203">Report and artifacts</text><text x="852" y="232">Original outcome retained</text><text x="852" y="261">Owner acceptance</text>
+    </g>
+    <path d="M422 320v32" fill="none" stroke="#d2ae71" stroke-width="2" marker-end="url(#arrow)"/>
+    <rect x="304" y="362" width="500" height="88" rx="12" fill="#3a3021" stroke="#a5844b"/>
+    <text x="324" y="394" fill="#f0d49c" font-size="18" font-weight="700">Failure or uncertainty → inspect effects</text>
+    <text x="324" y="425" fill="#e4d3b2" font-size="16">Viewing, acknowledging and accepting are distinct actions.</text>
+    <rect x="40" y="488" width="1040" height="84" rx="12" fill="#182c36" stroke="#3d6676"/>
+    <text x="60" y="522" fill="#bce1ef" font-size="18" font-weight="700">Quiet observation: active 3 s · idle 15 s · failures up to 30 s · hidden tabs pause</text>
+    <text x="60" y="549" fill="#b5cbd3" font-size="16">No model calls for refresh. No automatic replay. No guessed percentage complete.</text>
+  </g>
+</svg>

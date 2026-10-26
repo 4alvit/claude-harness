@@ -15,6 +15,11 @@ The [runtime/operations guide](OPERATIONS_AND_RUNTIME.md) covers the bundled
 host CLIs, result-panel build, per-client runtime verification and the first
 upgrade to compatibility fencing. No PhreshOS dependency is installed.
 
+The [provider candidate catalog](PROVIDER_CANDIDATES.md) is a standalone Python
+host command included with the source. It needs no provider package, API key or
+FCC installation. Keep its bundled catalog and source metadata with the checkout;
+candidate discovery does not configure an inference backend.
+
 ## Choose the execution backend
 
 For an optional, separate OmniRoute experiment in FCC mode, follow
@@ -116,7 +121,9 @@ for the verified revision and limits of that deployment.
 ## 2. Provision Python, FCC and Claude Code
 
 If an installation already has the exact reviewed FCC source and Python 3.14.7,
-reuse its interpreter. The old FCC 5.15.2 environment is not compatible with the
+check its installed dependency versions before reusing its interpreter. A source
+checkout with updated requirements does not update an existing environment.
+The old FCC 5.15.2 environment is not compatible with the
 updated adapters; create a separate environment rather than modifying it in place.
 This path is an example of an existing installation, not a version guarantee:
 
@@ -305,9 +312,45 @@ task ownership does not survive every reconnect/reload. See
 
 ### Artifacts, research and services
 
-For artifacts, persist `HARNESS_ARTIFACT_PYTHON` if using the isolated environment
-above. Otherwise the launcher defaults to the user's bundled Codex Python under
+For artifacts using the FCC wrapper, persist `HARNESS_ARTIFACT_PYTHON` with the
+absolute path of the qualified interpreter above. Otherwise that wrapper defaults to the user's bundled Codex Python under
 `~/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3`.
+That fallback is a location, not a guarantee of current dependencies. Do not
+modify Codex's bundled environment to repair Harness. Select a separate
+application-owned environment with the reviewed libraries instead. The artifact
+adapter reports the selected executable and dependency versions; document/image
+operations reject versions below the reviewed Pillow 13.0.0 and pypdf 6.21.2
+baseline. Passing that baseline is not a claim that every dependency is free of
+vulnerabilities.
+
+For a durable FCC worker-specific setting, set
+`mcpServers.artifacts.env.HARNESS_ARTIFACT_PYTHON` in each generated profile that
+contains artifacts (`mcp.artifacts.json` and `mcp.full.json`). Use the same
+absolute path in the parent MCP environment for diagnostics and direct CLI
+calls.
+
+Generated `claude-native` profiles invoke Python directly. Set
+`mcpServers.artifacts.command` in `mcp.artifacts.json` to the qualified
+interpreter and preserve the `artifacts/artifacts_mcp.py` script argument.
+Setting only `HARNESS_ARTIFACT_PYTHON` cannot change that direct command;
+native mode does not support `full`. From the checkout, check this runtime with
+`/absolute/path/to/qualified/python artifacts/artifacts_mcp.py check`.
+
+JSON values must contain expanded paths, not `$HOME` or `~`. The doctor checks
+the selected profile's command and environment; start fresh artifact workers
+to load a changed runtime. Keep these local
+configuration files private; record and reapply this deliberate override if
+setup regenerates them. Do not regenerate an existing coordinator pool to
+change the artifact interpreter.
+
+Before replacing packages in a shared FCC environment, stop submissions and
+drain **every** process using it, including its proxy children, Workbench and
+parent MCP clients. Capture the environment itself for rollback, not only a
+package list. Qualify the patched environment with dependency validation and
+synthetic PDF/PNG fixtures, then restart consumers. An old backup may restore
+known vulnerable dependencies; it is recovery material, not an approved runtime
+for processing new inputs. See [dependency troubleshooting](TROUBLESHOOTING.md#source-requirements-are-patched-but-the-runtime-is-not).
+
 PDF rendering additionally needs Poppler's `pdftoppm` in a supported standard
 directory and a supported Unicode font. `artifacts/artifacts-mcp check` diagnoses
 these base prerequisites. Read the [artifact limits](../artifacts/README.md).
@@ -403,6 +446,42 @@ uses `[mcp_servers.fcc-harness.env]`. The generator does not add these overrides
 Do not copy the entire environment or credential values into MCP configuration.
 The proxy also needs the intended `FCC_PYTHON` in the environment from which
 `bin/proxy start` is run.
+
+### Move selected services to an isolated Python environment
+
+Create and qualify the new environment before changing live selectors. A fresh
+installation from the reviewed requirements is different from an offline copy
+of an existing package tree with selected verified wheels applied: record which
+method was used. For an offline copy, preserve package data and `.dist-info`,
+use independent files, verify dependency consistency and import origins, and
+do not copy old console-script shebangs or use `--system-site-packages`.
+Keep the underlying Python installation required by the new environment.
+
+Inventory all persisted selectors; changing a shell export alone is insufficient:
+
+- Set `FCC_PYTHON` for the owned proxy and every FCC worker launcher. Reporting
+  has its own `HARNESS_REPORTING_PYTHON` selector and must be reviewed too.
+- Select the artifact interpreter through its wrapper's `HARNESS_ARTIFACT_PYTHON`
+  or its direct Python `command`, as described above. Generated evidence,
+  semantic and REA profiles may also have an explicit Python `command`; review those
+  commands and the corresponding entries in `mcp.full.json` individually.
+- Workbench provider jobs inherit a deliberately small environment. Put the
+  intended selectors in the explicit `providers.fcc.env` and
+  `providers.fcc-planner.env`; service-level exports alone are discarded by the
+  job launcher. Terminal commands need their own reviewed launcher environment.
+- An installed Workbench service and desktop launcher capture an absolute
+  interpreter. Update those deliberately if moving the Workbench process;
+  `HARNESS_PYTHON` only affects launches which actually read that setting.
+- Preserve the coordinator's recorded `runner_command` identity, state paths,
+  task history and pools. The coordinator interpreter, FCC package interpreter
+  and artifact interpreter are separate roles; migrating one does not require
+  reinitializing the others. Review saved scheduler and parent MCP environments.
+
+Drain the services being migrated, preserve their configuration for rollback,
+apply only the reviewed selector changes, then restart and check actual import
+origins plus a bounded synthetic task. Leave unrelated users of the old shared
+environment untouched and record any unresolved advisories there. A successful
+Harness migration does not make that old environment patched.
 
 After reloading the parent MCP connection, inspect the definition/status with
 `claude mcp get fcc-harness`, `agy mcp list`, `opencode mcp list`, or
@@ -678,11 +757,46 @@ That database snapshot alone is not a restorable installation: worktree changes
 and referenced evidence also need a coherent backup. Inspect the actual store
 filenames before invoking external SQLite commands.
 
-For a quiescent, clean primary clone with a real `.git` directory, this Bash example
-archives its local state and Git metadata plus committed source. It does not
-stop clients or workers for you. Preserve any uncommitted/untracked source
-separately first; the example refuses a dirty checkout. Run it only after Step 2
-above is complete:
+Do not archive `.state` blindly: it can contain tens of gigabytes of downloaded
+model weights, a complete gateway checkout, and tokenizer caches. Keep these
+reproducible assets separate from irreplaceable state. `bin/harness-backup-plan`
+prints a manifest without changing files, stopping services, downloading assets,
+or contacting a provider. It excludes only:
+
+- GGUF weight blobs for which you explicitly supply a retained copy **outside**
+  the backed-up clone. Both copies must match the full supplied SHA-256. Custom
+  imported models need their original GGUF or another verified retained copy;
+  their filename or a former download URL alone is insufficient.
+- The pinned OmniRoute checkout, only if its origin/revision match and it has no
+  edited, untracked, ignored, hidden-index, custom-ref/config/hook, unreachable
+  Git-object, or linked-worktree state to preserve. An installed build inside
+  that checkout makes it ineligible; it is kept, not silently discarded.
+- The exact tokenizer files whose hashes and sizes match the pinned registry.
+  Unknown or changed files in the same directory remain included.
+
+The tool keeps model configuration, small manifest/metadata blobs, coordinator
+databases, `.runs`, evidence, Git metadata/stashes, and other state. It does not
+classify arbitrary large files as disposable. When a model lacks a verified
+restore copy, planning identifies it and verification blocks the archive. Use
+`--include-model-weights` only when you deliberately want those weights in this
+backup. This explicit exception prevents silently creating another huge copy.
+
+For a quiescent, clean primary clone with a real `.git` directory, the following
+Bash procedure creates a reviewed manifest, verifies it again immediately before
+archiving, and consumes its exact exclusions. It does not establish quiescence
+for you. Preserve uncommitted/untracked source separately and complete Step 2
+first, including the scheduler, Workbench, external pools, and all their writers.
+Adjust the external-state paths to the actual installation; omit a flag only if
+that component is not configured. A missing configured directory fails final
+verification. Add one `--model-copy` argument per model weight before running:
+
+```text
+--model-copy FULL_64_CHARACTER_SHA256=/absolute/path/to/retained-model.gguf
+```
+
+The retained copy must remain available after the upgrade. This is a compact
+upgrade-state backup, not a self-contained disaster-recovery backup of models.
+Hashing large weights takes time but does not make another copy.
 
 ```bash
 (
@@ -692,16 +806,59 @@ above is complete:
   test -z "$(git status --porcelain)"
   mkdir -p "$HOME/.local/state/claude-harness/backups"
   backup_dir="$(mktemp -d "$HOME/.local/state/claude-harness/backups/upgrade.XXXXXX")"
-  paths=()
-  for item in .git .state .runs runs mcp*.json; do
-    if test -e "$item"; then paths+=("$item"); fi
-  done
-  tar -czf "$backup_dir/private-state.tar.gz" "${paths[@]}"
+  # Add the --model-copy arguments described above to this command.
+  bin/harness-backup-plan create --root "$PWD" \
+    --external-state workbench="$HOME/.local/state/harness-workbench" \
+    --external-state schedules="$HOME/.local/state/claude-harness/schedules" \
+    --external-state schedule-config="$HOME/.config/claude-harness/schedules" \
+    --external-state telegram="$HOME/.config/claude-harness/telegram" \
+    > "$backup_dir/EXCLUDED-REPRODUCIBLE-DATA.json"
+  # Review excluded, retained, and external_state in this JSON first.
+  # Stop here if the declared restore sources or state paths are wrong.
+  bin/harness-backup-plan verify "$backup_dir/EXCLUDED-REPRODUCIBLE-DATA.json" \
+    --output-dir "$backup_dir" \
+    > "$backup_dir/exclusions.txt"
+  python3 - "$backup_dir" <<'PY'
+import json, pathlib, subprocess, sys
+directory = pathlib.Path(sys.argv[1])
+plan = json.loads((directory / "EXCLUDED-REPRODUCIBLE-DATA.json").read_text())
+subprocess.run([
+    "tar", "--exclude-from=" + str(directory / "exclusions.txt"),
+    "-czf", str(directory / "private-state.tar.gz"), *plan["archive_roots"],
+], cwd=plan["root"], check=True)
+for name, state in plan["external_state"].items():
+    subprocess.run([
+        "tar", "-czf", str(directory / (name + "-state.tar.gz")),
+        "-C", state["path"], ".",
+    ], check=True)
+PY
   git archive --output="$backup_dir/source.tar" HEAD
   git rev-parse HEAD > "$backup_dir/source-commit.txt"
   printf 'Private backup: %s\n' "$backup_dir"
 )
 ```
+
+Run `create` as a separate read-only preview first if you need to choose restore
+copies. The final `verify` rehashes files and rechecks source/Git state; a stale
+or edited manifest fails instead of silently enlarging or weakening the backup.
+Keep the manifest with the archives. Never treat its
+`quiescence_verified: false` or `complete_installation_backup: false` fields as
+successful backup certification. Check archive exit statuses and contents, and
+exercise restoration into an isolated location before relying on them.
+
+Preserve the external scheduler's database, occurrences, evidence snapshots,
+reconciliation receipts, Telegram outbox/cursor, and schedule configuration as
+one coherent stopped-state capture. Preserve Telegram configuration/token files
+privately as well. A backup made before these components were installed cannot
+restore their later queues or delivery history. Clearing either store to make an
+old snapshot appear current can replay actions or send duplicate messages.
+
+The October 24, 2026 cleanup removed only verified model copies, the pinned
+gateway source, and tokenizer copies from one old upgrade backup; it preserved
+the restore manifest and irreplaceable state. Its logical size fell from about
+38.2 GB to 136 MB. APFS clones share storage blocks, so the actual free-space gain
+can be much smaller. Measure available disk space separately; archive file sizes
+are not a promise of reclaimed physical space.
 
 An external pool, external source repository or linked worktree needs its
 referenced files and common Git directory backed up too. A worktree's `.git`
@@ -764,7 +921,13 @@ procedure remains a host deployment and does not install the Mac VZ backend.
 
 ## Optional scoped capabilities
 
-The optional `reverse` profile uses pinned REA 6.4.0 for static JavaScript/Electron analysis. Run `bin/setup-rea` (or `bin/setup-rea --direct` when npm must bypass proxy settings), then regenerate profile files with `bin/setup`. Existing installations require the coherent coordinator restart described above. See [REA installation, architecture, test prompts and troubleshooting](REVERSE_ENGINEERING.md).
+The bundled [project-onboarding recipe and skill](PROJECT_ONBOARDING.md) need no
+additional package or provider. Select them explicitly after the normal source
+upgrade and coordinator reconnection. `python3 bin/context-observation --run-dir /absolute/path/to/.runs/RUN_ID` is a separate read-only host command for retained
+usage observations; it also needs no installation beyond the supported Python
+runtime. See [usage and limits](LEARNHARNESS_ADOPTION.md).
+
+The optional `reverse` profile uses pinned REA 6.7.0 for static JavaScript/Electron analysis. Run `bin/setup-rea` (or `bin/setup-rea --direct` when npm must bypass proxy settings), then regenerate profile files with `bin/setup`. Existing installations require the coherent coordinator restart described above. See [REA installation, architecture, test prompts and troubleshooting](REVERSE_ENGINEERING.md).
 
 For the broader pinned REA catalog, select the separate `reverse-extended`
 profile with `python3 bin/setup --profile reverse-extended`, then run
@@ -837,6 +1000,8 @@ requirement, run tests with a read-only catalog, or accept its own findings.
 See [focused delivery recipes](TASK_RECIPES.md#focused-evidence-review-and-document-recipes)
 for complete submission examples and smaller tool subsets.
 
+The [ARTEMIS Android adapter](ARTEMIS.md) is separately installed and configured for one explicit target. It is excluded from default setup and `full`; choose `--profile mobile-observe` or `--profile mobile` only when needed. Its lifecycle never changes global MCP registrations or automatically provisions an Android device.
+
 Install only the optional runtimes you intend to use:
 
 - [Serena and language servers](SEMANTIC.md#install): set `SERENA_EXECUTABLE`
@@ -875,3 +1040,27 @@ text task's requirements; selecting a broad profile alone does not imply that a
 narrow task needs every optional backend. `doctor` continues to report the
 existing profile diagnostics separately. Full-profile readiness without a tool
 subset includes the new optional backend requirements.
+
+## Terminal task console
+
+The source checkout includes `bin/harness-console`; it needs no JavaScript
+bundle or separate terminal package. `watch` can inspect native or FCC runs.
+The read-only `run` workflow needs the FCC evidence profile, a current explicit
+temporary-model lease and a matching running proxy. See [console setup and
+examples](CONSOLE.md). For existing installations, install the runner, console,
+retry controller and liveness store from one tested revision using the normal
+upgrade procedure; copying only the launcher is insufficient.
+
+## Optional recurring task service
+
+[Recurring tasks](RECURRING_TASKS.md) adds a separate host store and optional
+macOS launchd/Linux user-systemd timer. Create a reviewed job, test one occurrence,
+and then install the timer with explicit store and optional Telegram config paths.
+Keep credentials in private files, not service environment blocks. Stop this timer
+as well as Workbench and MCP clients before changing its recorded checkout.
+
+## Optional visual-asset commands
+
+[Visual assets](VISUAL_ASSETS.md) use Python 3.11+ without extra packages.
+[Higgsfield jobs](HIGGSFIELD.md) are a separate experimental operator adapter.
+Setup does not install its CLI, authenticate, upload assets or spend credits.

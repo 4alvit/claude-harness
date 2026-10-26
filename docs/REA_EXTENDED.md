@@ -4,17 +4,29 @@ The optional `reverse-extended` profile makes the pinned REA operation catalog
 available to FCC and native Claude workers when a task needs it. It supports
 discovery for native binaries, JavaScript/Electron, Android/managed artifacts,
 firmware and runtime investigation through the operations actually present in
-REA **6.4.0**. It does not install every analysis engine or prove that every
+REA **6.7.0**. It does not install every analysis engine or prove that every
 operation works on the current host.
 
 The maintained [reverse-engineer-anything skill](../skills/reverse-engineer-anything/SKILL.md)
-is a short entry point. The bundled upstream skill is version **37**, matched
+is a short entry point. The bundled upstream skill is version **42**, matched
 to the pinned package. The upstream repository's moving `main` may describe
 newer operations. A skill is guidance; executable capabilities come from the
 installed catalog and engine dependencies, not from copying a Markdown file.
-The reviewed contract pins 170 operation names, the complete catalog hash and
-seven bundled guide hashes in `reverse/extended-contract.json`; the large
+The reviewed contract pins 207 operation names, the complete catalog hash and
+seven bundled guide hashes, six prompt names and the prompt catalog/source hashes in `reverse/extended-contract.json`; the large
 upstream schemas are retrieved from the installed package on demand.
+
+The optional runtime explicitly overrides Zod to **4.6.6** to address
+[GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5).
+REA remains 6.7.0. This changes the generated catalog hash: nullable primitive
+unions use JSON Schema type arrays, and affected timestamps require seconds.
+When supplying `compare_web_captures` inputs, use an observed timestamp such as
+`2026-10-25T12:30:00Z` or `2026-10-25T12:30:00.123Z`; a minute-only value such as
+`2026-10-25T12:30Z` is rejected. Do not invent missing precision in retained
+observations. REA's ordinary producers use `Date.toISOString()` and include
+seconds. Tool names, descriptions and the six prompt templates are unchanged.
+The reviewed contract hash includes these changes; do not disable the catalog
+check or replace its hash for an unreviewed dependency tree.
 
 For bounded static JavaScript/Electron work, keep using
 [`reverse` and `reverse-javascript`](REVERSE_ENGINEERING.md). That profile still
@@ -76,7 +88,7 @@ execution, create a JSON object such as this discovery-only policy:
 }
 ```
 
-An omitted `allowed_tools` permits the pinned 170-operation catalog. A list
+An omitted `allowed_tools` permits the pinned 207-operation catalog. A list
 permits only its exact reviewed upstream names; an empty list permits no
 execution. Populate it from `rea_catalog` results, never wildcard patterns.
 `env` accepts only the adapter's reviewed engine-configuration variables as
@@ -158,10 +170,12 @@ still an `act` invocation. Initial upstream connection and catalog retrieval
 do not open a target; provider availability remains separate from successfully
 analyzing a supplied binary.
 
-## Three tools instead of a large startup catalog
+## Four tools instead of a large startup catalog
 
 The worker receives these exact names:
 
+- `mcp__rea_extended__rea_prompt`: list, render or complete a guided workflow;
+  the original result is retained and large text can be paged with `rea_result`.
 - `mcp__rea_extended__rea_catalog`: search/paginate operation metadata, request
   an operation's schema, or read selected bundled guidance. This is read-only
   discovery and does not open a target.
@@ -197,7 +211,7 @@ replacing the placeholder name and supplying every argument required by that
 schema. An empty arguments object is not valid for operations with required
 inputs. The wrapper names do not replace upstream argument field names.
 
-Catalog and result retrieval can run in coordinator `read` mode. **Any selection
+Prompt, catalog and result retrieval can run in coordinator `read` mode. **Any selection
 of `rea_execute` requires `act` mode**, including a task intending only static
 analysis. Its upstream catalog includes runtime attachment, target execution,
 network activity and analysis writes. Selecting execution also reserves the
@@ -210,7 +224,7 @@ be inspected with `inspect_analysis_view` in the same session. Reading another
 encoding of that summary cannot recover omitted details. Start at the returned
 `view.pointer` and follow the relevant child pointers.
 
-The three wrapper schemas and short capability instructions replace a large
+The four wrapper schemas and short capability instructions replace a large
 upfront upstream tool catalog. The skill body loads only through `--skill`,
 coordinator `skills`, or a selected recipe. The upstream skill/reference text
 is retrieved through `rea_catalog` only when needed. Ordinary runs receive none
@@ -283,7 +297,7 @@ criteria. Do not infer authority to inspect arbitrary running applications from
 this example or from upstream guidance.
 
 For direct runs, use `--profile reverse-extended --skill
-reverse-engineer-anything` and explicit `--only-tools` with the three names
+reverse-engineer-anything` and explicit `--only-tools` with the four names
 above. Direct runner commands do not take coordinator `mode` or `recipe`
 parameters. The coordinator exposes no raw upstream server to the parent or
 to unrelated workers.
@@ -354,7 +368,7 @@ passing an analysis call does not validate a replacement feature.
   as read-only.
 - **Large output:** inspect relevant JSON Pointer pages through `rea_result`;
   retain the omitted scope in the report instead of claiming complete review.
-- **Task needs tools only in newer upstream documentation:** the pinned 6.4.0
+- **Task needs tools only in newer upstream documentation:** the pinned 6.7.0
   catalog is authoritative. Report the unavailable operation and review an
   explicit dependency upgrade separately.
 
@@ -363,3 +377,9 @@ tests, the full required suite, PR checks and source-versus-installation
 verification. Live engine support must be recorded with the actual host,
 fixture and operations in [validation](VALIDATION.md); unit tests alone do not
 establish it.
+
+## Guided prompts
+
+The six official workflows are available on demand through `rea_prompt` and
+standard MCP prompts. See the [complete guide and examples](REA_PROMPTS.md) for
+FCC, native Claude, prompt rendering, session completion and troubleshooting.

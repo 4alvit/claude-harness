@@ -284,6 +284,7 @@ class InstalledReaTransportTests(unittest.TestCase):
                                        separators=(",", ":"), allow_nan=False).encode()
                 self.assertEqual(hashlib.sha256(canonical).hexdigest(), pin["catalog_sha256"])
                 self.assertEqual(sorted(tool["name"] for tool in catalog["tools"]), sorted(pin["tool_names"]))
+                self.assert_capture_timestamp_contract(catalog, directory)
                 status = client.request("tools/call", {"name": "binary_session", "arguments": {}})
                 parsed = status.get("structuredContent") or json.loads(status["content"][0]["text"])
                 self.assertFalse(parsed["result"]["open"])
@@ -294,6 +295,45 @@ class InstalledReaTransportTests(unittest.TestCase):
                 client.close()
             self.assertTrue(client.closed)
             self.assertIsNotNone(client.process.returncode)
+
+    def assert_capture_timestamp_contract(self, catalog, directory):
+        """Check the qualified Zod timestamp contract with the actual SDK validator."""
+        import reverse_mcp
+        schema = next(tool["inputSchema"] for tool in catalog["tools"]
+                      if tool["name"] == "compare_web_captures")
+        fields = []
+        for side in ("before", "after"):
+            inspection = schema["properties"][side]["properties"]["inspection"]["properties"]
+            for section, field in (("capture_window", "started_at"),
+                                   ("capture_window", "ended_at"),
+                                   ("console", "coverage_started_at"),
+                                   ("network", "coverage_started_at")):
+                fields.append({"name": f"{side}.{section}.{field}",
+                               "schema": inspection[section]["properties"][field]})
+        script = """
+            const fs = require('node:fs');
+            const { createRequire } = require('node:module');
+            const runtime = createRequire(process.argv[1]);
+            const { AjvJsonSchemaValidator } = runtime('@modelcontextprotocol/client/validators/ajv');
+            const provider = new AjvJsonSchemaValidator();
+            const fields = JSON.parse(fs.readFileSync(0, 'utf8'));
+            const values = ['2026-10-25T12:30:00Z', '2026-10-25T12:30:00.123Z',
+                            '2026-10-25T12:30Z'];
+            console.log(JSON.stringify(fields.map(field => {
+                const validate = provider.getValidator(field.schema);
+                return { name: field.name, valid: values.map(value => validate(value).valid) };
+            })));
+        """
+        result = subprocess.run(
+            [reverse_mcp.runtime()[0], "-e", script, str(ROOT / "reverse/package.json")],
+            input=json.dumps(fields), text=True, capture_output=True, timeout=10,
+            cwd=directory, env={"PATH": os.defpath, "HOME": str(directory)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        records = json.loads(result.stdout)
+        self.assertEqual(len(records), 8)
+        for record in records:
+            with self.subTest(timestamp_field=record["name"]):
+                self.assertEqual(record["valid"], [True, True, False])
 
 
 if __name__ == "__main__":

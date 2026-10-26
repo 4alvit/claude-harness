@@ -80,7 +80,8 @@ def report_schema(evidence_required=False):
 
 def validate_evidence_claims(value):
     """Shape only; receipt-backed validation happens separately at publication."""
-    invalid = ReportError("INVALID_REPORT", "evidence_claims must match the published source/citation schema; omit line numbers or supply both physical line_start and line_end.")
+    invalid = ReportError("INVALID_REPORT", "evidence_claims must match the published source/citation schema; omit line numbers or supply both physical line_start and line_end.",
+                          field="/evidence_claims", rule="source_citation_schema")
     if not isinstance(value, list) or len(value) > 32:
         raise invalid
     for claim in value:
@@ -106,9 +107,16 @@ def validate_evidence_claims(value):
 class ReportError(ValueError):
     """Invalid reporting request or integrity failure, without raw input data."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, *, field: str | None = None,
+                 rule: str | None = None):
         super().__init__(message)
         self.code = code
+        # Only validators supply these fixed schema paths/rules. Never derive
+        # correction metadata from submitted keys, prose or integrity errors.
+        self.correction = None if field is None or rule is None else {
+            "field": field, "rule": rule, "scope": "report_arguments_only",
+            "repeat_task_actions": False, "preserve_observed_facts": True,
+        }
 
 
 def result_diagnostic(status: str, event: dict | None, report: dict | None,
@@ -158,36 +166,53 @@ def validate_report(value: object) -> dict:
     """Validate both structured MCP reports and parsed legacy final JSON."""
     required = {"outcome", "summary", "evidence", "changes", "blockers"}
     if not isinstance(value, dict):
-        raise ReportError("INVALID_REPORT", "Report fields must match the published schema exactly.")
+        raise ReportError("INVALID_REPORT", "Report fields must match the published schema exactly.",
+                          field="", rule="object")
     missing = required - set(value)
     if missing:
         raise ReportError("INVALID_REPORT", "Report is missing required fields: " + ", ".join(sorted(missing))
-                          + ". Include every required field; use [] for empty lists.")
+                          + ". Include every required field; use [] for empty lists.",
+                          field="", rule="required_fields")
     if set(value) - (required | {"next_action", "evidence_claims"}):
-        raise ReportError("INVALID_REPORT", "Report fields must match the published schema exactly.")
+        raise ReportError("INVALID_REPORT", "Report fields must match the published schema exactly.",
+                          field="", rule="allowed_fields")
     if not isinstance(value["outcome"], str) or value["outcome"] not in OUTCOMES:
-        raise ReportError("INVALID_REPORT", "Report outcome is unsupported.")
+        raise ReportError("INVALID_REPORT", "Report outcome is unsupported.",
+                          field="/outcome", rule="outcome_enum")
     def valid_text(text, limit):
         return isinstance(text, str) and bool(text.strip()) and len(text) <= limit and "\x00" not in text
     if not isinstance(value["summary"], str):
-        raise ReportError("INVALID_REPORT", "Report summary must be a string. Serialize any nested JSON object into that string.")
+        raise ReportError("INVALID_REPORT", "Report summary must be a string. Serialize any nested JSON object into that string.",
+                          field="/summary", rule="string")
     if not valid_text(value["summary"], 4000):
-        raise ReportError("INVALID_REPORT", "Report summary must be nonempty and at most 4000 characters.")
+        raise ReportError("INVALID_REPORT", "Report summary must be nonempty and at most 4000 characters.",
+                          field="/summary", rule="bounded_text")
     for field in ("evidence", "changes", "blockers"):
         items = value[field]
         if not isinstance(items, list) or len(items) > 64 or any(not valid_text(item, 2048) for item in items):
-            raise ReportError("INVALID_REPORT", f"Report {field} must contain at most 64 nonempty strings of at most 2048 characters.")
+            raise ReportError("INVALID_REPORT", f"Report {field} must contain at most 64 nonempty strings of at most 2048 characters.",
+                              field="/" + field, rule="bounded_text_list")
     if "next_action" in value and not valid_text(value["next_action"], 2000):
-        raise ReportError("INVALID_REPORT", "Omit optional next_action when no follow-up is needed; otherwise supply a nonempty string of at most 2000 characters.")
+        raise ReportError("INVALID_REPORT", "Omit optional next_action when no follow-up is needed; otherwise supply a nonempty string of at most 2000 characters.",
+                          field="/next_action", rule="optional_bounded_text")
     if "evidence_claims" in value:
         validate_evidence_claims(value["evidence_claims"])
-    if value["outcome"] == "succeeded" and (not value["evidence"] or value["blockers"]):
-        raise ReportError("INVALID_REPORT", "Succeeded requires evidence and no unresolved blockers.")
+    if value["outcome"] == "succeeded" and not value["evidence"]:
+        raise ReportError("INVALID_REPORT", "Succeeded requires observed evidence. If none exists, choose an accurate non-succeeded outcome; do not invent evidence.",
+                          field="/evidence", rule="observed_evidence_required")
+    if value["outcome"] == "succeeded" and value["blockers"]:
+        raise ReportError("INVALID_REPORT", "Succeeded cannot have unresolved blockers. Choose an accurate outcome without removing unresolved facts.",
+                          field="/outcome", rule="unresolved_blockers")
     if value["outcome"] in {"blocked", "needs_input"} and not value["blockers"]:
-        raise ReportError("INVALID_REPORT", "Blocked and needs_input outcomes require a concrete blocker.")
-    data = _encoded(value)
+        raise ReportError("INVALID_REPORT", "Blocked and needs_input outcomes require a concrete blocker.",
+                          field="/blockers", rule="concrete_blocker_required")
+    try:
+        data = _encoded(value)
+    except ReportError as error:
+        raise ReportError(error.code, str(error), field="", rule="utf8_json") from error
     if len(data) > MAX_REPORT_BYTES:
-        raise ReportError("REPORT_TOO_LARGE", "Report exceeds the 96 KiB limit.")
+        raise ReportError("REPORT_TOO_LARGE", "Report exceeds the 96 KiB limit.",
+                          field="", rule="serialized_byte_limit")
     return json.loads(data)
 
 
@@ -446,11 +471,13 @@ def verify_evidence_report(directory: Path, report: dict | None, *, required=Fal
     if report is None:
         return inspect_without_claims()
     if required and "evidence_claims" not in report:
-        raise ReportError("INVALID_REPORT", "evidence_claims is required for this run. Include every indexed source, read_complete from coverage.read_tool_complete, and exact returned citations; use [] only for a non-succeeded report.")
+        raise ReportError("INVALID_REPORT", "evidence_claims is required for this run. Include every indexed source, read_complete from coverage.read_tool_complete, and exact returned citations; use [] only for a non-succeeded report.",
+                          field="/evidence_claims", rule="required_field")
     claims = report.get("evidence_claims", [])
     if not claims:
         if report["outcome"] == "succeeded":
-            raise ReportError("INVALID_REPORT", "Succeeded evidence reports require source claims backed by retained tool receipts.")
+            raise ReportError("INVALID_REPORT", "Succeeded evidence reports require source claims backed by retained tool receipts.",
+                              field="/evidence_claims", rule="retained_sources_required")
         return inspect_without_claims()
     try:
         return evidence_receipts.verify_evidence_report(artifacts, claims, contract=contract)

@@ -157,6 +157,7 @@ export function readUpload(workdir,filename) {
 
 // Fixed adapter code only. The caller supplies a CSS subtree selector, never JS.
 function collectNodes(root, options) {
+  if (options.identity && (options.identity.document!==document || options.identity.elements[options.index]!==root || !root.isConnected)) return null;
   const selectorOf=element=>{
     if (element.id && document.querySelectorAll(`#${CSS.escape(element.id)}`).length === 1) return `#${CSS.escape(element.id)}`;
     const chain=[]; for (let e=element;e && e.nodeType===1;e=e.parentElement) {
@@ -165,7 +166,7 @@ function collectNodes(root, options) {
     } return chain.join(' > ');
   };
   const walker=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT); let element=root, index=0, examined=0, bytes=0, deferred=false, oversized=0;
-  const nodes=[];
+  const nodes=[], elements=[];
   while (element && examined++<12000) {
     const tag=element.tagName.toLowerCase();
     if (!['script','style','noscript'].includes(tag) && (element.getClientRects().length || (tag==='input' && element.type==='file'))) {
@@ -188,14 +189,16 @@ function collectNodes(root, options) {
           else {
             if (bytes+size>14000) {index--; deferred=true; break;}
             bytes+=size;
-            nodes.push(node); if (nodes.length>=options.limit) break;
+            nodes.push(node); elements.push(element); if (nodes.length>=options.limit) break;
           }
         }
       }
     }
     element=walker.nextNode();
   }
-  return {nodes,has_more:deferred || !!walker.nextNode(),next_offset:index,scan_limit_reached:examined>=12000,omitted_oversized_nodes:oversized,examined};
+  const data={nodes,has_more:deferred || !!walker.nextNode(),next_offset:index,scan_limit_reached:examined>=12000,omitted_oversized_nodes:oversized,examined};
+  // Keep identity in a private handle, never in page globals or returned JSON.
+  return options.retain ? {data,elements,document} : data;
 }
 const fingerprint = node=>JSON.stringify([node.tag,node.text,node.role,node['aria-label'],node.name,node.type,node.value,node.checked,node._binding]);
 
@@ -236,10 +239,12 @@ export class Session {
     } catch (error) {await this.close(); throw error;}
   }
   async close() {
-    this.closed=true; this.snapshot=null;
+    this.closed=true;
+    const snapshot=this.snapshot;this.snapshot=null;
     const context=this.context, browser=this.browser, proxy=this.proxy;
     this.context=this.browser=this.page=this.proxy=null;
     await context?.close().catch(()=>{}); await browser?.close().catch(()=>{}); await proxy?.close().catch(()=>{});
+    await snapshot?.identity.dispose().catch(()=>{});
     return {closed:true,owned_only:true,run_id:this.runId};
   }
   async frame(chain=[]) {
@@ -257,30 +262,46 @@ export class Session {
     return frame;
   }
   async readback(args={}) {
+    await this.clearSnapshot();
     const frame=await this.frame(args.frame);
     const locator=frame.locator(`css=${args.selector || 'body'}`);
     if (await locator.count()!==1) fail('AMBIGUOUS_TARGET','A snapshot subtree must match exactly one element.');
-    const data=await locator.evaluate(collectNodes,{offset:args.offset || 0,limit:args.limit || 40});
-    const snapshot_id=crypto.randomBytes(12).toString('hex');
-    const nodes=data.nodes.map(({_binding,...node})=>node);
-    const result={snapshot_id,run_id:this.runId,url:safeURL(frame.url()),frame:args.frame || [],...data,nodes,next_offset:data.has_more && !data.scan_limit_reached ? data.next_offset : null,dialogs:this.dialogEvents.splice(0)};
-    this.snapshot={id:snapshot_id,frame:JSON.stringify(args.frame || []),url:frame.url(),nodes:new Map(data.nodes.map(n=>[n.selector,fingerprint(n)]))};
-    return result;
+    const identity=await locator.evaluateHandle(collectNodes,{offset:args.offset || 0,limit:args.limit || 40,retain:true});
+    try {
+      const data=await identity.evaluate(snapshot=>snapshot.data);
+      if (this.closed) fail('SESSION_CLOSED','Session cancelled before snapshot publication.');
+      const snapshot_id=crypto.randomBytes(12).toString('hex');
+      const nodes=data.nodes.map(({_binding,...node})=>node);
+      const result={snapshot_id,run_id:this.runId,url:safeURL(frame.url()),frame:args.frame || [],...data,nodes,next_offset:data.has_more && !data.scan_limit_reached ? data.next_offset : null,dialogs:this.dialogEvents.splice(0)};
+      this.snapshot={id:snapshot_id,frame:JSON.stringify(args.frame || []),frameObject:frame,identity,url:frame.url(),nodes:new Map(data.nodes.map((n,index)=>[n.selector,{fingerprint:fingerprint(n),index}]))};
+      return result;
+    } catch (error) {await identity.dispose().catch(()=>{});throw error;}
+  }
+  async clearSnapshot() {
+    const snapshot=this.snapshot;this.snapshot=null;
+    await snapshot?.identity.dispose().catch(()=>{});
   }
   async target(args) {
     if (!this.snapshot || args.snapshot_id!==this.snapshot.id || this.snapshot.frame!==JSON.stringify(args.frame || [])) fail('STALE_SNAPSHOT','Read the intended frame before acting; the supplied snapshot is stale.');
-    if (!this.snapshot.nodes.has(args.selector)) fail('UNOBSERVED_TARGET','Use a selector returned in the latest snapshot.');
+    const snapshot=this.snapshot, observed=snapshot.nodes.get(args.selector);
+    if (!observed) fail('UNOBSERVED_TARGET','Use a selector returned in the latest snapshot.');
     const frame=await this.frame(args.frame);
-    if (frame.url()!==this.snapshot.url) fail('STALE_SNAPSHOT','The frame navigated after the snapshot.');
+    if (frame!==snapshot.frameObject || frame.url()!==snapshot.url) fail('STALE_SNAPSHOT','The frame changed after the snapshot.');
     const locator=frame.locator(`css=${args.selector}`);
     if (await locator.count()!==1) fail('STALE_SNAPSHOT','The observed target is no longer unique.');
     const handle=await locator.elementHandle();
     if (!handle) fail('STALE_SNAPSHOT','The observed target detached after the snapshot.');
     try {
-      const data=await handle.evaluate(collectNodes,{offset:0,limit:1});
+      let data;
+      try {
+        // Identity and semantics are checked in one browser evaluation. A handle
+        // from a destroyed document cannot be transferred into the new context.
+        data=await handle.evaluate(collectNodes,{offset:0,limit:1,identity:snapshot.identity,index:observed.index});
+      } catch { /* A destroyed document or frame invalidates its private handle. */ }
+      if (!data) fail('STALE_SNAPSHOT','The observed document or target was replaced; take a fresh snapshot.');
       if (data.nodes[0]?._binding===null) fail('TARGET_TOO_LARGE','Action-binding attributes exceed their size limit; choose a narrower supported target.');
-      if (!data.nodes.length || fingerprint(data.nodes[0])!==this.snapshot.nodes.get(args.selector)) fail('STALE_SNAPSHOT','The target changed after the snapshot.');
-      this.snapshot=null;
+      if (!data.nodes.length || fingerprint(data.nodes[0])!==observed.fingerprint) fail('STALE_SNAPSHOT','The target changed after the snapshot.');
+      await this.clearSnapshot();
       return handle; // A replacement matching the selector must not inherit consent.
     } catch (error) {await handle.dispose();throw error;}
   }
@@ -292,7 +313,7 @@ export class Session {
       if (!allowedURL(args.url,this.origins)) fail('ORIGIN_DENIED','URL is outside the host-configured origin scope.');
       await this.start();
       if (this.closed) fail('SESSION_CLOSED','Session cancelled before navigation.');
-      this.snapshot=null;
+      await this.clearSnapshot();
       await this.page.goto(args.url,{waitUntil:'domcontentloaded'});
       return this.readback();
     }

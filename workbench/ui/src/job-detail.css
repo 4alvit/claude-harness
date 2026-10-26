@@ -1,4 +1,16 @@
 #job-result-panel{margin:25px 0 20px;overflow-wrap:anywhere}
+#job-progress-panel{margin:18px 0 24px;padding:17px 18px;border:1px solid #42574c;border-radius:9px;background:#1b2822;overflow-wrap:anywhere}
+.task-progress-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.task-progress-heading h3{font-size:14px;margin:0;font-weight:600}
+.task-phase{padding:4px 8px;border-radius:20px;font-size:11px;border:1px solid #57665b;color:#cedbd1;background:#29382f}
+.task-phase-executing{border-color:#477267;color:#b2e2d3;background:#213e33}
+.task-phase-stopping,.task-phase-inspection,.task-phase-unknown{border-color:#746146;color:#ead3a4;background:#3b3326}
+.task-next-step h4{font-size:10px;color:#9fb7a7;margin:17px 0 5px;text-transform:uppercase;letter-spacing:.8px}
+.task-next-step p{font-size:13px;line-height:1.7;color:#d4e2d9;margin:0}
+.task-progress-facts{display:flex;gap:12px 28px;flex-wrap:wrap;margin:16px 0 0;padding-top:12px;border-top:1px solid #354b3e}
+.task-progress-facts dt{font-size:10px;color:#9fb7a7}.task-progress-facts dd{margin:4px 0 0;font-size:12px;color:#d4e2d9;font-variant-numeric:tabular-nums}
+.task-progress-help{font-size:10px;line-height:1.7;color:#a5b9ad;margin:13px 0 0}
+#job-progress-panel>.text-button{margin-top:12px;font-size:12px;min-height:36px}
 .result-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .result-heading h3{font-size:16px;font-weight:550;margin:0}
 .result-review{font-size:10px;color:#e0c48c;background:#373326;border:1px solid #51472f;border-radius:4px;padding:4px 7px}

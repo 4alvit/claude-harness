@@ -7,6 +7,12 @@ requests. This is a review aid for matching-task results, not a controlled
 benchmark, automatic acceptance system or claim that one model is generally
 better.
 
+For new trials against a fixed source revision and workflow contract, use the
+separate host-side [harness experiment controller](HARNESS_EXPERIMENTS.md).
+Its finite plan retains a baseline and accounts for workflow reservations.
+The Workbench comparison panel continues to review existing results; it does
+not launch or control those experiments.
+
 ## Choose comparable results
 
 Select exactly two different jobs that finished with a successful process exit.

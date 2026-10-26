@@ -4,6 +4,10 @@ For optional Ollama inference, use [local-model troubleshooting](LOCAL_MODELS.md
 `--model local` needs its own verified model server and `bin/proxy start --local-only`;
 restarting the cloud proxy cannot repair missing local weights or a changed digest.
 
+For expiring cloud offers, use the [temporary-model guide](TEMPORARY_MODEL_ROUTES.md#troubleshooting).
+An Ollama cloud route is separate from local/offline inference and direct native
+Claude authentication.
+
 For new review/scheduling features, see [campaign recovery](CAMPAIGNS.md#pause-resume-cancel-and-failure-recovery),
 [comparison troubleshooting](WORKBENCH_COMPARISONS.md#installation-and-troubleshooting)
 and [background-result troubleshooting](WORKBENCH_DELIVERIES.md#installation-and-troubleshooting).
@@ -36,6 +40,161 @@ and [coordinator setup](COORDINATOR.md#install-for-a-coordinator). The
 [API reference](COORDINATOR_API.md) lists exact fields, defaults and bounds. For the
 execution contract, see [maintenance](MAINTENANCE.md),
 [result semantics](RESULTS.md) and [known capability gaps](CONTROL_GAPS.md).
+
+## A model keeps thinking or a task repeatedly times out
+
+Use [the terminal console](CONSOLE.md) to distinguish waiting for a provider,
+model activity, a retained report and runner completion. Active thinking/text
+is not proof of useful progress. `harness-console run` caps individual attempts
+inside one total budget and permits only bounded, verified read-only retries.
+It stops on uncertain cleanup, existing reports, changed inputs, invalid
+reports or ineligible failures instead of replaying task actions.
+
+If every attempt emits long text without a report, reduce the source subset and
+ask one concrete question with a concise structured answer. Raising the timeout
+alone does not repair a nonconverging task. Keep failed run IDs for diagnosis.
+Do not turn an expired promotion or provider failure into a paid fallback.
+
+For MiniMax M3.1, an output limit also includes reasoning. The official
+[MiniMax API reference](https://platform.minimax.io/docs/api-reference/text-openai-api)
+explains that exhausting this allowance can produce a length-limited response
+without answer text. The model does not support disabling thinking. A requested
+low effort is not a guarantee that the answer will fit; do not infer the exact
+cause of an old run unless its retained response records establish it. Preserve
+both the source-reading evidence and the missing-report outcome.
+
+If the console stops with `completion_failed`, open the result path it prints.
+That file describes the separate report-only attempt; the controller retains
+the original attempt too. For example, `status: timeout` and
+`liveness.timeout_reason: wall_clock` mean the reserved report stage also ran
+out of time. A successful cleanup is not a recovered answer. Preserve both runs,
+narrow the next question or explicitly select another eligible model, and start
+a new task only after inspecting the failure. The controller deliberately does
+not repeat a failed completion stage indefinitely. The
+[October 21 live record](VALIDATION.md#installed-candidate-and-bounded-live-outcome)
+demonstrates this outcome and its verified resource cleanup.
+
+If the console instead says **finalization is unverified**, a terminal result
+is missing, unreadable or inconsistent with its retained run status. Follow the
+existing status, launcher and controller log paths shown by the console. A
+historical `TimeoutExpired` may mean the controller's wait for runner cleanup
+expired; it does not identify a provider outage. Process inspection can fail or
+time out independently of the model request.
+
+1. Keep the original controller, run directory and logs intact. Do not change
+   `running` to `completed` by hand or copy another run's result.
+2. Use `bin/harness status RUN_ID` and, if the authenticated owner is still
+   active, `bin/harness stop RUN_ID --wait 30`. Replace `RUN_ID` with the retained
+   ID. `stop_pending` is an acknowledgement of the request, not proof of cleanup.
+3. Check the network and worker cleanup evidence separately. Closed streams or
+   an absent leader PID do not prove that every owned child stopped. Avoid
+   signalling a stale PID from a log; it may have been reused.
+4. Keep the run unaccepted when cleanup cannot be established. Fix or diagnose
+   the local finalization error before deliberately starting a new task. A
+   failed completion stage must not trigger an unlimited model retry loop.
+
+New runner cleanup failures retain a failed result and explicit unverified
+cleanup evidence when that evidence can be written. This does not repair an
+older missing receipt, and abrupt process termination or disk errors can still
+prevent a final file from being written.
+
+
+## A temporary model is missing, expired or ignored
+
+Run `python3 bin/temporary-model status` from the correct installation and use
+the returned `temporary:LEASE_ID` selector. Confirm the profile and private
+`CLAUDE_HARNESS_TEMPORARY_MODELS` path match the worker and proxy. The management
+command's `--config` option alone does not configure those running processes.
+Do not edit expiry, model or profile fields by hand: the lease ID binds the
+immutable contract, and a changed contract invalidates the old selector.
+
+Register a lease before starting the owned FCC proxy. If the proxy was already
+running, drain active work and use the documented
+[proxy readiness procedure](TEMPORARY_MODEL_ROUTES.md#provider-credentials-and-proxy-readiness);
+check the loaded lease IDs afterward. Source publication does not upgrade a
+live process. Temporary preferences apply only to omitted models in selected
+FCC profiles. Explicit model selections, including a workflow's normalized
+implementation/review models, keep their pinned route.
+
+An expired or disabled explicit selector stops; it does not silently fall back
+or replay partial work. Preserve the affected run and inspect its state before
+starting a separate job on a currently eligible route. New jobs with no
+explicit model return to the normal route only when no other active lease
+applies to that profile. See [expiry and return](TEMPORARY_MODEL_ROUTES.md#expiry-and-return-to-the-normal-route)
+for cutoff, stream and billing limitations.
+
+## Private CI is queued, rejected or using the wrong Python environment
+
+The [runner contract](DEVELOPMENT.md#private-ci-runner-contract) admits only
+same-repository PRs and default-branch push/manual-dispatch jobs for private
+`4alvit/claude-harness`. Skipped jobs on a fork PR or a manual dispatch from a
+different branch do not establish that the tests passed.
+
+For a runner-selection error, inspect repository Actions variables:
+`CI_RUNNER_MODE` must be `self-hosted` or `k3s`, and `CI_RUNNER_LABELS` must be a
+nonempty valid JSON array matching the approved pool's registered selector.
+For a queued job, confirm that the selected runner is online, available to this
+repository, and has capacity. An organization's variables or runners do not
+automatically cover a personal-account repository. Confirm actual k3s node
+placement with the infrastructure owner: **`syn` is not permitted**. Labels
+alone cannot establish that exclusion or job isolation.
+
+For an ARC scale set, zero registered runners can be normal when
+`minRunners: 0` allows scaling to zero. Inspect the scale set and listener,
+not just GitHub's runner list. An explicit `maxRunners: 0` parks the pool;
+a healthy listener does not undo that hold or establish worker capacity.
+Have the infrastructure owner confirm why it was parked before changing it.
+Compare the desired and observed configuration, pending-pod scheduling
+conditions, namespace `ResourceQuota`, and node **resource requests**, including
+RuntimeClass overhead. Low measured CPU usage alone does not mean a pod fits.
+Other repositories' pending workers may already reserve shared quota, and
+serial placement rules still apply after CPU and memory become available.
+
+If a parked pool cannot fit, agree on a bounded capacity window with its owner
+and resolve existing reservations before enabling the exact approved pool.
+Do not delete another repository's jobs, reduce isolation, lower requests,
+raise quota or change node placement merely to make the queue move. A different
+automation pool will not consume jobs targeting the CI pool. After recovery,
+rerun cancelled or expired checks for the current commit; old queued summaries
+do not replace those checks, including checks on stacked PR dependencies.
+
+A large shared profile is not evidence of this application's minimum memory.
+The October 24 audit traced 13/16 GiB to a shared runner/Docker allowance; an
+older harness revision completed three jobs at 2/4 GiB with Docker disabled.
+That historical run does not qualify today's gVisor and browser lanes. The
+agreed first **unqualified measurement candidate** is the existing standard
+3 GiB request / 6 GiB limit, with a 2 GiB guest tmpfs cap and one worker.
+Keep the current pool/defaults unchanged until the owner prepares the image,
+rechecks capacity and approves the bounded qualification window.
+
+Measure cold and warm runs of both native Python versions, the full fixture
+lane, and every required browser engine. Record source/image digests, job and
+Pod/container identity, cgroup usage and event deltas, restarts and tmpfs
+occupancy. Include runtime overhead and a host reserve in admission; for the
+reviewed 6 GiB candidate, 128 MiB overhead plus 2 GiB reserve requires 8.125 GiB
+of available headroom. The tmpfs cap is not preallocated RAM, but occupied
+pages count toward the worker's memory. If the kernel lacks `memory.peak`,
+describe the maximum sampled usage as a sample, not an exact peak. An OOM,
+pressure event, missing lane or failed test with an unknown cause is not a
+successful qualification. See the [validation record](VALIDATION.md).
+
+Do not repair queuing by adding `ubuntu-latest`, selecting an unapproved
+machine, changing to `CI_RUNNER_MODE=github`, or widening runner visibility.
+This workflow intentionally has no hosted fallback. After correcting approved
+configuration or capacity, start a fresh eligible run and inspect its runner
+identity and exact source revision. Missing preinstalled system packages,
+Python/Node setup access, Chromium dependencies or fixture packages are
+runner-readiness failures; repair the image instead of adding sudo. Do not
+count skipped or unexecuted fixtures as acceptance.
+
+If the native job fails its `free_claude_code` absence assertion, inspect the
+selected interpreter and temporary environment. The job must use its fresh
+`RUNNER_TEMP/harness-python.*` virtual environment, with user-site imports
+disabled and inherited `PYTHONPATH`/`PYTHONHOME` cleared. Recreate the isolated
+job environment rather than uninstalling packages from a shared interpreter.
+The FCC fixture lane needs its own environment and must not populate the
+native one. Failed or interrupted cleanup also needs runner-side inspection;
+an `always()` workflow step does not guarantee execution after a host crash.
 
 ## Worker MCP configuration is rejected
 
@@ -298,6 +457,13 @@ metadata refresh. See [model policy and probes](MODELS.md).
 
 ## Context capacity is unknown or a request exceeds its budget
 
+For retained CLI logs, run `python3 bin/context-observation --run-dir /absolute/path/to/.runs/RUN_ID`. Its `unknown` or `historical` result is not a
+provider failure: the log may lack a completed response, may contain later input
+or compaction, or may be incomplete. Inspect `reason`, `scan_complete` and the
+source line in `--json` output. Exit code 2 means the source could not be read
+or the bounded scan was incomplete. Preserve the log; do not replace missing
+counts with zero or cumulative final-result totals. See [observation semantics](LEARNHARNESS_ADOPTION.md#retained-context-observations).
+
 **Symptoms:** `Verified model context capacity is unavailable`, an invalid
 catalog-capacity error, `Requested output exceeds the advertised model
 completion limit`, or `Complete request exceeds the harness context budget`.
@@ -375,6 +541,19 @@ workers can survive all clients closing, but the remaining queue requires a
 coordinator to reconnect with the **same** state directory/policy. There is no
 standalone scheduler daemon or cross-machine queue. An individual
 `harness_wait` call only observes events; it is not a forced dispatch command.
+
+One initialized client holds the pool's `maintenance.lock`; the other clients
+wait without polling SQLite. Never delete that file to force a new owner:
+ownership belongs to its kernel lock, not its existence or a recorded PID.
+For high CPU or battery use while no jobs are active, follow
+[idle coordinator diagnosis](COORDINATOR_PERFORMANCE.md#stop-an-unused-installation).
+
+`Coordinator job reconciliation deferred; inspect local job evidence.` means that
+maintenance could not safely inspect one or more retained jobs. Those jobs keep
+their reservations while unrelated work continues; repeated warnings are
+limited to once per minute. Inspect the original job's evidence directory and
+ownership files. Do not delete locks or replay an uncertain job to clear the
+warning. See [ownership and progress](COORDINATOR_PERFORMANCE.md#ownership-and-progress).
 
 The pool serializes `observe`, `desktop`, `browser` and `full` jobs. The runner
 also uses `~/.local/state/claude-harness/desktop.lock`, so direct runs outside
@@ -669,6 +848,42 @@ Projection failures are sanitized because their original exception may contain
 request content. Inspect structure and local compatibility rather than logging
 entire private payloads.
 
+## A discovered provider cannot be selected as a worker model
+
+`provider-candidates` is a discovery command. A row marked `candidate_only`
+cannot be passed to the runner merely because it appears in that catalog.
+Check the [qualification steps](PROVIDER_CANDIDATES.md): exact protocol, account
+access, current pricing and quotas, tool handling and independently verified task
+results. A source-registry match is not a current availability check.
+
+If the bundled catalog fails its hash check, restore the matching data and source
+metadata from the same reviewed revision. Do not bypass the digest check or edit
+the digest to accept unexplained changes. For an intentional upstream update,
+follow the pinned-fetch procedure in the candidate guide. A stale source date is
+not repaired by changing a timestamp; review the affected provider's current
+official documentation and account limits.
+
+## Browser target changed, covered or not ready
+
+A matching URL or CSS selector does not prove that the observed element survived.
+Headless actions reject identical node replacements and same-URL document/frame
+reloads; observe the current frame again and reassess the intended target.
+Chrome additionally checks relevant local context and whether a target is
+covered or offscreen. Inspect an overlay or scroll within the authorized task,
+then take a fresh snapshot. Do not bypass the guard through arbitrary script.
+
+An interactive snapshot is a bounded viewport view, not proof that the entire
+page was reviewed. Use full reading or scoped headless pagination for broader
+evidence. If `contextTruncated` is true, refreshing the same oversized scope does not
+resolve it; report the limit or use an application-provided narrower view within
+the authorized workflow. A combobox readiness timeout means that suggestions were not observed
+within the bounded wait; inspect the returned state without repeating the fill
+or submission automatically. See [browser efficiency](BROWSER_EFFICIENCY.md).
+
+If `mode` is unsupported or capabilities are absent, check both the loaded
+extension version and MCP source. Reloading the extension and reconnecting a
+client are separate operations; see [Chrome setup](../browser/README.md).
+
 ## Browser, desktop, artifact or service readiness fails
 
 Use `bin/doctor --profile PROFILE --model ALIAS` for the actual selected profile
@@ -698,6 +913,43 @@ permission failure. The relevant subsystem guides contain targeted recovery:
 
 Do not rerun installers, reset permissions or add a broader profile on every
 failure. Repair the specific dependency, then repeat a scoped observable task.
+
+## Source requirements are patched but the runtime is not
+
+Updating Git or a lockfile does not replace packages already installed, and
+updating packages does not replace modules already loaded by a running process.
+Treat source revision, selected interpreter and running process as three separate
+checks. An older environment may pass ordinary functional tests while still
+matching published security advisory ranges.
+
+For the artifact adapter's FCC wrapper, inspect `artifacts/artifacts-mcp check`
+using the intended `HARNESS_ARTIFACT_PYTHON`. Generated native profiles invoke
+Python directly: use their `mcpServers.artifacts.command` with
+`artifacts/artifacts_mcp.py check` from the checkout. Compare the executable and
+dependency report with the selected profile's command and environment.
+The reviewed baseline is Pillow 13.0.0 and pypdf 6.21.2; missing, older or
+unrecognized versions cannot establish compatibility. Initialization and tool
+discovery do not establish document-processing readiness. The stdlib diagram
+tool does not parse documents or images.
+
+Use an explicitly selected, application-owned patched environment if the
+default Codex bundle is older. Do not patch the Codex bundle or remove the
+version guard. Persist the expanded interpreter path in the FCC wrapper's
+environment or the native profile's direct Python command. Changing only the
+wrapper variable cannot repair a native command. Start fresh artifact workers,
+then repeat diagnostics and a small synthetic document task. See
+[installation](INSTALLATION.md#artifacts-research-and-services).
+
+For a shared FCC environment, identify and drain all consumers before replacing
+packages. Preserve its exact pre-upgrade contents for recovery and label any
+known vulnerable versions in the restore notes. Validate dependencies, restart
+the stopped consumers, and repeat a bounded functional check. Do not count a
+healthy HTTP endpoint as proof that a different artifact interpreter was used.
+
+The optional ARTEMIS helper has its own pinned upstream lock and interpreter.
+Changing the main FCC environment does not patch it; a changed version constant
+alone does not update its lock. Review and qualify that environment separately
+before using it. No hardware probe is needed to compare installed versions.
 
 ## Collect diagnostics without publishing private state
 
@@ -779,6 +1031,14 @@ can be confirmed. An ordinary stopped VM retains its disk but loses live shell
 and job processes. Guest files are not automatically copied to the host.
 
 ## Workbench reports no recent output or old work needing attention
+
+Open the [task progress view](WORKBENCH_TASK_FLOW.md) for the host-observed
+stage and next action. An unavailable observation means the displayed state
+cannot be treated as current. A quiet overview refreshes every fifteen seconds;
+active work and open inspectors use three seconds after a completed state read.
+Hidden tabs pause polling, and failed reads back off up to thirty seconds.
+Returning to the tab requests fresh state without replaying a job. A persistent
+terminal streams through its WebSocket and does not force rapid state polling.
 
 The [Attention panel](WORKBENCH_ATTENTION.md) reports host observations. A quiet
 provider may buffer its output; silence does not establish a hung process or a
@@ -1037,3 +1297,21 @@ for disabling access and handling address changes.
   true quote can fail the contract too. Do not describe every mismatch as a
   fabricated fact. All attempts, including process/report errors, remain in the
   evaluation output directory.
+
+## Recurring task or Telegram delivery stops
+
+Inspect `harness-schedule status`, the occurrence attempts and the service logs.
+A retry wait preserves its original deadline; an uncertain occurrence deliberately
+disables new work until inspected. An idle timer does not mean a model is running.
+Telegram delivery is separate: a confirmed message ID establishes receipt by the
+Telegram API; a timeout does not establish failure. Reconcile the original outbox
+entry instead of repeating the task. See [recurring tasks](RECURRING_TASKS.md) and
+[Telegram recovery](TELEGRAM.md).
+
+## Visual assets and optional cloud jobs
+
+For stale assets, revision conflicts or rejected SVG syntax, see
+[local recovery](VISUAL_ASSETS.md#recovery). For expired approval, response
+mapping changes or uncertain paid submission, see
+[Higgsfield recovery](HIGGSFIELD.md#recovery). Do not delete a dispatch record
+to force a retry. Source verification and visual acceptance remain separate.

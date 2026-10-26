@@ -327,8 +327,19 @@ The MCP server itself rejects writes in read mode. Every tool call reloads local
 configuration and runs in a bounded child process, with its own known import
 path independent of task workdir. Input writing and output reading are bounded
 concurrently: a child that refuses stdin cannot escape the request timeout.
+Temporary nonblocking-pipe backpressure preserves the pending bytes and the
+original deadline while output continues to drain. Retrying a local pipe write
+does not launch another worker or repeat a service API request.
 Requests are capped at 300 KiB and worker output at 2 MiB; adapters impose smaller
 operation-specific limits. Raw CLI errors and token-bearing URLs are suppressed.
+
+The shared HTTP adapter verifies declared response lengths, including when a
+truncated prefix happens to be valid JSON. It checks its 30-second operation
+budget between incremental body reads and retains the socket timeout for
+`Connection: close` responses. This is not a hard deadline for DNS, TLS or header
+processing; the outer service worker has a separate 55-second request bound.
+Incomplete responses are failures, with `retrySafe:false` for writes, and all
+owned response resources are closed.
 
 No adapter retries writes automatically. A network timeout or unusable receipt
 can follow an accepted write. Preserve the failure and inspect the exact target

@@ -12,6 +12,19 @@ to use its own authentication and models; it does not inherit this gateway's URL
 or credentials. See [the model policy](MODELS.md),
 [native Claude](NATIVE_CLAUDE.md), and [local models](LOCAL_MODELS.md).
 
+[Temporary model offers](TEMPORARY_MODEL_ROUTES.md) describes qualification,
+price and expiry checks, baseline preservation and the differences between
+Ollama cloud, local inference and direct native Claude.
+
+[Run liveness and bounded retry](RUN_LIVENESS.md) adds optional output watchdogs
+and a separate controller for one fresh read-only attempt. Local stream closure,
+remote completion and independent task acceptance remain different facts.
+
+The separate [UnoRouter synthetic pilot](UNOROUTER_PILOT.md) inspects its own
+catalog and tests built-in fixtures against one explicitly selected free model
+and provider group. It is not a `gateway:*` alias or an FCC worker backend.
+Changing this gateway's base URL is not a supported way to select UnoRouter.
+
 ## Inspect recent evidence without sending a request
 
 ```bash
@@ -59,7 +72,8 @@ still running.
 An HTTP `200` only establishes the response status. A terminal response requires
 the bounded observer to recognize a complete JSON message or a valid Anthropic
 SSE termination sequence. Truncation, a later error event, interruption,
-disconnect, invalid framing, and observer limits remain visible. A complete
+disconnect, invalid framing, nonfinite JSON numbers (including exponent
+overflow such as `1e999`), and observer limits remain visible. A complete
 response does not establish correct tool arguments, useful code, test coverage,
 or successful application effects.
 

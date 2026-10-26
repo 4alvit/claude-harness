@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 902" role="img" aria-labelledby="title description">
+<title id="title">Provider candidates: discovery is separate from permission and acceptance</title>
+<desc id="description">A bundled pinned JSON catalog, or an explicitly fetched commit verified by SHA-256, feeds offline list and inspect commands. These produce candidate evidence only. Separate review must establish an eligible supported route; separately authorized bounded tests establish reachability; independent host checks establish task acceptance. Importing data never activates credentials or models, changes defaults or context, or adds MCP tools. Native Claude remains standalone.</desc>
+<defs>
+  <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#53657a"/></marker>
+  <pattern id="summary-hatch" patternUnits="userSpaceOnUse" width="6" height="6"><rect width="6" height="6" fill="#f2b84b"/><path d="M-1 1L1 -1M0 6L6 0M5 7L7 5" stroke="#8b5000" stroke-width="1"/></pattern>
+</defs>
+<style>
+text{font-family:Arial,Helvetica,sans-serif;fill:#172b45}
+.title{font-size:32px;font-weight:700}.heading{font-size:22px;font-weight:700}
+.body{font-size:18px}.small{font-size:16px;fill:#41546b}.label{font-size:15px;font-weight:700;letter-spacing:.6px}
+.number{font-size:36px;font-weight:700}.count{font-size:18px;font-weight:700}
+.flow{fill:none;stroke:#53657a;stroke-width:2;marker-end:url(#arrow)}
+.later{fill:none;stroke:#53657a;stroke-width:2;stroke-dasharray:6 5;marker-end:url(#arrow)}
+</style>
+<rect x="0" y="0" width="1280" height="902" rx="18" fill="#f7f9fe" stroke="none"/>
+<path d="M18 0H1262Q1280 0 1280 18V7H0V18Q0 0 18 0Z" fill="#3657d6"/>
+<text x="42" y="56" class="title" text-anchor="start">Discover a candidate. Qualify a route. Verify a result.</text>
+<text x="42" y="92" class="body" text-anchor="start">Only the blue discovery area is performed by provider-candidates.</text>
+<rect x="42" y="122" width="574" height="146" rx="14" fill="#eaf0ff" stroke="#bdcafa"/>
+<text x="64" y="154" class="label" text-anchor="start">BUNDLED INPUT</text>
+<text x="64" y="189" class="heading" text-anchor="start">Pinned data.json + source.json</text>
+<text x="64" y="220" class="body" text-anchor="start">Revision 639807877a43 · recorded SHA-256</text>
+<text x="64" y="247" class="small" text-anchor="start">Original data and license; no upstream executable code</text>
+<rect x="648" y="122" width="590" height="146" rx="14" fill="#eaf0ff" stroke="#bdcafa"/>
+<text x="670" y="154" class="label" text-anchor="start">OPTIONAL NETWORK STEP · EXPLICIT FETCH</text>
+<text x="670" y="189" class="heading" text-anchor="start">Exact commit + expected SHA-256</text>
+<text x="670" y="220" class="body" text-anchor="start">Bounded HTTPS download → a new local snapshot</text>
+<text x="670" y="247" class="small" text-anchor="start">No automatic update, import, activation or provider call</text>
+<path d="M329 268V295H640V320" class="flow"/>
+<path d="M943 268V295H640" fill="none" stroke="#53657a" stroke-width="2"/>
+<rect x="42" y="332" width="1196" height="112" rx="14" fill="#eaf0ff" stroke="#bdcafa"/>
+<text x="66" y="368" class="label" text-anchor="start">OFFLINE DISCOVERY</text>
+<text x="66" y="404" class="heading" text-anchor="start">list / inspect → source claims, exact model IDs, provenance and explicit unknowns</text>
+<text x="66" y="430" class="small" text-anchor="start">candidate_only · claims_verified: false · inference_allowed: false</text>
+<path d="M178 444V496" class="flow"/>
+<text x="1238" y="479" class="small" text-anchor="end">Dashed arrows require separate review and authorized work</text>
+<rect x="42" y="509" width="269" height="204" rx="14" fill="#eaf0ff" stroke="#bdcafa"/>
+<text x="60" y="542" class="label" text-anchor="start">1  CANDIDATE</text>
+<text x="60" y="580" class="heading" text-anchor="start">A catalog entry</text>
+<text x="60" y="616" class="small" text-anchor="start">Exact provider + model ID</text>
+<text x="60" y="645" class="small" text-anchor="start">Unverified upstream claims</text>
+<text x="60" y="674" class="small" text-anchor="start">No inference permission</text>
+<rect x="351" y="509" width="269" height="204" rx="14" fill="#f0eaff" stroke="#cdbdec"/>
+<text x="369" y="542" class="label" text-anchor="start">2  ELIGIBLE</text>
+<text x="369" y="580" class="heading" text-anchor="start">A supported route</text>
+<text x="369" y="616" class="small" text-anchor="start">Current price, terms, quota</text>
+<text x="369" y="645" class="small" text-anchor="start">Reviewed adapter + policy</text>
+<text x="369" y="674" class="small" text-anchor="start">Approved data and scope</text>
+<rect x="660" y="509" width="269" height="204" rx="14" fill="#e3f5f0" stroke="#a9d8c9"/>
+<text x="678" y="542" class="label" text-anchor="start">3  REACHABLE</text>
+<text x="678" y="580" class="heading" text-anchor="start">An observed request</text>
+<text x="678" y="616" class="small" text-anchor="start">Explicit bounded live test</text>
+<text x="678" y="645" class="small" text-anchor="start">Auth, stream + tool round trip</text>
+<text x="678" y="674" class="small" text-anchor="start">Evidence retained with date</text>
+<rect x="969" y="509" width="269" height="204" rx="14" fill="#fff2d9" stroke="#e4c48a"/>
+<text x="987" y="542" class="label" text-anchor="start">4  ACCEPTED</text>
+<text x="987" y="580" class="heading" text-anchor="start">A checked outcome</text>
+<text x="987" y="616" class="small" text-anchor="start">Host tests + diff review</text>
+<text x="987" y="645" class="small" text-anchor="start">Task contract satisfied</text>
+<text x="987" y="674" class="small" text-anchor="start">Acceptance by coordinator</text>
+<path d="M315 607H343" class="later"/>
+<path d="M624 607H652" class="later"/>
+<path d="M933 607H961" class="later"/>
+<rect x="42" y="751" width="1196" height="111" rx="14" fill="#fff" stroke="#d4deec"/>
+<text x="66" y="786" class="label" text-anchor="start">DISCOVERY DOES NOT CROSS THESE BOUNDARIES</text>
+<text x="66" y="819" class="body" text-anchor="start">No credentials activated · No model registration · No defaults, MCP tools or context changes</text>
+<text x="66" y="846" class="small" text-anchor="start">Native Claude remains standalone. Reachability does not prove correctness or future availability.</text>
+</svg>

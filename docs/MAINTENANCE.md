@@ -191,6 +191,10 @@ the same retained job; do not replay it. See
 - Headless browser tools belong in `headless/`; preserve task ownership, exact origin enforcement across redirects, pinned local runtimes, upload path guards and cancellation. Do not attach personal profiles or expose arbitrary evaluation.
 - Exact tool modality/server/mode metadata belongs in `lib/tool_capabilities.py`; recipes belong in `lib/task_recipes.py`. Skills are pinned in durable job requests before dispatch and cannot enlarge permissions.
 - Recovery belongs in `lib/report_recovery.py` and fact contracts in `lib/delivery_acceptance.py`. Original run evidence stays immutable; report-only recovery must never repeat task actions. Review coverage belongs in `lib/review_coverage.py`; coverage claims are structural checks, not proof of review quality.
+  Bounded completion of a failed read-only review belongs in `lib/report_completion.py`,
+  scheduled by `lib/harness_retry.py`. Preserve its original-source citations,
+  authenticated report, zero-task-tool scope and shared time/dispatch reservation.
+  Its `reported` controller state retains the original failure and is not acceptance.
 - Update affected English documentation and task templates when behavior changes.
   Keep `.runs`, `.state`, `.vendor`, logs, screenshots, and credentials out of
   published source. Historical run evidence is not a translation target.
