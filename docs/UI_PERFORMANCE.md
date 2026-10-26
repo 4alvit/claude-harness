@@ -20,6 +20,22 @@ catalogs may remain cached. The browser does not fetch all languages to select
 one. Result and comparison panels retain their separate lazy chunks. No
 translation framework or CDN dependency was added.
 
+## 2026-10-25 — working-screen clarity
+
+The [interface review changes](APP_INTERFACE_REVIEW.md) increased the initial
+JavaScript import graph from **342,328 to 343,233 bytes**, a difference of
+**905 bytes (0.26%)**. Per-file gzip level 9 totals increased from **89,003 to
+89,303 bytes**, or **300 bytes (0.34%)**. Both builds used Node 26.8.2 and the
+same existing pinned dependencies. Baseline source was `e750a74`; the
+[machine-readable capture](assets/taste-ui-metrics.json) records the complete
+revision and individual static assets. These independent captures do not
+rewrite the older localization measurements above.
+
+The optional interface-review skill is **1,958 UTF-8 bytes** before the loader's
+wrapper and is loaded only when selected. It is not a browser asset. The detailed
+design reference, SVG and upstream inspector do not enter the production bundle
+or default worker prompt. No production dependency was added.
+
 ## Method and interpretation
 
 The baseline is source commit

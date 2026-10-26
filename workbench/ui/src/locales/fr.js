@@ -1,5 +1,17 @@
 // Authored UI only. English source keys are the fallback; never translate evidence.
 export default {
+  "Current workspace · Active jobs: {jobs}": "Espace de travail actuel · Tâches actives : {jobs}",
+  "Browser offline": "Navigateur hors ligne",
+  "Refresh unavailable": "Actualisation indisponible",
+  "Browser offline. Displayed observations may be outdated; jobs and terminal sessions may still be running on the host.": "Le navigateur est hors ligne. Les données affichées peuvent être obsolètes ; les tâches et les sessions de terminal peuvent continuer sur l’hôte.",
+  "Could not refresh observations. Retrying; displayed data may be outdated. Existing jobs and terminal sessions may still be running.": "Impossible d’actualiser les données. Nouvelle tentative en cours ; l’affichage peut être obsolète. Les tâches et les sessions de terminal existantes peuvent continuer.",
+  "Last refreshed {time}": "Dernière actualisation : {time}",
+  "No successful refresh yet.": "Aucune actualisation réussie pour le moment.",
+  "The host returned an incomplete workspace snapshot.": "L’hôte a renvoyé un état incomplet de l’espace de travail.",
+  "No jobs in this view": "Aucune tâche dans cette vue",
+  "There are no jobs for this workspace in the current snapshot. Older history may be omitted.": "L’état actuel ne contient aucune tâche pour cet espace de travail. Les entrées plus anciennes peuvent être omises.",
+  "Active work and recent history": "Travail en cours et historique récent",
+  "All active and unresolved jobs, plus recent history. Older jobs may not appear.": "Toutes les tâches actives et non résolues, ainsi que l’historique récent. Les tâches plus anciennes peuvent ne pas apparaître.",
   "Language": "Langue",
   "Interface language": "Langue de l’interface",
   "Language could not be loaded. Refresh the page and try again.": "Impossible de charger la langue. Actualisez la page et réessayez.",
