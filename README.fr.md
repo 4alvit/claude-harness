@@ -15,6 +15,8 @@ une Workbench facultative dans le navigateur.
 routes cloud gratuites choisies explicitement et un modèle local facultatif sur
 Apple Silicon. Le mode natif ne nécessite ni FCC, ni OpenCode, ni agy, ni passerelle.
 
+Le [flux optionnel de ressources visuelles](docs/VISUAL_ASSETS.md) conserve la charte approuvée et vérifie les sources SVG. Les [tâches Higgsfield](docs/HIGGSFIELD.md) exigent un budget de crédits explicite ; la génération cloud est désactivée par défaut.
+
 ## Pour commencer
 
 - [Installation en français](docs/i18n/fr/INSTALLATION.md) et [exploitation et dépannage](docs/i18n/fr/OPERATIONS.md).

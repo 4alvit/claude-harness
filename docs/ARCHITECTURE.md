@@ -181,3 +181,14 @@ Run `python3 scripts/docs.py render` to regenerate the tracked SVGs, then
 entry points. Sources are ordinary Python/SVG, with no graphics package, CDN or
 runtime dependency. Review changed labels against the implementation; a diagram
 is explanatory documentation, not an executable policy.
+
+## Optional visual production
+
+The [visual-asset workflow](VISUAL_ASSETS.md) stores project-scoped approved
+slots and artifact dependency revisions. Deterministic checks produce source
+evidence; rendered review remains separate. The optional
+[Higgsfield operator adapter](HIGGSFIELD.md) handles cloud credit quotes and
+durable single-dispatch tracking. Neither command adds a worker MCP tool,
+changes model routing nor loads cloud schemas into default worker context.
+
+![Visual production boundaries](assets/visual-assets.svg)

@@ -15,6 +15,8 @@ Basta con **Claude Code nativo** en macOS o Linux. El backend **FCC** permite ru
 gratuitas de nube elegidas explícitamente y un modelo local opcional en Apple Silicon.
 El modo nativo no necesita FCC, OpenCode, agy ni una pasarela.
 
+El [flujo opcional de recursos visuales](docs/VISUAL_ASSETS.md) conserva el diseño aprobado y verifica los archivos SVG. Los [trabajos de Higgsfield](docs/HIGGSFIELD.md) requieren un presupuesto explícito de créditos; la generación en la nube está desactivada por defecto.
+
 ## Por dónde empezar
 
 - [Instalación en español](docs/i18n/es/INSTALLATION.md) y [operación y diagnóstico](docs/i18n/es/OPERATIONS.md).

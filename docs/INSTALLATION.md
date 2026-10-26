@@ -875,3 +875,9 @@ text task's requirements; selecting a broad profile alone does not imply that a
 narrow task needs every optional backend. `doctor` continues to report the
 existing profile diagnostics separately. Full-profile readiness without a tool
 subset includes the new optional backend requirements.
+
+## Optional visual-asset commands
+
+[Visual assets](VISUAL_ASSETS.md) use Python 3.11+ without extra packages.
+[Higgsfield jobs](HIGGSFIELD.md) are a separate experimental operator adapter.
+Setup does not install its CLI, authenticate, upload assets or spend credits.
