@@ -695,7 +695,8 @@ def _model_attempt(spec, model, context):
     prompt += (" Use each observed source_id in evidence_claims with honest read_complete."
                " Set citations: [] when not quoting. Never invent offsets or cite the entire input by default;"
                " quotations require exact tool-returned UTF-8 byte ranges covering at most 2048 characters."
-               " When present, observation_quality flags that are false or null mean 'not established', not zero findings.")
+               " When present, false or null metadata_current or code_scanning_current means freshness is not established, not zero findings."
+               " A false code_scanning_requested means scanning was outside the configured scope, not an outage or zero findings.")
     task_path = directory / f"attempt-{number}.md"
     _write_new(task_path, prompt.encode())
     run_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]

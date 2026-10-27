@@ -90,6 +90,15 @@ acceptance. No additional sampling was used to hide these failures. This audit
 supports the host-owned delivery boundary; it does not establish that prompt
 wording can make this model an autonomous reviewer or repair approver.
 
+A final static inspection found no contract requiring invented next actions:
+`next_action` is optional and the captured instructions allow its omission.
+It did find blanket wording that treated every false observation flag as
+unknown. The appended task guidance and evidence warning now distinguish
+`code_scanning_requested=false` (outside scope) from false/null freshness flags
+(freshness unconfirmed). All **174 related regressions** passed in 4.855 seconds.
+No new live sampling followed this wording correction, and the seven retained
+semantic failures remain failures.
+
 Documentation validation checked 154 Markdown files without issues; selected
 architecture boundaries passed. The updated recurring-maintenance SVG was
 rendered and visually checked. Operator documentation and diagrams do not enter

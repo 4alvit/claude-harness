@@ -462,7 +462,7 @@ def sync_reviews(store, config_path):
                 'metadata_current': same_observation and name in snapshot.get('observed_repositories', []),
                 'code_scanning_current': same_observation and name in snapshot.get('observed_code_scanning', []),
                 'code_scanning_requested': name in source_spec['task'].get('code_scanning_repos', []),
-                'warning': 'False means retained, unavailable or freshness unconfirmed; do not claim it is current.',
+                'warning': 'False or null *_current means freshness is unconfirmed; false code_scanning_requested means outside the configured scope, not an outage or zero findings.',
             },
             'code_scanning': snapshot.get('code_scanning', {}).get(name),
             'maintenance_actions': [x for x in report.get('actions', []) if x.get('repository') == name] if same_observation else [],
