@@ -31,6 +31,9 @@ TERMINAL = frozenset({"succeeded", "failed", "uncertain"})
 RESULTS = TERMINAL | {"retryable_failure"}
 EVIDENCE_TOOLS = ",".join("mcp__evidence__" + name for name in ("evidence_index", "evidence_read", "evidence_search"))
 MAX_JSON = 1024 * 1024
+CLEANUP_REASONS = frozenset({"worker_already_reaped", "process_inspection_unavailable",
+    "worker_cleanup_deadline", "worker_group_permission_denied", "worker_cleanup_failed",
+    "worker_reap_timeout", "liveness_seal_failed"})
 
 
 def _json(value):
@@ -261,7 +264,10 @@ class RecurringStore:
             return result
 
     def _run(self, run_id, db):
-        row = dict(db.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone())
+        found = db.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        if found is None:
+            raise ValueError("Unknown occurrence ID")
+        row = dict(found)
         row["occurrence_id"] = row["run_id"]
         completion = db.execute("SELECT sequence FROM completions WHERE run_id=?", (run_id,)).fetchone()
         row["sequence"] = completion[0] if completion else None
@@ -275,6 +281,13 @@ class RecurringStore:
                 attempt[field] = json.loads(attempt[field]) if attempt[field] else None
             row["attempt_records"].append(attempt)
         return row
+
+    def inspect(self, occurrence_id):
+        """Read one retained occurrence, even after its schedule advances."""
+        if not isinstance(occurrence_id, str) or not re.fullmatch(r"occurrence-[0-9a-f]{32}", occurrence_id):
+            raise ValueError("Invalid occurrence ID")
+        with self._db() as db:
+            return self._run(occurrence_id, db)
 
     def list(self, limit=100):
         _number(limit, 1, 1000, integer=True)
@@ -395,7 +408,7 @@ class RecurringStore:
         # delivery time: their outbox key may already bind the original bytes.
         result = {key: value for key, value in result.items()
                   if key not in {"host_task_label", "host_task_label_version", "host_observations", "host_notification",
-                                 "host_github_alert_text", "host_github_alert_version"}}
+                                 "host_github_alert_text", "host_github_alert_version", "final_attempt_reason"}}
         if row['spec']['kind'] == 'model-analysis':
             result.pop('notify', None)
         label = self._notification_label(db, row)
@@ -404,6 +417,14 @@ class RecurringStore:
             observed = _host_observations(row['spec']['task'], self.state_dir / row['job_id'] / run_id, label)
             if observed is not None:
                 result['host_observations'] = observed
+        last_attempt = db.execute("SELECT result FROM attempts WHERE run_id=? ORDER BY number DESC LIMIT 1",
+                                  (run_id,)).fetchone()
+        last_result = json.loads(last_attempt[0]) if last_attempt and last_attempt[0] else {}
+        last_reason = last_result.get("reason")
+        if isinstance(last_reason, str) and last_reason:
+            result["final_attempt_reason"] = last_reason
+        else:
+            last_reason = None
         state = result["status"]
         if state == "retryable_failure":
             state = "failed" if result["replay_safe"] else "uncertain"
@@ -415,16 +436,38 @@ class RecurringStore:
                 and task.get('input_files') == ['github-evidence.json']):
             # Inventory owns GitHub alerts. A successful reread cannot establish
             # new host facts, including after a policy upgrade or generation.
-            decision = {'version': 2, 'policy': 'inventory_owned_review',
-                        'notify': False, 'reason': 'inventory_owned_review'}
+            attempts = db.execute('SELECT attempts FROM runs WHERE run_id=?', (run_id,)).fetchone()[0]
+            retry_state = ('paused' if state == 'uncertain' else 'completed' if state == 'succeeded'
+                           else 'exhausted' if result.get('reason') in {'attempts_or_time_exhausted', 'total_deadline'}
+                           else 'failed')
+            decision = {'version': 3, 'policy': 'inventory_owned_review',
+                        'notify': False, 'reason': 'inventory_owned_review',
+                        'attempts': attempts, 'max_attempts': row['spec']['max_attempts'],
+                        'last_attempt_reason': last_reason, 'retry_state': retry_state}
+            cleanup_reason = last_result.get('cleanup_reason')
+            if isinstance(cleanup_reason, str) and cleanup_reason in CLEANUP_REASONS:
+                decision['cleanup_reason'] = cleanup_reason
             if state != 'succeeded':
                 reason = result.get('reason')
-                incident = {'state': state, 'reason': reason if isinstance(reason, str) and reason else 'unspecified'}
+                legacy_incident = {'state': state, 'reason': reason if isinstance(reason, str) and reason else 'unspecified'}
+                incident = dict(legacy_incident)
+                if 'cleanup_reason' in decision:
+                    incident['cleanup_reason'] = decision['cleanup_reason']
                 previous = db.execute('SELECT result FROM runs WHERE run_id=?', (row['last_run'],)).fetchone()
                 previous = json.loads(previous[0]).get('host_notification', {}) if previous and previous[0] else {}
-                repeated = (isinstance(previous, dict) and previous.get('version') == 2
-                            and previous.get('policy') == 'inventory_owned_review'
-                            and previous.get('incident') == incident)
+                repeated = False
+                if isinstance(previous, dict) and previous.get('policy') == 'inventory_owned_review':
+                    if previous.get('version') == 2:
+                        # Preserve v2's original identity and historical delivery
+                        # semantics; only v3 distinguishes cleanup subtypes.
+                        repeated = previous.get('incident') == legacy_incident
+                    elif previous.get('version') == 3 and isinstance(previous.get('incident'), dict):
+                        prior = previous['incident']
+                        prior_identity = {key: prior.get(key) for key in ('state', 'reason')}
+                        prior_cleanup = prior.get('cleanup_reason', previous.get('cleanup_reason'))
+                        if isinstance(prior_cleanup, str) and prior_cleanup in CLEANUP_REASONS:
+                            prior_identity['cleanup_reason'] = prior_cleanup
+                        repeated = prior_identity == incident
                 decision.update(notify=not repeated, incident=incident,
                                 reason='unchanged_review_incident' if repeated else 'review_incident')
             result['host_notification'] = decision
@@ -684,9 +727,16 @@ def _model_attempt(spec, model, context):
     finally:
         os.close(receipt_fd)
     if receipt_path.stat().st_size:
-        receipt = read_json(receipt_path)
-        if receipt == {**contract, "status": "prelaunch_failed", "worker_launch_attempted": False, "error_type": receipt.get("error_type")}:
+        try:
+            receipt = read_json(receipt_path)
+        except (ValueError, OSError) as error:
+            return {**evidence, "status": "uncertain", "reason": "invalid_prelaunch_receipt", "error_type": type(error).__name__}
+        if (isinstance(receipt, dict) and receipt.get("worker_launch_attempted") is False
+                and isinstance(receipt.get("error_type"), str)
+                and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", receipt["error_type"])
+                and receipt == {**contract, "status": "prelaunch_failed", "worker_launch_attempted": False, "error_type": receipt["error_type"]}):
             return {**evidence, "status": "retryable_failure", "replay_safe": True, "reason": "prelaunch_rejected", "error_type": receipt["error_type"]}
+        return {**evidence, "status": "uncertain", "reason": "invalid_prelaunch_receipt"}
     run_dir = root / ".runs" / run_id
     try:
         result, status = read_json(run_dir / "result.json", 4 * MAX_JSON), read_json(run_dir / "status.json", 4 * MAX_JSON)
@@ -697,18 +747,30 @@ def _model_attempt(spec, model, context):
             or status.get("status") != result.get("status") or status.get("exit_code") != returncode
             or status.get("backend") != model["backend"]):
         return {**evidence, "status": "uncertain", "reason": "runner_receipt_mismatch"}
+    # Keep the verified runner identity and bounded diagnostic fields even when
+    # closure blocks retry. Worker prose never supplies the host's reason codes.
+    evidence.update(runner_status=result.get("status"), runner_exit_code=returncode,
+                    result_sha256=_digest(result), model_selection=status.get("model_selection"))
+    diagnostic = result.get("diagnostic")
+    if isinstance(diagnostic, dict) and isinstance(diagnostic.get("code"), str):
+        evidence["diagnostic_code"] = diagnostic["code"][:128]
+    if isinstance(result.get("report_error"), str):
+        evidence["report_error"] = result["report_error"][:2048]
     cleanup = result.get("cleanup", {})
-    if cleanup.get("cleanup_complete") is not True or cleanup.get("owned_group_stopped") is not True:
+    if isinstance(cleanup, dict):
+        cleanup_reason = cleanup.get("reason")
+        if isinstance(cleanup_reason, str) and cleanup_reason in CLEANUP_REASONS:
+            evidence["cleanup_reason"] = cleanup_reason
+    if (not isinstance(cleanup, dict) or cleanup.get("cleanup_complete") is not True
+            or cleanup.get("owned_group_stopped") is not True):
         return {**evidence, "status": "uncertain", "reason": "worker_closure_unverified"}
     if model["backend"] == "fcc":
         for record in (result, status):
             live = record.get("liveness", {})
-            if live.get("sealed") is not True or live.get("all_closed") is not True:
+            if not isinstance(live, dict) or live.get("sealed") is not True or live.get("all_closed") is not True:
                 return {**evidence, "status": "uncertain", "reason": "proxy_stream_closure_unverified"}
     report = result.get("worker_report")
-    evidence.update(replay_safe=True, runner_status=result.get("status"), runner_exit_code=returncode,
-                    result_sha256=_digest(result), model_selection=status.get("model_selection"),
-                    report=report, evidence_verification=result.get("evidence_verification"))
+    evidence.update(replay_safe=True, report=report, evidence_verification=result.get("evidence_verification"))
     if returncode == 0 and result.get("status") == "completed" and result.get("task_outcome") == "succeeded" and result.get("report_error") is None and isinstance(report, dict):
         return {**evidence, "status": "succeeded", "summary": "Model analysis completed; report and claims require host review."}
     return {**evidence, "status": "retryable_failure", "reason": "closed_read_only_attempt_unsuccessful"}
@@ -730,6 +792,7 @@ def main(argv=None):
     create.add_argument("--key", required=True)
     for name in ("list", "runs"):
         commands.add_parser(name).add_argument("--limit", type=int, default=100)
+    commands.add_parser("inspect", help="read one retained occurrence").add_argument("occurrence_id")
     for name in ("status", "pause", "resume", "run"):
         sub = commands.add_parser(name)
         sub.add_argument("job_id")
@@ -757,6 +820,8 @@ def main(argv=None):
             value = store.create(read_json(args.spec, 128 * 1024), args.key)
         elif args.command in {"list", "runs"}:
             value = getattr(store, "list" if args.command == "list" else "list_runs")(args.limit)
+        elif args.command == "inspect":
+            value = store.inspect(args.occurrence_id)
         elif args.command == "tick":
             value = store.tick(args.job_id, progress=progress)
         elif args.command == "reconcile-model":

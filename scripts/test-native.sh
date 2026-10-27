@@ -14,9 +14,10 @@ exec "$task_python" -m unittest "$@" \
   test_local_model_policy test_local_model_runtime test_local_model_lifecycle test_local_model_import test_local_fcc_registration \
   test_scrcpy_runtime test_browsentic_adapter test_browsentic_profile test_browsentic_install \
   test_recurring_tasks test_recurring_analysis test_recurring_analysis_review test_recurring_triage test_recurring_service test_recurring_review test_telegram_delivery test_github_maintenance test_github_maintenance_review \
+  test_recurring_retry_diagnostics test_recurring_review_notices test_recurring_review_alerts test_recurring_notifications \
   test_backup_plan test_source_audit test_graph_context \
   test_unorouter_pilot test_provider_discovery test_temporary_model_policy test_temporary_model_cli \
-  test_liveness_store test_run_liveness test_harness_retry test_runner_liveness test_harness_console \
+  test_liveness_store test_run_liveness test_harness_retry test_runner_liveness test_runner_cleanup_diagnostics test_harness_console \
   test_report_completion test_report_completion_review \
   test_rea_extended_integration test_rea_extended test_rea_transport test_rea_prompts \
   test_artemis_mcp test_artemis_lifecycle test_artemis_protocol test_artemis_targeted test_artemis_helper_runner \

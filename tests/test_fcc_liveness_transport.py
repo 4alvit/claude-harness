@@ -162,6 +162,28 @@ class OwnedTransportTests(unittest.IsolatedAsyncioTestCase):
                 await transport.handle_async_request(httpx2.Request("POST", "https://fixture.test/"))
         self.assertEqual(seen, [])
 
+    async def test_complete_dispatch_observation_closes_undispatched_finished_request(self):
+        transport = owned.ObservedTransport(transport_factory=lambda: self.fail("unexpected dispatch"))
+        with owned.request_scope(complete_dispatch_observation=True) as metrics:
+            self.assertFalse(metrics["upstream_local_stream_closed"])
+            await owned.finish_request()
+            self.assertTrue(metrics["upstream_local_stream_closed"])
+            self.assertFalse(metrics["upstream_dispatch_observed"])
+            with self.assertRaises(RuntimeError):
+                await transport.handle_async_request(httpx2.Request("POST", "https://fixture.test/"))
+        await transport.aclose()
+
+    async def test_observed_route_does_not_hide_failed_resource_close(self):
+        transport = owned.ObservedTransport(transport_factory=lambda: Transport(Stream(fail=True)))
+        with owned.request_scope(complete_dispatch_observation=True) as metrics:
+            await transport.handle_async_request(httpx2.Request("POST", "https://fixture.test/"))
+            await owned.finish_request()
+            self.assertFalse(metrics["upstream_local_stream_closed"])
+            self.assertTrue(metrics["upstream_local_stream_close_error"])
+            for resource in transport.active:
+                resource.stream.fail = False
+        await transport.aclose()
+
     async def test_hanging_close_is_bounded_and_keeps_unknown_closure(self):
         class Hanging(Stream):
             async def aclose(self):
@@ -267,7 +289,13 @@ class RealFCCOpenRouterTests(unittest.IsolatedAsyncioTestCase):
     async def test_actual_ordinary_openrouter_keeps_sdk_redirect_policy(self):
         await self.exercise(redirect=True)
 
-    async def exercise(self, redirect=False):
+    async def test_actual_fcc_cooldown_closes_request_without_dispatch(self):
+        await self.exercise(overload=True)
+
+    async def test_unattested_fcc_cooldown_keeps_unknown_closure(self):
+        await self.exercise(overload=True, observed=False)
+
+    async def exercise(self, redirect=False, overload=False, observed=True):
         from free_claude_code.config.settings import Settings
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -287,6 +315,8 @@ class RealFCCOpenRouterTests(unittest.IsolatedAsyncioTestCase):
                     seen.append(request)
                     if request.method == "GET":
                         return httpx2.Response(200, json={"data": [{"id": selected["catalog_id"]}]})
+                    if overload:
+                        return httpx2.Response(529, json={"error": {"message": "Provider overloaded"}})
                     if redirect and request.url.path == '/api/v1/chat/completions':
                         return httpx2.Response(307, headers={'location': '/api/v1/redirected'})
                     stream = Stream(body)
@@ -298,18 +328,43 @@ class RealFCCOpenRouterTests(unittest.IsolatedAsyncioTestCase):
                 return pool
             settings = harness_settings(Settings.model_validate({"OPENROUTER_API_KEY": ["synthetic-key"],
                        "PROXY_AUTH_ENABLED": True, "ANTHROPIC_AUTH_TOKEN": "freecc", "MESSAGING_PLATFORM": "none"}))
-            with patch("httpx2._client.AsyncHTTPTransport", side_effect=factory):
+            def synthetic_retry_delay(controller, _error, attempt):
+                # Keep intermediate probes fast without racing a one-second
+                # terminal cooldown on a slower CI worker.
+                return 30 if attempt >= controller._max_attempts else 0
+            with patch("httpx2._client.AsyncHTTPTransport", side_effect=factory), patch(
+                    "free_claude_code.providers.admission.ProviderAdmissionController._retry_delay",
+                    new=synthetic_retry_delay):
                 runtime = functools.partial(temporary_model_runtime.runtime_factory, leases=[],
                                             provider_constructor=owned.create_provider)
                 app = build_inference_app(settings, runtime_factory=runtime)
                 wrapped = ModelRoutingMiddleware(app, selector=lambda *_a, **_kw: selected,
-                           activity_root=root, health_path=root / "health.jsonl")
+                           activity_root=root, health_path=root / "health.jsonl", observed_openrouter=observed)
                 async with app.router.lifespan_context(app):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=wrapped), base_url="http://test") as client:
                         response = await client.post("/v1/messages", headers={"authorization": "Bearer freecc",
                             "x-harness-model": selected["fcc_model"], "x-harness-run-id": run_id,
                             "x-harness-liveness": nonce}, json={"model": "haiku", "max_tokens": 128,
                             "stream": True, "messages": [{"role": "user", "content": "Reply READY"}]})
+                        if overload:
+                            posts_before = len([r for r in seen if r.method == "POST"])
+                            self.assertGreater(posts_before, 0)
+                            await asyncio.sleep(1.1)  # Exceed the former fragile fixture window.
+                            again = await client.post("/v1/messages", headers={"authorization": "Bearer freecc",
+                                "x-harness-model": selected["fcc_model"], "x-harness-run-id": run_id,
+                                "x-harness-liveness": nonce}, json={"model": "haiku", "max_tokens": 128,
+                                "stream": True, "messages": [{"role": "user", "content": "Retry READY"}]})
+                            self.assertEqual(again.status_code, 529, again.text)
+                            self.assertEqual(len([r for r in seen if r.method == "POST"]), posts_before)
+            if overload:
+                self.assertEqual(response.status_code, 529, response.text)
+                state = liveness_store.seal_run(run_id, nonce, root=root)
+                self.assertEqual(state["all_closed"], observed, state)
+                self.assertEqual(len(state["requests"]), 2)
+                self.assertEqual(sum(r["dispatch_observed"] for r in state["requests"]), 1)
+                self.assertTrue(all(r["terminal"] for r in state["requests"]))
+                self.assertTrue(all(not r["remote_completion_verified"] for r in state["requests"]))
+                return
             self.assertEqual(response.status_code, 200, response.text)
             self.assertIn("READY", response.text)
             state = liveness_store.seal_run(run_id, nonce, root=root)

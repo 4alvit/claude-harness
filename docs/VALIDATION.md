@@ -1,5 +1,46 @@
 # Validation records
 
+## 2026-10-26 — recurring review closure and notification recovery
+
+The four reported review incidents were checked against retained schedule,
+runner and liveness records. Two ended with `process_inspection_unavailable`,
+one with `liveness_seal_failed`, and one with `proxy_stream_closure_unverified`.
+The older generic inspection/seal errors do not identify their precise cause.
+The final case included terminal HTTP 529 requests with no upstream dispatch;
+the previous transport accounting left their local closure unknown.
+
+Sixteen request-owned transport tests passed on macOS arm64 with Python
+3.14.7 and FCC 6.16.0. The real FCC conversion/admission stack received only
+synthetic HTTP responses: an upstream overload established a recovery cooldown,
+and the next request returned 529 without another upstream dispatch. Its local
+closure was verified only when the host attested complete observation of that
+OpenRouter route. The same test without that guarantee remained unknown.
+Failed resource cleanup, cancellation-resistant dispatch and existing streaming,
+redirect and proxy behavior retained their conservative checks.
+
+New scheduler/notification fixtures exercise closed-only model rotation, retained
+final reasons and exact occurrence inspection, as well as 106 matching repository
+failures producing one alert. Reservation/enqueue interruptions replay identical
+notice bytes; distinct reasons and cooldown expiry remain separately eligible.
+These tests do not send Telegram messages or call a live model. Historical
+uncertainty remains retained, and a successful report is not independent acceptance.
+
+At `b947528c9bd4c659f6b54e52cec6c8099a6b84ba`, the complete local fixture suite
+passed **2,688 tests with nine optional skips** in 654.786 seconds. It used the
+reviewed FCC environment with Pillow 13.0.0 / pypdf 6.21.2 and exercised the
+installed Claude CLI 2.1.267 against synthetic loopback providers. A separate
+Python 3.14.7 environment with no FCC package passed the native lane:
+**1,227 tests with nine optional skips** in 231.209 seconds. Neither run sent
+live Telegram messages or made paid model requests.
+
+A subsequent fixture-only adjustment keeps intermediate recovery probes fast
+but holds the terminal cooldown for 30 seconds, removing a one-second scheduling
+race in the test. The second request deliberately waits longer than the former
+window. All **16 transport tests passed again** in 27.193 seconds. Production
+source was unchanged from the full/native runs above. Remaining optional skips
+cover LibreOffice, installed REA and Serena integrations; they are not claims
+of live acceptance for those integrations.
+
 ## 2026-10-25 — dependency source and installed-runtime audit
 
 A read-only advisory review distinguished repository pins from the selected

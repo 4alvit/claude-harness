@@ -427,18 +427,33 @@ def acquire_lock(path: Path, run_id: str):
     return stream
 
 
+class ProcessInspectionError(ValueError):
+    """Preserve a bounded inspection failure without exposing process output."""
+
+    def __init__(self, detail):
+        super().__init__("process_inspection_unavailable")
+        self.detail = detail
+
+
 def inspect_processes(command, *, timeout=2):
     """Bound inspection and reaping separately; run() can wait forever after kill."""
     deadline = time.monotonic() + timeout
-    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.DEVNULL, text=True)
+    try:
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL, text=True)
+    except OSError:
+        raise ProcessInspectionError("inspector_start_failed") from None
     try:
         output, _ = process.communicate(timeout=max(0, deadline - time.monotonic() - 0.1))
-        if process.returncode != 0 or len(output) > 4 * 1024 * 1024:
-            raise ValueError("process_inspection_unavailable")
+        if process.returncode != 0:
+            raise ProcessInspectionError("inspector_nonzero_exit")
+        if len(output) > 4 * 1024 * 1024:
+            raise ProcessInspectionError("inspector_output_limit")
         return output
+    except subprocess.TimeoutExpired:
+        raise ProcessInspectionError("inspector_timeout") from None
     except (OSError, subprocess.SubprocessError):
-        raise ValueError("process_inspection_unavailable") from None
+        raise ProcessInspectionError("inspector_io_failed") from None
     finally:
         if process.returncode is None:
             try:
@@ -450,6 +465,17 @@ def inspect_processes(command, *, timeout=2):
             except (OSError, subprocess.SubprocessError):
                 pass  # An unkillable inspector cannot extend the caller's deadline.
         process.stdout.close()
+
+
+def seal_liveness(run_id, nonce):
+    """Retry one idempotent seal on bounded lock contention, never bad evidence."""
+    import liveness_store
+    for attempt in range(2):
+        try:
+            return liveness_store.seal_run(run_id, nonce, root=ROOT)
+        except liveness_store.LivenessBusy:
+            if attempt:
+                raise
 
 
 @contextmanager
@@ -600,22 +626,29 @@ def terminate_group(process: subprocess.Popen, *, verify=False):
     owned = final_signal = False
 
     def live_members():
-        remaining = deadline - time.monotonic() - 0.25
-        if remaining <= 0:
-            raise ValueError("worker_cleanup_deadline")
-        listing = inspect_processes(["/bin/ps", "-axo", "pid=,pgid=,stat="], timeout=min(2, remaining))
-        members, leader_seen = [], False
-        for row in listing.splitlines():
-            fields = row.split()
-            if len(fields) != 3 or not all(field.isdigit() for field in fields[:2]):
-                raise ValueError("process_inspection_unavailable")
-            if int(fields[0]) == process.pid:
-                leader_seen = True
-            if int(fields[1]) == process.pid and not fields[2].startswith("Z"):
-                members.append(fields[0])
-        if not leader_seen:
-            raise ValueError("process_inspection_unavailable")
-        return members
+        for attempt in range(3):
+            remaining = deadline - time.monotonic() - 0.25
+            if remaining <= 0:
+                raise ValueError("worker_cleanup_deadline")
+            try:
+                listing = inspect_processes(["/bin/ps", "-axo", "pid=,pgid=,stat="], timeout=min(2, remaining))
+                members, leader_seen = [], False
+                for row in listing.splitlines():
+                    fields = row.split()
+                    if len(fields) != 3 or not all(field.isdigit() for field in fields[:2]):
+                        raise ProcessInspectionError("malformed_process_row")
+                    if int(fields[0]) == process.pid:
+                        leader_seen = True
+                    if int(fields[1]) == process.pid and not fields[2].startswith("Z"):
+                        members.append(fields[0])
+                if not leader_seen:
+                    raise ProcessInspectionError("owned_leader_missing")
+                return members
+            except ProcessInspectionError as error:
+                receipt["inspection_error"] = error.detail
+                if attempt == 2:
+                    raise
+                receipt["inspection_retries"] = receipt.get("inspection_retries", 0) + 1
 
     def signal_owned_group(number):
         try:
@@ -654,6 +687,8 @@ def terminate_group(process: subprocess.Popen, *, verify=False):
             codes = {"worker_already_reaped", "process_inspection_unavailable",
                      "worker_cleanup_deadline", "worker_group_permission_denied"}
             receipt["reason"] = str(error) if str(error) in codes else "worker_cleanup_failed"
+            if isinstance(error, ProcessInspectionError):
+                receipt["inspection_error"] = error.detail
         finally:
             if owned:
                 if not final_signal:
@@ -1004,11 +1039,13 @@ def run_task(args: argparse.Namespace) -> int:
     def finish(status: str, exit_code: int, reason: str, event=None) -> int:
         cleanup_failed = metadata.get("cleanup", {}).get("cleanup_complete") is False
         if cleanup_failed:
+            metadata["result_before_cleanup_override"] = {
+                "status": status, "exit_code": exit_code, "reason": reason}
             status, exit_code = "failed", 1
             reason = "worker cleanup unverified: " + metadata["cleanup"].get("reason", "worker_cleanup_failed")
         if liveness_nonce is not None:
             try:
-                liveness_store.seal_run(run_id, liveness_nonce, root=ROOT)
+                seal_liveness(run_id, liveness_nonce)
                 close_deadline = time.monotonic() + 3
                 if dispatch_deadline is not None:
                     close_deadline = min(close_deadline, time.monotonic() + max(0, dispatch_deadline - time.time()))
@@ -1089,6 +1126,8 @@ def run_task(args: argparse.Namespace) -> int:
                                                "evidence_verification": verification,
                                                "transport_observations": transport,
                                                **({"cleanup": metadata["cleanup"]} if "cleanup" in metadata else {}),
+                                               **({"result_before_cleanup_override": metadata["result_before_cleanup_override"]}
+                                                  if "result_before_cleanup_override" in metadata else {}),
                                                **({"run_id": run_id, "model": args.model_ref,
                                                    "liveness": metadata["liveness"]} if liveness_enabled else {}),
                                                **contract_fields,
@@ -1118,12 +1157,18 @@ def run_task(args: argparse.Namespace) -> int:
             seal_failed = False
             if liveness_nonce is not None:
                 try:
-                    liveness_store.seal_run(run_id, liveness_nonce, root=ROOT)
-                except (OSError, ValueError):
+                    seal_liveness(run_id, liveness_nonce)
+                except (OSError, ValueError) as error:
                     seal_failed = True
+                    seal_error = {"error_type": type(error).__name__}
+                    if isinstance(error, liveness_store.LivenessError):
+                        seal_error["reason"] = str(error)
+                    elif isinstance(error, OSError):
+                        seal_error["errno"] = error.errno
             metadata["cleanup"] = terminate_group(process, verify=liveness_enabled or bool(inherited_fds))
             if seal_failed:
-                metadata["cleanup"].update(cleanup_complete=False, reason="liveness_seal_failed")
+                metadata["cleanup"].update(cleanup_complete=False, reason="liveness_seal_failed",
+                                           seal_error=seal_error)
 
     signal.signal(signal.SIGTERM, interrupted)
     try:
