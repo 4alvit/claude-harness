@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -94,7 +95,70 @@ def call(args, required=True):
     return result
 
 
-def summarize_run(run, label=None):
+_REVIEW_REASONS = {
+    "prelaunch_rejected": "The review could not start because the local launcher rejected it.",
+    "missing_runner_receipt": "The host could not read a valid completion record from the review runner.",
+    "runner_receipt_mismatch": "The review runner's completion records did not match.",
+    "worker_closure_unverified": "The host could not confirm that the review worker stopped.",
+    "proxy_stream_closure_unverified": "The host could not confirm that the model connection closed.",
+    "launcher_deadline": "The review launcher exceeded its time limit; completion was not confirmed.",
+    "interrupted_attempt": "The scheduler lost track of an active review attempt before recording its outcome.",
+    "executor_exception": "The local review executor stopped with an error before confirming the outcome.",
+    "total_deadline": "The review reached its total time limit.",
+    "attempt_deadline_exceeded": "The review attempt exceeded its time limit.",
+    "attempts_or_time_exhausted": "The review reached its attempt or time limit without completing.",
+    "replay_not_safe": "The host could not establish that another review attempt was safe.",
+    "closed_read_only_attempt_unsuccessful": "The review worker stopped without completing the review successfully.",
+}
+
+
+def summarize_review_run(run, label, state_dir=None):
+    """Render version-3 host decisions without publishing diagnostic/model prose."""
+    decision = run["result"]["host_notification"]
+    incident = decision.get("incident")
+    reason = incident.get("reason") if isinstance(incident, dict) else None
+    if reason == "attempts_or_time_exhausted":
+        last_reason = decision.get("last_attempt_reason")
+        if isinstance(last_reason, str) and last_reason in _REVIEW_REASONS:
+            reason = last_reason
+    detail = (_REVIEW_REASONS.get(reason) if isinstance(reason, str) else None)
+    if reason == "worker_closure_unverified" and decision.get("cleanup_reason") == "process_inspection_unavailable":
+        detail = "The host could not inspect the worker process, so it could not verify that the worker stopped."
+    elif (isinstance(reason, str) and reason in {"worker_closure_unverified", "proxy_stream_closure_unverified"}
+          and decision.get("cleanup_reason") == "liveness_seal_failed"):
+        detail = "The host could not close and verify the model connection."
+    if detail is None:
+        detail = "The automated review did not complete. Inspect the retained host result for the cause."
+
+    paused = run.get("state") == "uncertain"
+    attempts, limit = decision.get("attempts"), decision.get("max_attempts")
+    counted = type(attempts) is int and type(limit) is int and 0 <= attempts <= limit and 1 <= limit <= 5
+    count = f" after {attempts} of {limit} allowed attempts" if counted else ""
+    if paused:
+        progress = f"Automatic retries are paused{count}."
+        action = ("Verify that the local worker and model connection have stopped, then reconcile "
+                  "this occurrence before resuming the schedule.")
+    else:
+        progress = f"Automatic retries for this occurrence are finished{count}."
+        if decision.get("retry_state") == "exhausted":
+            progress += " Its attempt or time limit was reached."
+        action = "Inspect the local evidence and resolve the failure before starting another review."
+
+    reference = ""
+    occurrence = run.get("occurrence_id")
+    if isinstance(occurrence, str) and re.fullmatch(r"occurrence-[0-9a-f]{32}", occurrence):
+        if state_dir is not None:
+            state = str(Path(state_dir).absolute())
+            command = shlex.join([str(ROOT / "bin/harness-schedule"), "--state-dir", state, "inspect", occurrence])
+            if len(command) <= 800 and not any(ord(char) < 32 for char in command):
+                reference = "\nLocal evidence (run on the scheduler host):\n" + command
+        if not reference:
+            reference = "\nFind this occurrence in the scheduler's local run history: " + occurrence
+    return (f"Automated review {'paused' if paused else 'stopped'} · {label}\n"
+            f"{detail}\n{progress}\nAction: {action}{reference}")
+
+
+def summarize_run(run, label=None, state_dir=None):
     result = run.get("result") or {}
     if label is None and result.get("host_task_label_version") == 1:
         label = result.get("host_task_label")
@@ -102,6 +166,9 @@ def summarize_run(run, label=None):
             or any(ord(char) < 32 for char in label)):
         label = run.get('job_id', 'task')
     decision = result.get('host_notification', {})
+    if (isinstance(decision, dict) and decision.get('version') == 3
+            and decision.get('policy') == 'inventory_owned_review' and run.get('state') != 'succeeded'):
+        return summarize_review_run(run, label, state_dir)
     if (isinstance(decision, dict) and decision.get('version') == 2
             and decision.get('policy') == 'inventory_owned_review' and run.get('state') != 'succeeded'):
         status = 'uncertain' if run.get('state') == 'uncertain' else 'failed'
@@ -186,6 +253,7 @@ def social_notices(run):
 def deliver_completed(store, state, config):
     """Enqueue in completion order, then advance a private durable watermark."""
     from telegram_delivery import TelegramOutbox
+    from recurring_review_alerts import ReviewAlertJournal, grouped_notice, lifecycle_identity
     lock = os.open(state / "delivery.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -202,25 +270,37 @@ def deliver_completed(store, state, config):
         else:
             sequence = 0
         outbox = TelegramOutbox(state / "telegram", config)
+        review_journal = None
         runs = store.list_runs(limit=100, after_sequence=sequence, ascending=True, terminal_only=True)
         for run in runs:
             decision = (run.get('result') or {}).get('host_notification', {})
-            host_decided = (isinstance(decision, dict) and decision.get('version') in {1, 2}
+            host_decided = (isinstance(decision, dict) and decision.get('version') in {1, 2, 3}
                             and type(decision.get('notify')) is bool)
             if host_decided:
-                current_policy = (decision.get('version') == 2
+                current_policy = (decision.get('version') in {2, 3}
                                   and decision.get('policy') == 'inventory_owned_review')
                 notify = decision['notify'] if current_policy else run.get('state') != 'succeeded' or decision['notify']
             else:
                 notify = any(outcome.get("notify") is not False for outcome in run_outcomes(run))
+            reservation = None
+            if lifecycle_identity(run) is not None:
+                if review_journal is None:
+                    review_journal = ReviewAlertJournal(state / "review-alerts")
+                reservation = review_journal.reserve(run, lambda: grouped_notice(
+                    summarize_run(run, state_dir=state), ROOT, state))
             if notify:
                 for key, text in social_notices(run):
                     outbox.enqueue(key, text)
+            if reservation is not None:
+                if reservation['decision'] == 'alert':
+                    outbox.enqueue(reservation['notice_key'], reservation['notice_text'])
+                    review_journal.mark_enqueued(run['occurrence_id'])
+            elif notify:
                 result = run.get('result') or {}
                 inventory = (result.get('host_github_alert_version') == 1
                              and result.get('host_task_label_version') == 1
                              and result.get('host_task_label') == 'GitHub maintenance')
-                text = result.get('host_github_alert_text') if inventory else summarize_run(run)
+                text = result.get('host_github_alert_text') if inventory else summarize_run(run, state_dir=state)
                 if isinstance(text, str) and text:
                     outbox.enqueue("schedule:" + run["occurrence_id"], text)
             sequence = run["sequence"]

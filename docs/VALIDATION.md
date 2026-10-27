@@ -1,5 +1,30 @@
 # Validation records
 
+## 2026-10-26 — recurring review closure and notification recovery
+
+The four reported review incidents were checked against retained schedule,
+runner and liveness records. Two ended with `process_inspection_unavailable`,
+one with `liveness_seal_failed`, and one with `proxy_stream_closure_unverified`.
+The older generic inspection/seal errors do not identify their precise cause.
+The final case included terminal HTTP 529 requests with no upstream dispatch;
+the previous transport accounting left their local closure unknown.
+
+Sixteen request-owned transport tests passed on macOS arm64 with Python
+3.14.7 and FCC 6.16.0. The real FCC conversion/admission stack received only
+synthetic HTTP responses: an upstream overload established a recovery cooldown,
+and the next request returned 529 without another upstream dispatch. Its local
+closure was verified only when the host attested complete observation of that
+OpenRouter route. The same test without that guarantee remained unknown.
+Failed resource cleanup, cancellation-resistant dispatch and existing streaming,
+redirect and proxy behavior retained their conservative checks.
+
+New scheduler/notification fixtures exercise closed-only model rotation, retained
+final reasons and exact occurrence inspection, as well as 106 matching repository
+failures producing one alert. Reservation/enqueue interruptions replay identical
+notice bytes; distinct reasons and cooldown expiry remain separately eligible.
+These tests do not send Telegram messages or call a live model. Historical
+uncertainty remains retained, and a successful report is not independent acceptance.
+
 ## 2026-10-25 — dependency source and installed-runtime audit
 
 A read-only advisory review distinguished repository pins from the selected
