@@ -23,20 +23,52 @@ The host validates the repository and numeric identifier and constructs the
 link; it never republishes an arbitrary URL from model prose. Notices omit old
 failure counters and routine successful/pending CI changes. Changed GitHub
 findings, observation failures and requested social updates remain visible.
-Repeated identical review-execution incidents stay quiet until their reason
-changes or a successful review clears the incident baseline. See the complete
+New review-execution notices explain the host-observed failure, attempts used,
+whether retries are paused or finished, and the next recovery step. Intermediate
+model attempts and successful factory reviews stay quiet. Repeated identical
+incidents for one schedule remain suppressed until their reason changes or a
+successful review clears that schedule's incident baseline. See the complete
 [notification policy](RECURRING_TASKS.md#quiet-notifications-with-useful-links).
 
 The full model draft stays in the local run record and requires review before
 its advice is acted upon. A successful task status is not a repository-health
-assessment. To inspect an occurrence, use `harness-schedule --state-dir
-/ABSOLUTE/PRIVATE/schedules runs --limit 20` or its local run artifacts.
+assessment. To inspect an exact occurrence, use `harness-schedule --state-dir
+/ABSOLUTE/PRIVATE/schedules inspect OCCURRENCE_ID` or its local run artifacts.
 Independently reviewed advice can be sent separately with the explicit
 reviewed-summary workflow below.
 
 `lib/telegram_delivery.py` uses Python's standard library. The token remains in
 a private file, outside worker inputs and Git. The outbox stores a summary and
 delivery receipts in SQLite. It adds no model startup context or JavaScript.
+
+## Review incident delivery
+
+Version 3 factory-review notices group recognized uncertain worker/connection
+stop failures across repositories for one hour. The grouping key is the host
+reason plus recognized cleanup subtype; an absent subtype remains distinct.
+Eligible reasons are `worker_closure_unverified`,
+`proxy_stream_closure_unverified`, `missing_runner_receipt`,
+`runner_receipt_mismatch`, `launcher_deadline` and `interrupted_attempt`.
+Unknown reasons or subtypes bypass grouping. GitHub inventory findings and
+their social notices are unaffected. A shared notice means matching recorded
+codes, not proof that the repositories have the same underlying problem.
+
+The private scheduler file `review-alerts/journal.sqlite3` reserves each eligible
+occurrence's alert or suppression decision before outbox enqueue. It freezes
+the representative occurrence, `schedule:OCCURRENCE_ID` key and notice text.
+The notice includes its exact local inspection command and a recent-run command
+for finding other affected occurrences. An uncompleted handoff continues to
+reserve that group; after enqueue, the one-hour window starts once. Replaying
+the handoff reuses the saved bytes and does not extend the window. A later
+eligible occurrence may notify after the window expires, subject to the
+schedule's existing incident suppression.
+
+The journal does not rewrite run results, resume schedules, or retry model work.
+Version 2 historical notices retain their previous format and bytes. Already
+reserved notices retain their decisions across restarts and code changes.
+Outbox enqueue is separate from Telegram acknowledgement: normal uncertain-send
+reconciliation still applies, and clearing the grouping window is not a reason
+to resend an uncertain message.
 
 ## Set up destinations
 
@@ -301,6 +333,9 @@ separate token/config files through your usual secret backup procedure. Keep
 `outbox.sqlite3`; deleting it discards deduplication and audit history. On restart,
 a retained `sending` record becomes `uncertain` for inspection. Do not erase the
 database or invent a new key to bypass that state.
+For recurring-service delivery, preserve the scheduler's `review-alerts`
+directory and `delivery.cursor` in the same stopped-state backup. Deleting or
+restoring only one part can lose the saved notice or its suppression history.
 
 Common failures:
 

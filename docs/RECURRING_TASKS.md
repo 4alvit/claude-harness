@@ -123,6 +123,26 @@ unverified closure and uncertain GitHub writes stop automatic replay and pause
 the job. Inspect the retained occurrence and actual remote state. Creating a
 new key is not a way to erase uncertainty or manufacture acceptance.
 
+Local cleanup has its own bounded recovery. Each process-group check allows at
+most three inspection attempts within the existing eight-second cleanup deadline.
+Closure still requires a complete valid process listing containing the owned,
+unreaped leader and no live members of its group. The runner retries a liveness
+seal at most once, using the same run identity and nonce, only when its bounded
+lock acquisition reports contention. Invalid records and other errors fail
+closed. These local checks do not repeat model requests or task actions.
+
+For the ordinary OpenRouter route, the host explicitly records that its
+request-owned transport observes every dispatch. A finished request rejected
+by FCC's admission cooldown before any dispatch can then close locally without
+inventing a remote response. Routes without this observation guarantee remain
+unknown; dispatched requests still need all owned resources to close. Local
+closure never claims provider-side cancellation or remote completion.
+
+Runner receipts preserve the result before a cleanup failure overrides it,
+along with the specific inspection or seal error. A successful worker report
+cannot override unverified cleanup. Historical receipts may lack that detail;
+do not infer that an old generic error was a transient timeout.
+
 ## Run, inspect, pause and resume
 
 Replace `SCHEDULE_ID` with the ID returned by `create`.
@@ -132,6 +152,7 @@ python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules list
 python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules run SCHEDULE_ID
 python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules status SCHEDULE_ID
 python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules runs --limit 20
+python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules inspect OCCURRENCE_ID
 python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules pause SCHEDULE_ID
 python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules resume SCHEDULE_ID
 ```
@@ -141,6 +162,10 @@ bypass a pending retry delay. `tick` executes at most one due attempt. Progress
 shows the job, attempt, requested route and outcome; the final JSON retains
 input digests, runner IDs, requested versus observed routing and failure reasons.
 An exhausted or uncertain job cannot be resumed as if nothing happened.
+`inspect OCCURRENCE_ID` reads that exact retained occurrence and its attempts,
+even after the schedule advances. It does not dispatch work or reconcile the
+result. Use it for an alert's occurrence ID rather than assuming that the
+schedule's latest run is the incident being investigated.
 
 ## Install a timer and connect Telegram
 
@@ -193,6 +218,8 @@ active work and inspect all uncertain writes. Finish or explicitly retire pendin
 `retry_wait` occurrences before replacing the runtime; an input snapshot does
 not pin every executable across an upgrade. Keep the schedule database, input
 snapshots, runner receipts and Telegram outbox together in the private backup.
+Include the `review-alerts` journal and delivery cursor so a restore preserves
+reserved notice text and suppression decisions.
 Do not copy a live SQLite database as a complete backup. Changing the install
 path requires uninstall/reinstall of the timer; do not overwrite a conflicting
 existing unit.
@@ -237,6 +264,11 @@ unchanged. Resume enables a **new occurrence**, not replay of the old one. Finit
 `max_runs` limits still apply. Reusing the same evidence is idempotent; replacement
 evidence is rejected. This command cannot reconcile GitHub writes or Telegram
 delivery, which require their own exact remote-state checks.
+
+An upgrade does not reconcile old uncertain occurrences or resume their jobs.
+An expired occurrence deadline is not renewed. Preserve unrelated paused jobs
+and the prior enablement of other schedules during maintenance; reconcile only
+the inspected model occurrences whose local stop evidence is established.
 
 ## One recurring model review per repository
 
@@ -371,14 +403,33 @@ unrelated successful runs are not included. Completion freezes the text in
 `host_github_alert_text` with `host_github_alert_version`; delivery retries reuse
 those bytes instead of rendering a different message for the same outbox key.
 
-Factory review execution failures are separate operational incidents. Their
-`host_notification` version 2 policy, `inventory_owned_review`, records the state
-and host reason. The first incident or a changed reason notifies; consecutive
-identical failures stay quiet, including after a restart. A successful review
-clears that incident baseline. The notice identifies the review problem and
-links to the repository; it does not label the repository's code as defective.
-Executor-supplied notification fields are discarded. Arbitrary manually created
-model tasks retain their existing completion policy.
+Factory review execution failures are separate operational incidents. New
+`host_notification` version 3 records use the `inventory_owned_review` policy and
+retain the host reason, attempts used and allowed, final-attempt reason, retry
+state and recognized cleanup detail. A notice explains whether review retries
+are paused or finished, gives the next recovery step and includes an exact local
+`inspect OCCURRENCE_ID` command. It describes a review execution problem, not a
+verified defect in repository code. Raw worker prose and private diagnostics
+are not forwarded. Executor-supplied notification fields are discarded.
+
+Intermediate attempts and successful factory reviews stay quiet. A closed
+read-only failure can therefore advance through its configured model chain
+without sending a notice for each attempt. The first terminal incident or a
+changed host reason or recognized cleanup subtype can notify; consecutive
+identical failures for that schedule stay quiet, including after a restart.
+Historical version 2 decisions retain their original state/reason comparison.
+A successful review clears that
+schedule's incident baseline.
+
+Recognized worker/connection stop failures also share a one-hour notice window
+across repositories when their host reason and recognized cleanup subtype match.
+The first eligible occurrence supplies the representative notice; every
+occurrence remains in local history. Different or unrecognized reasons are not
+combined. Matching codes do not establish a shared root cause. This grouping
+does not suppress GitHub inventory findings or change retry eligibility. See
+[review incident delivery](TELEGRAM.md#review-incident-delivery) for the durable
+reservation and recovery behavior. Arbitrary manually created model tasks
+retain their existing completion policy.
 
 Suppressed completions still advance the durable delivery cursor. The policy
 applies to new completions. Historical results and already queued outbox text
