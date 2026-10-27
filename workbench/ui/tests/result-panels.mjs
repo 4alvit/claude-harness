@@ -41,7 +41,7 @@ async function fixture(t, setup = {}) {
   const jobs = setup.jobs || ['a', 'b', 'running', 'uncertain'].map((id) => ({ id: `job-${id}`, project_id: 'workspace', provider_id: 'fcc',
     task: `Task ${id.toUpperCase()}`, status: ['running', 'uncertain'].includes(id) ? id : 'completed',
     output: `RAW-${id.toUpperCase()}`, created_at: '2026-10-09T12:00:00Z', exit_code: 0 }));
-  const state = { authenticated: true, failResult: false, failArtifact: false, failDetail: false, failState: false, statePayload: null, jobs, requests, held, errors, mutations,
+  const state = { authenticated: true, cancelledStateReads: 0, failResult: false, failArtifact: false, failDetail: false, failState: false, statePayload: null, jobs, requests, held, errors, mutations,
     projects: setup.projects || [{ id: 'workspace', name: setup.projectName || 'Fixture workspace', path: '/fixture', isolation: 'host' }],
     providers: setup.providers || [{ id: 'fcc', name: 'FCC', available: true, cost_class: 'fixture' }], plans: setup.plans || [],
     comparisons: [], deliveries: [], comparisonRequests: [], failNextComparisonResponse: false };
@@ -102,7 +102,10 @@ async function fixture(t, setup = {}) {
         ? send(response, { error: 'State fixture temporarily unavailable' }, status || 503)
         : send(response, state.statePayload ?? { csrf_token: 'fixture-csrf', projects: state.projects,
           providers: state.providers, jobs, terminals: setup.terminals || [], commands: setup.commands || [], plans: state.plans, environments: [], environment_capability: { available: false } });
-      if (held.has('state')) { held.set('state', complete); return; }
+      if (held.has('state')) {
+        response.once('close', () => { if (!response.writableEnded) state.cancelledStateReads++; });
+        held.set('state', complete); return;
+      }
       return complete();
     }
     if (url.pathname.startsWith('/api/plans/')) {
@@ -708,7 +711,9 @@ test('comparison create retries keep identity after closing and enforce UTF-8 li
 });
 
 test('English stays lean; Russian changes labels without changing evidence or API identities', async (t) => {
-  const f = await fixture(t, { projectName: 'New job', reportSummary: 'Needs review' }), { page } = f;
+  // Locale acceptance is independent of the periodic refresh clock. Keep the
+  // real reload without racing a scheduled fetch against WebKit replacement.
+  const f = await fixture(t, { projectName: 'New job', reportSummary: 'Needs review', clock: true }), { page } = f;
   assert.equal(f.requests.some((name) => /\/ru-[\w-]+\.js$/.test(name)), false);
   await page.locator('.topbar-meta [data-locale-select]').selectOption('ru');
   await page.waitForFunction(() => document.documentElement.lang === 'ru');
@@ -1089,5 +1094,127 @@ test('scheduler integration follows idle, active, retry and visibility cadence',
     })]);
   await settled(previous);
   assert.equal(count(), before + 1, 'visible refreshes immediately');
+  assert.deepEqual(f.mutations, []);
+});
+
+test('page departure aborts pending reads and restored pages resume one fresh poll', async (t) => {
+  const connections = [];
+  const f = await fixture(t, { jobs: [], clock: true,
+    terminals: [{ id: 'terminal-one', project_id: 'workspace', command_id: 'shell', state: 'running' }],
+    commands: [{ id: 'shell', name: 'Shell' }], websocket: (route) => connections.push(route),
+  }), { page } = f;
+  await page.locator('#terminal-status').getByText('Connected · host session', { exact: true }).waitFor();
+  await page.waitForLoadState('networkidle');
+  await page.evaluate(() => {
+    const request = window.fetch;
+    window.departureRead = { aborted: false, settled: false };
+    window.fetch = (path, options) => {
+      if (path !== '/api/state') return request(path, options);
+      options.signal.addEventListener('abort', () => { window.departureRead.aborted = true; }, { once: true });
+      return request(path, options).finally(() => { window.departureRead.settled = true; });
+    };
+  });
+  f.held.set('state', null);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await f.waitForHeld('state');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  connections[0].close();
+  await page.locator('#terminal-status').getByText('Disconnected · retrying', { exact: true }).waitFor();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  assert.equal(await page.evaluate(() => window.departureRead.aborted), true, 'Departure cancels the old document read');
+  await page.waitForFunction(() => window.departureRead.settled);
+  await f.release('state');
+  const reads = f.requests.filter((path) => path === '/api/state').length;
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('online'));
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.clock.runFor(60000);
+  assert.equal(f.requests.filter((path) => path === '/api/state').length, reads, 'Departed document cannot repoll');
+  assert.equal(connections.length, 1, 'Departed document cannot reconnect the terminal');
+  await Promise.all([page.waitForResponse((response) => new URL(response.url()).pathname === '/api/state'),
+    page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))]);
+  await page.locator('#host-status').getByText('Connected to host', { exact: true }).waitFor();
+  assert.equal(f.requests.filter((path) => path === '/api/state').length, reads + 1, 'Restoration performs exactly one fresh read');
+  await page.locator('#terminal-status').getByText('Connected · host session', { exact: true }).waitFor();
+  assert.equal(connections.length, 2, 'Restoration reconnects the existing host terminal once');
+  assert.deepEqual(f.mutations, []);
+});
+
+test('real reload aborts the departing read and the new document observes fresh state', async (t) => {
+  const f = await fixture(t, { jobs: [], clock: true }), { page } = f;
+  await page.waitForLoadState('networkidle');
+  f.held.set('state', null);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await f.waitForHeld('state');
+  const completeOldRead = f.held.get('state'); f.held.delete('state');
+  const reads = f.requests.filter((path) => path === '/api/state').length;
+  f.state.projects[0].name = 'Reloaded workspace';
+  await page.reload(); await page.waitForSelector('#app:not([hidden])');
+  assert.equal(f.state.cancelledStateReads, 1, 'The server observes the old read close before its response is sent');
+  completeOldRead();
+  assert.equal(f.requests.filter((path) => path === '/api/state').length, reads + 1, 'The new document gets a fresh state');
+  assert.equal(await page.locator('#project-name').textContent(), 'Reloaded workspace');
+  assert.deepEqual(f.mutations, []);
+});
+
+test('only the current cancelled navigation resumes polling; same-document navigation stays active', async (t) => {
+  const f = await fixture(t, { jobs: [], clock: true }), { page } = f;
+  await page.waitForLoadState('networkidle');
+  if (!await page.evaluate(() => Boolean(window.navigation))) {
+    const before = f.requests.filter((path) => path === '/api/state').length;
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+    await page.clock.runFor(60000);
+    assert.equal(f.requests.filter((path) => path === '/api/state').length, before);
+    await Promise.all([page.waitForResponse((response) => new URL(response.url()).pathname === '/api/state'),
+      page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))]);
+    assert.equal(f.requests.filter((path) => path === '/api/state').length, before + 1, 'Legacy browser restores through page lifecycle events');
+    return;
+  }
+  const reads = () => f.requests.filter((path) => path === '/api/state').length;
+  let before = reads();
+  await page.evaluate(() => {
+    window.navigationSignals = [];
+    window.testNavigate = (sameDocument = false, downloadRequest = null) => {
+      const controller = new AbortController(), event = new Event('navigate');
+      Object.defineProperties(event, { destination: { value: { sameDocument } }, downloadRequest: { value: downloadRequest }, signal: { value: controller.signal } });
+      window.navigationSignals.push(controller); window.navigation.dispatchEvent(event);
+    };
+    window.testNavigate(); window.testNavigate(); window.navigationSignals[0].abort();
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.clock.runFor(60000);
+  assert.equal(reads(), before, 'Superseded navigation cannot resume polling');
+  await Promise.all([page.waitForResponse((response) => new URL(response.url()).pathname === '/api/state'),
+    page.evaluate(() => window.navigationSignals[1].abort())]);
+  assert.equal(reads(), before + 1, 'Cancelling the current navigation resumes one read');
+  before = reads();
+  await page.evaluate(() => { window.testNavigate(true); window.testNavigate(false, 'fixture.txt'); });
+  await Promise.all([page.waitForResponse((response) => new URL(response.url()).pathname === '/api/state'),
+    page.evaluate(() => window.dispatchEvent(new Event('online')))]);
+  assert.equal(reads(), before + 1, 'Same-document and download navigations do not suspend observations');
+  before = reads();
+  let releaseAccess, accessArrived;
+  const accessGate = new Promise((resolve) => { releaseAccess = resolve; });
+  const accessStarted = new Promise((resolve) => { accessArrived = resolve; });
+  await page.route('**/api/access', async (route) => { accessArrived(); await accessGate; await route.continue(); });
+  await page.locator('#open-access').click(); await accessStarted;
+  await Promise.all([page.waitForResponse((response) => new URL(response.url()).pathname === '/api/state'),
+    page.evaluate(() => { window.testNavigate(); window.navigationSignals.at(-1).abort(); })]);
+  const accessResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/access');
+  releaseAccess(); await (await accessResponse).finished();
+  await page.locator('#access-content:not([hidden])').waitFor();
+  assert.equal(await page.locator('#access-error').isVisible(), false, 'Panel read survives navigation cancellation without a false timeout');
+  assert.equal(reads(), before + 1);
+  before = reads();
+  const originalURL = page.url();
+  await Promise.all([page.waitForResponse((response) => new URL(response.url()).pathname === '/api/state'),
+    page.evaluate(() => {
+      window.navigation.addEventListener('navigate', (event) => event.preventDefault(), { once: true });
+      const navigation = window.navigation.navigate('/?cancelled-navigation');
+      navigation.committed.catch(() => {}); navigation.finished.catch(() => {});
+    })]);
+  assert.equal(page.url(), originalURL, 'A real cancelled navigation keeps the existing document');
+  assert.equal(reads(), before + 1, 'A real navigation cancellation resumes observations');
   assert.deepEqual(f.mutations, []);
 });

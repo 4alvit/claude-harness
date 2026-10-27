@@ -22,7 +22,8 @@ let selectedPlan = null, planGeneration = 0, planDetailBusy = false, planActionB
 let fileEnvironmentId = null;
 let attentionPage = 0, attentionProject = null;
 let authGeneration = 0, accessGeneration = 0, accessData = null, accessLoading = false, accessActionBusy = false, accessConfirmation = null;
-let stateRefreshTimer = null, stateRefreshFailures = 0;
+let stateRefreshTimer = null, stateRefreshFailures = 0, pageActive = true, departingNavigation = null;
+const pendingStateReads = new Set();
 let hostObservationGeneration = 0, hostConnected = false;
 const environmentActions = new Set();
 const selectedTerminals = new Map();
@@ -165,7 +166,11 @@ function changed(key, value) {
 }
 async function api(path, options = {}) {
   const generation = authGeneration, { responseType, ...requestOptions } = options;
-  const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), 20000);
+  const stateRead = path === '/api/state' && (options.method || 'GET').toUpperCase() === 'GET';
+  if (stateRead && !pageActive) throw new DOMException('Page is leaving', 'AbortError');
+  const controller = new AbortController();
+  if (stateRead) pendingStateReads.add(controller);
+  const timeout = setTimeout(() => controller.abort(), 20000);
   try {
     const headers = { Accept: 'application/json', ...options.headers };
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';
@@ -185,7 +190,7 @@ async function api(path, options = {}) {
     if (error.name === 'AbortError') throw new Error(t('The host did not respond in time. The action may still have reached it. Refresh before trying again.'));
     if (error instanceof TypeError) throw new Error(t('Cannot reach the host. Check your connection; an action may still have reached it.'));
     throw error;
-  } finally { clearTimeout(timeout); }
+  } finally { clearTimeout(timeout); pendingStateReads.delete(controller); }
 }
 function connectionHealth(connected) {
   hostConnected = connected;
@@ -212,6 +217,7 @@ function showLogin(message = '') {
 }
 async function refreshState() {
   clearTimeout(stateRefreshTimer);
+  if (!pageActive) return;
   if (refreshing) { refreshAgain = true; return; } refreshing = true;
   const generation = authGeneration, observationGeneration = hostObservationGeneration;
   try {
@@ -251,6 +257,7 @@ async function refreshState() {
 }
 function scheduleStateRefresh() {
   clearTimeout(stateRefreshTimer);
+  if (!pageActive) return;
   const delay = stateRefreshDelay({ authenticated, visible: document.visibilityState === 'visible',
     failures: stateRefreshFailures, inspecting: $('job-detail-dialog').open || $('plan-detail-dialog').open, state });
   if (delay !== null) stateRefreshTimer = setTimeout(refreshState, delay);
@@ -497,7 +504,7 @@ function createTerminal() {
   terminalObserver = new ResizeObserver(() => requestAnimationFrame(fitTerminal)); terminalObserver.observe($('terminal-mount')); requestAnimationFrame(fitTerminal); connectTerminal();
 }
 function connectTerminal() {
-  if (!terminal || !activeTerminal || !authenticated) return;
+  if (!pageActive || !terminal || !activeTerminal || !authenticated) return;
   if (stoppedTerminalStates.has(activeTerminal.state)) { setTerminalStatus('Session ended', 'muted'); return; }
   if (!navigator.onLine) { setTerminalStatus('Offline · waiting to reconnect', 'amber'); return; }
   clearTimeout(reconnectTimer); const generation = ++terminalGeneration; socket?.close(); terminal.reset();
@@ -522,7 +529,7 @@ function connectTerminal() {
     terminal.write(event.data);
   });
   connection.addEventListener('close', (event) => {
-    if (generation !== terminalGeneration || !activeTerminal) return;
+    if (!pageActive || generation !== terminalGeneration || !activeTerminal) return;
     if (stoppedTerminalStates.has(activeTerminal.state)) { setTerminalStatus('Session ended', 'muted'); $('terminal-overlay').hidden = true; return; }
     setTerminalStatus('Disconnected · retrying', 'amber'); setTerminalOverlay('Connection interrupted. Your session may still be running on the host.'); $('terminal-overlay').hidden = false;
     if ([1008, 4401, 4403].includes(event.code)) refreshState(); retryCount += 1; reconnectTimer = setTimeout(connectTerminal, Math.min(30000, 1000 * 2 ** Math.min(retryCount - 1, 5)));
@@ -849,9 +856,29 @@ for (const action of ['run', 'cancel', 'accept']) $(`plan-${action}`).addEventLi
   } catch (error) { if (currentPlanView(id, generation, auth)) formError('plan-detail-error', error); }
   finally { if (currentPlanView(id, generation, auth)) { planActionBusy = false; for (const name of ['run', 'cancel', 'accept']) $(`plan-${name}`).disabled = false; } }
 });
+function suspendPage() {
+  if (!pageActive) return;
+  pageActive = false; hostObservationGeneration++; refreshAgain = false;
+  clearTimeout(stateRefreshTimer); clearTimeout(reconnectTimer); reconnectTimer = null;
+  // Cancel owned polling only; panel reads and submitted host actions may finish.
+  for (const controller of pendingStateReads) controller.abort();
+}
+function resumePage() {
+  departingNavigation = null; pageActive = true; refreshState();
+  if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal();
+}
+window.navigation?.addEventListener('navigate', (event) => {
+  if (event.destination.sameDocument || event.downloadRequest != null) return;
+  departingNavigation = event; suspendPage();
+  event.signal.addEventListener('abort', () => queueMicrotask(() => {
+    // A cancelled navigation may resume this document; a superseding one may not.
+    if (departingNavigation === event) resumePage();
+  }), { once: true });
+});
+window.addEventListener('pagehide', () => { departingNavigation = null; suspendPage(); });
 window.addEventListener('online', () => { refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); });
 window.addEventListener('offline', () => { hostObservationGeneration++; connectionHealth(false); jobPanel?.markUnavailable(); setTerminalStatus('Offline · waiting to reconnect', 'amber'); });
-window.addEventListener('pageshow', (event) => { if (event.persisted) { refreshState(); if (terminal) connectTerminal(); } });
+window.addEventListener('pageshow', (event) => { if (event.persisted) resumePage(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && authenticated) { refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); fitTerminal(); } else clearTimeout(stateRefreshTimer); });
 window.visualViewport?.addEventListener('resize', fitTerminal); window.addEventListener('resize', fitTerminal);
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape') setSidebar(false); });
