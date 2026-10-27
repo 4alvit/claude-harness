@@ -6,6 +6,20 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — inventory completion and recovery
+
+- Close the scheduler's unfinished selection cursor before executing a task.
+  This prevents a read-only inventory selected ahead of a review backlog from
+  blocking its own completion transaction with `database is locked`.
+- Add operator-only `reconcile-github-readonly` for the latest stopped uncertain
+  inventory. Require private stop evidence, an idle execution lease and all
+  mutation permissions disabled. Preserve the original uncertain outcome and
+  require explicit resume for a new occurrence.
+- Send one durable source-health notice instead of a second generic completion
+  notice for that exact source failure. Preserve concrete GitHub findings,
+  social events and historical notification decisions. Explain read-only
+  collection failures without implying that a GitHub write occurred.
+
 ## Unreleased — historical coordinator result compatibility
 
 - Return retained results whose legacy request lacks `selected_model`, reporting

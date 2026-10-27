@@ -1,5 +1,46 @@
 # Validation records
 
+## 2026-10-27 — inventory completion lock and explicit read-only recovery
+
+After PR #62 was installed, a read-only collection retained all 112 repository
+observations and 54 scanning observations, with no collection errors or actions.
+The scheduler nevertheless failed to commit its result with
+`sqlite3.OperationalError: database is locked`; interrupted-attempt recovery
+correctly left that occurrence uncertain and deferred dependent model reviews.
+The published pair is collection evidence, not a successful scheduler receipt.
+
+A real SQLite regression reproduced the cause without GitHub requests: selecting
+an inventory first from a due review backlog left the selection cursor open
+across execution. Its read lock survived connection closure and blocked the
+completion transaction on a second connection. Three tests failed before the
+fix and passed after explicitly closing the cursor, including concurrent
+operator pause preservation. No production timeout or lease was weakened.
+
+The live failure also produced a source-health notice and a redundant generic
+completion notice for each configured recipient. Fourteen offline regressions
+cover exact-source suppression after durable handoff, retry after enqueue or
+cursor failure, preserved CI/action/social findings, legacy results, unrelated
+schedules and rejected forged metadata. Historical delivery records remain
+unchanged. Seventeen recovery tests cover explicit read-only reconciliation,
+every forbidden mutation flag, immutable policy validation, ownership, lease
+and active-work guards, private evidence, idempotence, preserved history and
+finite run limits. Two retained disabled retry-wait jobs in the live store
+revealed an overly broad active-reference guard. Recovery now preserves valid
+dormant references while rejecting enabled, missing, mismatched or foreign
+occurrences. Recovery itself performs no network call or task dispatch.
+
+The combined scheduler, GitHub, review and Telegram regression set passed
+**335 tests in 9.513 seconds** on native Python 3.14 with external network
+connections disabled. A subsequent independent review found that a source
+notice for occurrence A could suppress occurrence B without an intervening
+healthy tick. Two additional regressions reproduced that gap; explicit durable
+occurrence bindings fixed it while preserving legacy notice bytes and delivery
+history. The earlier review record was retained with a correction. After both
+refinements the same combined regression set passed **340 tests in 9.078
+seconds**. Architecture checks, 44 structure/release tests and validation of
+154 Markdown files also passed. These local checks do not claim that the
+follow-up is installed or that a new live collection has completed.
+
 ## 2026-10-27 — independent cron audit and source-health regression checks
 
 The manual metadata audit covered 108 active repositories across the four

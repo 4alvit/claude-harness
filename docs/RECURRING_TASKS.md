@@ -274,6 +274,44 @@ An expired occurrence deadline is not renewed. Preserve unrelated paused jobs
 and the prior enablement of other schedules during maintenance; reconcile only
 the inspected model occurrences whose local stop evidence is established.
 
+## Reconcile a stopped read-only inventory
+
+An inventory may finish collecting and still fail to commit its scheduler
+result. A published snapshot/report pair does not turn an uncertain occurrence
+into a successful one. Preserve both the pair and the original run evidence.
+
+For a `github-maintenance` schedule whose immutable specification has
+`apply_renovate`, `auto_review_pins` and `cleanup_merged_branches` all disabled,
+an operator can unblock future collection after verifying that the collector
+and its owned `gh`/`git` children have stopped. Stop the timer first and record
+the exact schedule, occurrence, process checks, timestamps and retained evidence
+in a private UTF-8 file (mode `600`, at most 8 KiB, without credentials).
+This collector-only recovery does not require stopping an unrelated model proxy.
+
+```bash
+python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules \
+  reconcile-github-readonly SCHEDULE_ID --occurrence OCCURRENCE_ID \
+  --evidence-file /ABSOLUTE/PRIVATE/collector-stop-verification.txt \
+  --acknowledge-workers-stopped
+# After correcting the cause, explicitly enable a new collection:
+python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules resume SCHEDULE_ID
+```
+
+The acknowledgement is an operator attestation of stopped collectors, not
+automatic process discovery or proof of remote request completion.
+The command validates the immutable task policy, exact latest uncertain
+occurrence and ownership, idle global execution lease and absence of active
+schedule work. It appends a receipt containing the evidence digest, OS user and
+time, leaves the schedule disabled, and preserves original run/attempt results
+and completion order. Matching repeated evidence is idempotent; replacement
+evidence is rejected. An exhausted finite `max_runs` budget remains exhausted.
+Unrelated disabled `retry_wait` jobs may retain references to their own
+`retry_wait` occurrences; those dormant records are preserved. Enabled retries,
+running work and inconsistent occurrence references block recovery.
+Resume permits a new occurrence; it neither accepts nor replays the old result.
+This path rejects every schedule with GitHub mutation permissions and cannot
+reconcile Telegram delivery or model work.
+
 ## One recurring model review per repository
 
 The optional host job factory `bin/harness-project-reviews` reads a completed
@@ -361,6 +399,14 @@ This guard is enforced by the service using `--project-reviews-config`.
 Directly running a retained review without that configuration is an operator
 action on a historical input; it does not refresh GitHub or prove present health.
 See [manual audit and recovery](CRON_AUDIT.md) before retrying a stopped source.
+
+For newly finalized failures, a generic completion notice for the exact latest
+source occurrence is suppressed only after its source-health notice has been
+durably handed to the Telegram outbox. Concrete GitHub findings and social
+events still retain their own notifications. Existing frozen results and outbox
+entries are not reinterpreted or resent. The source notice identifies a
+read-only collection and gives the exact local occurrence-inspection command
+when available; it does not claim a remote write merely because a run stopped.
 
 `triage-v3` adds fixed collection/expiry dates and distinguishes scanning that was
 not requested from scanning whose result could not be established. Each bounded

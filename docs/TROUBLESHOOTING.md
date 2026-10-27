@@ -1347,11 +1347,25 @@ the configured `max_inventory_age_seconds`; inspect `observed_repositories`,
 The recurring service now defers dependent reviews when the source is stopped
 or its evidence is expired/unpaired. It emits one source incident instead of
 per-repository warnings. Restoring the source does not override an operator's
-manual pause of a review. A source that is `uncertain` may have made a remote
-write: inspect its action journal and exact GitHub PR/revision before planning
-new work. Do not edit SQLite history, mark an unknown write successful or use
-the model-only reconciliation command on a GitHub maintenance occurrence.
+manual pause of a review. If the uncertain source permits mutations, inspect
+its action journal and exact GitHub PR/revision before planning new work.
+For an immutable read-only source, verify collector and child-process closure,
+correct the failure and use
+[read-only inventory reconciliation](RECURRING_TASKS.md#reconcile-a-stopped-read-only-inventory).
+Do not edit SQLite history, mark an unknown result successful or use the
+model-only reconciliation command on a GitHub maintenance occurrence.
 See the [audit procedure](CRON_AUDIT.md) for independent observation and repair.
+
+### Inventory completed but the scheduler reports `database is locked`
+
+Retain the traceback and paired inventory files before retrying. A scheduler
+selection cursor that stopped early on a high-priority inventory could retain
+a SQLite read lock across execution, then block the completion commit on a
+second connection. The fix closes that cursor before execution; increasing
+SQLite timeouts does not repair this self-lock. Upgrade through the normal
+drained installation procedure, then inspect and reconcile only the verified
+stopped read-only occurrence. The old occurrence remains uncertain. If its
+immutable policy allowed writes, this recovery command must reject it.
 
 ## Visual assets and optional cloud jobs
 
