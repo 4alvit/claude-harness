@@ -8,7 +8,7 @@ cd "$task_root"
 exec "$task_python" -m unittest "$@" \
   test_native_install test_native_runner test_native_coordinator test_native_coordinator_runtime \
   test_native_catalog test_native_recovery test_worker_config test_artifact_runtime \
-  test_coordinator_maintenance test_runtime_identity test_mcp_client \
+  test_coordinator_maintenance test_coordinator_legacy_result test_runtime_identity test_mcp_client \
   test_repository_research test_learning_review test_skills test_coordinator_campaigns \
   test_coordinator_experiments test_experiment_boundaries test_coordinator_experiment_cli test_strategy_fixture \
   test_local_model_policy test_local_model_runtime test_local_model_lifecycle test_local_model_import test_local_fcc_registration \

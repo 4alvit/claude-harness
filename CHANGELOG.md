@@ -6,6 +6,13 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — historical coordinator result compatibility
+
+- Return retained results whose legacy request lacks `selected_model`, reporting
+  that provenance as `null` (unknown). Preserve original request bytes and
+  fingerprints without rewriting history, inferring a model or replaying work;
+  execution-time model validation remains strict.
+
 ## Unreleased — CI qualification isolation
 
 - Separate test concurrency by workflow, event and ref so scheduled runs cannot
