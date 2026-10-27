@@ -138,10 +138,37 @@ admission changes, test both initial and continued requests and the actual FCC
 projection; byte heuristics must never be described as exact token counts.
 
 The current [CI workflow](../.github/workflows/tests.yml) runs for pull requests,
-pushes to `main`, and manual dispatch. Documentation-only PR updates still run
-its checks. Private self-hosted routing requires a same-repository PR head;
+pushes to `main`, manual dispatch and its weekly schedule. Documentation-only PR
+updates still run its checks. Private self-hosted routing requires a same-repository PR head;
 fork pull requests use GitHub-hosted isolation. No package-publish or release
 workflow is installed.
+
+### CI concurrency and qualification
+
+Test runs have separate concurrency groups for each workflow, event and ref.
+A scheduled run therefore cannot replace active or pending push/manual
+qualification. New revisions of the same pull request still cancel its
+superseded run. Push, manual and scheduled events do not cancel an already
+running run in their group.
+
+The default queue still permits only one pending run per group: another run of
+the **same event and ref** replaces its older pending run. This includes repeated
+manual requests. Setting `cancel-in-progress: false` without separating groups
+would protect running work but still let a schedule replace pending
+qualification. Event separation does not provide cross-event priority or
+increase private runner capacity. See [GitHub concurrency behavior](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
+
+The offline [concurrency regression](../tests/test_ci_concurrency.py) reads the
+actual workflow scalars and exercises running/pending admission, event isolation
+and PR supersession. Its expression evaluator deliberately supports only this
+small syntax subset and rejects unsupported changes; use `actionlint` to check
+the full YAML. These fixtures do not constitute live GitHub scheduling acceptance.
+
+Rerunning a historical workflow uses its original event SHA/ref and therefore
+does not pick up this fix from a newer branch revision. Qualify the changed
+policy with a new run from the reviewed revision after the infrastructure
+handoff; do not assume another attempt of the cancelled old run is fixed.
+See [GitHub rerun behavior](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs).
 
 ### Private CI runner contract
 

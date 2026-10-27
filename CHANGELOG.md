@@ -6,6 +6,15 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — CI qualification isolation
+
+- Separate test concurrency by workflow, event and ref so scheduled runs cannot
+  cancel active or pending push/manual qualification. Continue cancelling
+  superseded runs of the same pull request; other events do not preempt running
+  work. Same-event queues still retain only the latest pending run.
+- Add offline admission regressions against the actual workflow scalars and
+  document that reruns of older revisions retain their original workflow policy.
+
 ## Unreleased — dated GitHub reviews and source health
 
 - Defer dependent model reviews when inventory is stopped, expired, missing or

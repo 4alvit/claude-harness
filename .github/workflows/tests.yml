@@ -15,8 +15,9 @@ env:
   PYTHONNOUSERSITE: '1'
 
 concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Scheduled checks must not replace active or pending qualification runs.
+  group: tests-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   native-core:
