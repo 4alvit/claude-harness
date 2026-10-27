@@ -57,7 +57,9 @@ class MediaJobsTests(unittest.TestCase):
         self.cli.write_text("#!" + sys.executable + "\n" + STUB)
         self.cli.chmod(0o700)
         self.config()
-        self.store = JobStore(self.root, "demo", timeout=2)
+        # Allow bounded Python startup on a busy host; deadline tests set their
+        # own short timeout explicitly.
+        self.store = JobStore(self.root, "demo", timeout=10)
 
     def tearDown(self):
         self.temporary.cleanup()

@@ -1,5 +1,109 @@
 # Validation records
 
+## 2026-10-27 — independent cron audit and source-health regression checks
+
+The manual metadata audit covered 108 active repositories across the four
+configured owners, 84 open pull requests and 43 open issues. It was supplemented
+by selected source and failed-job log reviews, not a complete source audit.
+Two empty personal repositories had no default-branch commit. Scanning was
+available for 54 of the 60 Venus/HA repositories. Tool-specific source triage
+distinguished policy/test findings from confirmed defects and existing fixes.
+
+The broad inventory schedule was disabled and uncertain while its dependent
+reviews reread the October 25 snapshot. The sole retained historical write was
+independently confirmed merged at its recorded PR head. Its uncertain scheduler
+handoff was preserved, rather than reclassified as a successful occurrence.
+
+Combined targeted checks passed 90 tests after source-health, notification
+ownership and selected-FCC preparation changes. Cases include a running source
+becoming uncertain before selection, corrupt snapshot/report containers, manual
+pause preservation, durable notice handoff, quiet recovery, action-only delivery
+and independent GitHub/native progress when FCC preparation fails. Fixtures use
+synthetic transports and do not send Telegram messages.
+
+An initial native pass covered 1,263 tests with nine optional skips. After the
+additional guards, the first 1,290-test native run had three errors during the
+unchanged Higgsfield fixture's initial `version` probe, before the tested
+expiry/credit assertions. The two-second fixture startup budget expired under
+host load. Only that normal fixture budget changed to ten seconds; explicit
+0.2-second deadline tests, clock-based expiry cases and every assertion remain
+unchanged. All 26 Higgsfield fixtures then passed with Python 3.14 and the offline
+guard in 12.587 seconds. Production timeouts did not change. The failing log is
+retained; the focused pass alone is not a claim that the full native run passed.
+
+The full local suite subsequently passed **2,751 tests with nine optional skips**
+in 681.679 seconds using the reviewed FCC runtime and Claude CLI 2.1.267.
+All 72 recorded runtime source hashes stayed unchanged during that run. The
+separate native recheck then passed **1,290 tests with nine optional skips** in
+180.485 seconds on Python 3.14.7 without FCC installed in that interpreter.
+
+The first separate real read-only Harness collection retained 106 of 108
+repository observations and all 54 requested scanning observations, with two
+repository request errors. Fresh requests and the exact collector path later
+succeeded for both repositories; the original generic errors do not establish
+a specific network cause. Their partial snapshot/report pair remains retained.
+One subsequent full collection succeeded: all 108 repositories and 54 scanning
+targets were observed, with zero collection errors. The observation timestamp
+was retained rather than replaced by the collection's completion time. Its 258
+workflow change events were compared with the prior snapshot; none had an
+unchanged workflow signal, confirming that new descriptive fields alone did
+not cause these events.
+
+Three live `north` reviews used that fixed partial pair: all three selected
+repositories were freshly observed and neither request error affected them.
+Inputs were 5,466, 7,533 and 7,245 bytes; the v3 prompt was 1,634 bytes. Each
+completed on its first attempt, in 21.323, 25.499 and 32.158 seconds respectively,
+with verified full input reads and local worker/stream closure. No retry or
+fallback was used and all three host notification decisions remained false.
+Local closure does not establish upstream provider identity or remote execution
+completion. The collector for this pair started before scanner-context fields
+were added, so missing tool/ref/commit values remain missing in this evidence.
+
+Semantic review did **not** grant autonomous acceptance: the quiet repository
+still received generic monitoring advice and a synthesized actions-page URL;
+the second report over-advised intervention on an open PR/pending CI; the third
+called a medium-severity finding critical. The numerical observations and input
+reads do not excuse those narrative defects. Host-owned delivery policy kept
+these drafts local. Future comparisons must preserve these reports and check
+severity labels, exact supplied URLs and the need for intervention separately.
+
+A second two-repository comparison used the completed collection with actual
+scanner/revision context and the same prompt. Both first attempts completed
+(39.507 and 44.432 seconds), read all 17,150 input bytes and remained quiet.
+The medium-to-critical inflation did not recur, but severity was omitted and
+generic monitoring plus an invented overview URL remained. Other fleet metadata
+also changed between snapshots; this is not a controlled causal comparison.
+The final prompt therefore explicitly preserves reported severity, disallows
+invented/generalized URLs and omits generic monitoring when no intervention is
+supported. This wording-only change followed the full/native test runs above;
+its separate regression and live comparison results are recorded independently.
+
+After updating the existing wording assertion, all **136 targeted regressions**
+passed in 2.386 seconds. The final prompt is 1,772 UTF-8 bytes. Two fixed-input
+live comparisons with that prompt completed on their first attempts in 33.937
+and 18.888 seconds. Both still failed semantic acceptance: the quiet repository
+received unsupported Scorecard/engagement advice, and the other report called
+retained medium-severity findings high severity and omitted concrete URLs.
+All seven live pilot runs verified input reads and local closure, and all seven
+remained silent for automatic delivery. None received autonomous semantic
+acceptance. No additional sampling was used to hide these failures. This audit
+supports the host-owned delivery boundary; it does not establish that prompt
+wording can make this model an autonomous reviewer or repair approver.
+
+A final static inspection found no contract requiring invented next actions:
+`next_action` is optional and the captured instructions allow its omission.
+It did find blanket wording that treated every false observation flag as
+unknown. The appended task guidance and evidence warning now distinguish
+`code_scanning_requested=false` (outside scope) from false/null freshness flags
+(freshness unconfirmed). All **174 related regressions** passed in 4.855 seconds.
+No new live sampling followed this wording correction, and the seven retained
+semantic failures remain failures.
+
+Documentation validation checked 154 Markdown files without issues; selected
+architecture boundaries passed. The updated recurring-maintenance SVG was
+rendered and visually checked. Operator documentation and diagrams do not enter
+the default worker context or add JavaScript to the interface bundle.
+
 ## 2026-10-26 — recurring review closure and notification recovery
 
 The four reported review incidents were checked against retained schedule,
