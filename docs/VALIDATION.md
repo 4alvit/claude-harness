@@ -25,6 +25,22 @@ notice bytes; distinct reasons and cooldown expiry remain separately eligible.
 These tests do not send Telegram messages or call a live model. Historical
 uncertainty remains retained, and a successful report is not independent acceptance.
 
+At `b947528c9bd4c659f6b54e52cec6c8099a6b84ba`, the complete local fixture suite
+passed **2,688 tests with nine optional skips** in 654.786 seconds. It used the
+reviewed FCC environment with Pillow 13.0.0 / pypdf 6.21.2 and exercised the
+installed Claude CLI 2.1.267 against synthetic loopback providers. A separate
+Python 3.14.7 environment with no FCC package passed the native lane:
+**1,227 tests with nine optional skips** in 231.209 seconds. Neither run sent
+live Telegram messages or made paid model requests.
+
+A subsequent fixture-only adjustment keeps intermediate recovery probes fast
+but holds the terminal cooldown for 30 seconds, removing a one-second scheduling
+race in the test. The second request deliberately waits longer than the former
+window. All **16 transport tests passed again** in 27.193 seconds. Production
+source was unchanged from the full/native runs above. Remaining optional skips
+cover LibreOffice, installed REA and Serena integrations; they are not claims
+of live acceptance for those integrations.
+
 ## 2026-10-25 — dependency source and installed-runtime audit
 
 A read-only advisory review distinguished repository pins from the selected

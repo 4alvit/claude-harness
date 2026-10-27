@@ -328,8 +328,13 @@ class RealFCCOpenRouterTests(unittest.IsolatedAsyncioTestCase):
                 return pool
             settings = harness_settings(Settings.model_validate({"OPENROUTER_API_KEY": ["synthetic-key"],
                        "PROXY_AUTH_ENABLED": True, "ANTHROPIC_AUTH_TOKEN": "freecc", "MESSAGING_PLATFORM": "none"}))
+            def synthetic_retry_delay(controller, _error, attempt):
+                # Keep intermediate probes fast without racing a one-second
+                # terminal cooldown on a slower CI worker.
+                return 30 if attempt >= controller._max_attempts else 0
             with patch("httpx2._client.AsyncHTTPTransport", side_effect=factory), patch(
-                    "free_claude_code.providers.admission.ProviderAdmissionController._retry_delay", return_value=1):
+                    "free_claude_code.providers.admission.ProviderAdmissionController._retry_delay",
+                    new=synthetic_retry_delay):
                 runtime = functools.partial(temporary_model_runtime.runtime_factory, leases=[],
                                             provider_constructor=owned.create_provider)
                 app = build_inference_app(settings, runtime_factory=runtime)
@@ -344,6 +349,7 @@ class RealFCCOpenRouterTests(unittest.IsolatedAsyncioTestCase):
                         if overload:
                             posts_before = len([r for r in seen if r.method == "POST"])
                             self.assertGreater(posts_before, 0)
+                            await asyncio.sleep(1.1)  # Exceed the former fragile fixture window.
                             again = await client.post("/v1/messages", headers={"authorization": "Bearer freecc",
                                 "x-harness-model": selected["fcc_model"], "x-harness-run-id": run_id,
                                 "x-harness-liveness": nonce}, json={"model": "haiku", "max_tokens": 128,
