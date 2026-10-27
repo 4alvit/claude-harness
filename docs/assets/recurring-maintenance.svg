@@ -1,13 +1,51 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 620" role="img" aria-labelledby="title desc">
-<title id="title">Durable recurring maintenance</title><desc id="desc">A local timer invokes durable schedules. Read-only analysis uses explicit model fallback. A separate GitHub adapter enforces revision and CI gates. Receipts go to an independent Telegram outbox; uncertain work stops.</desc>
-<defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#64748b"/></marker></defs>
-<rect width="1100" height="620" rx="24" fill="#0f172a"/>
-<g font-family="system-ui,sans-serif"><text x="40" y="54" fill="#f8fafc" font-size="28" font-weight="700">Recurring work. Visible attempts. Verified actions.</text><text x="40" y="86" fill="#cbd5e1" font-size="16">Local scheduling · bounded fallback · independent delivery</text>
-<g stroke="#64748b" stroke-width="3" marker-end="url(#arrow)"><path d="M220 196H310"/><path d="M550 176H640"/><path d="M550 214L640 348"/><path d="M840 228V280"/><path d="M760 402V470"/><path d="M640 510H540"/></g>
-<rect x="40" y="144" width="180" height="100" rx="14" fill="#164e63"/><text x="62" y="181" fill="#67e8f9" font-size="20" font-weight="600">Local timer</text><text x="62" y="213" fill="#ecfeff" font-size="15">launchd / systemd</text>
-<rect x="310" y="135" width="240" height="125" rx="14" fill="#312e81"/><text x="330" y="171" fill="#c7d2fe" font-size="20" font-weight="600">Durable schedule</text><text x="330" y="205" fill="#eef2ff" font-size="15">One lease · fixed deadlines</text><text x="330" y="231" fill="#eef2ff" font-size="15">No overlap / catch-up burst</text>
-<rect x="640" y="125" width="400" height="103" rx="14" fill="#134e4a"/><text x="660" y="160" fill="#5eead4" font-size="20" font-weight="600">Read-only model analysis</text><text x="660" y="192" fill="#f0fdfa" font-size="16">Model A → bounded retry → Model B</text><text x="660" y="215" fill="#ccfbf1" font-size="14">Same frozen inputs; existing route policy</text>
-<rect x="640" y="280" width="400" height="122" rx="14" fill="#1e3a8a"/><text x="660" y="315" fill="#93c5fd" font-size="20" font-weight="600">GitHub host checks</text><text x="660" y="345" fill="#eff6ff" font-size="15">Exact bot + pin diff + current revision</text><text x="660" y="371" fill="#eff6ff" font-size="15">CI + reviews → journaled approve / merge</text><text x="660" y="393" fill="#bfdbfe" font-size="13">Model findings never grant write permission</text>
-<rect x="640" y="470" width="400" height="90" rx="14" fill="#713f12"/><text x="660" y="505" fill="#fde68a" font-size="20" font-weight="600">Retained outcomes and receipts</text><text x="660" y="537" fill="#fffbeb" font-size="15">Uncertain execution pauses; inspect original work</text>
-<rect x="260" y="462" width="280" height="104" rx="14" fill="#0c4a6e"/><text x="280" y="497" fill="#7dd3fc" font-size="20" font-weight="600">Telegram outbox</text><text x="280" y="528" fill="#f0f9ff" font-size="15">Deduplicated summaries</text><text x="280" y="551" fill="#bae6fd" font-size="14">Delivery failure ≠ repeat task</text>
-<text x="40" y="602" fill="#94a3b8" font-size="14">All modules run on the host. No extra JavaScript or worker startup context.</text></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 660" role="img" aria-labelledby="title desc">
+<title id="title">Independent observation, guarded reviews and bounded maintenance</title>
+<desc id="desc">The timer schedules read-only inventory independently of writes. Freshness gates model reviews. Observation and action-only notices have separate ownership; successful reviews stay local.</desc>
+<defs><marker id="arrow" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0 0L8 4L0 8" fill="none" stroke="#94a3b8" stroke-width="1.5"/></marker></defs>
+<rect width="1100" height="660" rx="24" fill="#0f172a"/>
+<g font-family="system-ui,sans-serif">
+<text x="36" y="49" fill="#f8fafc" font-size="27" font-weight="700">Fresh evidence first. Independent maintenance.</text>
+<text x="36" y="81" fill="#cbd5e1" font-size="16">One execution lease · bounded attempts · no silent replay of uncertain writes</text>
+<g fill="none" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)">
+<path d="M207 203H261"/>
+<path d="M512 203H561"/>
+<path d="M772 203H821"/>
+<path d="M122 257V402H261"/>
+<path d="M386 277V310H626V363"/>
+<path d="M512 410H561"/>
+<path d="M706 277V363"/>
+</g>
+<rect x="36" y="149" width="171" height="108" rx="14" fill="#164e63"/>
+<text x="54" y="183" fill="#67e8f9" font-size="20" font-weight="600">Local timer</text>
+<text x="54" y="215" fill="#f1f5f9" font-size="14">launchd / systemd</text>
+<text x="54" y="241" fill="#f1f5f9" font-size="14">Durable job state</text>
+<rect x="261" y="134" width="251" height="143" rx="14" fill="#1e3a8a"/>
+<text x="279" y="168" fill="#93c5fd" font-size="20" font-weight="600">GitHub inventory</text>
+<text x="279" y="200" fill="#f1f5f9" font-size="14">Read-only collection</text>
+<text x="279" y="226" fill="#f1f5f9" font-size="14">Dates, CI, issues, scanning</text>
+<text x="279" y="252" fill="#f1f5f9" font-size="14">Owns observation notices</text>
+<rect x="561" y="134" width="211" height="143" rx="14" fill="#713f12"/>
+<text x="579" y="168" fill="#fde68a" font-size="20" font-weight="600">Freshness gate</text>
+<text x="579" y="200" fill="#f1f5f9" font-size="14">Healthy source</text>
+<text x="579" y="226" fill="#f1f5f9" font-size="14">Paired, dated evidence</text>
+<text x="579" y="252" fill="#f1f5f9" font-size="14">Otherwise defer reviews</text>
+<rect x="821" y="134" width="243" height="143" rx="14" fill="#134e4a"/>
+<text x="839" y="168" fill="#5eead4" font-size="20" font-weight="600">Model review</text>
+<text x="839" y="200" fill="#f1f5f9" font-size="14">Bounded triage-v3 input</text>
+<text x="839" y="226" fill="#f1f5f9" font-size="14">Explicit model fallback</text>
+<text x="839" y="252" fill="#f1f5f9" font-size="14">Success stays local</text>
+<rect x="261" y="363" width="251" height="154" rx="14" fill="#312e81"/>
+<text x="279" y="397" fill="#c7d2fe" font-size="20" font-weight="600">Maintenance writes</text>
+<text x="279" y="429" fill="#f1f5f9" font-size="14">Exact bot, diff and revision</text>
+<text x="279" y="455" fill="#f1f5f9" font-size="14">CI + review gates + journal</text>
+<text x="279" y="481" fill="#f1f5f9" font-size="14">Action-only notices</text>
+<rect x="561" y="363" width="276" height="154" rx="14" fill="#0c4a6e"/>
+<text x="579" y="397" fill="#7dd3fc" font-size="20" font-weight="600">Telegram outbox</text>
+<text x="579" y="429" fill="#f1f5f9" font-size="14">Changed actionable facts + links</text>
+<text x="579" y="455" fill="#f1f5f9" font-size="14">Stable keys, separate ownership</text>
+<text x="579" y="481" fill="#f1f5f9" font-size="14">Delivery retry ≠ task replay</text>
+<text x="782" y="340" fill="#fcd34d" font-size="13">One source incident</text>
+<rect x="36" y="555" width="1028" height="63" rx="12" fill="#1e293b"/>
+<text x="56" y="581" fill="#e2e8f0" font-size="15">A stopped mutation job cannot stop independent observation. A model report cannot authorize a write.</text>
+<text x="56" y="605" fill="#94a3b8" font-size="14">Host-side policy and evidence validation · no added JavaScript or broad worker tools</text>
+</g></svg>

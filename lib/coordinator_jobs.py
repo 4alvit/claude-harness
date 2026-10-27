@@ -1316,7 +1316,7 @@ class Store:
                                "execution_timeout": row.get("execution_timeout"),
                                "source_workdir": request["workdir"], "execution_workdir": row["execution_workdir"],
                                "base_commit": request.get("base_commit"), "model": request["model"],
-                               "selected_model": request["selected_model"],
+                               "selected_model": request.get("selected_model"),
                                "backend": request.get("backend", "fcc"), "auth": request.get("auth"),
                                "skills": local_skills.metadata(local_skills.restore(request.get("pinned_skills", []))),
                                "recipe": request.get("recipe_snapshot"),

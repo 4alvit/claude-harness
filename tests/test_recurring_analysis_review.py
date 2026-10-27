@@ -27,6 +27,7 @@ class IndependentAnalysisReview(unittest.TestCase):
         folder.mkdir(parents=True)
         (folder / "snapshot.json").write_text(json.dumps({"repositories": {"fixture/outside": {}},
                                                          "observed_at": "2026-10-24T00:00:00Z"}))
+        (folder / "report.json").write_text(json.dumps({"observed_at": "2026-10-24T00:00:00Z"}))
         with self.assertRaises(ValueError):
             sync_reviews(self.store, self.config)
         self.assertFalse(any(row["kind"] == "model-analysis" for row in self.store.list()))

@@ -87,8 +87,8 @@ def systemd_configs(root, state, python, telegram_config=None, interval=60, proj
     return service.encode(), timer.encode()
 
 
-def call(args, required=True):
-    result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+def call(args, required=True, *, timeout=30):
+    result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
     if required and result.returncode:
         # Do not echo an environment or service body containing private paths/configuration.
         raise ValueError("Service manager failed: " + " ".join(args[:3]))
@@ -229,6 +229,12 @@ def run_outcomes(run):
 
 def social_notices(run):
     """Retain every observed social change across retries, once per occurrence."""
+    result = run.get('result')
+    if (isinstance(result, dict) and result.get('host_task_label_version') == 1
+            and result.get('host_task_label') == 'GitHub maintenance'
+            and result.get('host_github_alert_version') == 1
+            and result.get('host_github_notification_scope') == 'actions_only'):
+        return
     kinds = {"stars_changed", "forks_changed", "new_fork", "new_follower", "follower_removed"}
     seen = set()
     for outcome in run_outcomes(run):
@@ -250,10 +256,10 @@ def social_notices(run):
             yield "schedule:" + run["occurrence_id"] + ":event:" + digest, "GitHub · " + detail[:700]
 
 
-def deliver_completed(store, state, config):
+def deliver_completed(store, state, config, *, source_health=None):
     """Enqueue in completion order, then advance a private durable watermark."""
     from telegram_delivery import TelegramOutbox
-    from recurring_review_alerts import ReviewAlertJournal, grouped_notice, lifecycle_identity
+    from recurring_review_alerts import ReviewAlertJournal, SourceAlertJournal, grouped_notice, lifecycle_identity, source_notice
     lock = os.open(state / "delivery.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -270,6 +276,12 @@ def deliver_completed(store, state, config):
         else:
             sequence = 0
         outbox = TelegramOutbox(state / "telegram", config)
+        if source_health is not None:
+            sources = SourceAlertJournal(state / 'review-alerts')
+            notice = sources.observe(source_health, lambda: source_notice(source_health, ROOT, state))
+            if notice is not None:
+                outbox.enqueue(notice['notice_key'], notice['notice_text'])
+                sources.mark_source_enqueued(notice['notice_key'])
         review_journal = None
         runs = store.list_runs(limit=100, after_sequence=sequence, ascending=True, terminal_only=True)
         for run in runs:
@@ -317,6 +329,28 @@ def deliver_completed(store, state, config):
         os.close(lock)
 
 
+
+def execute_with_fcc_proxy(spec, model, context, *, clock):
+    """Prepare only a selected FCC attempt; no model has started on rejection."""
+    from recurring_tasks import execute_task
+    if spec['kind'] == 'model-analysis' and model['backend'] == 'fcc':
+        try:
+            remaining = context['deadline'] - clock()
+            if remaining <= 0:
+                raise TimeoutError('Attempt deadline before proxy preparation')
+            call([str(ROOT / 'bin/proxy'), 'start'], timeout=min(30, remaining))
+            if clock() >= context['deadline']:
+                raise TimeoutError('Attempt deadline during proxy preparation')
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            result = {'status': 'retryable_failure', 'replay_safe': True,
+                      'reason': 'prelaunch_rejected', 'prelaunch_stage': 'fcc_proxy',
+                      'worker_launch_attempted': False, 'error_type': type(error).__name__}
+            print(json.dumps({'fcc_proxy': 'prelaunch_rejected', 'error_type': result['error_type']}), flush=True)
+            return result
+        print(json.dumps({'fcc_proxy': 'owned_service_started_or_already_running'}), flush=True)
+    return execute_task(spec, model, context)
+
+
 def tick(state, telegram_config=None, project_reviews_config=None, ensure_fcc_proxy=False):
     from recurring_tasks import RecurringStore
     store = RecurringStore(state)
@@ -324,25 +358,39 @@ def tick(state, telegram_config=None, project_reviews_config=None, ensure_fcc_pr
         print(json.dumps(event, ensure_ascii=False), flush=True)
     # Apply pauses and validate the host policy before selecting any work.
     review_error = None
+    review_health = None
     if project_reviews_config:
         from recurring_analysis import sync_reviews
         try:
-            print(json.dumps({"project_reviews": sync_reviews(store, project_reviews_config)}), flush=True)
+            review_health = sync_reviews(store, project_reviews_config)
+            print(json.dumps({"project_reviews": review_health}), flush=True)
         except (ValueError, OSError, KeyError, TypeError) as error:
             review_error = error
-    if ensure_fcc_proxy and not review_error:
+    dispatch_options = {'progress': progress}
+    if ensure_fcc_proxy:
+        dispatch_options['executor'] = lambda spec, model, context: execute_with_fcc_proxy(
+            spec, model, context, clock=store.clock)
+    if review_health and review_health.get('excluded_job_ids'):
+        dispatch_options['excluded_job_ids'] = review_health['excluded_job_ids']
+    result = {"state": "policy_error"} if review_error else store.tick(**dispatch_options)
+    # tick also recovers interrupted attempts before selecting work. Recheck
+    # every result, including idle/busy or an unrelated job, so source recovery
+    # is reflected in this tick's single source-health notice.
+    if not review_error and review_health and review_health.get('source_job_id'):
         try:
-            call([str(ROOT / "bin/proxy"), "start"])
-            print(json.dumps({"fcc_proxy": "owned_service_started_or_already_running"}), flush=True)
-        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            review_health = sync_reviews(store, project_reviews_config)
+            print(json.dumps({'project_reviews': review_health}), flush=True)
+        except (ValueError, OSError, KeyError, TypeError) as error:
             review_error = error
-    result = {"state": "policy_error"} if review_error else store.tick(progress=progress)
     print(json.dumps({"schedule": {key: result.get(key) for key in ("job_id", "state", "next_due")}}, ensure_ascii=False), flush=True)
     if telegram_config:
-        receipts = deliver_completed(store, state, telegram_config)
+        if not review_health or not review_health.get('source_job_id'):
+            receipts = deliver_completed(store, state, telegram_config)
+        else:
+            receipts = deliver_completed(store, state, telegram_config, source_health=review_health)
         print(json.dumps({"telegram": receipts}, ensure_ascii=False), flush=True)
     if review_error:
-        raise ValueError("Schedule policy or proxy preparation failed; pending notifications were processed") from review_error
+        raise ValueError("Schedule policy failed; pending notifications were processed") from review_error
     return result
 
 
@@ -353,7 +401,7 @@ def main():
     parser.add_argument("--telegram-config", type=Path)
     parser.add_argument("--project-reviews-config", type=Path)
     parser.add_argument("--poll-interval", type=int, default=60)
-    parser.add_argument("--ensure-fcc-proxy", action="store_true", help="start the owned cloud proxy before ticks; omit on native-only hosts")
+    parser.add_argument("--ensure-fcc-proxy", action="store_true", help="start the owned cloud proxy before selected FCC attempts; omit on native-only hosts")
     args = parser.parse_args()
     if args.ensure_fcc_proxy and sys.platform != "darwin":
         parser.error("--ensure-fcc-proxy is macOS-only; manage the persistent proxy separately on Linux")
