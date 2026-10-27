@@ -1,5 +1,82 @@
 # Validation records
 
+## 2026-10-27 — browser navigation qualification follow-up
+
+PR #64's first private CI run passed both native Python versions, the fixture
+suite (2,796 tests with 20 optional skips), and the Chromium/Firefox Workbench
+and Chromium extension suites.
+WebKit rejected one language-persistence scenario in its after-hook. Its trace
+recorded a same-origin `/api/state` access-control page error about 13 ms after
+reload began; subsequent document and language assertions passed. The retained
+failure is not reclassified as a pass or an unhandled application promise.
+
+The test reporter lost Node's nested after-hook cause. Two regressions failed
+before bounded cause-chain reporting and all 15 reporter tests passed afterward,
+including a real `t.after` failure that remains rejected. The language fixture
+now controls its unrelated polling clock while preserving its actual reload and
+all page-error assertions. Separate scenarios cover the owned state-read abort,
+no departed-page polling or terminal reconnect, restoration, real reload,
+navigation cancellation/supersession and preservation of an in-flight Access
+panel read. Review caught and corrected an overly broad read cancellation and
+an unguarded terminal reconnect before publication.
+
+Seven scoped scenarios passed on each of Chromium, Firefox and WebKit with the
+existing Playwright 1.64.0 runtime on macOS arm64: 21 browser checks total.
+Twenty-one UI unit tests passed. A virtual build of the original application
+failed the new abort regression; source files were not swapped. The final
+minified app grew by 650 bytes, or 226 bytes gzipped. No packages or browsers
+were installed and no production service was changed for these tests.
+
+WebKit can begin a `page.reload()` replacement before delivering a Navigation
+API event or `pagehide`; the tests do not claim to repair that engine boundary.
+The real reload scenario checks that the owned server sees the old response
+close before sending it and that the new document gets fresh state. A separate
+controlled lifecycle scenario proves the application's AbortSignal behavior.
+Browsers without the Navigation API exercise departure/restoration fallback,
+not invented early-navigation support. These targeted local results do not
+stand in for the pending full Linux CI qualification or local installation.
+
+## 2026-10-27 — inventory completion lock and explicit read-only recovery
+
+After PR #62 was installed, a read-only collection retained all 112 repository
+observations and 54 scanning observations, with no collection errors or actions.
+The scheduler nevertheless failed to commit its result with
+`sqlite3.OperationalError: database is locked`; interrupted-attempt recovery
+correctly left that occurrence uncertain and deferred dependent model reviews.
+The published pair is collection evidence, not a successful scheduler receipt.
+
+A real SQLite regression reproduced the cause without GitHub requests: selecting
+an inventory first from a due review backlog left the selection cursor open
+across execution. Its read lock survived connection closure and blocked the
+completion transaction on a second connection. Three tests failed before the
+fix and passed after explicitly closing the cursor, including concurrent
+operator pause preservation. No production timeout or lease was weakened.
+
+The live failure also produced a source-health notice and a redundant generic
+completion notice for each configured recipient. Fourteen offline regressions
+cover exact-source suppression after durable handoff, retry after enqueue or
+cursor failure, preserved CI/action/social findings, legacy results, unrelated
+schedules and rejected forged metadata. Historical delivery records remain
+unchanged. Seventeen recovery tests cover explicit read-only reconciliation,
+every forbidden mutation flag, immutable policy validation, ownership, lease
+and active-work guards, private evidence, idempotence, preserved history and
+finite run limits. Two retained disabled retry-wait jobs in the live store
+revealed an overly broad active-reference guard. Recovery now preserves valid
+dormant references while rejecting enabled, missing, mismatched or foreign
+occurrences. Recovery itself performs no network call or task dispatch.
+
+The combined scheduler, GitHub, review and Telegram regression set passed
+**335 tests in 9.513 seconds** on native Python 3.14 with external network
+connections disabled. A subsequent independent review found that a source
+notice for occurrence A could suppress occurrence B without an intervening
+healthy tick. Two additional regressions reproduced that gap; explicit durable
+occurrence bindings fixed it while preserving legacy notice bytes and delivery
+history. The earlier review record was retained with a correction. After both
+refinements the same combined regression set passed **340 tests in 9.078
+seconds**. Architecture checks, 44 structure/release tests and validation of
+154 Markdown files also passed. These local checks do not claim that the
+follow-up is installed or that a new live collection has completed.
+
 ## 2026-10-27 — independent cron audit and source-health regression checks
 
 The manual metadata audit covered 108 active repositories across the four

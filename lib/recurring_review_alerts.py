@@ -218,17 +218,25 @@ SOURCE_REASONS = {
 
 def source_notice(health, root, state_dir):
     reason = SOURCE_REASONS[health['reason']]
+    occurrence = health.get('source_occurrence_id')
+    target = (['inspect', occurrence] if isinstance(occurrence, str)
+              and re.fullmatch(r'occurrence-[0-9a-f]{32}', occurrence)
+              else ['status', health['source_job_id']])
     command = shlex.join([str(Path(root) / 'bin/harness-schedule'), '--state-dir',
-                          str(Path(state_dir).absolute()), 'status', health['source_job_id']])
+                          str(Path(state_dir).absolute()), *target])
+    if health.get('source_read_only') is True:
+        recovery = 'This is a read-only inventory source. Inspect the retained collection and local scheduler before retrying.'
+    else:
+        recovery = 'If GitHub mutations were enabled, verify any uncertain write against GitHub before retrying.'
     return ('GitHub inventory needs attention\n' + reason +
             '\nDependent repository reviews are deferred; their results cannot establish current repository health.'
             '\nInspect the source schedule and restore fresh inventory before resuming reviews.'
-            '\nAn uncertain write must be checked against GitHub before retrying.'
+            '\n' + recovery +
             '\nLocal inspection on the scheduler host:\n' + command)
 
 
 class SourceAlertJournal(ReviewAlertJournal):
-    """One frozen notice per source-health change, separate from model incidents."""
+    """Frozen source-health notices, with exact bindings for new stopped runs."""
     def __init__(self, state_dir, *, clock=None):
         super().__init__(state_dir, clock=clock)
         with self._db() as db:
@@ -238,6 +246,16 @@ class SourceAlertJournal(ReviewAlertJournal):
             db.execute('''CREATE TABLE IF NOT EXISTS source_notices (
                 notice_key TEXT PRIMARY KEY, source_id TEXT NOT NULL, reason TEXT NOT NULL,
                 notice_text TEXT NOT NULL, reserved_at REAL NOT NULL, handed_off_at REAL)''')
+            # Bind only newly reserved notices. Legacy bytes and delivery keys
+            # remain untouched and cannot prove ownership of an occurrence.
+            db.execute('''CREATE TABLE IF NOT EXISTS source_notice_occurrences (
+                notice_key TEXT PRIMARY KEY, occurrence_id TEXT NOT NULL)''')
+
+    @staticmethod
+    def _occurrence(health):
+        occurrence = health.get('source_occurrence_id') if isinstance(health, dict) else None
+        return (occurrence if isinstance(occurrence, str)
+                and re.fullmatch(r'occurrence-[0-9a-f]{32}', occurrence) else None)
 
     def observe(self, health, render_notice):
         if not isinstance(health, dict):
@@ -256,6 +274,7 @@ class SourceAlertJournal(ReviewAlertJournal):
                 return None
         else:
             return None
+        occurrence = self._occurrence(health)
         with self._db() as db:
             prior = db.execute('SELECT * FROM source_health WHERE source_id=?', (source,)).fetchone()
             if prior and prior['reason'] == reason:
@@ -263,7 +282,13 @@ class SourceAlertJournal(ReviewAlertJournal):
                     return None
                 row = db.execute('SELECT * FROM source_notices WHERE notice_key=?',
                                  (prior['notice_key'],)).fetchone()
-                return dict(row) if row and row['handed_off_at'] is None else None
+                binding = db.execute('SELECT occurrence_id FROM source_notice_occurrences WHERE notice_key=?',
+                                     (prior['notice_key'],)).fetchone()
+                # Repeated A stays quiet; a distinct, host-bound B gets its own
+                # inspect command even if no healthy tick separated the runs.
+                # Never regenerate a legacy unbound notice merely to bind it.
+                if binding is None or occurrence is None or binding[0] == occurrence:
+                    return dict(row) if row and row['handed_off_at'] is None else None
             generation = prior['generation'] + 1 if prior else 1
             now = self._now()
             key = f'source:{source}:{generation}' if reason else None
@@ -275,6 +300,8 @@ class SourceAlertJournal(ReviewAlertJournal):
                     raise ValueError('Source notice must be bounded plain text')
                 db.execute('INSERT INTO source_notices VALUES(?,?,?,?,?,NULL)',
                            (key, source, reason, text, now))
+                if occurrence is not None:
+                    db.execute('INSERT INTO source_notice_occurrences VALUES(?,?)', (key, occurrence))
             db.execute('''INSERT INTO source_health VALUES(?,?,?,?,?) ON CONFLICT(source_id)
                        DO UPDATE SET reason=excluded.reason,generation=excluded.generation,
                        notice_key=excluded.notice_key,observed_at=excluded.observed_at''',
@@ -288,3 +315,21 @@ class SourceAlertJournal(ReviewAlertJournal):
                 raise ValueError('Source notice was not reserved')
             if row['handed_off_at'] is None:
                 db.execute('UPDATE source_notices SET handed_off_at=? WHERE notice_key=?', (self._now(), key))
+
+    def source_handed_off(self, health):
+        """A completion may defer only to an existing durable source notice."""
+        occurrence = self._occurrence(health)
+        if occurrence is None:
+            return False
+        source, reason = health.get('source_job_id'), health.get('reason')
+        if (not isinstance(source, str) or not re.fullmatch(r'schedule-[0-9a-f]{32}', source)
+                or not isinstance(reason, str) or reason not in SOURCE_REASONS):
+            return False
+        with self._db() as db:
+            row = db.execute('''SELECT n.handed_off_at FROM source_health h
+                JOIN source_notices n ON n.notice_key=h.notice_key
+                JOIN source_notice_occurrences o ON o.notice_key=n.notice_key
+                WHERE h.source_id=? AND h.reason=? AND n.source_id=? AND n.reason=?
+                AND o.occurrence_id=?''',
+                (source, reason, source, reason, occurrence)).fetchone()
+            return row is not None and row['handed_off_at'] is not None
