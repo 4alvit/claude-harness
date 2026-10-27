@@ -160,6 +160,49 @@ test('invalid duration diagnostics cannot add unbounded or misleading timing fie
   }
 });
 
+test('reporter retains bounded nested causes without looping on cyclic errors', async () => {
+  const leaf = new Error('Original fixture cleanup detail');
+  const outer = new Error('failed running after hook', { cause: leaf });
+  const render = async (error) => {
+    const events = [];
+    for await (const line of reporter([{ type: 'test:fail', data: { details: { error } } }])) events.push(JSON.parse(line));
+    return events[0].error;
+  };
+  assert.match(await render(outer), /Original fixture cleanup detail/);
+  leaf.cause = outer;
+  const cyclic = await render(outer);
+  assert.match(cyclic, /cyclic cause/i);
+  assert(cyclic.length <= 8192);
+  let deep = new Error('Beyond retained cause depth');
+  for (let index = 0; index < 20; index++) deep = new Error('x'.repeat(10000), { cause: deep });
+  const bounded = await render(deep);
+  assert(bounded.length <= 8192);
+  assert(!bounded.includes('Beyond retained cause depth'));
+});
+
+test('a real per-test after hook retains its original failure cause and remains rejected', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-hook-cause-'));
+  try {
+    const fixture = path.join(directory, 'fixture.mjs');
+    const reporterPath = fileURLToPath(new URL('./compatibility-reporter.mjs', import.meta.url));
+    fs.writeFileSync(fixture, `import { test } from 'node:test';
+      test('fixture assertion passes', (t) => {
+        t.after(() => { throw new Error('Original per-test teardown failure'); });
+      });`);
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync(process.execPath, ['--test', `--test-reporter=${reporterPath}`, fixture],
+      { encoding: 'utf8', timeout: 10_000, env });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 1, result.stderr);
+    const events = result.stdout.trim().split('\n').map(line => JSON.parse(line));
+    const failure = events.find(event => event.type === 'test:fail');
+    assert.match(failure.error, /failed running after hook/);
+    assert.match(failure.error, /Original per-test teardown failure/);
+    assert.throws(() => completedScenarios(events), /No failed, skipped or todo/);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
 test('the real Node runner emits accepted dynamic plans and rejected after-hook failures', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-browser-reporter-'));
   try {

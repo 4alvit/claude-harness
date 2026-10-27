@@ -256,6 +256,38 @@ def social_notices(run):
             yield "schedule:" + run["occurrence_id"] + ":event:" + digest, "GitHub · " + detail[:700]
 
 
+def source_delivery_context(store, health):
+    """Bind source notices to current host policy and its exact stopped run."""
+    if not isinstance(health, dict):
+        return health
+    health = {key: value for key, value in health.items()
+              if key not in {'source_read_only', 'source_occurrence_id'}}
+    source = health.get('source_job_id')
+    if (not isinstance(source, str) or not re.fullmatch(r'schedule-[0-9a-f]{32}', source)
+            or not isinstance(health.get('state'), str)
+            or health['state'] not in {'source_blocked', 'waiting_for_inventory'}):
+        return health
+    try:
+        status, spec = store.status(source), store.specification(source)
+    except (ValueError, OSError, KeyError, TypeError):
+        return health
+    if (not isinstance(status, dict) or status.get('job_id') != source
+            or not isinstance(spec, dict) or spec.get('kind') != 'github-maintenance'
+            or not isinstance(spec.get('task'), dict)):
+        return health
+    health['source_read_only'] = all(spec['task'].get(flag, False) is False for flag in
+                                   ('apply_renovate', 'auto_review_pins', 'cleanup_merged_branches'))
+    run = status.get('run')
+    occurrence = status.get('last_run')
+    if (status.get('state') in {'uncertain', 'exhausted'}
+            and health.get('reason') == 'source_' + status['state'] and not status.get('active_run')
+            and isinstance(occurrence, str) and re.fullmatch(r'occurrence-[0-9a-f]{32}', occurrence)
+            and isinstance(run, dict) and run.get('occurrence_id') == occurrence
+            and run.get('state') in {'failed', 'uncertain'}):
+        health['source_occurrence_id'] = occurrence
+    return health
+
+
 def deliver_completed(store, state, config, *, source_health=None):
     """Enqueue in completion order, then advance a private durable watermark."""
     from telegram_delivery import TelegramOutbox
@@ -276,12 +308,17 @@ def deliver_completed(store, state, config, *, source_health=None):
         else:
             sequence = 0
         outbox = TelegramOutbox(state / "telegram", config)
+        source_completion = None
         if source_health is not None:
+            source_health = source_delivery_context(store, source_health)
             sources = SourceAlertJournal(state / 'review-alerts')
             notice = sources.observe(source_health, lambda: source_notice(source_health, ROOT, state))
             if notice is not None:
                 outbox.enqueue(notice['notice_key'], notice['notice_text'])
                 sources.mark_source_enqueued(notice['notice_key'])
+            if (isinstance(source_health, dict) and source_health.get('source_occurrence_id')
+                    and sources.source_handed_off(source_health)):
+                source_completion = (source_health['source_job_id'], source_health['source_occurrence_id'])
         review_journal = None
         runs = store.list_runs(limit=100, after_sequence=sequence, ascending=True, terminal_only=True)
         for run in runs:
@@ -312,7 +349,10 @@ def deliver_completed(store, state, config, *, source_health=None):
                 inventory = (result.get('host_github_alert_version') == 1
                              and result.get('host_task_label_version') == 1
                              and result.get('host_task_label') == 'GitHub maintenance')
-                text = result.get('host_github_alert_text') if inventory else summarize_run(run, state_dir=state)
+                duplicate = (inventory and result.get('host_github_generic_only') is True
+                             and run.get('state') in {'failed', 'uncertain'}
+                             and source_completion == (run.get('job_id'), run.get('occurrence_id')))
+                text = (None if duplicate else result.get('host_github_alert_text')) if inventory else summarize_run(run, state_dir=state)
                 if isinstance(text, str) and text:
                     outbox.enqueue("schedule:" + run["occurrence_id"], text)
             sequence = run["sequence"]
