@@ -5,6 +5,36 @@ Both use the pinned shared pipeline and its isolated Playwright toolchains. The
 `CI gate` requires both jobs, native-core tests and offline fixtures to succeed;
 a missing, failed, skipped or cancelled dependency cannot pass the gate.
 
+## Diagnose browser and cleanup failures
+
+Download the failed target's diagnostics artifact and inspect `test-events.jsonl`,
+`test-stderr.txt`, `test-timing.json` and its per-scenario Playwright trace. The
+reporter retains a bounded chain of nested error causes, including failures in
+`t.after` hooks. A scenario whose assertions finish but whose cleanup detects a
+page error still fails qualification; neither a generated trace nor exit from
+the browser process is a successful test receipt.
+
+Correlate a navigation-time error with the trace before changing CORS, timeouts
+or assertions. WebKit can surface a same-origin request rejected during document
+replacement as an access-control `pageerror`, even when the application handles
+the fetch failure. The upstream [replacement-phase report](https://github.com/microsoft/playwright/issues/43120)
+and [lifecycle timing report](https://github.com/microsoft/playwright/issues/42823)
+describe this distinction; the message alone does not prove a server permission
+error or an unhandled promise. Preserve the failing evidence, fix the specific
+lifecycle or fixture defect, and rerun the affected scenario before the required
+browser matrix. Do not discard page errors or repeatedly rerun until green.
+
+Workbench stops its owned `/api/state` poll and terminal reconnection on
+cross-document Navigation API events and on `pagehide`. Cancellation of the
+current navigation or a persisted `pageshow` resumes them; panel reads and host
+actions keep their existing contracts. Browsers without the Navigation API use
+the departure/restoration fallback. This does not promise an early event for
+every reload: the recorded WebKit `page.reload()` path began replacement before
+exposing that lifecycle signal. The language-persistence fixture controls its
+poll clock and retains a real reload; separate lifecycle scenarios test pending
+reads, cancellation, replacement, restoration and socket reconnection. They do
+not redefine the upstream WebKit error as harmless or remove the page-error guard.
+
 ## Runner selection and reproducible workflow sources
 
 The browser jobs call local copies of the shared TypeScript workflow and its

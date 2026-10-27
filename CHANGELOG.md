@@ -6,6 +6,20 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — browser navigation and failure diagnostics
+
+- Suspend the pending workspace-state read, polling and terminal reconnection when a supported
+  cross-document navigation begins or the page leaves. Resume after a cancelled
+  navigation or page restoration without letting an older cancellation resume a
+  newer departure. Panel reads and submitted host actions retain their existing
+  semantics.
+- Keep language-persistence browser fixtures independent of the background poll
+  clock while retaining their real reload and page-error assertions; exercise
+  polling and navigation lifecycle in separate scenarios.
+- Preserve bounded nested causes in browser test reports so an after-hook
+  failure identifies its original error instead of hiding it behind a generic
+  cleanup message. Failed cleanup continues to reject qualification.
+
 ## Unreleased — inventory completion and recovery
 
 - Close the scheduler's unfinished selection cursor before executing a task.

@@ -20,6 +20,12 @@ Subscription mode rejects saved API-key authentication instead of silently
 spending an API balance. An old multi-provider Workbench state requires a
 separate native configuration; do not erase it to bypass policy checks.
 
+For a failing Workbench browser CI scenario or `failed running after hook`, use
+[browser and cleanup diagnostics](BROWSER_COMPATIBILITY.md#diagnose-browser-and-cleanup-failures).
+Inspect the nested cause and the scenario trace before changing network policy
+or repeating CI; a navigation-time WebKit access-control message alone does not
+establish a CORS defect.
+
 For optional static application analysis, see the [REA installation and
 troubleshooting guide](REVERSE_ENGINEERING.md#troubleshooting-and-verification),
 including direct npm installation, Node requirements, capture limits, result
