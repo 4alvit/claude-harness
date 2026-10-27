@@ -1,6 +1,8 @@
 """Timer generation and durable notification handoff, with no live manager/API."""
 import json
 import hashlib
+import io
+import subprocess
 import os
 from pathlib import Path
 import plistlib
@@ -52,18 +54,120 @@ class TimerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'separately managed'):
             service.systemd_configs(self.root, self.state, '/python', ensure_fcc_proxy=True)
 
-    def test_proxy_start_precedes_dispatch_and_failure_still_delivers(self):
+    def test_selected_fcc_proxy_start_precedes_model_dispatch(self):
+        now = [10000.0]
+        store = recurring_tasks.RecurringStore(self.state, clock=lambda: now[0])
+        job = store.create({'kind': 'model-analysis', 'interval_seconds': 3600,
+            'task': {'prompt': 'Fixture', 'workdir': str(self.root), 'input_files': []},
+            'models': [{'backend': 'fcc', 'model': 'north'}], 'attempt_timeout_seconds': 5}, 'fcc')
         events = []
+        def launch(*args):
+            events.append('model')
+            return {'status': 'succeeded', 'replay_safe': True}
+        with mock.patch.object(recurring_tasks, 'RecurringStore', return_value=store), \
+                mock.patch.object(service, 'call', side_effect=lambda *a, **kw: events.append('proxy')) as proxy, \
+                mock.patch.object(recurring_tasks, 'execute_task', side_effect=launch), \
+                mock.patch.object(service, 'deliver_completed', side_effect=lambda *a: events.append('delivery')), \
+                mock.patch('sys.stdout', new=io.StringIO()):
+            result = service.tick(self.state, 'config', ensure_fcc_proxy=True)
+        self.assertEqual(events, ['proxy', 'model', 'delivery'])
+        self.assertEqual(proxy.call_args.kwargs, {'timeout': 5.0})
+        self.assertEqual(result['job_id'], job['job_id'])
+        self.assertEqual(result['run']['state'], 'succeeded')
+
+    def test_broken_proxy_does_not_block_github_or_native_attempts(self):
+        for kind in ('github-maintenance', 'model-analysis'):
+            with self.subTest(kind=kind):
+                store = recurring_tasks.RecurringStore(self.state / kind, clock=lambda: 10000.0)
+                spec = {'kind': kind, 'interval_seconds': 3600, 'task': {'owners': ['fixture']}}
+                if kind == 'model-analysis':
+                    spec.update(task={'prompt': 'Native fixture', 'workdir': str(self.root), 'input_files': []},
+                                models=[{'backend': 'claude-native', 'model': 'sonnet'}])
+                job = store.create(spec, kind)
+                with mock.patch.object(recurring_tasks, 'RecurringStore', return_value=store), \
+                        mock.patch.object(service, 'call', side_effect=ValueError('broken proxy')) as proxy, \
+                        mock.patch.object(recurring_tasks, 'execute_task', return_value={'status': 'succeeded', 'replay_safe': True}) as execute, \
+                        mock.patch('sys.stdout', new=io.StringIO()):
+                    result = service.tick(store.state_dir, ensure_fcc_proxy=True)
+                proxy.assert_not_called()
+                execute.assert_called_once()
+                self.assertEqual(result['job_id'], job['job_id'])
+                self.assertEqual(result['run']['state'], 'succeeded')
+
+    def test_proxy_rejection_is_bounded_retry_and_next_native_route_can_progress(self):
+        now = [10000.0]
+        store = recurring_tasks.RecurringStore(self.state, clock=lambda: now[0])
+        store.create({'kind': 'model-analysis', 'interval_seconds': 3600,
+            'task': {'prompt': 'Fixture', 'workdir': str(self.root), 'input_files': []},
+            'models': [{'backend': 'fcc', 'model': 'north'}, {'backend': 'claude-native', 'model': 'sonnet'}],
+            'backoff_seconds': 2, 'max_attempts': 2}, 'fallback')
+        with mock.patch.object(recurring_tasks, 'RecurringStore', return_value=store), \
+                mock.patch.object(service, 'call', side_effect=ValueError('private diagnostic must not leak')) as proxy, \
+                mock.patch.object(recurring_tasks, 'execute_task', return_value={'status': 'succeeded', 'replay_safe': True}) as execute, \
+                mock.patch.object(service, 'deliver_completed', return_value={}) as delivery, \
+                mock.patch('sys.stdout', new=io.StringIO()) as output:
+            first = service.tick(self.state, 'config', ensure_fcc_proxy=True)
+            execute.assert_not_called()
+            self.assertEqual(first['state'], 'retry_wait')
+            self.assertEqual(first['run']['attempts'], 1)
+            self.assertEqual(first['run']['result']['reason'], 'prelaunch_rejected')
+            self.assertTrue(first['run']['result']['replay_safe'])
+            self.assertFalse(first['run']['result']['worker_launch_attempted'])
+            self.assertNotIn('private diagnostic', output.getvalue())
+            now[0] += 2
+            second = service.tick(self.state, 'config', ensure_fcc_proxy=True)
+        self.assertEqual(proxy.call_count, 1)
+        execute.assert_called_once()
+        self.assertEqual(execute.call_args.args[1]['backend'], 'claude-native')
+        self.assertEqual(second['run']['state'], 'succeeded')
+        self.assertEqual(second['run']['attempts'], 2)
+        self.assertEqual(delivery.call_count, 2)
+
+    def test_proxy_timeout_and_elapsed_preparation_never_launch_model(self):
+        spec = {'kind': 'model-analysis'}
+        model = {'backend': 'fcc', 'model': 'north'}
+        cases = [([100.0], 99.0, None, None),
+                 ([100.0, 106.0], 105.0, None, 5.0),
+                 ([100.0], 103.0, subprocess.TimeoutExpired('proxy', 3), 3.0)]
+        for clock_values, deadline, error, timeout in cases:
+            with self.subTest(deadline=deadline, error=error), \
+                    mock.patch.object(service, 'call', side_effect=error) as proxy, \
+                    mock.patch.object(recurring_tasks, 'execute_task') as execute, \
+                    mock.patch('sys.stdout', new=io.StringIO()):
+                result = service.execute_with_fcc_proxy(spec, model, {'deadline': deadline},
+                                                       clock=mock.Mock(side_effect=clock_values))
+                self.assertEqual(result['status'], 'retryable_failure')
+                self.assertEqual(result['reason'], 'prelaunch_rejected')
+                self.assertTrue(result['replay_safe'])
+                execute.assert_not_called()
+                if timeout is None:
+                    proxy.assert_not_called()
+                else:
+                    self.assertEqual(proxy.call_args.kwargs['timeout'], timeout)
+
+    def test_proxy_startup_wait_is_capped_and_helper_honors_timeout(self):
+        with mock.patch.object(service, 'call') as proxy, \
+                mock.patch.object(recurring_tasks, 'execute_task', return_value={'status': 'succeeded'}) as execute, \
+                mock.patch('sys.stdout', new=io.StringIO()):
+            service.execute_with_fcc_proxy({'kind': 'model-analysis'}, {'backend': 'fcc', 'model': 'north'},
+                                           {'deadline': 1000.0}, clock=lambda: 100.0)
+        self.assertEqual(proxy.call_args.kwargs['timeout'], 30)
+        execute.assert_called_once()
+        with mock.patch.object(service.subprocess, 'run', return_value=subprocess.CompletedProcess(['fixture'], 0)) as run:
+            service.call(['fixture'], timeout=2.5)
+        self.assertEqual(run.call_args.kwargs['timeout'], 2.5)
+
+    def test_invalid_policy_still_blocks_all_dispatch_before_proxy(self):
         store = mock.Mock()
-        store.tick.side_effect = lambda **kw: events.append('work') or {'state':'idle'}
-        with mock.patch.object(recurring_tasks, 'RecurringStore', return_value=store), mock.patch.object(service, 'call', side_effect=lambda args: events.append('proxy')), mock.patch.object(service, 'deliver_completed', side_effect=lambda *a: events.append('delivery')):
-            service.tick(self.state, 'config', ensure_fcc_proxy=True)
-        self.assertEqual(events, ['proxy','work','delivery'])
-        events.clear()
-        with mock.patch.object(recurring_tasks, 'RecurringStore', return_value=store), mock.patch.object(service, 'call', side_effect=ValueError('not owned')), mock.patch.object(service, 'deliver_completed', side_effect=lambda *a: events.append('delivery')):
-            with self.assertRaises(ValueError):
-                service.tick(self.state, 'config', ensure_fcc_proxy=True)
-        self.assertEqual(events, ['delivery'])
+        with mock.patch.object(recurring_tasks, 'RecurringStore', return_value=store), \
+                mock.patch.object(recurring_analysis, 'sync_reviews', side_effect=ValueError('bad policy')), \
+                mock.patch.object(service, 'call') as proxy, \
+                mock.patch.object(service, 'deliver_completed', return_value={}) as delivery, \
+                mock.patch('sys.stdout', new=io.StringIO()), self.assertRaises(ValueError):
+            service.tick(self.state, 'config', 'reviews', ensure_fcc_proxy=True)
+        store.tick.assert_not_called()
+        proxy.assert_not_called()
+        delivery.assert_called_once()
 
     def test_install_config_is_idempotent_not_replacement(self):
         path = self.root / 'service.plist'

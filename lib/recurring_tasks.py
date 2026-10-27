@@ -133,6 +133,8 @@ def validate_spec(value):
     if value["kind"] == "github-maintenance":
         if models:
             raise ValueError("GitHub host observations do not require model routes")
+        from github_maintenance import get_notification_scope
+        get_notification_scope(task)
         return value
     if not models:
         raise ValueError("Model analysis requires an explicit approved model chain")
@@ -408,7 +410,7 @@ class RecurringStore:
         # delivery time: their outbox key may already bind the original bytes.
         result = {key: value for key, value in result.items()
                   if key not in {"host_task_label", "host_task_label_version", "host_observations", "host_notification",
-                                 "host_github_alert_text", "host_github_alert_version", "final_attempt_reason"}}
+                                 "host_github_alert_text", "host_github_alert_version", "host_github_notification_scope", "final_attempt_reason"}}
         if row['spec']['kind'] == 'model-analysis':
             result.pop('notify', None)
         label = self._notification_label(db, row)
@@ -429,10 +431,10 @@ class RecurringStore:
         if state == "retryable_failure":
             state = "failed" if result["replay_safe"] else "uncertain"
             result = {**result, "status": state, "reason": "attempts_or_time_exhausted" if state == "failed" else "replay_not_safe"}
-        from recurring_analysis import PROMPT, TRIAGE_PROMPT
+        from recurring_analysis import PROMPT, TRIAGE_PROMPT, TRIAGE_V3_PROMPT
         task = row['spec']['task']
         if (row['spec']['kind'] == 'model-analysis' and label is not None
-                and task.get('prompt') in {PROMPT, TRIAGE_PROMPT}
+                and task.get('prompt') in {PROMPT, TRIAGE_PROMPT, TRIAGE_V3_PROMPT}
                 and task.get('input_files') == ['github-evidence.json']):
             # Inventory owns GitHub alerts. A successful reread cannot establish
             # new host facts, including after a policy upgrade or generation.
@@ -475,8 +477,13 @@ class RecurringStore:
             from recurring_alerts import github_alert_text
             attempts = [{'result': json.loads(attempt[0])} for attempt in db.execute(
                 'SELECT result FROM attempts WHERE run_id=? AND result IS NOT NULL ORDER BY number', (run_id,))]
+            scope = task.get('notification_scope', 'all')
+            # Only immutable host policy controls notice ownership. Executor and
+            # remote fields cannot hide an observation or uncertainty notice.
+            options = {'notification_scope': scope} if scope != 'all' else {}
             result.update(host_github_alert_text=github_alert_text({
-                'state': state, 'result': result, 'attempt_records': attempts}), host_github_alert_version=1)
+                'state': state, 'result': result, 'attempt_records': attempts}, **options),
+                host_github_alert_version=1, host_github_notification_scope=scope)
         db.execute("UPDATE runs SET state=?,result=?,finished_at=? WHERE run_id=?", (state, _json(result), now, run_id))
         db.execute("INSERT OR IGNORE INTO completions(run_id) VALUES(?)", (run_id,))
         paused = state == "uncertain"
@@ -485,8 +492,13 @@ class RecurringStore:
         db.execute("UPDATE jobs SET state=?,active_run=NULL,last_run=?,next_due=?,enabled=? WHERE job_id=?",
                    (next_state, run_id, now + row["spec"]["interval_seconds"], int(bool(row["enabled"]) and not paused and not exhausted), row["job_id"]))
 
-    def tick(self, job_id=None, *, executor=None, force=False, progress=None):
+    def tick(self, job_id=None, *, executor=None, force=False, progress=None, excluded_job_ids=()):
         """Run at most one due attempt. The global lease also guards host quotas."""
+        if (not isinstance(excluded_job_ids, (list, tuple, set, frozenset)) or len(excluded_job_ids) > 1000
+                or any(not isinstance(item, str) or not re.fullmatch(r"schedule-[0-9a-f]{32}", item)
+                       for item in excluded_job_ids)):
+            raise ValueError("Excluded schedules must be bounded exact schedule IDs")
+        excluded = frozenset(excluded_job_ids)
         fd = os.open(self.state_dir / "execution.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         try:
             info = os.fstat(fd)
@@ -516,6 +528,8 @@ class RecurringStore:
                     # Preserve due order within each priority without JSON1.
                     candidates = db.execute("SELECT job_id,spec,state FROM jobs WHERE enabled=1 AND state IN ('scheduled','retry_wait') AND next_due<=? ORDER BY next_due,created_at", (now,))
                     for candidate in candidates:
+                        if candidate[0] in excluded:
+                            continue
                         priority = (0 if json.loads(candidate[1])["kind"] == "github-maintenance"
                                     else 1 if candidate[2] == "retry_wait" else 2)
                         if priority < selected_priority:
@@ -524,8 +538,11 @@ class RecurringStore:
                         if priority == 0:
                             break
                     if found is None:
-                        return {"state": "idle", "recovered_uncertain": len(stale)}
+                        return {"state": "idle", "recovered_uncertain": len(stale),
+                                "excluded_schedules": len(excluded)}
                     job_id = found
+                if job_id in excluded:
+                    return {"job_id": job_id, "state": "deferred", "reason": "source_unavailable", "dispatched": False}
                 row = self._job(job_id, db)
                 if not row["enabled"] or row["state"] not in {"scheduled", "retry_wait"} or (not force and row["next_due"] > now):
                     return {"job_id": job_id, "state": row["state"], "enabled": bool(row["enabled"]), "next_due": row["next_due"], "dispatched": False}
@@ -628,8 +645,8 @@ def _capture_inputs(task, directory):
 
 def _host_observations(task, directory, repository):
     """Recompute factory facts from retained host sources, never worker prose."""
-    from recurring_analysis import TRIAGE_PROMPT, compact_triage, notification_facts, _encoded_source
-    if task.get('prompt') != TRIAGE_PROMPT or task.get('input_files') != ['github-evidence.json']:
+    from recurring_analysis import TRIAGE_PROMPT, TRIAGE_V3_PROMPT, compact_triage, compact_triage_v3, notification_facts, _encoded_source
+    if task.get('prompt') not in {TRIAGE_PROMPT, TRIAGE_V3_PROMPT} or task.get('input_files') != ['github-evidence.json']:
         return None
     try:
         manifest = read_json(directory / 'input-manifest.json')
@@ -647,7 +664,8 @@ def _host_observations(task, directory, repository):
         envelope = read_json(path)
         if hashlib.sha256(_encoded_source(envelope)).hexdigest() != digest:
             return None
-        expected = compact_triage(envelope['document'], events=envelope['events'], baseline=envelope['baseline'])
+        project = compact_triage_v3 if task.get('prompt') == TRIAGE_V3_PROMPT else compact_triage
+        expected = project(envelope['document'], events=envelope['events'], baseline=envelope['baseline'])
         if expected != document or document['repository'] != repository:
             return None
         workflows, scanning = document['workflow_observations'], document['code_scanning']

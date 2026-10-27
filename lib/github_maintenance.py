@@ -45,12 +45,21 @@ def _repo(value):
     return value
 
 
+def get_notification_scope(config):
+    """Read a host policy without adding defaults to persisted specifications."""
+    scope = config.get('notification_scope', 'all')
+    if not isinstance(scope, str) or scope not in {'all', 'actions_only'}:
+        raise MaintenanceError('notification_scope must be all or actions_only')
+    return scope
+
+
 def validate_config(config):
     if not isinstance(config, dict):
         raise MaintenanceError("GitHub task must be an object")
-    allowed = {"owners", "repositories", "follower_user", "code_scanning_repos", "apply_renovate", "auto_review_pins", "cleanup_merged_branches", "reviewed_prs", "max_merges", "max_requests", "include_archived"}
+    allowed = {"owners", "repositories", "follower_user", "code_scanning_repos", "apply_renovate", "auto_review_pins", "cleanup_merged_branches", "reviewed_prs", "max_merges", "max_requests", "include_archived", "notification_scope"}
     if set(config) - allowed:
         raise MaintenanceError("Unknown GitHub task option")
+    get_notification_scope(config)
     owners = config.get("owners", [])
     if not isinstance(owners, list) or not 1 <= len(owners) <= 20 or any(not isinstance(x, str) or not NAME.fullmatch(x) for x in owners) or len(set(owners)) != len(owners):
         raise MaintenanceError("Supply 1-20 exact owner names")
@@ -267,12 +276,17 @@ def discover_repositories(client, config):
 
 def observe_repository(client, repository, info, old=None):
     prefix = "repos/" + _repo(repository)
-    issues = {str(x["number"]): {"state": x["state"], "title": x["title"], "url": x["html_url"]} for x in client.pages(prefix + "/issues?state=open") if "pull_request" not in x}
+    def issue_record(issue, number):
+        return {"number": number, "state": issue["state"], "title": issue["title"],
+                "url": issue["html_url"], "updated_at": issue.get("updated_at")}
+
+    issues = {str(x["number"]): issue_record(x, x["number"])
+              for x in client.pages(prefix + "/issues?state=open") if "pull_request" not in x}
     # An absent open issue is not automatically 'closed': confirm its actual state.
     for number, value in (old or {}).get("issues", {}).items():
         if number not in issues and value["state"] == "open":
             current = client.request(prefix + "/issues/" + number)
-            issues[number] = {"state": current["state"], "title": current["title"], "url": current["html_url"]}
+            issues[number] = issue_record(current, int(number))
         elif number not in issues:
             issues[number] = value
     pulls = client.pages(prefix + "/pulls?state=open")
@@ -282,9 +296,22 @@ def observe_repository(client, repository, info, old=None):
     for run in runs:
         key = str(run["workflow_id"]) + ":" + str(run["head_branch"])
         if key not in latest:
-            latest[key] = {k: run.get(k) for k in ("id", "name", "head_branch", "head_sha", "status", "conclusion", "html_url", "run_attempt")}
+            latest[key] = {k: run.get(k) for k in ("id", "workflow_id", "name", "event", "head_branch", "head_sha", "status", "conclusion", "html_url", "run_attempt", "created_at", "updated_at", "run_started_at")}
     forks = client.pages(prefix + "/forks?sort=newest") if info.get("forks_count", 0) else []
-    return {"stars": info.get("stargazers_count", 0), "forks": info.get("forks_count", 0), "fork_names": sorted(x["full_name"] for x in forks), "private": info.get("private", False), "archived": info.get("archived", False), "default_branch": info.get("default_branch"), "issues": issues, "pulls": {str(x["number"]): {"number": x["number"], "author": x["user"]["login"], "author_id": x["user"]["id"], "head_sha": x["head"]["sha"], "branch": x["head"]["ref"], "title": x["title"], "url": x["html_url"]} for x in pulls}, "latest_runs": latest}
+    return {"observed_at": datetime.now(timezone.utc).isoformat(), "stars": info.get("stargazers_count", 0), "forks": info.get("forks_count", 0), "fork_names": sorted(x["full_name"] for x in forks), "private": info.get("private", False), "archived": info.get("archived", False), "default_branch": info.get("default_branch"), "issues": issues, "pulls": {str(x["number"]): {"number": x["number"], "author": x["user"]["login"], "author_id": x["user"]["id"], "head_sha": x["head"]["sha"], "branch": x["head"]["ref"], "title": x["title"], "url": x["html_url"]} for x in pulls}, "latest_runs": latest}
+
+
+def workflow_signal(row):
+    """Stable alert identity; added observation context is not a CI change."""
+    return {key: value for key, value in row.items()
+            if key not in {'workflow_id', 'event', 'created_at', 'updated_at', 'run_started_at'}}
+
+
+def _scanning_context(alert):
+    tool, instance = alert.get('tool'), alert.get('most_recent_instance')
+    tool = tool if isinstance(tool, dict) else {}
+    instance = instance if isinstance(instance, dict) else {}
+    return {'tool': tool.get('name'), 'ref': instance.get('ref'), 'commit_sha': instance.get('commit_sha')}
 
 
 def diff_snapshots(previous, current):
@@ -312,7 +339,7 @@ def diff_snapshots(previous, current):
                 events.append({"kind": "pull_request_changed", "repository": name, "number": int(number), "head_sha": pull["head_sha"], "url": pull["url"]})
         for key, run in data["latest_runs"].items():
             prior = old.get("latest_runs", {}).get(key)
-            if prior != run:
+            if prior is None or workflow_signal(prior) != workflow_signal(run):
                 events.append({"kind": "workflow_changed", "repository": name, **run})
     if "followers" in current and "followers" in previous:
         for login in sorted(set(current["followers"]) - set(previous["followers"])):
@@ -633,7 +660,7 @@ def run_maintenance(config, state_dir, *, deadline=None, client=None):
         for name in config["code_scanning_repos"]:
             try:
                 alerts = client.pages("repos/" + name + "/code-scanning/alerts?state=open")
-                current["code_scanning"][name] = {str(x["number"]): {"number": x["number"], "rule": x["rule"]["id"], "severity": x["rule"].get("security_severity_level"), "url": x["html_url"], "message": x.get("most_recent_instance", {}).get("message", {}).get("text", "")[:4000], "location": x.get("most_recent_instance", {}).get("location", {})} for x in alerts}
+                current["code_scanning"][name] = {str(x["number"]): {"number": x["number"], "rule": x["rule"]["id"], "severity": x["rule"].get("security_severity_level"), "url": x["html_url"], "message": x.get("most_recent_instance", {}).get("message", {}).get("text", "")[:4000], "location": x.get("most_recent_instance", {}).get("location", {}), **_scanning_context(x)} for x in alerts}
                 for alert in current["code_scanning"][name].values():
                     findings.append({"kind": "code_scanning_open", "repository": name, **alert})
             except GitHubError as exc:

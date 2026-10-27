@@ -6,7 +6,28 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
-## Unreleased — recurring review recovery and clearer alerts
+## Unreleased — dated GitHub reviews and source health
+
+- Defer dependent model reviews when inventory is stopped, expired, missing or
+  unpaired with its report; keep inventory refreshes and unrelated schedules
+  eligible without consuming review attempts or changing manual pauses.
+- Recheck source health after interrupted-attempt recovery, reject malformed
+  inventory containers before materialization, and start the FCC proxy only for
+  a selected FCC attempt within its deadline. GitHub and native tasks do not
+  depend on that proxy preparation.
+- Add opt-in `triage-v3`: observation dates, PR/default-branch relevance,
+  distinct unrequested scanning and concise, evidence-bound next actions.
+- Retain issue IDs and CI trigger/timing context without reannouncing historical
+  failures when a baseline gains the new fields.
+- Persist one notification per source-health transition, with an exact local
+  inspection command, durable enqueue recovery and silent healthy transitions.
+- Add host-owned action-only notifications for a separate mutation schedule;
+  keep observation delivery with the independent inventory source. Retain scan
+  tool/revision context and prioritize its bounded rows by security severity.
+- Document independent fleet audit, current-head validation and safe separation
+  of observation from maintenance writes.
+
+## Recurring review recovery and clearer alerts
 
 - Explain new factory-review failures with host-owned reasons, attempt counts,
   retry state and an exact local occurrence-inspection command. Preserve the
