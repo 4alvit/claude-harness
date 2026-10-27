@@ -180,6 +180,12 @@ and the [MCP stdio specification](https://modelcontextprotocol.io/specification/
 - `harness_cancel`: cancel queued work or request cooperative cancellation from
   the owned live runner. Cancellation cannot undo already performed actions.
 
+For historical requests that predate stored model selection, `harness_result`
+returns `provenance.selected_model: null` (unknown). It preserves the retained
+result, original request bytes and fingerprints; it does not infer the model
+from a requested alias or today's registry, rewrite history, or replay the task.
+Execution-time model validation and independent acceptance are unchanged.
+
 The schemas are intentionally small. `bin/harness-mcp --allow-root PATH --check`
 reports their serialized size without launching a worker. Tool calls validate
 types, numeric limits, required fields and unknown fields server-side; schema

@@ -73,8 +73,8 @@ It never selects arbitrary catalog candidates or silently substitutes a paid
 route. The installed proxy and applicable credentials must be ready. On an FCC host,
 run `bin/proxy start`, then check `bin/models select --profile evidence --model north`.
 On macOS, install the timer with `--ensure-fcc-proxy` to start the same owned cloud proxy
-after reboot and before ticks; it never replaces a foreign process or downloads
-a local model. Omit this option on native-only hosts. Linux requires a separately
+after reboot when an FCC model attempt is selected; it never replaces a foreign
+process or downloads a local model. Omit this option on native-only hosts. Linux requires a separately
 managed persistent proxy; starting it inside the oneshot timer cgroup would cause
 systemd to terminate it when the tick exits. The flag is therefore rejected on Linux. Expired
 promotions do not become paid requests. The chain accepts explicit model routes, but verified local stream closure is
@@ -186,7 +186,11 @@ python3 bin/harness-schedule-service start
 
 Omit `--telegram-config` for local-only operation. Add `--ensure-fcc-proxy`
 on a macOS FCC host when the timer should ensure the owned cloud proxy is running.
-A proxy-start failure blocks dispatch and still processes pending notifications.
+Proxy preparation runs only for a selected FCC model attempt, within its remaining
+execution deadline and with a maximum 30-second startup wait. A startup failure
+records a replay-safe `prelaunch_rejected` attempt without dispatching a model;
+the normal bounded retry/model chain applies. GitHub inventory and native-Claude
+attempts do not depend on this proxy, and pending notifications still run.
 Stop the timer before intentionally stopping that proxy for maintenance. `install` records the exact
 checkout/interpreter and ticks every 60 seconds. macOS uses one per-user
 `local.claude-harness.schedule` LaunchAgent. Linux installs a matching user
@@ -285,8 +289,9 @@ Create a private policy file with the actual inventory schedule ID:
 ```json
 {
   "github_job_id": "SCHEDULE_ID",
-  "generation": "v5",
-  "review_format": "triage-v2",
+  "generation": "v6",
+  "review_format": "triage-v3",
+  "max_inventory_age_seconds": 43200,
   "models": [
     {"backend": "fcc", "model": "north"},
     {"backend": "fcc", "model": "omni"}
@@ -330,6 +335,52 @@ selecting work; the inventory job remains enabled. Re-enabling discovery does
 not silently resume paused jobs: resume them explicitly after review.
 Observation quality flags distinguish freshly collected metadata from retained
 unavailable sections; the inventory attempt timestamp alone is not freshness.
+
+### Source health and dated triage
+
+The service checks the inventory source before selecting model work. A disabled,
+uncertain or exhausted source, missing/invalid inventory, an expired observation,
+or mismatched snapshot/report defers its dependent reviews. This selection gate
+does not consume attempts, alter paused jobs or rewrite their retained evidence.
+The inventory refresh itself remains eligible; the service checks source health
+again after every scheduling tick, including recovery of an interrupted attempt.
+A source that is still running silently defers its dependent reviews. A live
+execution lease remains busy; an abandoned attempt becomes uncertain before any
+dependent review can start. Malformed snapshot/report containers are source
+failures and leave independent schedules eligible. Other independent schedules
+remain eligible as well.
+
+`max_inventory_age_seconds` defaults to 43,200 seconds (12 hours); allowed values
+are 60–604,800 seconds. Use a limit longer than the planned collection interval
+and normal collection duration. Timestamps require a timezone and may not be in
+the future. The limit validates the observation date, not the date on which a
+model last reread it. A partial collection still identifies unavailable sections
+as unknown. Never infer fresh data from an attempt timestamp alone.
+
+This guard is enforced by the service using `--project-reviews-config`.
+Directly running a retained review without that configuration is an operator
+action on a historical input; it does not refresh GitHub or prove present health.
+See [manual audit and recovery](CRON_AUDIT.md) before retrying a stopped source.
+
+`triage-v3` adds fixed collection/expiry dates and distinguishes scanning that was
+not requested from scanning whose result could not be established. Each bounded
+workflow group prioritizes matching open-PR heads, then default-branch rows,
+then other revisions, with recency as a tie-breaker. These relationships apply
+within the snapshot: the collector does not verify the current default-branch
+commit or fetch failed job logs in this phase. The prompt asks for the observation
+date, at most three supported actions, exact supplied links and the smallest
+next verification step. It explicitly separates a failed run from a proven code
+defect or runner outage, and allows a finding of no actionable signal.
+
+Issue numbers and update dates, workflow IDs, trigger events and run dates are
+retained by new collections. Adding these fields to an old baseline does not
+reannounce an unchanged workflow failure. A new attempt, changed revision or
+changed outcome still counts as a real change. Fixed dates, rather than a
+continuously changing age, keep the evidence digest stable between collections.
+Scanning rows also preserve the tool and observed ref/commit, with higher
+security severities displayed first. These describe the scanner's observations,
+not independently reproduced defects. Tool/revision context alone does not
+reannounce an unchanged finding.
 
 Each repository review allows three attempts, 180 seconds per attempt and 1,800
 seconds total. Optional `max_turns` sets the worker turn limit to an integer from

@@ -1,6 +1,7 @@
 """Per-repository schedules use only explicit host routing and bounded evidence."""
 import json
 import hashlib
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import sys
@@ -15,7 +16,8 @@ class ReviewSyncTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name).resolve()
-        self.store=RecurringStore(self.root/'state')
+        self.now=datetime(2026,10,24,1,tzinfo=timezone.utc).timestamp()
+        self.store=RecurringStore(self.root/'state',clock=lambda:self.now)
         self.job=self.store.create({'kind':'github-maintenance','interval_seconds':3600,'task':{'owners':['fixture']},'models':[]},'source')
         self.config=self.root/'policy.json'
         self.config.write_text(json.dumps({'github_job_id':self.job['job_id'],'models':[{'backend':'fcc','model':'north'}],'interval_seconds':86400,'enabled':True}))
@@ -23,6 +25,7 @@ class ReviewSyncTests(unittest.TestCase):
         self.directory.mkdir(parents=True)
     def snapshot(self, repos):
         (self.directory/'snapshot.json').write_text(json.dumps({'repositories':repos,'observed_at':'2026-10-24T00:00:00Z','code_scanning':{}}))
+        (self.directory/'report.json').write_text(json.dumps({'observed_at':'2026-10-24T00:00:00Z'}))
     def test_missing_inventory_waits_without_task(self):
         self.assertEqual(sync_reviews(self.store,self.config)['state'],'waiting_for_inventory')
         self.assertEqual(len(self.store.list()),1)
@@ -43,7 +46,7 @@ class ReviewSyncTests(unittest.TestCase):
             with self.assertRaises(ValueError):sync_reviews(self.store,self.config)
     def test_disabled_policy_does_not_create(self):
         d=json.loads(self.config.read_text());d['enabled']=False;self.config.write_text(json.dumps(d))
-        self.assertEqual(sync_reviews(self.store,self.config),{'state':'disabled'})
+        self.assertEqual(sync_reviews(self.store,self.config),{'state':'disabled','source_job_id':self.job['job_id']})
         self.assertEqual(len(self.store.list()),1)
     def test_fifo_input_is_rejected_without_blocking(self):
         self.snapshot({'fixture/one':{}})
@@ -55,10 +58,10 @@ class ReviewSyncTests(unittest.TestCase):
         self.snapshot({'fixture/one':{'stars':3}})
         snapshot=self.directory/'snapshot.json'
         value=json.loads(snapshot.read_text());value['observed_repositories']=['fixture/one'];snapshot.write_text(json.dumps(value))
-        sync_reviews(self.store,self.config)
+        (self.directory/'report.json').unlink()
+        self.assertEqual(sync_reviews(self.store,self.config)['reason'],'source_report_mismatch')
         path=self.store.state_dir/'project-reviews'/self.job['job_id']/'fixture/one/github-evidence.json'
-        data=json.loads(path.read_text())
-        self.assertFalse(data['observation_quality']['metadata_current'])
+        self.assertFalse(path.exists())
         (self.directory/'report.json').write_text(json.dumps({'observed_at':value['observed_at']}))
         sync_reviews(self.store,self.config)
         data=json.loads(path.read_text())
@@ -77,10 +80,10 @@ class ReviewSyncTests(unittest.TestCase):
         evidence=json.loads(path.read_text())
         self.assertEqual(evidence['maintenance_actions'],[report['actions'][0]])
         self.assertEqual(evidence['observation_errors'],report['errors'])
+        before=path.read_bytes()
         report['observed_at']='older';(self.directory/'report.json').write_text(json.dumps(report))
-        sync_reviews(self.store,self.config)
-        self.assertEqual(json.loads(path.read_text())['maintenance_actions'],[])
-        self.assertEqual(json.loads(path.read_text())['observation_errors'],[])
+        self.assertEqual(sync_reviews(self.store,self.config)['reason'],'source_report_mismatch')
+        self.assertEqual(path.read_bytes(),before)
 
     def test_changed_routes_do_not_silently_replace_jobs(self):
         self.snapshot({'fixture/one':{}});sync_reviews(self.store,self.config)

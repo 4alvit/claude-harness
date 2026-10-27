@@ -1336,6 +1336,23 @@ Telegram API; a timeout does not establish failure. Reconcile the original outbo
 entry instead of repeating the task. See [recurring tasks](RECURRING_TASKS.md) and
 [Telegram recovery](TELEGRAM.md).
 
+## Model reviews succeed but GitHub observations are old
+
+A successful model run can faithfully summarize an old file. Check the source
+schedule named by `github_job_id`, its last occurrence and the paired
+`SCHEDULE_ID/github/snapshot.json` and `report.json`. Compare `observed_at` with
+the configured `max_inventory_age_seconds`; inspect `observed_repositories`,
+`observed_code_scanning` and errors before calling any section current.
+
+The recurring service now defers dependent reviews when the source is stopped
+or its evidence is expired/unpaired. It emits one source incident instead of
+per-repository warnings. Restoring the source does not override an operator's
+manual pause of a review. A source that is `uncertain` may have made a remote
+write: inspect its action journal and exact GitHub PR/revision before planning
+new work. Do not edit SQLite history, mark an unknown write successful or use
+the model-only reconciliation command on a GitHub maintenance occurrence.
+See the [audit procedure](CRON_AUDIT.md) for independent observation and repair.
+
 ## Visual assets and optional cloud jobs
 
 For stale assets, revision conflicts or rejected SVG syntax, see

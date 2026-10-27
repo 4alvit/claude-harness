@@ -259,3 +259,5 @@ files and are not distributed by a Git clone. A checked source link or successfu
 fixture run does not reproduce those live observations automatically.
 
 - [Recurring tasks and model fallback](RECURRING_TASKS.md): local timers, frozen analysis inputs, bounded retries and durable Telegram delivery.
+- [Independent cron audit](CRON_AUDIT.md): current-revision checks, scanning triage,
+  source freshness and separating observation from uncertain writes.

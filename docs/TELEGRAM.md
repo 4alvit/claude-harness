@@ -339,6 +339,16 @@ restoring only one part can lose the saved notice or its suppression history.
 
 Common failures:
 
+- **GitHub inventory needs attention:** one source-level notice explains why
+  dependent reviews are deferred and includes an exact local inspection command.
+  The same source and reason are not repeated on every timer tick or for every
+  repository. A changed reason may produce a new notice. A successful refresh
+  clears the incident silently; a later recurrence can notify again. Pending
+  notice bytes and their delivery key survive restart or enqueue interruption.
+  Keep the `source_health` and `source_notices` tables in the existing
+  `review-alerts/journal.sqlite3` with the scheduler/outbox backup. Disabling the
+  review factory intentionally does not generate this warning.
+
 - **Cannot read private input:** check the exact path, ownership, mode `600`, and
   that it is a regular file. Re-create the token outside the repository if needed.
 - **403:** start/unblock the bot in the intended private chat; verify that the bot
@@ -362,6 +372,10 @@ Recurring GitHub jobs enqueue star, fork and follower changes individually befor
 the overall summary. Each notice has a stable occurrence/event digest, preserving
 those events even when the general summary is shortened. Pending notices survive
 partial enqueue or delivery failures and drain across later service ticks.
+For separate inventory and mutation schedules, use the host-owned
+`notification_scope: "actions_only"` on the mutation task to avoid delivering the
+same observations twice. Action results, blockers, errors and uncertain outcomes
+remain eligible; the inventory task keeps the default `all` scope.
 
 Social changes retained by an earlier attempt are included even when a later
 retry reports no changes. Identical events within that occurrence are sent once;

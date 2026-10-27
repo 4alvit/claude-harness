@@ -203,3 +203,88 @@ class ReviewAlertJournal:
         with self._db() as db:
             row = db.execute("SELECT * FROM reservations WHERE occurrence_id=?", (occurrence,)).fetchone()
             return dict(row) if row else None
+
+
+SOURCE_REASONS = {
+    'source_disabled': 'The GitHub inventory schedule is disabled.',
+    'source_uncertain': 'A previous GitHub inventory attempt has an unverified outcome.',
+    'source_exhausted': 'The GitHub inventory schedule has exhausted its run limit.',
+    'inventory_missing': 'No GitHub inventory snapshot is available.',
+    'inventory_invalid': 'The GitHub inventory timestamp or snapshot is invalid.',
+    'inventory_expired': 'The GitHub inventory snapshot is older than the configured freshness limit.',
+    'source_report_mismatch': 'The inventory snapshot and its completion report do not match.',
+}
+
+
+def source_notice(health, root, state_dir):
+    reason = SOURCE_REASONS[health['reason']]
+    command = shlex.join([str(Path(root) / 'bin/harness-schedule'), '--state-dir',
+                          str(Path(state_dir).absolute()), 'status', health['source_job_id']])
+    return ('GitHub inventory needs attention\n' + reason +
+            '\nDependent repository reviews are deferred; their results cannot establish current repository health.'
+            '\nInspect the source schedule and restore fresh inventory before resuming reviews.'
+            '\nAn uncertain write must be checked against GitHub before retrying.'
+            '\nLocal inspection on the scheduler host:\n' + command)
+
+
+class SourceAlertJournal(ReviewAlertJournal):
+    """One frozen notice per source-health change, separate from model incidents."""
+    def __init__(self, state_dir, *, clock=None):
+        super().__init__(state_dir, clock=clock)
+        with self._db() as db:
+            db.execute('''CREATE TABLE IF NOT EXISTS source_health (
+                source_id TEXT PRIMARY KEY, reason TEXT NOT NULL, generation INTEGER NOT NULL,
+                notice_key TEXT, observed_at REAL NOT NULL)''')
+            db.execute('''CREATE TABLE IF NOT EXISTS source_notices (
+                notice_key TEXT PRIMARY KEY, source_id TEXT NOT NULL, reason TEXT NOT NULL,
+                notice_text TEXT NOT NULL, reserved_at REAL NOT NULL, handed_off_at REAL)''')
+
+    def observe(self, health, render_notice):
+        if not isinstance(health, dict):
+            return None
+        source = health.get('source_job_id')
+        if not isinstance(source, str) or not re.fullmatch(r'schedule-[0-9a-f]{32}', source):
+            return None
+        state = health.get('state')
+        if not isinstance(state, str):
+            return None
+        if state == 'synchronized':
+            reason = ''
+        elif state in {'source_blocked', 'waiting_for_inventory'}:
+            reason = health.get('reason')
+            if not isinstance(reason, str) or reason not in SOURCE_REASONS:
+                return None
+        else:
+            return None
+        with self._db() as db:
+            prior = db.execute('SELECT * FROM source_health WHERE source_id=?', (source,)).fetchone()
+            if prior and prior['reason'] == reason:
+                if not reason:
+                    return None
+                row = db.execute('SELECT * FROM source_notices WHERE notice_key=?',
+                                 (prior['notice_key'],)).fetchone()
+                return dict(row) if row and row['handed_off_at'] is None else None
+            generation = prior['generation'] + 1 if prior else 1
+            now = self._now()
+            key = f'source:{source}:{generation}' if reason else None
+            if reason:
+                text = render_notice()
+                if (not isinstance(text, str) or not text.strip()
+                        or len(text.encode('utf-16-le')) // 2 > 4000
+                        or any(ord(c) < 32 and c not in '\n\t' for c in text)):
+                    raise ValueError('Source notice must be bounded plain text')
+                db.execute('INSERT INTO source_notices VALUES(?,?,?,?,?,NULL)',
+                           (key, source, reason, text, now))
+            db.execute('''INSERT INTO source_health VALUES(?,?,?,?,?) ON CONFLICT(source_id)
+                       DO UPDATE SET reason=excluded.reason,generation=excluded.generation,
+                       notice_key=excluded.notice_key,observed_at=excluded.observed_at''',
+                       (source, reason, generation, key, now))
+            return dict(db.execute('SELECT * FROM source_notices WHERE notice_key=?', (key,)).fetchone()) if key else None
+
+    def mark_source_enqueued(self, key):
+        with self._db() as db:
+            row = db.execute('SELECT * FROM source_notices WHERE notice_key=?', (key,)).fetchone()
+            if row is None:
+                raise ValueError('Source notice was not reserved')
+            if row['handed_off_at'] is None:
+                db.execute('UPDATE source_notices SET handed_off_at=? WHERE notice_key=?', (self._now(), key))
