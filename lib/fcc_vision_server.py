@@ -180,7 +180,7 @@ def context_health(metrics):
 class ModelRoutingMiddleware:
     """Bind every Claude alias to one validated route without shared settings changes."""
 
-    def __init__(self, app, *, selector=select_model, health_path=None, local_selection=None, gateway_config=None, temporary_lease_ids=(), activity_root=None):
+    def __init__(self, app, *, selector=select_model, health_path=None, local_selection=None, gateway_config=None, temporary_lease_ids=(), activity_root=None, observed_openrouter=False):
         self.temporary_lease_ids = frozenset(temporary_lease_ids)
         self.app = app
         self.selector = selector
@@ -188,6 +188,9 @@ class ModelRoutingMiddleware:
         self.local_selection = local_selection
         self.gateway_config = gateway_config
         self.activity_root = activity_root
+        if type(observed_openrouter) is not bool:
+            raise ValueError("OpenRouter transport observation must be a boolean")
+        self.observed_openrouter = observed_openrouter
         if gateway_config is not None and local_selection is not None:
             raise ValueError("A proxy cannot combine local-only and gateway-only routing")
 
@@ -397,7 +400,9 @@ class ModelRoutingMiddleware:
         else:
             import fcc_liveness_transport
             transport_scope = fcc_liveness_transport.request_scope(
-                activity_callback=(lambda: persist_activity(force=True)) if activity is not None else None)
+                activity_callback=(lambda: persist_activity(force=True)) if activity is not None else None,
+                complete_dispatch_observation=(self.observed_openrouter
+                    and selection["fcc_model"].startswith("open_router/")))
         with transport_scope as gateway_metrics:
             try:
                 await self.app(routed_scope, routed_receive, routed_send)
@@ -527,6 +532,7 @@ def main():
                                              provider_constructor=fcc_liveness_transport.create_provider)
     app = ModelRoutingMiddleware(build_inference_app(settings, log_file=task_logs / "server.log", runtime_factory=provider_factory),
                                  local_selection=local_selection, gateway_config=gateway_config,
+                                 observed_openrouter=not args.local_only and not args.gateway_only,
                                  temporary_lease_ids=[item["lease_id"] for item in temporary_leases])
     fcc_version = version("free-claude-code")
 

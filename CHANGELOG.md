@@ -6,6 +6,26 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — recurring review recovery and clearer alerts
+
+- Explain new factory-review failures with host-owned reasons, attempt counts,
+  retry state and an exact local occurrence-inspection command. Preserve the
+  final attempt's reason when the occurrence exhausts its budget.
+- Group recognized matching worker/connection stop failures across repositories
+  into one notice per hour, with a private durable journal of fixed occurrence
+  decisions and notice bytes. Keep successful reviews and intermediate retries
+  quiet, preserve historical notices, and retain genuine inventory alerts.
+- Allow at most three inspection attempts per process-group check within the
+  existing eight-second cleanup deadline. Retry liveness sealing once only for lock
+  contention, preserving run identity and positive closure requirements.
+  Retain detailed cleanup errors and the original result before an override.
+- Record closure for locally rejected FCC responses only when transport evidence
+  confirms that no request was dispatched; dispatched requests still require
+  verified resource cleanup. Preserve uncertain historical results and require
+  explicit stop verification before model-only reconciliation and new work.
+- Document exact occurrence inspection, bounded closed-only model retries and
+  backups that preserve both alert reservations and Telegram delivery state.
+
 ## Unreleased — installed dependency checks
 
 - Report and enforce the reviewed Pillow 13.0.0 / pypdf 6.21.2 baseline before

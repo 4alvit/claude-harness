@@ -1300,9 +1300,37 @@ for disabling access and handling address changes.
 
 ## Recurring task or Telegram delivery stops
 
-Inspect `harness-schedule status`, the occurrence attempts and the service logs.
+Inspect the exact alert with `harness-schedule --state-dir
+/ABSOLUTE/PRIVATE/schedules inspect OCCURRENCE_ID`, then compare its attempt
+records with the referenced runner's `result.json`, `status.json` and service
+logs. This is a local history read and does not launch another review.
 A retry wait preserves its original deadline; an uncertain occurrence deliberately
 disables new work until inspected. An idle timer does not mean a model is running.
+
+- `worker_closure_unverified`: inspect the runner's `cleanup`. The process may
+  have exited while group inspection or liveness sealing failed. New receipts
+  retain a specific `inspection_error` or `seal_error` and
+  `result_before_cleanup_override`; old generic receipts may not establish the
+  precise cause. Do not treat a completed report as closure evidence.
+- `proxy_stream_closure_unverified`: inspect sealing and every request's local
+  closure receipt. A terminal response, elapsed time or absent worker PID alone
+  does not prove that all local resources closed.
+- `attempts_or_time_exhausted`: inspect `final_attempt_reason` and the attempt
+  history. Only verified closed read-only failures use the bounded model chain;
+  neither another route nor a larger budget resolves uncertain cleanup.
+
+Each runner process-group check allows at most three inspection attempts within
+the existing cleanup deadline; a contended liveness seal can be retried once. These
+checks do not replay task actions. For an already uncertain historical result,
+follow [stopped-model reconciliation](RECURRING_TASKS.md#reconcile-a-stopped-model-occurrence)
+after independently establishing local worker and proxy closure. An upgrade
+does not change that result, renew its expired deadline or resume its schedule.
+
+New version 3 review notices show the reason, attempt count and recovery action.
+Matching recognized lifecycle failures across repositories may share one notice
+per hour; all occurrences remain locally inspectable. Successful reviews and
+intermediate retries do not generate redundant review notices.
+
 Telegram delivery is separate: a confirmed message ID establishes receipt by the
 Telegram API; a timeout does not establish failure. Reconcile the original outbox
 entry instead of repeating the task. See [recurring tasks](RECURRING_TASKS.md) and

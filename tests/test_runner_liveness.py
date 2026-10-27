@@ -193,7 +193,7 @@ subprocess.Popen = cleanup_fixture_popen
             self.assertTrue((self.root / "cleanup-inspections").exists())
             for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGTERM):
                 os.kill(child.pid, sig)
-            output, error = child.communicate(timeout=5)
+            output, error = child.communicate(timeout=9)
         finally:
             if child.poll() is None:
                 child.kill()
@@ -212,7 +212,7 @@ subprocess.Popen = cleanup_fixture_popen
         self.assertTrue(result["cleanup"]["leader_reaped"])
         self.assertEqual(result["cleanup"]["reason"], "process_inspection_unavailable")
         self.assertEqual(retained["cleanup"], result["cleanup"])
-        self.assertEqual((self.root / "cleanup-inspections").read_text().count("inspection"), 1)
+        self.assertEqual((self.root / "cleanup-inspections").read_text().count("inspection"), 3)
         # The original wall-clock trigger must survive the same cleanup error.
         wall_process, wall_result = self.run_task("timeout", "--profile", "workspace",
             "--first-output-timeout", "5", "--timeout", ".2")
@@ -220,7 +220,7 @@ subprocess.Popen = cleanup_fixture_popen
         self.assertEqual(wall_result["status"], "failed")
         self.assertEqual(wall_result["liveness"]["timeout_reason"], "wall_clock")
         self.assertFalse(wall_result["cleanup"]["owned_group_stopped"])
-        self.assertEqual((self.root / "cleanup-inspections").read_text().count("inspection"), 2)
+        self.assertEqual((self.root / "cleanup-inspections").read_text().count("inspection"), 6)
 
     def test_actual_fcc_launcher_preserves_only_validated_liveness_header(self):
         try:

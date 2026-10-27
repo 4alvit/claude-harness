@@ -18,8 +18,9 @@ CLOSE_TIMEOUT_SECONDS = 3
 
 
 class _RequestState:
-    def __init__(self, callback=None):
+    def __init__(self, callback=None, *, complete_dispatch_observation=False):
         self.callback = callback
+        self.complete_dispatch_observation = complete_dispatch_observation
         self.resources = set()
         self.finished = False
         self.failed = False
@@ -40,13 +41,19 @@ class _RequestState:
             except BaseException:
                 self.failed = True
         self.metrics["upstream_local_stream_closed"] = (
-            self.metrics["upstream_dispatch_observed"] and not self.resources and not self.failed)
+            (self.metrics["upstream_dispatch_observed"] or self.complete_dispatch_observation)
+            and not self.resources and not self.failed)
         self.update()
 
 
 @contextmanager
-def request_scope(*, activity_callback=None):
-    state = _RequestState(activity_callback)
+def request_scope(*, activity_callback=None, complete_dispatch_observation=False):
+    # Only the host which installed our transport for the selected route may
+    # attest this coverage. An unknown transport's missing dispatch is not proof.
+    if type(complete_dispatch_observation) is not bool:
+        raise ValueError("Dispatch observation coverage must be a boolean")
+    state = _RequestState(activity_callback,
+                          complete_dispatch_observation=complete_dispatch_observation)
     token = _CURRENT.set(state)
     try:
         yield state.metrics
