@@ -150,8 +150,19 @@ bin/harness run --profile workspace --model north \
 
 Vérifiez la route avant de retirer `--dry-run`. Le proxy ordinaire écoute séparément
 sur `127.0.0.1:18082`. `bin/proxy status` et `bin/proxy stop` gèrent son processus.
-Les routes de secours payantes enregistrées sont désactivées. Lancer `fcc-claude`
-directement n'applique pas automatiquement les outils et garanties de routage du harness.
+Les routes de secours payantes enregistrées sont désactivées. En cas d'échec
+confirmé avant le retour de la réponse à FCC, une requête peut essayer jusqu'à
+trois autres modèles exacts `:free` à prix nul. `automatic_free_catalog` dans
+`bin/models list` affiche les modèles admissibles ; `bin/models health --run-id
+RUN_ID` affiche les tentatives. La tâche et les appels d'outils ne sont jamais
+rejoués. Lancer `fcc-claude` directement n'applique pas automatiquement les
+outils et garanties de routage du harness.
+Pour des audits indépendants, choisissez explicitement `--model auto-free` : le
+harness répartit à tour de rôle un modèle OpenRouter exact et compatible par
+exécution. North reste le modèle par défaut ; la route reste fixe, sauf bascule
+limitée après un échec antérieur à la première réponse. Le catalogue gratuit ne
+prouve ni qualité ni confidentialité. Avant d'envoyer du code, lisez
+[`docs/MODELS.md`](docs/MODELS.md#distribute-independent-runs-across-the-eligible-pool).
 
 ## Claude coordonne d'autres Claude
 
@@ -229,6 +240,7 @@ traduits. [Politique linguistique](docs/INTERNATIONALIZATION.md).
   [présentations](docs/NATIVE_PRESENTATIONS.md) et [diagrammes](docs/DIAGRAM_LAYOUTS.md).
 - [REA](docs/REVERSE_ENGINEERING.md), [REA étendu](docs/REA_EXTENDED.md),
   [requêtes sémantiques](docs/SEMANTIC.md) et [services](docs/SERVICES.md).
+- [Étude du protocole AceStream](docs/ACESTREAM_PROTOCOL_STUDY.md) (guide en anglais) : profil Ghidra/Rizin dédié, rapport avec preuves et utilisation manuelle de Freebuff.
 
 ```bash
 bash scripts/install-gateway-direct.sh

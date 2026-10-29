@@ -43,6 +43,7 @@ remain the worker's default guidance.
 - [ARTEMIS Android tools](ARTEMIS.md): explicit target configuration, observation and action profiles, lifecycle, bounded examples and troubleshooting.
 
 - [Optional Browsentic](BROWSENTIC.md): explicit native/FCC profile, direct npm installation, browser pairing, small tool catalog and timeout recovery.
+- [AceStream protocol study and Freebuff boundary](ACESTREAM_PROTOCOL_STUDY.md): narrow Ghidra/Rizin REA profile, evidence report and manual-only Freebuff use.
 
 ## Install, operate and publish
 
@@ -107,8 +108,9 @@ remain the worker's default guidance.
 
 - [Static REA investigation](REVERSE_ENGINEERING.md): optional JavaScript/Electron analysis, bounded evidence, direct npm installation, task prompts and troubleshooting.
 - [On-demand full REA catalog](REA_EXTENDED.md): native/binary/APK/firmware/runtime
-  investigation through a separate optional profile, compact skill, engine
-  prerequisites, exact execution boundaries and native/FCC prompts.
+  investigation through a separate optional profile, compact skill, verified
+  Kuna installer, provider configuration with `bin/rea-engines`, readiness
+  checks and exact execution boundaries.
 
 - [FCC 6.16.0 upgrade](FCC_UPGRADE_2026_10.md): exact dependency pin, isolated
   inference runtime, native images, launcher compatibility and migration checks.

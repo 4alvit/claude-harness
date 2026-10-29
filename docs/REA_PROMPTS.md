@@ -1,9 +1,9 @@
 # REA guided investigations: six workflows, loaded on demand
 
 The “REA creator” poster is a rendering of the official
-[`morluto/rea` MCP prompts](https://github.com/morluto/rea/blob/rea-agents-6.7.0/docs/mcp-prompts.md).
-It names `rea-agents` 6.5.0; this integration pins the published **6.7.0** release,
-its 207-operation catalog and bundled skill version 42. The prompts are useful
+[`morluto/rea` MCP prompts](https://github.com/morluto/rea/blob/rea-agents-6.8.0/docs/mcp-prompts.md).
+It names `rea-agents` 6.5.0; this integration pins the published **6.8.0** release,
+its 229-operation catalog and bundled skill version 49. The prompts are useful
 investigation plans. They do not add decompilers, unlock paid software, recover
 original source automatically, or prove complete behavioral equivalence.
 
@@ -184,4 +184,4 @@ target-free completion, native stdio discovery/get/completion, exact retention,
 pagination, catalog/source drift, malformed arguments/results, output budgets
 and failure without replay. Static JavaScript fixtures verify the existing
 analysis path without executing the fixture application. These checks do not
-certify every one of the 207 operations, proprietary engines or paid targets.
+certify every one of the 229 operations, proprietary engines or paid targets.
