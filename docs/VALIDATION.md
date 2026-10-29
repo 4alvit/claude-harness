@@ -5957,3 +5957,38 @@ applicable. At this October 3 checkpoint, live task-quality equivalence and
 model-aware admission remained separate validation/engineering work. The
 October 5 update above implements conservative admission; general live
 task-quality equivalence remains unproven.
+
+## 2026-10-29 — REA 6.8.0 and Apple Silicon Ghidra provider
+
+Upgraded the pinned optional REA package from 6.7.0 to **6.8.0**, refreshed its
+229-operation contract, eight guide hashes, six-prompt source hashes and Node
+compatibility gate. The lockfile integrity matched the published npm metadata;
+`npm ls --prefix reverse --depth=0` reported only `rea-agents@6.8.0` with no
+dependency errors. REA's bundled Node requirement is `^22.23.4 || ^24.22.1 ||
+>=26.12.1`; the Apple Silicon Mac now uses Node 26.12.1 from the private
+application-data runtime, selected by `REA_NODE_PATH` for both npm setup and
+adapter launches.
+
+Installed Eclipse Temurin JDK **21.0.13+9** and Ghidra **12.1.4** in the private
+application-data engines directory. Archive SHA-256 values are recorded in
+[the REA engine guide](REA_EXTENDED.md#host-readiness-checked-2026-10-29).
+Ghidra 12.1.4's macOS arm64 decompiler was built from the matching source because
+the official archive did not contain that native binary. REA 6.8.0 then opened
+a synthetic arm64 Mach-O and returned pseudocode for its `_multiply` function.
+This verifies one native analysis path without running a user or proprietary
+binary; it does not establish support for every format or provider.
+
+The complete REA-targeted test set passed **83 tests in 15.598 seconds** with
+`HARNESS_TEST_REA=1`. It included the live 229-operation MCP catalog check, six
+real packaged prompts, the static JavaScript fixture, provider configuration,
+the REA transport, and the configured Node path's symlink and path validation.
+`python3 reverse/reverse_mcp.py check` and
+`python3 reverse/extended_mcp.py check` both passed. The reverse-extended MCP
+profile was regenerated; `python3 bin/doctor --profile reverse-extended`
+reported the profile ready after restoring its owned proxy on port 18082.
+
+The provider inventory reports Ghidra 12.1.4 ready and Kuna 1.833 installed and
+available. Kuna remains `version_unverified` on macOS because REA's recorded
+real-provider verification is Linux-specific. Hopper and IDA are not installed,
+so the complete four-provider matrix is not ready. These missing optional
+providers do not block the Ghidra-backed path.

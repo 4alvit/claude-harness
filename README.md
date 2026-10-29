@@ -161,6 +161,16 @@ to `127.0.0.1:18082`; it is separate from other FCC installations. Use
 `bin/proxy status` and `bin/proxy stop` to manage the harness-owned process.
 No saved paid fallback is enabled. A plain `fcc-claude` invocation does not
 automatically get the harness tool configuration or routing guarantees.
+For each eligible FCC chat request, Harness may try up to three other exact
+zero-priced `:free` model routes after a confirmed pre-response failure. See
+`automatic_free_catalog` in `bin/models list` and inspect attempts with
+`bin/models health --run-id RUN_ID`. This does not replay the task or tool call.
+For independent audits, `--model auto-free` explicitly round-robins one
+currently eligible exact-free OpenRouter model per run; North remains the
+default, and each route stays pinned except for bounded pre-response failover.
+The free catalog does not prove provider quality or privacy. See
+[`docs/MODELS.md`](docs/MODELS.md#distribute-independent-runs-across-the-eligible-pool)
+before sending project data to unverified routes.
 
 ## Let Claude coordinate Claude workers
 
@@ -249,6 +259,7 @@ CLI/API names, evidence and commands keep their original meaning in every locale
 - [Static REA](docs/REVERSE_ENGINEERING.md), [on-demand extended REA](docs/REA_EXTENDED.md)
   and [semantic queries](docs/SEMANTIC.md): optional investigation tools with
   separately installed engines and deliberately selected skills.
+- [AceStream protocol study](docs/ACESTREAM_PROTOCOL_STUDY.md): opt-in Ghidra/Rizin REA workflow, scoped operations, evidence handoff and Freebuff's manual-only boundary.
 - [Services](docs/SERVICES.md) and [Git hosts](docs/GIT_HOSTS.md): configured account
   access; writes and messages require the task's explicit authorization.
 

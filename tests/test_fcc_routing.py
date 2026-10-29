@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from fcc_vision_server import FREE_MODEL, MAX_REQUEST_BYTES, ModelRoutingMiddleware, harness_settings
+import fcc_liveness_transport as owned
 from free_claude_code.application.routing import ModelRouter
 from free_claude_code.config.settings import Settings
 from model_policy import ModelPolicyError, select_model
@@ -67,6 +68,9 @@ class RoutingTests(unittest.TestCase):
 
 class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        with owned._COOLDOWN_LOCK:
+            owned._MODEL_COOLDOWNS.clear()
+            owned._RUN_COOLDOWNS.clear()
         from free_claude_code.core.anthropic.conversion import AnthropicToOpenAIConverter as converter
         self.enterContext(patch.object(converter, "convert_messages", staticmethod(converter.convert_messages)))
         self.enterContext(patch.object(converter, "_victron_vision_adapter", getattr(converter, "_victron_vision_adapter", False), create=True))
@@ -178,6 +182,134 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(event["status"] == "rejected" for event in events))
         self.assertEqual(events[-1]["context_stage"], "continued")
 
+    async def test_context_pressure_forces_report_only_before_task_context_exhaustion(self):
+        from context_budget import admit_request as actual_admit
+        from fcc_vision_server import REPORT_TOOL_NAME
+        payload = {"model": "haiku", "max_tokens": 32000, "system": "Report observed work accurately.",
+            "tools": [
+                {"name": "read_file", "description": "Read one authorized file.",
+                 "input_schema": {"type": "object", "properties": {}, "additionalProperties": False}},
+                {"name": REPORT_TOOL_NAME, "description": "Publish the worker report.",
+                 "input_schema": {"type": "object", "properties": {"outcome": {"type": "string"}},
+                                  "required": ["outcome"], "additionalProperties": False}},
+            ],
+            "messages": [
+                {"role": "user", "content": "Inspect the authorized target."},
+                {"role": "assistant", "content": [{"type": "tool_use", "id": "read-1",
+                    "name": "read_file", "input": {}}]},
+                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "read-1",
+                    "content": "Observed bounded evidence."}]},
+            ]}
+        calls = 0
+        def near_pressure(value, selected, **kwargs):
+            nonlocal calls
+            result = actual_admit(value, selected, **kwargs)
+            calls += 1
+            if calls == 1:
+                return {**result, "estimated_remaining_tokens": 12000}
+            return result
+        with patch("fcc_vision_server.admit_request", side_effect=near_pressure):
+            responses = await self.request("north", payload=payload)
+        self.assertEqual(responses[0]["status"], 200)
+        sent = self.seen[0]
+        self.assertEqual([tool["name"] for tool in sent["tools"]], [REPORT_TOOL_NAME])
+        self.assertEqual(sent["tool_choice"], {"type": "tool", "name": REPORT_TOOL_NAME})
+        self.assertLessEqual(sent["max_tokens"], 4096)
+        self.assertIn("Harness context is nearly exhausted", sent["system"])
+        from fcc_vision_server import preview_fcc_request
+        projected = preview_fcc_request(sent)
+        self.assertEqual(projected["tool_choice"], {
+            "type": "function", "function": {"name": REPORT_TOOL_NAME}})
+        event = json.loads(self.health.read_text().splitlines()[0])
+        self.assertEqual(event["context_pressure_mode"], "report_only")
+
+    async def test_hard_context_overflow_retries_only_a_small_final_report(self):
+        from fcc_vision_server import REPORT_TOOL_NAME
+        payload = {"model": "haiku", "max_tokens": 32000, "system": "Report observed work.",
+            "tools": [
+                {"name": "read_file", "description": "x" * 190000,
+                 "input_schema": {"type": "object", "properties": {}, "additionalProperties": False}},
+                {"name": REPORT_TOOL_NAME, "description": "Publish a report.",
+                 "input_schema": {"type": "object", "properties": {"outcome": {"type": "string"}},
+                                  "required": ["outcome"], "additionalProperties": False}},
+            ],
+            "messages": [
+                {"role": "user", "content": "Inspect the authorized target."},
+                {"role": "assistant", "content": "I read one file."},
+                {"role": "user", "content": "Continue."},
+            ]}
+        responses = await self.request("north", payload=payload)
+        self.assertEqual(responses[0]["status"], 200, responses)
+        self.assertEqual([tool["name"] for tool in self.seen[0]["tools"]], [REPORT_TOOL_NAME])
+        self.assertLessEqual(self.seen[0]["max_tokens"], 4096)
+        event = json.loads(self.health.read_text().splitlines()[0])
+        self.assertEqual(event["context_pressure_mode"], "report_only")
+
+    async def test_successful_report_pressure_allows_only_a_short_final_response(self):
+        from context_budget import admit_request as actual_admit
+        from fcc_vision_server import REPORT_TOOL_NAME
+        payload = {"model": "haiku", "max_tokens": 32000, "system": "Report observed work.",
+            "tools": [{"name": REPORT_TOOL_NAME, "description": "Publish a report.",
+                       "input_schema": {"type": "object", "properties": {}, "additionalProperties": False}}],
+            "messages": [
+                {"role": "user", "content": "Inspect the authorized target."},
+                {"role": "assistant", "content": [{"type": "tool_use", "id": "report-1",
+                    "name": REPORT_TOOL_NAME, "input": {}}]},
+                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "report-1",
+                    "content": [{"type": "text", "text": json.dumps({"ok": True, "recorded": True,
+                        "outcome": "partial", "independently_verified": False})}]}]},
+            ]}
+        for tool_state in ("missing", "empty"):
+            with self.subTest(tool_state=tool_state):
+                self.seen.clear()
+                if self.health.exists():
+                    self.health.unlink()
+                request_payload = dict(payload)
+                request_payload["tools"] = [] if tool_state == "empty" else None
+                if tool_state == "missing":
+                    request_payload.pop("tools")
+                calls = 0
+                def near_pressure(value, selected, **kwargs):
+                    nonlocal calls
+                    result = actual_admit(value, selected, **kwargs)
+                    calls += 1
+                    if calls == 1:
+                        return {**result, "estimated_remaining_tokens": 12000}
+                    return result
+                with patch("fcc_vision_server.admit_request", side_effect=near_pressure):
+                    responses = await self.request("north", payload=request_payload)
+                self.assertEqual(responses[0]["status"], 200)
+                sent = self.seen[0]
+                self.assertNotIn("tools", sent)
+                self.assertLessEqual(sent["max_tokens"], 256)
+                self.assertIn("already been recorded", sent["system"])
+                event = json.loads(self.health.read_text().splitlines()[0])
+                self.assertEqual(event["context_pressure_mode"], "final_response_only")
+
+    async def test_initial_and_token_count_requests_never_enter_context_pressure_mode(self):
+        from context_budget import admit_request as actual_admit
+        from fcc_vision_server import REPORT_TOOL_NAME
+        payload = {"model": "haiku", "max_tokens": 32000,
+            "tools": [{"name": REPORT_TOOL_NAME, "description": "Publish a report.",
+                       "input_schema": {"type": "object", "properties": {}, "additionalProperties": False}}],
+            "messages": [{"role": "user", "content": "New task."}]}
+        def low_headroom(value, selected, **kwargs):
+            return {**actual_admit(value, selected, **kwargs), "estimated_remaining_tokens": 1000}
+        with patch("fcc_vision_server.admit_request", side_effect=low_headroom):
+            await self.request("north", payload=payload)
+        self.assertEqual(self.seen[0]["tools"], payload["tools"])
+        events = [json.loads(line) for line in self.health.read_text().splitlines()]
+        self.assertNotIn("context_pressure_mode", events[0])
+
+        self.seen.clear()
+        self.health.unlink()
+        count_payload = {"model": "haiku", "messages": [], "tools": payload["tools"]}
+        with patch("fcc_vision_server.admit_request", side_effect=low_headroom):
+            await self.request("north", payload=count_payload, path="/v1/messages/count_tokens")
+        self.assertEqual(self.seen[0]["tools"], payload["tools"])
+        count_events = [json.loads(line) for line in self.health.read_text().splitlines()]
+        self.assertTrue(all("context_pressure_mode" not in event for event in count_events))
+
     async def test_request_metrics_are_retained_without_content(self):
         responses = await self.request("north")
         self.assertEqual(responses[0]["status"], 200)
@@ -186,6 +318,70 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(event["context_length"], 256000)
         self.assertEqual(event["context_stage"], "initial")
         self.assertNotIn("synthetic", self.health.read_text())
+
+    async def test_bounded_auto_free_response_cap_is_preserved_on_the_routed_request(self):
+        payload = {"model": "sonnet", "max_tokens": 16384,
+                   "messages": [{"role": "user", "content": "synthetic"}]}
+        responses = await self.request("north", payload=payload)
+        self.assertEqual(responses[0]["status"], 200)
+        self.assertEqual(self.seen[0]["model"], "open_router/cohere/north-mini-code:free")
+        event = json.loads(self.health.read_text().splitlines()[0])
+        self.assertEqual(event["catalog_id"], "cohere/north-mini-code:free")
+        self.assertEqual(event["output_token_reserve"], 16384)
+        self.assertNotIn("synthetic", self.health.read_text())
+
+    async def test_middleware_automatically_builds_and_records_a_bounded_free_fallback(self):
+        source = snapshot()
+        source["sha256"] = "d" * 64
+        selected = select_model("north", "workspace", snapshot=source)
+        captured = []
+        statuses = iter([503, 200])
+        class Capture:
+            def __init__(self):
+                self.closes = 0
+            async def handle_async_request(self, request):
+                captured.append(json.loads(await request.aread()))
+                return owned.httpx2.Response(next(statuses), stream=owned.httpx2.ByteStream(b"synthetic"))
+            async def aclose(self):
+                self.closes += 1
+        pools = []
+        transport = owned.ObservedTransport(transport_factory=lambda: pools.append(Capture()) or pools[-1])
+        async def app(scope, receive, send):
+            await receive()
+            upstream = await transport.handle_async_request(owned.httpx2.Request(
+                "POST", "https://openrouter.ai/api/v1/chat/completions",
+                json={"model": selected["catalog_id"], "max_tokens": 128,
+                      "messages": [{"role": "user", "content": "synthetic"}]}))
+            await upstream.aread()
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+        def selector(name, profile, **kwargs):
+            return select_model(name, profile, snapshot=source, **kwargs)
+        middleware = ModelRoutingMiddleware(app, selector=selector, health_path=self.health)
+        responses = []
+        async def receive():
+            return {"type": "http.request", "body": json.dumps({
+                "model": "haiku", "max_tokens": 128, "messages": [{"role": "user", "content": "synthetic"}]}
+            ).encode(), "more_body": False}
+        async def send(message):
+            responses.append(message)
+        with patch("model_policy.load_catalog", return_value=source):
+            await middleware({"type": "http", "method": "POST", "path": "/v1/messages",
+                              "headers": [(b"x-harness-model", selected["fcc_model"].encode()),
+                                          (b"x-harness-run-id", b"failover-integration")]}, receive, send)
+        self.assertEqual(responses[0]["status"], 200)
+        self.assertEqual(len(captured), 2)
+        self.assertEqual(captured[0]["model"], selected["catalog_id"])
+        self.assertNotEqual(captured[1]["model"], selected["catalog_id"])
+        self.assertTrue(all(item["model"].endswith(":free") for item in captured))
+        self.assertTrue(all(item["provider"] == owned.FREE_PRICE_ROUTING for item in captured))
+        final = [json.loads(line) for line in self.health.read_text().splitlines()][-1]
+        self.assertEqual(final["free_failover_attempt_count"], 2)
+        self.assertEqual(final["free_failover_outcome"], "alternate_success")
+        self.assertEqual(final["free_failover_selected_model"], captured[1]["model"])
+        self.assertNotIn("synthetic", self.health.read_text())
+        self.assertTrue(all(pool.closes == 1 for pool in pools))
+        await transport.aclose()
 
 
 if __name__ == "__main__":

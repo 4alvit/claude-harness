@@ -36,6 +36,15 @@ core rules apply even when no skill is selected.
 - Verify the actual outcome. A tool receipt, HTTP health check, process exit or
   confident self-report alone is not task success. Distinguish attempts,
   dispatched changes, observed results and unresolved blockers.
+- Keep discovery and evidence reads narrow. Prefer exact names and specific
+  searches; do not enumerate broad tool catalogs or page beyond the requested
+  scope. After a rejected call, use its diagnostic to correct the selection
+  once. If it remains blocked or ambiguous, stop exploration and report the
+  blocker instead of spending the remaining turn/context budget on retries.
+- Watch the run's turn, time and context limits. Stop exploratory work early
+  enough to publish the required report. When coverage is incomplete, report
+  the verified portion and unknowns as `partial` or `blocked` rather than
+  continuing until the runner is forcibly stopped.
 
 ## Completion
 

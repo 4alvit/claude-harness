@@ -6,6 +6,52 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — evidence-bounded AceStream protocol study
+
+- Add an opt-in `acestream-study` recipe/profile that pins Ghidra per target and
+  an inner REA operation allowlist for static binary analysis, Rizin debugging
+  and offline capture inspection. The narrower allowlist intersects the local
+  REA policy and cannot widen it. `doctor` gates readiness on Ghidra 12.1.x and
+  REA's Java/decompiler checks.
+- Restore REA 6.8's optional Frida dependency tree in the npm lock so clean
+  installs resolve the published package graph. Setup still skips npm scripts;
+  Frida native operations are explicitly marked unavailable until separately
+  provisioned, and the AceStream profile does not expose them.
+- Document a finite protocol-coverage report and a copy/paste handoff for
+  independent AceProxy review. Keep observations, inferences and unknowns
+  separate; the workflow does not claim exhaustive coverage or implement a proxy.
+- Document Freebuff's manual-only status. Harness does not launch or automate
+  Freebuff because its CLI/Desktop integration is not verified. Its published
+  terms, effective November 12, 2026, require a human to initiate and remain
+  present for each session; the guide records that the effective date is future
+  as of October 29, 2026.
+
+## Unreleased — bounded free-model request failover
+
+- Build a task-budget-aware pool from the fresh exact-free catalog and expose
+  eligible routes in `bin/models list` without probing them. When a profile's
+  implicit default is absent, select a capability-compatible zero-priced route;
+  keep explicitly requested models pinned.
+- On eligible FCC chat requests, cap OpenRouter routing at zero price, disable
+  provider fallback, and try up to three additional exact `:free` model IDs only
+  after confirmed pre-response transient failures. Record model attempts and
+  outcomes; never replay a task or tool action.
+- Preserve cancellation instead of translating it into a failover result, close
+  only the request-owned transport, and reject malformed route-plan bounds.
+
+## Unreleased — opt-in free-model rotation for independent runs
+
+- Add `--model auto-free` and coordinator `model="auto-free"` to assign one
+  eligible exact-free route per independent run using a locked, private,
+  round-robin state file. Preserve North and other profile defaults.
+- Filter assignments by fresh catalog provenance, exact-zero prices, text/tool
+  support, required image modality, and advertised context/output capacity. Keep
+  each assigned route fixed for its run except the existing bounded pre-response
+  failover; expose the requested policy and selected model in job summaries.
+- Report the difference between the broader small-request catalog and the
+  smaller set that supports the default output budget; no model is live-probed
+  or ranked for quality, privacy, or provider identity by assignment.
+
 ## Unreleased — browser navigation and failure diagnostics
 
 - Suspend the pending workspace-state read, polling and terminal reconnection when a supported

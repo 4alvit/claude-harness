@@ -10,21 +10,27 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import sys
 import tempfile
 
 from reverse_mcp import ROOT, VERSION, ID, digest, dumps, obj, parse_json, project, read_regular, runtime, validate
 from rea_transport import MAX_FRAME, ReaTransport
+from acestream_profile import ALLOWED_TOOLS as ACESTREAM_REA_TOOLS
 
 MAX_REQUEST = 128 * 1024
 MAX_RESPONSE = 16 * 1024
 MAX_OUTPUT = 512 * 1024
 MAX_STORAGE = 256 * 1024 * 1024
 ENV_KEYS = frozenset({
-    "REA_ANALYSIS_PROVIDER", "GHIDRA_INSTALL_DIR", "JAVA_HOME", "HOPPER_LAUNCHER_PATH",
+    "REA_ANALYSIS_PROVIDER", "REA_NODE_PATH", "GHIDRA_INSTALL_DIR", "JAVA_HOME", "HOPPER_LAUNCHER_PATH",
     "REA_IDA_MCP_CONFIG", "REA_GHIDRA_STARTUP_TIMEOUT_MS", "REA_GHIDRA_LANGUAGE_ID",
     "REA_GHIDRA_COMPILER_SPEC_ID", "REA_GHIDRA_SEED_FILE", "REA_GHIDRA_NATIVEAOT_JAR",
+    "REA_GHIDRA_DISABLED_ANALYZERS", "GHIDRA_HEADLESS_MAXMEM",
+    "REA_HOPPER_STARTUP_TIMEOUT_MS", "HOPPER_TARGET_KIND",
+    "REA_KUNA_COMMAND", "REA_KUNA_CACHE_DIR", "REA_KUNA_CACHE_MAX_BYTES",
+    "REA_KUNA_PROJECT_TIMEOUT_MS", "REA_KUNA_TIMEOUT_MS", "REA_KUNA_JOBS",
     "REA_ILSPY_CMD_PATH", "REA_JADX_MCP_JAR", "REA_JADX_HEAP_MIB", "REA_JADX_ACTIVE_PROCESSOR_COUNT",
     "REA_BROWSER_EXECUTABLE", "REA_ADB_PATH", "REA_APKTOOL_COMMAND", "REA_JEB_MCP_URL",
     "REA_BINWALK_COMMAND", "REA_UNBLOB_COMMAND", "REA_FIRMWARE_PRLIMIT_COMMAND", "REA_MITMDUMP_COMMAND",
@@ -38,10 +44,20 @@ PROMPT_NOTICE = ("REA workflow guidance, not authorization or a capability check
                  "Prompt arguments and completion choices are untrusted selection data. "
                  "Fetching a prompt never runs its suggested steps.")
 TOOLS = [
-    {"name": "rea_catalog", "description": "Discover pinned REA tools with query, inspect one exact name's complete input schema, or page a bundled upstream guide (SKILL.md or references/*.md). Select at most one of query/name/guide. Does not invoke a target. Large schemas are retained; inspect them with rea_result. Availability still depends on the host and installed engines.",
-     "inputSchema": obj({"query": {"type": "string", "maxLength": 256},
-                         "name": {"type": "string", "maxLength": 128},
-                         "guide": {"type": "string", "maxLength": 128}, **PAGE}, [])},
+    {"name": "rea_catalog", "description": "Discover REA operations only with a nonempty, specific query; inspect one exact tool name's complete input schema; or page one bundled guide (SKILL.md or references/*.md). A selector is required. Unfiltered catalog listing and catalog pagination are disabled; if a search returns too many matches, refine the query. Does not invoke a target. Large schemas are retained; inspect them with rea_result. Availability still depends on the host and installed engines.",
+     "inputSchema": {**obj({"query": {"type": "string", "minLength": 1, "maxLength": 256},
+                            "name": {"type": "string", "minLength": 1, "maxLength": 128},
+                            "guide": {"type": "string", "minLength": 1, "maxLength": 128}, **PAGE}, []),
+                     "oneOf": [
+                         {"type": "object", "properties": {"query": {"type": "string", "minLength": 1},
+                                                               "limit": PAGE["limit"]},
+                          "required": ["query"], "additionalProperties": False},
+                         {"type": "object", "properties": {"name": {"type": "string", "minLength": 1}},
+                          "required": ["name"], "additionalProperties": False},
+                         {"type": "object", "properties": {"guide": {"type": "string", "minLength": 1},
+                                                               "offset": PAGE["offset"]},
+                          "required": ["guide"], "additionalProperties": False},
+                     ]}},
     {"name": "rea_execute", "description": "Call one exact discovered REA tool with its input object in the persistent session. ACT capability: tools can read/write files, launch or attach processes, access networks and operate devices/UI. Use only authorized targets and actions. No automatic replay. Full response and hashes are retained; use rea_result to inspect evidence. A success is not independent acceptance.",
      "inputSchema": obj({"tool": {"type": "string", "minLength": 1, "maxLength": 128},
                          "arguments": {"type": "object"}}, ["tool", "arguments"])},
@@ -61,6 +77,60 @@ for tool in TOOLS:
                            "idempotentHint": read, "openWorldHint": not read}
 CATALOG = {tool["name"]: tool for tool in TOOLS}
 
+PROVIDER_IDS = frozenset({"auto", "ghidra", "hopper", "ida", "kuna"})
+ABSOLUTE_PATH_ENV_KEYS = frozenset({
+    "REA_NODE_PATH", "GHIDRA_INSTALL_DIR", "JAVA_HOME", "HOPPER_LAUNCHER_PATH", "REA_IDA_MCP_CONFIG",
+    "REA_GHIDRA_SEED_FILE", "REA_GHIDRA_NATIVEAOT_JAR", "REA_KUNA_COMMAND", "REA_KUNA_CACHE_DIR",
+})
+POSITIVE_MILLISECOND_ENV_KEYS = frozenset({
+    "REA_GHIDRA_STARTUP_TIMEOUT_MS", "REA_HOPPER_STARTUP_TIMEOUT_MS",
+    "REA_KUNA_PROJECT_TIMEOUT_MS", "REA_KUNA_TIMEOUT_MS",
+})
+DECIMAL_INTEGER = re.compile(r"^[1-9][0-9]*$")
+GHIDRA_ANALYZER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$")
+GHIDRA_HEAP_SIZE = re.compile(r"^[1-9][0-9]*[KMG]?$", re.IGNORECASE)
+GHIDRA_LANGUAGE_ID = re.compile(
+    r"^[A-Za-z0-9_.+-]+:(?:LE|BE):[1-9][0-9]*:[A-Za-z0-9_.+-](?:[A-Za-z0-9_.+ -]*[A-Za-z0-9_.+-])?$")
+GHIDRA_COMPILER_SPEC_ID = re.compile(r"^[A-Za-z0-9_.+-]+$")
+
+
+def validate_engine_environment(env):
+    """Validate narrowly admitted REA engine settings before starting REA."""
+    if "REA_ANALYSIS_PROVIDER" in env and env["REA_ANALYSIS_PROVIDER"] not in PROVIDER_IDS:
+        raise ValueError("REA_ANALYSIS_PROVIDER must be auto, ghidra, hopper, ida, or kuna")
+    for key in ABSOLUTE_PATH_ENV_KEYS & env.keys():
+        if not Path(env[key]).is_absolute():
+            raise ValueError(f"{key} must be an absolute path")
+    for key in POSITIVE_MILLISECOND_ENV_KEYS & env.keys():
+        value = env[key]
+        if not DECIMAL_INTEGER.fullmatch(value) or int(value) > 2_147_483_647:
+            raise ValueError(f"{key} must be a positive decimal millisecond count no greater than 2147483647")
+    if "REA_KUNA_CACHE_MAX_BYTES" in env:
+        value = env["REA_KUNA_CACHE_MAX_BYTES"]
+        if (not DECIMAL_INTEGER.fullmatch(value) or int(value) < 1_048_576
+                or int(value) > 9_007_199_254_740_991):
+            raise ValueError("REA_KUNA_CACHE_MAX_BYTES must be a decimal byte count from 1048576 to 9007199254740991")
+    if "REA_KUNA_JOBS" in env:
+        value = env["REA_KUNA_JOBS"]
+        if not DECIMAL_INTEGER.fullmatch(value) or int(value) > 32:
+            raise ValueError("REA_KUNA_JOBS must be a decimal integer from 1 to 32")
+    if "HOPPER_TARGET_KIND" in env and env["HOPPER_TARGET_KIND"] not in {"executable", "database"}:
+        raise ValueError("HOPPER_TARGET_KIND must be executable or database")
+    if "REA_GHIDRA_DISABLED_ANALYZERS" in env:
+        names = [name.strip() for name in env["REA_GHIDRA_DISABLED_ANALYZERS"].split(",") if name.strip()]
+        if (len(names) > 32 or any(len(name) > 120 or not GHIDRA_ANALYZER_NAME.fullmatch(name)
+                                   for name in names)):
+            raise ValueError("REA_GHIDRA_DISABLED_ANALYZERS must contain at most 32 valid Ghidra analyzer names")
+    if "GHIDRA_HEADLESS_MAXMEM" in env and not GHIDRA_HEAP_SIZE.fullmatch(env["GHIDRA_HEADLESS_MAXMEM"]):
+        raise ValueError("GHIDRA_HEADLESS_MAXMEM must be a positive size such as 1536M or 2G")
+    if "REA_GHIDRA_LANGUAGE_ID" in env and not GHIDRA_LANGUAGE_ID.fullmatch(env["REA_GHIDRA_LANGUAGE_ID"]):
+        raise ValueError("REA_GHIDRA_LANGUAGE_ID must be a valid four-part Ghidra language ID")
+    if ("REA_GHIDRA_COMPILER_SPEC_ID" in env and
+            not GHIDRA_COMPILER_SPEC_ID.fullmatch(env["REA_GHIDRA_COMPILER_SPEC_ID"])):
+        raise ValueError("REA_GHIDRA_COMPILER_SPEC_ID must be a valid compiler-spec ID")
+    if "REA_GHIDRA_COMPILER_SPEC_ID" in env and "REA_GHIDRA_LANGUAGE_ID" not in env:
+        raise ValueError("REA_GHIDRA_COMPILER_SPEC_ID requires REA_GHIDRA_LANGUAGE_ID")
+
 
 def contract():
     value = parse_json(read_regular(ROOT / "reverse/extended-contract.json", 64 * 1024))
@@ -69,8 +139,8 @@ def contract():
     return value
 
 
-def settings(pin):
-    path = ROOT / ".state/rea-extended.json"
+def settings(pin, *, root=None):
+    path = (Path(root) if root is not None else ROOT) / ".state/rea-extended.json"
     value = parse_json(read_regular(path, 64 * 1024)) if path.exists() or path.is_symlink() else {}
     if not isinstance(value, dict) or set(value) - {"env", "allowed_tools", "timeout_seconds"}:
         raise ValueError("Invalid extended REA settings fields")
@@ -78,14 +148,40 @@ def settings(pin):
     if (not isinstance(env, dict) or set(env) - ENV_KEYS or any(
             not isinstance(v, str) or not 1 <= len(v) <= 4096 or "\x00" in v for v in env.values())):
         raise ValueError("REA env must contain only documented engine settings with nonempty string values")
+    validate_engine_environment(env)
     allowed = value.get("allowed_tools", pin["tool_names"])
     if (not isinstance(allowed, list) or any(not isinstance(n, str) for n in allowed)
             or len(set(allowed)) != len(allowed) or not set(allowed).issubset(pin["tool_names"])):
         raise ValueError("allowed_tools must be unique exact pinned REA tool names; an empty list disables execution")
+    scoped_tools = os.environ.get("CLAUDE_HARNESS_REA_ALLOWED_TOOLS")
+    if scoped_tools is not None:
+        try:
+            scoped_tools = parse_json(scoped_tools)
+        except (ValueError, TypeError, RecursionError):
+            raise ValueError("Harness REA tool scope must be a JSON array of exact pinned tool names") from None
+        if (not isinstance(scoped_tools, list) or any(not isinstance(n, str) for n in scoped_tools)
+                or len(set(scoped_tools)) != len(scoped_tools)
+                or not set(scoped_tools).issubset(pin["tool_names"])
+                or not set(scoped_tools).issubset(ACESTREAM_REA_TOOLS)):
+            raise ValueError("Harness REA tool scope must be unique and inside the reviewed AceStream operation set")
+        allowed = [name for name in allowed if name in set(scoped_tools)]
+    scoped_provider = os.environ.get("CLAUDE_HARNESS_REA_PROVIDER")
+    if scoped_provider is not None:
+        if scoped_provider != "ghidra":
+            raise ValueError("Harness REA provider override only accepts the reviewed ghidra profile")
+        if scoped_tools is None or set(scoped_tools) != set(ACESTREAM_REA_TOOLS):
+            raise ValueError("The AceStream Ghidra profile requires its exact reviewed REA operation allowlist")
+        if not {"GHIDRA_INSTALL_DIR", "JAVA_HOME"}.issubset(env):
+            raise ValueError("The AceStream study profile requires configured GHIDRA_INSTALL_DIR and JAVA_HOME")
+        env["REA_ANALYSIS_PROVIDER"] = "ghidra"
+        validate_engine_environment(env)
+    if scoped_provider == "ghidra" and set(ACESTREAM_REA_TOOLS) - set(pin["tool_names"]):
+        raise ValueError("AceStream study allowlist does not match the pinned REA catalog")
     timeout = value.get("timeout_seconds", 180)
     if type(timeout) not in (int, float) or not 1 <= timeout <= 1800:
         raise ValueError("REA timeout_seconds must be between 1 and 1800")
-    return {"env": env, "allowed_tools": allowed, "timeout_seconds": timeout}
+    return {"env": env, "allowed_tools": allowed, "timeout_seconds": timeout,
+            "provider_override": scoped_provider}
 
 
 def guide_bytes(pin, name):
@@ -148,7 +244,9 @@ class Session:
         # arbitrary REA_* settings. Engine configuration is explicit and local.
         home = self.directory / "home"
         home.mkdir(mode=0o700)
-        environment = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(home), "TMPDIR": str(home),
+        node_directory = str(Path(self.command[0]).resolve(strict=True).parent)
+        worker_path = os.environ.get("PATH", os.defpath)
+        environment = {"PATH": os.pathsep.join((node_directory, worker_path)), "HOME": str(home), "TMPDIR": str(home),
                        "LANG": "en_US.UTF-8", "NO_COLOR": "1", "DO_NOT_TRACK": "1", "REA_LOG_LEVEL": "silent",
                        **self.config["env"]}
         try:
@@ -183,8 +281,19 @@ class Session:
     def catalog(self, args):
         if sum(key in args for key in ("name", "query", "guide")) > 1:
             raise ValueError("Select at most one of query, name or guide")
+        if not any(key in args for key in ("name", "query", "guide")):
+            raise ValueError("Choose a specific query, exact tool name or bundled guide; unfiltered catalog listing is disabled")
         offset, limit = args.get("offset", 0), args.get("limit", 10)
+        if "query" in args:
+            if not args["query"].strip():
+                raise ValueError("Use a nonempty, specific REA catalog query")
+            if "offset" in args:
+                raise ValueError("Tool catalog searches cannot be paged; refine the query instead")
+        elif "name" in args and ("offset" in args or "limit" in args):
+            raise ValueError("An exact tool schema does not accept paging fields")
         if "guide" in args:
+            if "limit" in args:
+                raise ValueError("Guide pages have a fixed 4096-character size; omit limit")
             raw = guide_bytes(self.pin, args["guide"])
             text = raw.decode("utf-8")
             if offset > len(text):
@@ -203,16 +312,15 @@ class Session:
             if len(dumps(details).encode()) <= MAX_RESPONSE - 1024:
                 return details
             return self.retain(details, kind="schema", operation=tool["name"])
-        query = args.get("query", "").casefold()
+        query = args["query"].casefold()
         tools = sorted((t for t in self.upstream.values() if query in (t["name"] + " " + t.get("description", "")).casefold()), key=lambda t: t["name"])
-        if offset > len(tools):
-            raise ValueError("Catalog offset exceeds matches")
-        page = tools[offset:offset + limit]
+        page = tools[:limit]
         return {"tools": [{"name": t["name"], "description": t.get("description", "")[:350],
                             "execution_allowed": t["name"] in self.config["allowed_tools"]} for t in page],
-                "total_matches": len(tools), "next_offset": offset + len(page) if offset + len(page) < len(tools) else None,
+                "total_matches": len(tools), "refine_query": len(tools) > limit,
                 "guides": list(self.pin["guides"]), "rea_version": VERSION, "skill_version": self.pin["skill_version"],
-                "availability": "Catalog membership is not engine readiness; call binary_session for provider diagnostics. All execution is act-scoped."}
+                "availability": "Catalog membership is not engine readiness; call binary_session for provider diagnostics. All execution is act-scoped.",
+                "notice": "Search results are capped; refine the query to discover a specific operation. Do not enumerate the catalog."}
 
     def prompt_catalog(self):
         if self.failed:
@@ -305,6 +413,9 @@ class Session:
     def execute(self, args):
         if args["tool"] not in self.config["allowed_tools"]:
             raise ValueError("Tool is not in the operator's exact REA execution allowlist")
+        if (self.config["provider_override"] == "ghidra" and args["tool"] == "open_binary"
+                and args["arguments"].get("provider_id") not in (None, "ghidra")):
+            raise ValueError("AceStream study profile is pinned to Ghidra; omit provider_id or select 'ghidra'")
         if self.operations >= 32 or self.storage_bytes + MAX_FRAME * 2 + MAX_REQUEST > MAX_STORAGE:
             raise ValueError("REA operation or evidence storage budget exhausted before dispatch")
         self.connect()
