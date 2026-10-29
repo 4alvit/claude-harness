@@ -22,9 +22,10 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   separate; the workflow does not claim exhaustive coverage or implement a proxy.
 - Document Freebuff's manual-only status. Harness does not launch or automate
   Freebuff because its CLI/Desktop integration is not verified. Its published
-  terms, effective November 12, 2026, require a human to initiate and remain
-  present for each session; the guide records that the effective date is future
-  as of October 29, 2026.
+  terms, effective November 12, 2026, separately require human presence and
+  prohibit third-party automation of free access without written permission.
+  The guide records the future effective date, the unclear paid-plan scope, and
+  why the official Codebuff SDK is not a live Freebuff session adapter.
 
 ## Unreleased — bounded free-model request failover
 
