@@ -15,13 +15,31 @@ from urllib.parse import urlsplit
 from fcc_vision import compatibility, install
 from context_budget import ContextBudgetError, admit_request
 from token_accounting import HEALTH_KEYS as TOKENIZER_HEALTH_KEYS
-from model_policy import MODEL_HEADER, RUN_HEADER, ROUTING_PROTOCOL, RUN_ID_RE, ModelPolicyError, is_local_model, record_health, select_model
+from model_policy import (MODEL_HEADER, RUN_HEADER, ROUTING_PROTOCOL, RUN_ID_RE, ModelPolicyError,
+                          automatic_free_fallback_plan, is_exact_free_model_id, is_local_model,
+                          record_health, select_model)
 from routing_observation import ResponseActivity, ResponseObservation
 import liveness_store
 from gateway_policy import is_gateway_model
 
 FREE_MODEL = "open_router/openrouter/free"  # Legacy identity only; requests require an explicit route header.
 MAX_REQUEST_BYTES = 24 * 1024 * 1024
+CONTEXT_PRESSURE_MIN_REMAINING_UNITS = 8_192
+CONTEXT_PRESSURE_MAX_REMAINING_UNITS = 32_768
+REPORT_FINALIZATION_MAX_TOKENS = 4_096
+FINAL_RESPONSE_MAX_TOKENS = 256
+REPORT_TOOL_NAME = "mcp__reporting__report_result"
+
+_REPORT_FINALIZATION_NOTE = (
+    "Harness context is nearly exhausted. Stop task exploration and all task actions. "
+    "Use only evidence already present in this conversation. Publish one concise, accurate "
+    "report with outcome partial or blocked when coverage is incomplete; do not claim success, "
+    "independent acceptance, or checks that were not observed."
+)
+_REPORT_FINISH_NOTE = (
+    "The structured report has already been recorded. Do not call tools, repeat actions, or "
+    "claim independent acceptance. Return only a brief final message consistent with that report."
+)
 
 
 def harness_settings(settings, model=FREE_MODEL):
@@ -169,12 +187,128 @@ def preview_fcc_request(payload, *, local=False, temporary_selection=None):
 
 def context_health(metrics):
     """Copy only reviewed aggregate budget metadata into the private audit trail."""
-    keys = {"context_length", "input_token_estimate", "output_token_reserve", "uncertainty_token_reserve", "input_token_allowance", "estimated_remaining_tokens", "image_count", "image_token_reserve", "text_json_bytes", "converted_text_json_bytes"}
+    keys = {"context_length", "input_token_estimate", "output_token_reserve", "uncertainty_token_reserve", "input_token_allowance", "estimated_remaining_tokens", "image_count", "image_token_reserve", "text_json_bytes", "converted_text_json_bytes", "context_pressure_mode"}
     result = {key: metrics[key] for key in keys | TOKENIZER_HEALTH_KEYS if key in metrics}
     for source, target in (("policy_version", "context_policy_version"), ("estimator", "context_estimator"), ("stage", "context_stage")):
         if source in metrics:
             result[target] = metrics[source]
     return result
+
+
+def context_pressure_threshold(selection):
+    """Scale the conservative finalization headroom to the selected window."""
+    context = selection.get("context_limits", {}).get("context_length")
+    if type(context) is not int or context < 1:
+        return CONTEXT_PRESSURE_MAX_REMAINING_UNITS
+    eight_percent = (context * 8 + 99) // 100
+    return max(CONTEXT_PRESSURE_MIN_REMAINING_UNITS,
+               min(CONTEXT_PRESSURE_MAX_REMAINING_UNITS, eight_percent))
+
+
+def _report_call_state(payload):
+    """Return prior report-tool calls and whether a successful receipt is present."""
+    messages = payload.get("messages", [])
+    if not isinstance(messages, list):
+        return 0, False
+    report_ids = set()
+    report_calls = 0
+    results = []
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        blocks = message.get("content")
+        if not isinstance(blocks, list):
+            continue
+        for block in blocks:
+            if not isinstance(block, dict):
+                continue
+            if (message.get("role") == "assistant"
+                    and block.get("type") in {"tool_use", "server_tool_use"}
+                    and block.get("name") == REPORT_TOOL_NAME):
+                report_calls += 1
+                identifier = block.get("id")
+                if isinstance(identifier, str):
+                    report_ids.add(identifier)
+            elif (message.get("role") == "user" and block.get("type") == "tool_result"
+                  and isinstance(block.get("tool_use_id"), str)
+                  and block.get("tool_use_id") in report_ids):
+                results.append(block.get("content"))
+
+    def successful(value, depth=0):
+        if depth > 8:
+            return False
+        if isinstance(value, str):
+            if len(value) > 64 * 1024:
+                return False
+            try:
+                return successful(json.loads(value), depth + 1)
+            except (ValueError, TypeError, RecursionError):
+                return False
+        if isinstance(value, list):
+            return any(successful(item, depth + 1) for item in value)
+        if isinstance(value, dict):
+            if value.get("ok") is True and value.get("recorded") is True:
+                return True
+            return any(successful(value[key], depth + 1) for key in ("text", "content") if key in value)
+        return False
+
+    return report_calls, any(successful(result) for result in results)
+
+
+def _context_finalization_payload(payload, selection):
+    """Build a bounded report-only request from a continued worker conversation."""
+    messages = payload.get("messages", [])
+    if not isinstance(messages, list) or not any(
+            isinstance(message, dict) and message.get("role") == "assistant" for message in messages):
+        return None
+    report_calls, report_recorded = _report_call_state(payload)
+    if report_recorded:
+        mode, note, output_limit = "final_response_only", _REPORT_FINISH_NOTE, FINAL_RESPONSE_MAX_TOKENS
+    else:
+        tools = payload.get("tools")
+        if not isinstance(tools, list):
+            return None
+        report_tool = next((tool for tool in tools if isinstance(tool, dict)
+                            and tool.get("name") == REPORT_TOOL_NAME
+                            and isinstance(tool.get("input_schema", tool.get("inputSchema")), dict)), None)
+        if report_tool is None:
+            return None
+        # Initial report plus no more than two correction attempts, matching the
+        # worker contract. Do not let pressure recovery create an unbounded loop.
+        if report_calls >= 3:
+            return None
+        mode, note, output_limit = "report_only", _REPORT_FINALIZATION_NOTE, REPORT_FINALIZATION_MAX_TOKENS
+
+    requested = payload.get("max_tokens")
+    if requested is not None and (type(requested) is not int or requested < 0):
+        return None
+    completion = selection.get("context_limits", {}).get("max_completion_tokens")
+    limit = min(output_limit, completion) if type(completion) is int and completion > 0 else output_limit
+    if type(requested) is int and requested > 0:
+        limit = min(limit, requested)
+    if limit < 1:
+        return None
+
+    # Only root fields change; retain the existing message tree by reference so
+    # recovery does not duplicate a large transcript at the 24 MiB body bound.
+    candidate = dict(payload)
+    candidate["max_tokens"] = limit
+    system = candidate.get("system")
+    if system is None:
+        candidate["system"] = note
+    elif isinstance(system, str):
+        candidate["system"] = system.rstrip() + "\n\n" + note
+    elif isinstance(system, list):
+        candidate["system"] = [*system, {"type": "text", "text": note}]
+    else:
+        return None
+    if mode == "report_only":
+        candidate["tools"] = [report_tool]
+        candidate["tool_choice"] = {"type": "tool", "name": REPORT_TOOL_NAME}
+    else:
+        candidate.pop("tools", None)
+        candidate.pop("tool_choice", None)
+    return candidate, mode
 
 
 class ModelRoutingMiddleware:
@@ -279,17 +413,76 @@ class ModelRoutingMiddleware:
             requested_output = payload.get("max_tokens")
             if local and not is_count and (requested_output is None or (type(requested_output) is int and requested_output == 0)):
                 payload["max_tokens"] = selection["context_limits"]["max_completion_tokens"]
-            if is_count:
-                projection = None
-            elif self.gateway_config is not None:
-                import gateway_runtime
+
+            def project_request(value):
+                if self.gateway_config is not None:
+                    import gateway_runtime
+                    try:
+                        return gateway_runtime.preview_request(value, selection)
+                    except Exception:
+                        raise ContextBudgetError("Cannot project the request through the reviewed FCC gateway converter") from None
+                return preview_fcc_request(value, local=local,
+                    **({"temporary_selection": selection} if selection.get("temporary_runtime") else {}))
+
+            projection = None if is_count else project_request(payload)
+            context_pressure_mode = None
+            try:
+                context = await asyncio.to_thread(admit_request, payload, selection,
+                    token_count=is_count, converted_payload=projection)
+            except ContextBudgetError as original_error:
+                recovery = None if is_count else _context_finalization_payload(payload, selection)
+                if recovery is None:
+                    raise
+                candidate, mode = recovery
                 try:
-                    projection = gateway_runtime.preview_request(payload, selection)
-                except Exception:
-                    raise ContextBudgetError("Cannot project the request through the reviewed FCC gateway converter") from None
+                    candidate_projection = project_request(candidate)
+                    context = await asyncio.to_thread(admit_request, candidate, selection,
+                        converted_payload=candidate_projection)
+                except ContextBudgetError:
+                    # Preserve the original, content-free admission diagnostic.
+                    raise original_error
+                payload, projection = candidate, candidate_projection
+                context_pressure_mode = mode
             else:
-                projection = preview_fcc_request(payload, local=local, **({"temporary_selection": selection} if selection.get("temporary_runtime") else {}))
-            context = await asyncio.to_thread(admit_request, payload, selection, token_count=is_count, converted_payload=projection)
+                if (not is_count and context.get("stage") == "continued"
+                        and context.get("estimated_remaining_tokens", 0) <= context_pressure_threshold(selection)):
+                    recovery = _context_finalization_payload(payload, selection)
+                    if recovery is not None:
+                        candidate, mode = recovery
+                        try:
+                            candidate_projection = project_request(candidate)
+                            candidate_context = await asyncio.to_thread(admit_request, candidate,
+                                selection, converted_payload=candidate_projection)
+                        except ContextBudgetError:
+                            candidate_context = None
+                            candidate_projection = None
+                        if candidate_context is not None:
+                            payload, projection, context = candidate, candidate_projection, candidate_context
+                            context_pressure_mode = mode
+            if context_pressure_mode is not None:
+                context["context_pressure_mode"] = context_pressure_mode
+            request_observation_id = secrets.token_hex(8)
+            free_failover_plan = None
+            if (not is_count and not local and self.gateway_config is None
+                    and not selection.get("temporary_runtime")
+                    and is_exact_free_model_id(selection.get("catalog_id"))):
+                try:
+                    free_failover_plan = await asyncio.to_thread(
+                        automatic_free_fallback_plan, selection,
+                        require_image=needs_image,
+                        input_token_estimate=context["input_token_estimate"],
+                        output_tokens=context["output_token_reserve"],
+                        continued=context["stage"] == "continued",
+                        rotation_key=run_id + "." + request_observation_id)
+                except (ModelPolicyError, OSError, TypeError, ValueError):
+                    # Keep the exact primary route, but do not invent fallback
+                    # eligibility when fresh catalog validation failed.
+                    free_failover_plan = {"enabled": False, "reason": "candidate_plan_validation_failed",
+                                          "primary_model": selection["catalog_id"],
+                                          "eligible_count": 0, "fallback_models": [],
+                                          "attempt_limit": 1,
+                                          "catalog_sha256": selection.get("catalog", {}).get("sha256")}
+                free_failover_plan["run_id"] = run_id
             body = json.dumps(payload, separators=(",", ":")).encode()
         except ContextBudgetError as error:
             try:
@@ -306,7 +499,12 @@ class ModelRoutingMiddleware:
             await send_error(send, 400, message)
             return
         event = {"kind": "proxy_request", "request_kind": "token_count" if path.endswith("/count_tokens") else "inference", "run_id": run_id, "alias": selection["alias"], "catalog_id": selection["catalog_id"], "fcc_model": selection["fcc_model"], "catalog_fetched_at": selection["catalog"]["fetched_at"], "status": "dispatching", "resolved_upstream_model": None, "resolved_upstream_provider": None, "resolution_provenance": "unknown; FCC model echo is not upstream evidence", "provider_dispatch_observed": None, **context_health(context)}
-        event["request_observation_id"] = secrets.token_hex(8)
+        event["request_observation_id"] = request_observation_id
+        if free_failover_plan is not None:
+            event["free_failover_policy"] = "exact_free_pre_response_v1"
+            event["free_failover_eligible_count"] = free_failover_plan["eligible_count"]
+            event["free_failover_candidate_count"] = len(free_failover_plan["fallback_models"])
+            event["free_failover_catalog_sha256"] = free_failover_plan.get("catalog_sha256")
         recorder = activity = None
         if not is_count:
             try:
@@ -401,6 +599,7 @@ class ModelRoutingMiddleware:
             import fcc_liveness_transport
             transport_scope = fcc_liveness_transport.request_scope(
                 activity_callback=(lambda: persist_activity(force=True)) if activity is not None else None,
+                free_failover=free_failover_plan,
                 complete_dispatch_observation=(self.observed_openrouter
                     and selection["fcc_model"].startswith("open_router/")))
         with transport_scope as gateway_metrics:

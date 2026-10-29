@@ -36,6 +36,7 @@ pathlib.Path("received.json").write_text(json.dumps({"argv": sys.argv[1:], "task
                                                     "artifact_dir_env": os.environ.get("CLAUDE_HARNESS_ARTIFACT_DIR"),
                                                     "report_dir_env": os.environ.get("HARNESS_RUN_DIR"),
                                                     "model_env": os.environ.get("CLAUDE_HARNESS_MODEL"),
+                                                    "output_budget_env": os.environ.get("CLAUDE_HARNESS_OUTPUT_TOKEN_BUDGET"),
                                                     "cli_mode_env": os.environ.get("CLAUDE_HARNESS_CLI_MODE"),
                                                     "custom_headers": os.environ.get("ANTHROPIC_CUSTOM_HEADERS"),
                                                     "cwd": str(pathlib.Path.cwd())}))
@@ -158,6 +159,7 @@ class RunnerTests(unittest.TestCase):
         self.catalog.write_text(json.dumps({
             "schema_version": 1, "source": "https://openrouter.ai/api/v1/models",
             "fetched_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "sha256": "a" * 64,
             "data": [{"id": name, "pricing": {"prompt": "0", "completion": "0"},
                       "architecture": {"input_modalities": ["text"] + (["image"] if image else []),
                                        "output_modalities": ["text"]},
@@ -539,7 +541,7 @@ class RunnerTests(unittest.TestCase):
             "mcp__artifacts__artifact_create", "mcp__artifacts__artifact_sheet_read",
             "mcp__artifacts__artifact_render_pdf", "mcp__artifacts__artifact_office_convert",
             "mcp__artifacts__artifact_diagram"})
-        self.assertEqual(argv[argv.index("--model") + 1], "open_router/cohere/north-mini-code:free")
+        self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
         self.assertIn("--bare", argv)
         self.assertIn("--disable-slash-commands", argv)
         selected = result["loaded_skills"]
@@ -585,7 +587,7 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("SELECTED_INTERACTIVE_WORKFLOW", (directory / "input.md").read_text())
         self.assertIn("Wait for the user's task", (directory / "input.md").read_text())
         self.assertIn("Do not call any tool", (directory / "input.md").read_text())
-        self.assertEqual(command["argv"][command["argv"].index("--model") + 1], "open_router/qwen/qwen3.8-27b:free")
+        self.assertEqual(command["argv"][command["argv"].index("--model") + 1], "sonnet")
 
     def test_invalid_selected_skills_rejected_before_run_artifacts_or_launch(self):
         self.add_skill()
@@ -608,7 +610,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result["task_outcome"], "unverified")
         received = json.loads((self.root / "received.json").read_text())
         argv = received["argv"]
-        self.assertEqual(argv[argv.index("--model") + 1], "open_router/qwen/qwen3.8-27b:free")
+        self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
         self.assertEqual(argv[argv.index("--tools") + 1], "")
         self.assertEqual(argv[argv.index("--setting-sources") + 1], "")
         self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
@@ -630,6 +632,45 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE((directory / name).stat().st_mode), 0o600)
         native = json.loads((directory / "result.json").read_text())["claude_result"]
         self.assertEqual(native["result"], "Fixture task completed")
+
+    def test_auto_free_accepts_a_bounded_per_response_output_budget(self):
+        process, result = self.run_task("success", "--model", "auto-free",
+                                        "--max-output-tokens", "32768")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(result["output_token_budget"], 32768)
+        self.assertEqual(result["model_selection"]["requested_output_tokens"], 32768)
+        self.assertGreaterEqual(result["model_selection"]["automatic_selection"]["eligible_count"], 1)
+        received = json.loads((self.root / "received.json").read_text())
+        self.assertEqual(received["output_budget_env"], "32768")
+        selected_model = result["model_selection"]["fcc_model"]
+        self.assertTrue(selected_model.startswith("open_router/") and selected_model.endswith(":free"))
+        self.assertEqual(received["argv"][received["argv"].index("--model") + 1], "sonnet")
+        self.assertEqual(received["model_env"], selected_model)
+        self.assertIn("X-Harness-Model: " + selected_model, received["custom_headers"])
+
+    def test_exact_free_route_accepts_output_budget_and_keeps_exact_proxy_binding(self):
+        exact = "cohere/north-mini-code:free"
+        process, result = self.run_task("success", "--profile", "workspace", "--model", exact,
+                                        "--max-output-tokens", "16384")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(result["model_selection"]["catalog_id"], exact)
+        self.assertEqual(result["output_token_budget"], 16384)
+        received = json.loads((self.root / "received.json").read_text())
+        self.assertEqual(received["output_budget_env"], "16384")
+        self.assertEqual(received["model_env"], "open_router/" + exact)
+        self.assertEqual(received["argv"][received["argv"].index("--model") + 1], "sonnet")
+        self.assertIn("X-Harness-Model: open_router/" + exact, received["custom_headers"])
+
+    def test_output_budget_requires_auto_free_and_is_bounded(self):
+        process, result = self.run_task("success", "--model", "north", "--max-output-tokens", "8192")
+        self.assertEqual(process.returncode, 2)
+        self.assertIn("only for FCC auto-free or an exact :free catalog route", result["error"])
+        self.assertFalse((self.root / "received.json").exists())
+        command = self.command("success", "--model", "auto-free", "--max-output-tokens", "81921")
+        rejected = subprocess.run(command, capture_output=True, text=True, timeout=15)
+        self.assertEqual(rejected.returncode, 2)
+        self.assertIn("max-output-tokens must be between", rejected.stderr)
+        self.assertFalse((self.root / "received.json").exists())
 
     def test_desktop_profile_selects_desktop_mcp(self):
         process, result = self.run_task("success", "--profile", "desktop", "--max-turns", "3", "--proxy-port", str(self.proxy_port))
@@ -702,7 +743,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(command["selected_tools"], selected)
         self.assertEqual(command["disallowed_tools"], disallowed)
         self.assertEqual(result["disallowed_tools"], disallowed)
-        self.assertEqual(argv[argv.index("--model") + 1], "open_router/cohere/north-mini-code:free")
+        self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
 
     def test_only_tools_narrows_native_and_mixed_profile_tools(self):
         for profile, selected, expected_native in [
@@ -817,7 +858,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr)
         result = json.loads(process.stdout)
         argv = json.loads((Path(result["artifacts"]) / "command.json").read_text())["argv"]
-        self.assertEqual(argv[argv.index("--model") + 1], "open_router/qwen/qwen3.8-27b:free")
+        self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
         self.assertNotIn("--bare", argv)
         self.assertEqual(result["cli_mode"], "standard")
         self.assertNotIn("--print", argv)
@@ -1151,7 +1192,7 @@ class RunnerTests(unittest.TestCase):
         argv = received["argv"]
         self.assertNotIn("--resume", argv)
         self.assertNotIn("--continue", argv)
-        self.assertEqual(argv[argv.index("--model") + 1], "open_router/qwen/qwen3.8-27b:free")
+        self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
         _, third = self.run_task("another task", "--profile", "browser", "--continue-browser", continued["run_id"])
         self.assertEqual(third["browser_session_id"], original["run_id"])
 
@@ -1404,7 +1445,7 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse(result["model_selection"]["nondeterministic"])
         self.assertEqual(result["model_selection"]["configured_fallbacks"], [])
         received = json.loads((self.root / "received.json").read_text())
-        self.assertEqual(received["argv"][received["argv"].index("--model") + 1], expected)
+        self.assertEqual(received["argv"][received["argv"].index("--model") + 1], "sonnet")
         self.assertEqual(received["model_env"], expected)
         self.assertIn("X-Harness-Model: " + expected, received["custom_headers"])
         self.assertIn("X-Harness-Run-ID: " + result["run_id"], received["custom_headers"])

@@ -15,8 +15,10 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'lib'))
+sys.path.insert(0, str(ROOT / 'reverse'))
 import service_profiles
 import execution_backend
+from acestream_profile import ALLOWED_TOOLS as ACESTREAM_REA_TOOLS
 VERSION = '4.5.0'
 DIGEST = 'a65323e5c79a0094c860199c86f99248c60955d9803ac2fa7a62b18494186beb'
 URL = f'https://github.com/openclaw/Peekaboo/releases/download/v{VERSION}/peekaboo-macos-arm64.tar.gz'
@@ -70,6 +72,12 @@ def configurations(backend):
            "args": [str(ROOT / "reverse/reverse_mcp.py"), "mcp"]}
     rea_extended = {"command": python,
                     "args": [str(ROOT / "reverse/extended_mcp.py"), "mcp"]}
+    # The Python REA adapter uses only this checkout and the standard library;
+    # pin it to the interpreter running setup instead of trusting FCC_PYTHON.
+    rea_acestream = {**rea_extended, "command": sys.executable, "env": {
+        "CLAUDE_HARNESS_REA_ALLOWED_TOOLS": json.dumps(ACESTREAM_REA_TOOLS, separators=(",", ":")),
+        "CLAUDE_HARNESS_REA_PROVIDER": "ghidra",
+    }}
     headless = {'command': shutil.which('node') or 'node', 'args': [str(ROOT / 'headless/headless-mcp.mjs')]}
     mobile_args = ['--config', str(ROOT / '.state/artemis-target.json')]
     mobile = {'command': str(ROOT / 'bin/artemis-mcp'), 'args': [*mobile_args, 'mcp']}
@@ -92,6 +100,7 @@ def configurations(backend):
         'mcp.evidence.json': {'evidence': evidence},
         'mcp.reverse.json': {'rea': rea},
         'mcp.reverse-extended.json': {'rea_extended': rea_extended},
+        'mcp.acestream-study.json': {'rea_extended': rea_acestream},
         'mcp.headless.json': {'headless': headless},
         'mcp.mobile.json': {'artemis': mobile},
         'mcp.mobile-observe.json': {'artemis': mobile_observe},
@@ -105,10 +114,11 @@ def configurations(backend):
 
 PROFILE_CONFIGS = {
     'observe': 'mcp.observe.json', 'desktop': 'mcp.json', 'workspace': 'mcp.workspace.json',
-    **{name: f'mcp.{name}.json' for name in ('browser', 'browsentic', 'semantic', 'evidence', 'reverse', 'reverse-extended',
+    **{name: f'mcp.{name}.json' for name in ('browser', 'browsentic', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'acestream-study',
         'headless', 'research', 'artifacts', 'services', 'services-write', 'full', 'mobile', 'mobile-observe')},
 }
-DEFAULT_PROFILES = tuple(name for name in PROFILE_CONFIGS if name not in {'mobile', 'mobile-observe', 'browsentic'})
+DEFAULT_PROFILES = tuple(name for name in PROFILE_CONFIGS if name not in {
+    'mobile', 'mobile-observe', 'browsentic', 'acestream-study'})
 
 
 def write_private_json(path, data):
@@ -123,7 +133,7 @@ def main():
     parser.add_argument('--backend', choices=('fcc', 'claude-native'), help='default: saved installation, otherwise fcc')
     parser.add_argument('--auth', choices=('subscription', 'api'), help='native authentication mode; default subscription')
     parser.add_argument('--profile', action='append', choices=tuple(PROFILE_CONFIGS),
-                        help='configure an optional profile; repeatable (native default: workspace; FCC default: all except mobile and browsentic)')
+                        help='configure an optional profile; repeatable (native default: workspace; FCC default excludes mobile, browsentic and acestream-study)')
     args = parser.parse_args()
     settings = execution_backend.resolve_settings(ROOT, backend=args.backend, auth=args.auth)
     native = settings['backend'] == 'claude-native'

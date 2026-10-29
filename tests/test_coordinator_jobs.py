@@ -13,6 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import coordinator_jobs as jobs
+import model_policy
 
 FAKE_RUNNER = r'''
 import argparse, json, os, pathlib, sys, time
@@ -27,6 +28,7 @@ parser.add_argument('--profile')
 parser.add_argument('--only-tools')
 parser.add_argument('--timeout')
 parser.add_argument('--max-turns')
+parser.add_argument('--max-output-tokens')
 parser.add_argument('--model')
 parser.add_argument('--backend')
 parser.add_argument('--auth')
@@ -50,7 +52,8 @@ task = pathlib.Path(a.task_file).read_text()
 (run / 'task.md').write_text(task)
 status = {'run_id': a.run_id, 'workdir': a.workdir, 'profile': a.profile,
           'controller_pid': os.getpid(), 'status': 'running', 'permitted_tools': a.only_tools.split(','),
-          'model': a.model, 'backend': a.backend or 'fcc', 'auth': a.auth, 'max_turns': int(a.max_turns), 'timeout_seconds': float(a.timeout)}
+          'model': a.model, 'backend': a.backend or 'fcc', 'auth': a.auth, 'max_turns': int(a.max_turns), 'timeout_seconds': float(a.timeout),
+          'output_token_budget': int(a.max_output_tokens) if a.max_output_tokens else 81920}
 def write(name, value):
     temporary = run / (name + '.tmp')
     temporary.write_text(json.dumps(value))
@@ -659,6 +662,55 @@ class CoordinatorJobsTests(unittest.TestCase):
         result = self.finished(job["job_id"])
         self.assertEqual(result["result"]["runner_model"], result["provenance"]["selected_model"])
         self.assertIsNone(result["result"]["resolved_upstream_model"])
+
+    def test_auto_free_coordinator_selection_is_fresh_pinned_and_idempotent(self):
+        chosen = "provider-a/code:free"
+        selection = {"fcc_model": "open_router/" + chosen,
+                     "automatic_selection": {"policy": "round_robin_exact_free_pool_v1",
+                                             "model_id": chosen, "eligible_count": 8,
+                                             "pool_size": 8, "pool_sha256": "a" * 64}}
+        with mock.patch.object(model_policy, "select_model", return_value=selection) as select, \
+                mock.patch.object(self.store, "_launch"):
+            job = self.submit(model="auto-free", key="auto-free-one")
+            again = self.submit(model="auto-free", key="auto-free-one")
+        self.assertEqual(job["model"], "auto-free")
+        self.assertEqual(job["selected_model"], "open_router/" + chosen)
+        self.assertTrue(again["deduplicated"])
+        self.assertEqual(select.call_count, 1)
+        args = select.call_args.kwargs
+        self.assertFalse(args["offline"])
+        self.assertEqual(args["rotation_key"], "auto-free-one")
+        self.assertEqual(args["output_tokens"], 32768)
+        request = json.loads(self.store._job(job["job_id"])["request"])
+        self.assertEqual(request["model_selection_policy"]["pool_size"], 8)
+        self.assertEqual(request["max_output_tokens"], 32768)
+        self.assertEqual(job["max_output_tokens"], 32768)
+        with self.assertRaisesRegex(ValueError, "different task payload"):
+            self.submit(model="auto-free", key="auto-free-one", max_output_tokens=16384)
+
+    def test_auto_free_dispatch_pins_and_verifies_the_output_budget(self):
+        selection = {"fcc_model": "open_router/provider-a/code:free",
+                     "automatic_selection": {"model_id": "provider-a/code:free", "eligible_count": 8}}
+        with mock.patch.object(model_policy, "select_model", return_value=selection):
+            job = self.submit(model="auto-free", key="auto-free-budget-dispatch")
+        result = self.finished(job["job_id"])
+        row = self.store._job(job["job_id"])
+        status = json.loads((self.harness / ".runs" / row["run_id"] / "status.json").read_text())
+        self.assertEqual(result["state"], "completed")
+        self.assertEqual(status["output_token_budget"], 32768)
+        self.assertEqual(result["max_output_tokens"], 32768)
+        status_path = self.harness / ".runs" / row["run_id"] / "status.json"
+        status_path.write_text(json.dumps({**status, "output_token_budget": 16384}))
+        with self.assertRaisesRegex(ValueError, "output-token budget"):
+            self.store._run_evidence(row)
+
+    def test_output_budget_requires_exact_free_fcc_route_and_valid_bounds(self):
+        for value in (True, 1023, 81921, 32768.0):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "integer from 1024 through 81920"):
+                self.submit(model="auto-free", max_output_tokens=value)
+        for model in ("north", "sonnet", None):
+            with self.subTest(model=model), self.assertRaisesRegex(ValueError, "requires model=auto-free"):
+                self.submit(model=model, max_output_tokens=16384)
 
     def test_published_completion_does_not_override_observed_exit_failure(self):
         job = self.submit(task="late-exit")
