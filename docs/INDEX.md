@@ -21,6 +21,8 @@ remain the worker's default guidance.
 - [Установка на русском](i18n/ru/INSTALLATION.md) and
   [эксплуатация и устранение ошибок](i18n/ru/OPERATIONS.md): practical operator
   guides with exact commands and links to the detailed English references.
+- [Ручная передача Freebuff на русском](i18n/ru/FREEBUFF_HANDOFF.md): запуск,
+  уведомления, маркер окончания, мониторинг файла и read-only проверка Harness.
 - Deutsch: [Installation](i18n/de/INSTALLATION.md) and
   [Betrieb und Fehlerbehebung](i18n/de/OPERATIONS.md).
 - Español: [Instalación](i18n/es/INSTALLATION.md) and
@@ -44,6 +46,7 @@ remain the worker's default guidance.
 
 - [Optional Browsentic](BROWSENTIC.md): explicit native/FCC profile, direct npm installation, browser pairing, small tool catalog and timeout recovery.
 - [AceStream protocol study and Freebuff boundary](ACESTREAM_PROTOCOL_STUDY.md): narrow Ghidra/Rizin REA profile, evidence report and manual-only Freebuff use.
+- [Human-mediated Freebuff handoff](FREEBUFF_HANDOFF.md): clipboard prompt, Telegram/macOS notice, marker-checked local report, and read-only Harness follow-up.
 
 ## Install, operate and publish
 
