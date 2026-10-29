@@ -16,8 +16,10 @@ session/provider adapter, and it will not drive Freebuff's UI or submit prompts.
 
 ## Freebuff: manual use only
 
-Freebuff's official CLI loads local MCP configuration from `.agents/mcp.json`,
-but its current CLI documentation describes interactive use and provides no
+Freebuff's official CLI loads local MCP configuration from `.agents/mcp.json`;
+Freebuff is the MCP client that starts those configured tool servers. It does
+not expose the already-running Freebuff session as an MCP server for Harness.
+The current CLI documentation describes interactive use and provides no
 supported Harness provider contract. REA's
 current client-configuration page says its Freebuff registration and actual
 client loading are not verified against an installed Freebuff version. Support
@@ -25,21 +27,37 @@ in Freebuff Desktop is also not verified here. Do not treat a generated config
 or a successful REA doctor check as proof that Freebuff exposes the tools.
 
 The Freebuff Terms page was updated October 13, 2026 and says the new terms take
-effect November 12, 2026. Those published terms say free access is for
-human-directed use, require a human to initiate each session and remain actively
-present, and disallow bots, scripts, macros, headless browsers and autonomous
-agents from operating Freebuff or submitting requests. As of October 29, 2026,
-that stated effective date is still in the future; check the terms in force on
-the day you use Freebuff. Separately, Harness has no verified Freebuff provider
-contract, so it does not launch Freebuff, type into it, poll it, or use
-third-party wrappers as a model route. If you choose to use Freebuff, start it
-yourself and remain present, and check the exact client version's support and
-applicable terms first.
+effect November 12, 2026. In its “Free Access and Human Use” section, it both
+requires a human to initiate each session and remain actively present and,
+unless Freebuff gives written permission, prohibits bots, scripts, macros,
+headless browsers and autonomous agents from operating Freebuff or submitting
+requests. These are separate requirements: a person starting and watching the
+session satisfies the presence condition, but does not itself authorize an
+external Harness agent to control the UI or send prompts. The section is about
+free access; the page does not make the paid-plan scope clear. As of October 29,
+2026, the stated effective date is still in the future and the prior terms have
+not been verified here. Check the terms that apply on the date and plan you use.
+Until Freebuff provides written permission and a supported provider contract,
+Harness does not launch Freebuff, type into it, poll it, or use third-party
+wrappers as a model route.
+
+The supported manual workflow is: Harness prepares a bounded task and prompt;
+the operator manually submits it in the visible Freebuff session; the operator
+returns Freebuff's response as a local artifact; Harness then checks that result
+against the source and acceptance criteria. Do not automate the copy, paste,
+submission, response polling or UI control.
+
+The official `@codebuff/sdk` can start a separate Codebuff agent run with a
+`CODEBUFF_API_KEY`; its documented `client.run` flow is not an attachment to a
+live Freebuff CLI/Desktop session and is not equivalent to Freebuff's normal
+free UI access. It could be evaluated as a separate provider only after
+reviewing API access, pricing, data handling and the applicable terms.
 
 Primary references: [Freebuff Terms](https://freebuff.com/terms-of-service),
 [Freebuff MCP loader](https://github.com/CodebuffAI/freebuff/blob/main/sdk/src/agents/load-mcp-config.ts),
 [REA client configuration](https://github.com/morluto/rea/blob/main/docs/client-configuration.md),
-[Freebuff CLI README](https://github.com/CodebuffAI/freebuff/blob/main/freebuff/cli/release/README.md).
+[Freebuff CLI README](https://github.com/CodebuffAI/freebuff/blob/main/freebuff/cli/release/README.md),
+[official Codebuff SDK](https://github.com/CodebuffAI/freebuff/blob/main/sdk/README.md).
 
 ## Configure the Harness profile
 
