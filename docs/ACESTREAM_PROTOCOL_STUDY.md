@@ -38,14 +38,19 @@ free access; the page does not make the paid-plan scope clear. As of October 29,
 2026, the stated effective date is still in the future and the prior terms have
 not been verified here. Check the terms that apply on the date and plan you use.
 Until Freebuff provides written permission and a supported provider contract,
-Harness does not launch Freebuff, type into it, poll it, or use third-party
-wrappers as a model route.
+Harness does not launch Freebuff, type or paste into its UI, submit requests,
+poll its live session, or use third-party wrappers as a model route. The optional
+host-side handoff below only prepares a prompt, copies it to the clipboard,
+notifies the operator, and watches a local report file after the operator
+manually submits the prompt. It does not automate any Freebuff interaction.
 
 The supported manual workflow is: Harness prepares a bounded task and prompt;
-the operator manually submits it in the visible Freebuff session; the operator
-returns Freebuff's response as a local artifact; Harness then checks that result
-against the source and acceptance criteria. Do not automate the copy, paste,
-submission, response polling or UI control.
+the operator manually submits it in the visible Freebuff session; Freebuff
+writes the report to a private local path (or the operator saves the finished
+response there); a host watcher accepts it only after the unique final marker
+and stable file checks; then Harness checks the report against the source with
+read-only tools. For the command, lifecycle, local-file boundary and recovery
+steps, see [Human-mediated Freebuff handoff](FREEBUFF_HANDOFF.md).
 
 The official `@codebuff/sdk` can start a separate Codebuff agent run with a
 `CODEBUFF_API_KEY`; its documented `client.run` flow is not an attachment to a

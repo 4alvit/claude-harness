@@ -26,6 +26,13 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   prohibit third-party automation of free access without written permission.
   The guide records the future effective date, the unclear paid-plan scope, and
   why the official Codebuff SDK is not a live Freebuff session adapter.
+- Add `bin/freebuff-handoff` for an operator-mediated prompt/file workflow: save
+  and copy the complete prompt, notify through Telegram or a persistent macOS
+  dialog, wait for a private report with its exact final marker and stable
+  contents, capture a hash-verified private snapshot, then run an independent
+  read-only Harness review. The helper never pastes into Freebuff or submits a
+  request; it serializes completion/cancel transitions, resumes by run ID, and
+  will not replay an uncertain review.
 
 ## Unreleased — bounded free-model request failover
 
