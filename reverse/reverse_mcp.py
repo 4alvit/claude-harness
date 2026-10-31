@@ -21,7 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 from operation_contracts import dumps, parse_json, validate
 
-VERSION = "6.7.0"
+VERSION = "6.8.0"
+NPM_INTEGRITY = "sha512-9QDeRnGqEDzABZyr04eLnBXBv/c6I9/TWu/6M0MD4pEfkySI/BIgwTODIbAReX3C1x6hjw9+Jlx4A2yUSPZ9ww=="
 MAX_FILES, MAX_TREE, MAX_RESULT = 2000, 16 * 1024**2, 32 * 1024**2
 MAX_OPERATIONS, MAX_RESPONSE, MAX_TOTAL_OUTPUT = 8, 16384, 256 * 1024
 TIMEOUT = 90
@@ -152,24 +153,46 @@ def capture(workdir, source, destination):
             "coverage": "All captured entries; not an atomic filesystem snapshot or complete behavioral analysis"}
 
 
+def configured_node():
+    configured = os.environ.get("REA_NODE_PATH")
+    state_directory = ROOT / ".state"
+    if not configured and state_directory.is_symlink():
+        raise ValueError("Refusing to read REA runtime settings through a symlinked .state directory")
+    settings_path = state_directory / "rea-extended.json"
+    if not configured and (settings_path.exists() or settings_path.is_symlink()):
+        settings = parse_json(read_regular(settings_path, 64 * 1024))
+        env = settings.get("env", {}) if isinstance(settings, dict) else {}
+        if not isinstance(env, dict):
+            raise ValueError("REA runtime settings must contain an env object")
+        configured = env.get("REA_NODE_PATH")
+    if configured:
+        candidate = Path(configured).expanduser()
+        if not candidate.is_absolute() or not candidate.is_file() or not os.access(candidate, os.X_OK):
+            raise ValueError("REA_NODE_PATH must be an absolute executable Node.js path")
+        return str(candidate.resolve(strict=True))
+    return shutil.which("node")
+
+
 def runtime():
     package = ROOT / "reverse/node_modules/rea-agents"
     metadata = parse_json(read_regular(package / "package.json", 128 * 1024))
     lock = parse_json(read_regular(ROOT / "reverse/package-lock.json", 1024**2))
     pin = lock["packages"]["node_modules/rea-agents"]
-    if metadata.get("version") != VERSION or pin.get("version") != VERSION or pin.get("integrity") != (
-            "sha512-yhIx2ioJYYT1C/tONfYeitC6LhnKmCh+ZwRUOgYuhSc733lGhkkt73zhug9WmLgxoMdKuqIYGCoBfD4fXkOhFw=="):
-        raise ValueError("REA installation or lock does not match reviewed 6.7.0; use npm ci in reverse/")
-    node = shutil.which("node")
+    if metadata.get("version") != VERSION or pin.get("version") != VERSION or pin.get("integrity") != NPM_INTEGRITY:
+        raise ValueError("REA installation or lock does not match reviewed 6.8.0; use npm ci in reverse/")
+    node = configured_node()
     if not node:
         raise ValueError("Node.js is required")
     version = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=5, check=True).stdout.strip()
     match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", version)
     if not match:
         raise ValueError("Cannot identify Node.js")
-    major, minor, _ = map(int, match.groups())
-    if not (major == 22 and minor >= 19 or major == 24 and minor >= 11 or major >= 26):
-        raise ValueError("REA requires Node 22.19+, 24.11+, or 26+")
+    major, minor, patch = map(int, match.groups())
+    parsed = (major, minor, patch)
+    if not ((22, 23, 4) <= parsed < (23, 0, 0)
+            or (24, 22, 1) <= parsed < (25, 0, 0)
+            or parsed >= (26, 12, 1)):
+        raise ValueError("REA 6.8.0 requires Node ^22.23.4, ^24.22.1, or >=26.12.1")
     script = package / "scripts/rea.mjs"
     read_regular(script, 65536)
     read_regular(package / "dist/cli.js", MAX_RESULT)
@@ -178,7 +201,8 @@ def runtime():
 
 def execute(command, directory, output, timeout=TIMEOUT):
     """No shell, package runner, inherited credentials, or target execution."""
-    environment = {"PATH": os.defpath, "HOME": str(directory), "TMPDIR": str(directory),
+    node_directory = str(Path(command[0]).resolve(strict=True).parent)
+    environment = {"PATH": os.pathsep.join((node_directory, os.defpath)), "HOME": str(directory), "TMPDIR": str(directory),
                    "LANG": "en_US.UTF-8", "NODE_OPTIONS": "--max-old-space-size=512",
                    "NO_COLOR": "1", "DO_NOT_TRACK": "1"}
     def limits():

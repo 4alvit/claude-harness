@@ -19,7 +19,8 @@
       "readme": "README.ru.md",
       "guides": [
         "docs/i18n/ru/INSTALLATION.md",
-        "docs/i18n/ru/OPERATIONS.md"
+        "docs/i18n/ru/OPERATIONS.md",
+        "docs/i18n/ru/FREEBUFF_HANDOFF.md"
       ]
     },
     {

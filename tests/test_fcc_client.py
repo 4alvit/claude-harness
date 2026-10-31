@@ -66,6 +66,21 @@ class ClientEnvironmentTests(unittest.TestCase):
         with self.assertRaises(ModelPolicyError):
             build_harness_env(proxy_root_url="http://127.0.0.1:18082", auth_token="synthetic", base_env=base)
 
+    def test_explicit_output_token_budget_overrides_inherited_cli_value(self):
+        base = {"CLAUDE_HARNESS_MODEL": "open_router/cohere/north-mini-code:free",
+                "CLAUDE_HARNESS_CURRENT_RUN_ID": "run-test",
+                "CLAUDE_HARNESS_OUTPUT_TOKEN_BUDGET": "32768",
+                "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "65536"}
+        built = build_harness_env(proxy_root_url="http://127.0.0.1:18082",
+                                  auth_token="synthetic", base_env=base)
+        self.assertEqual(built["CLAUDE_CODE_MAX_OUTPUT_TOKENS"], "32768")
+        self.assertNotIn("CLAUDE_HARNESS_OUTPUT_TOKEN_BUDGET", built)
+        for value in ("1023", "81921", "32k", "32768\nX-Harness-Model: paid"):
+            with self.subTest(value=value), self.assertRaises(ModelPolicyError):
+                build_harness_env(proxy_root_url="http://127.0.0.1:18082",
+                                  auth_token="synthetic", base_env={**base,
+                                      "CLAUDE_HARNESS_OUTPUT_TOKEN_BUDGET": value})
+
     def test_local_proxy_bypass_is_preserved_without_enabling_model_discovery(self):
         base = {"CLAUDE_HARNESS_MODEL": "open_router/cohere/north-mini-code:free", "CLAUDE_HARNESS_CURRENT_RUN_ID": "run-test",
                 "HTTPS_PROXY": "http://proxy.invalid:8080", "NO_PROXY": "example.invalid",

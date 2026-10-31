@@ -156,8 +156,9 @@ the same retained job; do not replay it. See
   or replace the pinned Peekaboo binary in place. Review version/fingerprint
   changes explicitly and update the installer and evidence together.
 - Model policy belongs in `lib/model_policy.py`; the process-local FCC launcher
-  adapter preserves validated per-run routing headers. Keep current catalog
-  validation, no paid fallback, and concurrent route isolation.
+  adapter preserves validated per-run routing headers. Keep exact-zero catalog
+  validation, bounded request-level retries across exact free models, no paid
+  fallback, no task/tool replay, and concurrent route isolation.
 - Service adapters belong in `integrations/`, shared profiles in
   `lib/service_profiles.py`, and diagnostics in `bin/services`. Preserve explicit
   host/account/target constraints and separate read/write catalogs.

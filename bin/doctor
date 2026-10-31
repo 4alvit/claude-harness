@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import subprocess
@@ -31,6 +32,45 @@ def browser_runtime_check(browser, expected_version, expected_tools):
             'expected_version': expected_version, 'loaded_version': browser.get('extensionVersion'),
             'missing_tools': missing,
             'next_step': None if matches and not missing else 'Reload Claude Harness Browser in chrome://extensions, then rerun doctor.'}
+
+
+def summarize_acestream_engine_status(status):
+    """Require the pinned Ghidra line and a passing REA engine doctor."""
+    providers = status.get('providers', []) if isinstance(status, dict) else []
+    ghidra = next((item for item in providers if isinstance(item, dict) and item.get('id') == 'ghidra'), None)
+    version = ghidra.get('provider_version') if isinstance(ghidra, dict) else None
+    if not isinstance(version, str) or len(version) > 40:
+        version = None
+    version_compatible = bool(version and re.fullmatch(r'12\.1(?:\.\d+)?', version))
+    failed = ghidra.get('failed_checks', []) if isinstance(ghidra, dict) else ['check_not_reported']
+    if not isinstance(failed, list):
+        failed = ['invalid_check_report']
+    failed = sorted({item for item in failed if isinstance(item, str)
+                     and re.fullmatch(r'[a-z0-9_-]{1,64}', item)})
+    ready = isinstance(ghidra, dict) and ghidra.get('available') is True and version_compatible and not failed
+    return {'ready': ready, 'provider': 'ghidra', 'provider_version': version,
+            'required_version': '12.1.x', 'failed_checks': failed,
+            'runtime_prerequisites_verified': isinstance(ghidra, dict) and ghidra.get('available') is True}
+
+
+def acestream_engine_check(root=ROOT):
+    """Run only REA's bounded local engine doctor; never open a target or make an inference call."""
+    environment = {'PATH': os.environ.get('PATH', os.defpath),
+                   'HOME': str(Path.home()), 'LANG': 'en_US.UTF-8', 'NO_COLOR': '1'}
+    try:
+        result = subprocess.run([sys.executable, str(Path(root) / 'bin/rea-engines'), 'status'],
+                                cwd=root, env=environment, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=190, check=False)
+        status = json.loads(result.stdout)
+    except subprocess.TimeoutExpired:
+        return {'ready': False, 'provider': 'ghidra', 'provider_version': None,
+                'required_version': '12.1.x', 'failed_checks': ['doctor_timeout'],
+                'runtime_prerequisites_verified': False}
+    except (OSError, json.JSONDecodeError, TypeError):
+        return {'ready': False, 'provider': 'ghidra', 'provider_version': None,
+                'required_version': '12.1.x', 'failed_checks': ['doctor_unavailable'],
+                'runtime_prerequisites_verified': False}
+    return summarize_acestream_engine_status(status)
 
 
 def profile_readiness(checks):
@@ -69,6 +109,9 @@ def profile_readiness(checks):
         'evidence_ready': evidence and bool(valid.get('evidence')),
         'reverse_ready': base and bool(checks.get('rea_available')) and bool(valid.get('reverse')),
         'reverse-extended_ready': base and bool(checks.get('rea_extended_available')) and bool(valid.get('reverse-extended')),
+        'acestream-study_ready': (base and bool(checks.get('rea_extended_available'))
+                                  and bool(valid.get('acestream-study'))
+                                  and checks.get('acestream_engine_readiness', {}).get('ready') is True),
         'headless_ready': headless and bool(valid.get('headless')),
         'mobile_ready': base and bool(checks.get('artemis_available')) and bool(valid.get('mobile')),
         'mobile-observe_ready': base and bool(checks.get('artemis_available')) and bool(valid.get('mobile-observe')),
@@ -160,6 +203,8 @@ def selected_readiness(checks, profile, selected):
         available['artifacts'] = (checks.get('artifacts_protocol_ready') is True
             and checks.get('artifacts_adapter', {}).get('stdlib_diagram_available') is True)
     ready = ready and all(available.get(server, False) for server in required['mcp_servers'])
+    if profile == 'acestream-study':
+        ready = ready and checks.get('acestream_engine_readiness', {}).get('ready') is True
     if 'peekaboo' in required['mcp_servers']:
         permissions = checks.get('permissions', {})
         ready = ready and (permissions.get('screen_recording') if profile == 'observe' else
@@ -290,6 +335,8 @@ def native_doctor(args, settings, parser):
             except Exception as error:
                 checks[name + '_available'] = False
                 checks[name + '_error'] = type(error).__name__
+    if args.profile == 'acestream-study' and checks.get('rea_extended_available') is True:
+        checks['acestream_engine_readiness'] = acestream_engine_check(ROOT)
         artifact_env = config['mcpServers'].get('artifacts', {}).get('env', {})
         converter = artifact_env.get('HARNESS_SOFFICE', os.environ.get('HARNESS_SOFFICE', ''))
         checks['office_converter_available'] = bool(converter and Path(converter).is_absolute()
@@ -520,6 +567,8 @@ def main():
             checks['headless_origins'] = origins
         except ValueError as error:
             checks['headless_scope_error'] = str(error)
+    if args.profile == 'acestream-study' and checks.get('rea_extended_available') is True:
+        checks['acestream_engine_readiness'] = acestream_engine_check(ROOT)
     report.update(profile_readiness(checks))
     report['web_network_test'] = 'not performed by doctor; provider/network availability is checked by actual web tool calls'
     report['browser_page_access'] = 'per-site permission or user activeTab gesture required; connection alone does not grant page access'

@@ -77,6 +77,7 @@ PROFILES = {
     "semantic": {"config": "mcp.semantic.json", "native": (), "mcp": {"semantic": SEMANTIC_TOOLS}},
     "reverse": {"config": "mcp.reverse.json", "native": (), "mcp": {"rea": REA_TOOLS}},
     "reverse-extended": {"config": "mcp.reverse-extended.json", "native": (), "mcp": {"rea_extended": REA_EXTENDED_TOOLS}},
+    "acestream-study": {"config": "mcp.acestream-study.json", "native": (), "mcp": {"rea_extended": REA_EXTENDED_TOOLS}},
     "evidence": {"config": "mcp.evidence.json", "native": (), "mcp": {"evidence": EVIDENCE_TOOLS}},
     "mobile-observe": {"config": "mcp.mobile-observe.json", "native": (), "mcp": {"artemis": MOBILE_OBSERVE_TOOLS}},
     "mobile": {"config": "mcp.mobile.json", "native": (), "mcp": {"artemis": MOBILE_TOOLS}},
@@ -158,6 +159,14 @@ def bounded_turns(value: str) -> int:
     return number
 
 
+def bounded_output_tokens(value: str) -> int:
+    number = int(value)
+    if not 1024 <= number <= model_policy.FCC_DEFAULT_OUTPUT_TOKENS:
+        raise argparse.ArgumentTypeError(
+            f"max-output-tokens must be between 1024 and {model_policy.FCC_DEFAULT_OUTPUT_TOKENS}")
+    return number
+
+
 def port_number(value: str) -> int:
     number = int(value)
     if not 1024 <= number <= 65535:
@@ -202,7 +211,7 @@ def parser() -> argparse.ArgumentParser:
         run.add_argument("--auth", choices=execution_backend.AUTH_MODES,
                          help="native Claude authentication; subscription by default, api explicitly uses ANTHROPIC_API_KEY")
         run.add_argument("--profile", choices=tuple(PROFILES), default=None)
-        run.add_argument("--model", help="FCC reviewed route or native Claude alias/exact claude-* ID")
+        run.add_argument("--model", help="FCC reviewed route, exact :free ID, auto-free assignment, or native Claude alias/exact claude-* ID")
         run.add_argument("--catalog-file", type=Path, help="explicit local OpenRouter catalog cache (validated for freshness and zero pricing)")
         run.add_argument("--refresh-models", action="store_true", help="refresh the public model catalog before selecting the model")
         run.add_argument("--only-tools", metavar="EXACT_NAME,EXACT_NAME", help="narrow to exact tool names; omitted native tools are removed and omitted MCP tools explicitly denied")
@@ -212,6 +221,8 @@ def parser() -> argparse.ArgumentParser:
         run.add_argument("--timeout", type=positive_timeout, default=600.0 if mode == "run" else 7200.0)
         if mode == "run":
             run.add_argument("--max-turns", type=bounded_turns, default=20)
+            run.add_argument("--max-output-tokens", type=bounded_output_tokens,
+                         help="per-response FCC output cap; use auto-free or an exact :free model route")
             run.add_argument("--context-from", metavar="RUN_ID", help="include bounded historical task/report context from a finished run; starts a fresh Claude session")
             run.add_argument("--first-output-timeout", type=positive_timeout,
                              help="Opt-in FCC deadline for first nonempty model output; headers and pings do not count")
@@ -251,6 +262,19 @@ def config_path(profile: str) -> Path:
     return ROOT / PROFILES[profile]["config"]
 
 
+def worker_model_argument(args: argparse.Namespace) -> str:
+    """Use a Claude-known placeholder while the harness pins the exact FCC route by header."""
+    model = getattr(args, "model_ref", MODEL)
+    if (getattr(args, "backend", "fcc") == "fcc" and isinstance(model, str)
+            and model.startswith("open_router/")
+            and model_policy.is_exact_free_model_id(model.removeprefix("open_router/"))):
+        # Gateway model discovery is intentionally disabled. The FCC proxy
+        # overwrites the request model from X-Harness-Model, so this is only a
+        # CLI-known model label and does not change the selected route.
+        return "sonnet"
+    return model
+
+
 def build_command(args: argparse.Namespace, instructions: str) -> list[str]:
     selected = () if getattr(args, "report_only", False) else selected_tools(args.profile, args.only_tools)
     omitted = tuple(name for name in permitted_tools(args.profile) if name not in selected)
@@ -259,7 +283,7 @@ def build_command(args: argparse.Namespace, instructions: str) -> list[str]:
     denied = tuple(name for name in omitted if name.startswith('mcp__'))
     command = [
         resolve_executable(args.executable),
-        "--model", getattr(args, "model_ref", MODEL),
+        "--model", worker_model_argument(args),
         # This Claude release's bare mode excludes Write/Glob/Grep.
         # The launcher supplies explicit isolation guards for standard mode.
         *([] if getattr(args, "backend", "fcc") == "claude-native" or STANDARD_NATIVE_TOOLS.intersection(selected) else ["--bare"]),
@@ -313,6 +337,26 @@ def validate_config(profile: str) -> dict:
                 or set(server) != {'command', 'args'}
                 or not Path(server['command']).is_absolute()):
             raise ValueError("mcp.browsentic.json must use a Python interpreter and the reviewed bin/browsentic mcp wrapper; regenerate with bin/setup")
+    if profile == 'acestream-study':
+        reverse_path = str(ROOT / 'reverse')
+        if reverse_path not in sys.path:
+            sys.path.insert(0, reverse_path)
+        import acestream_profile
+        server = servers.get('rea_extended', {})
+        environment = server.get('env', {})
+        try:
+            scoped_tools = json.loads(environment.get('CLAUDE_HARNESS_REA_ALLOWED_TOOLS', ''))
+        except (TypeError, json.JSONDecodeError):
+            scoped_tools = None
+        expected_args = [str(ROOT / 'reverse/extended_mcp.py'), 'mcp']
+        command = server.get('command')
+        if (set(server) != {'command', 'args', 'env'}
+                or server.get('args') != expected_args
+                or command != sys.executable
+                or set(environment) != {'CLAUDE_HARNESS_REA_ALLOWED_TOOLS', 'CLAUDE_HARNESS_REA_PROVIDER'}
+                or scoped_tools != list(acestream_profile.ALLOWED_TOOLS)
+                or environment.get('CLAUDE_HARNESS_REA_PROVIDER') != 'ghidra'):
+            raise ValueError('mcp.acestream-study.json must retain the setup Python interpreter, reviewed REA command, exact operation allowlist, and Ghidra provider; rerun bin/setup with this Python interpreter')
     return config
 
 
@@ -791,6 +835,11 @@ def run_task(args: argparse.Namespace) -> int:
     policy = execution_backend.resolve_settings(ROOT, args.backend, args.auth)
     args.backend, args.auth = policy["backend"], policy["auth"]
     native = args.backend == "claude-native"
+    requested_output_tokens = getattr(args, "max_output_tokens", None)
+    selected_free_route = (isinstance(args.model, str)
+                           and model_policy.is_exact_free_model_id(args.model.removeprefix("open_router/")))
+    if requested_output_tokens is not None and (native or (args.model != "auto-free" and not selected_free_route)):
+        raise ValueError("--max-output-tokens is supported only for FCC auto-free or an exact :free catalog route")
     liveness_enabled = (getattr(args, "first_output_timeout", None) is not None
                         or getattr(args, "idle_output_timeout", None) is not None)
     if liveness_enabled and (native or args.command != "run"):
@@ -811,6 +860,7 @@ def run_task(args: argparse.Namespace) -> int:
         raise ValueError("absolute deadline expired before runner preflight; no worker was started")
     if assigned_run_id is not None and not re.fullmatch(RUN_ID_PATTERN, assigned_run_id):
         raise ValueError("run-id must have format YYYYMMDDTHHMMSSZ-xxxxxxxx (lowercase hex)")
+    run_id = assigned_run_id or (dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8])
     inherited_fds = launch_lifetime.inherited_leases(os.environ, assigned_run_id)
     if getattr(args, "report_only", False) and (args.profile not in {"workspace", "evidence"} or args.only_tools is not None
             or args.skill or args.skills_file or args.context_from or args.continue_browser or args.max_turns > 3
@@ -866,8 +916,17 @@ def run_task(args: argparse.Namespace) -> int:
         selection = model_policy.select_model(args.model, profile=args.profile,
                                               require_image=requirements["requires_image"],
                                               refresh=args.refresh_models, cache_path=args.catalog_file,
-                                              offline=args.dry_run)
+                                              offline=args.dry_run,
+                                              output_tokens=(requested_output_tokens
+                                                             or model_policy.FCC_DEFAULT_OUTPUT_TOKENS),
+                                              rotation_key=run_id if args.model == "auto-free" else None,
+                                              input_token_estimate=(len(instructions.encode("utf-8"))
+                                                                    + len(input_text.encode("utf-8"))
+                                                                    + 32768 + 2048 * len(selected))
+                                              if args.model == "auto-free" else 0)
         args.model_ref = selection["fcc_model"]
+    if requested_output_tokens is not None:
+        selection["requested_output_tokens"] = requested_output_tokens
     if args.proxy_port is None:
         args.proxy_port = (18083 if not native and model_policy.is_local_model(args.model_ref) else
                            18084 if not native and model_policy.gateway_policy.is_gateway_model(args.model_ref) else 18082)
@@ -902,7 +961,6 @@ def run_task(args: argparse.Namespace) -> int:
         instructions += " This is an interactive session in the user's terminal. Wait for the user's tasks; do not start a task without one."
     if inherited_browser_session:
         instructions += f" This run explicitly continues browser ownership from run {args.continue_browser}. The browser session ID is {inherited_browser_session}. Call browser_tabs to obtain current tab state; no previous Claude conversation or observations have been resumed."
-    run_id = assigned_run_id or (dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8])
     directory = ROOT / ".runs" / run_id
     directory.mkdir(parents=True, mode=0o700)
     directory.parent.chmod(0o700)
@@ -987,6 +1045,8 @@ def run_task(args: argparse.Namespace) -> int:
                              "CLAUDE_HARNESS_CLI_MODE": cli_mode,
                              "CLAUDE_HARNESS_WORKDIR": str(workdir),
                              "CLAUDE_HARNESS_ARTIFACT_DIR": str(artifact_directory)}
+    if requested_output_tokens is not None:
+        environment_overrides["CLAUDE_HARNESS_OUTPUT_TOKEN_BUDGET"] = str(requested_output_tokens)
     if not native:
         environment_overrides.update(HOST="127.0.0.1", PORT=str(args.proxy_port),
                                     ANTHROPIC_CUSTOM_HEADERS=model_policy.custom_headers(selection, run_id))
@@ -1025,6 +1085,8 @@ def run_task(args: argparse.Namespace) -> int:
         "timeout_seconds": args.timeout, "dispatch_deadline": dispatch_deadline,
         "worker_timeout_seconds": None, "started_at": now(), "status": "prepared",
         "proxy_port": args.proxy_port if not native else None,
+        "output_token_budget": ((requested_output_tokens or model_policy.FCC_DEFAULT_OUTPUT_TOKENS)
+                                 if not native else None),
         "artifacts": str(directory), "uses_desktop_lock": uses_desktop_lock(args.profile, selected),
         "lock_file": str(args.lock_file.expanduser()) if uses_desktop_lock(args.profile, selected) else None,
         "transcript_captured": not interactive,

@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+"""Install, inspect or remove the hash-pinned Kuna binary without npm."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import os
+from pathlib import Path, PurePosixPath
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.error
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[1]
+VERSION = "1.833"
+MANAGED_MARKER = ".claude-harness-kuna.json"
+ASSETS = {
+    ("Darwin", "arm64"): ("macos-arm64", "6d5f2157bf7aef705c670b044a38f69574e184bf0ebd062f2a0d5e0545844c90"),
+    ("Darwin", "x86_64"): ("macos-x86_64", "6b1c45bc28c0b4281599ce757762b8bd4f6c13df94352e564aaa7dc980af2df0"),
+    ("Linux", "aarch64"): ("linux-arm64", "c1f7cd7cdb990cdf1149d2f595a56adf3a4afce052d014b2b6670adbfbcc71e5"),
+    ("Linux", "x86_64"): ("linux-x86_64", "e9f047fb5a93925ede6d869df22c26c1c0ced90764ace7467ae90f880625d530"),
+}
+MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
+MAX_MEMBER_BYTES = 64 * 1024 * 1024
+
+
+def host_key() -> tuple[str, str]:
+    system = platform.system()
+    machine = platform.machine().lower()
+    if system == "Darwin" and machine in {"arm64", "aarch64"}:
+        machine = "arm64"
+    if system == "Linux" and machine == "arm64":
+        machine = "aarch64"
+    return system, machine
+
+
+def data_root(home: Path | None = None) -> Path:
+    home = (home or Path.home()).resolve()
+    if platform.system() == "Darwin":
+        return home / "Library" / "Application Support" / "claude-harness" / "engines" / "kuna"
+    xdg = os.environ.get("XDG_DATA_HOME")
+    base = Path(xdg).expanduser() if xdg else home / ".local" / "share"
+    if not base.is_absolute():
+        raise ValueError("XDG_DATA_HOME must be absolute")
+    return base / "claude-harness" / "engines" / "kuna"
+
+
+def cache_root(home: Path | None = None) -> Path:
+    home = (home or Path.home()).resolve()
+    if platform.system() == "Darwin":
+        return home / "Library" / "Caches" / "claude-harness" / "rea" / "kuna"
+    xdg = os.environ.get("XDG_CACHE_HOME")
+    base = Path(xdg).expanduser() if xdg else home / ".cache"
+    if not base.is_absolute():
+        raise ValueError("XDG_CACHE_HOME must be absolute")
+    return base / "claude-harness" / "rea" / "kuna"
+
+
+def safe_managed_path(path: Path, *, home: Path | None = None) -> Path:
+    home_arg = home or Path.home()
+    if home_arg.is_symlink():
+        raise ValueError("home directory must not be a symlink")
+    home = home_arg.absolute()
+    lexical = path.expanduser()
+    if not lexical.is_absolute():
+        raise ValueError("managed path must be absolute")
+    if ".." in lexical.parts:
+        raise ValueError("managed path must not contain parent traversal")
+    try:
+        relative = lexical.relative_to(home)
+    except ValueError:
+        raise ValueError("managed path must remain under the current user's home directory") from None
+    current = home
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError("managed path contains a symlink")
+        if current.exists() and not current.is_dir():
+            raise ValueError("managed path component is not a directory")
+    return lexical
+
+
+def ensure_private_dir(path: Path, *, home: Path | None = None) -> None:
+    safe_path = safe_managed_path(path, home=home)
+    home = home or Path.home()
+    current = home.absolute()
+    for part in safe_path.relative_to(home.absolute()).parts:
+        current = current / part
+        if not current.exists():
+            current.mkdir(mode=0o700)
+    os.chmod(safe_path, 0o700)
+
+
+def asset_for(system: str | None = None, machine: str | None = None) -> tuple[str, str, str]:
+    key = (system, machine) if system and machine else host_key()
+    if key not in ASSETS:
+        raise ValueError(f"Kuna {VERSION} has no pinned official build for {key[0]} {key[1]}")
+    asset_platform, digest = ASSETS[key]
+    name = f"kuna-v{VERSION}-{asset_platform}.tar.gz"
+    url = f"https://github.com/Noelo-Lab/kuna/releases/download/v{VERSION}/{name}"
+    return name, url, digest
+
+
+def download(url: str, destination: Path) -> bytes:
+    request = urllib.request.Request(url, headers={"User-Agent": "claude-harness-rea-kuna/1"})
+    with urllib.request.urlopen(request, timeout=45) as response:
+        if response.status != 200:
+            raise RuntimeError("Kuna release download failed")
+        data = response.read(MAX_ARCHIVE_BYTES + 1)
+    if not data or len(data) > MAX_ARCHIVE_BYTES:
+        raise RuntimeError("Kuna release archive has an unexpected size")
+    destination.write_bytes(data)
+    return data
+
+
+def read_archive(data: bytes, asset_name: str) -> dict[str, bytes]:
+    prefix = asset_name.removesuffix(".tar.gz")
+    expected = {prefix, f"{prefix}/kuna", f"{prefix}/LICENSE", f"{prefix}/NOTICE"}
+    files: dict[str, bytes] = {}
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+        members = archive.getmembers()
+        normalized_names = [member.name.rstrip("/") if member.isdir() else member.name
+                            for member in members]
+        if set(normalized_names) != expected or len(normalized_names) != len(expected):
+            raise ValueError("Kuna archive contains unexpected paths")
+        for member, normalized_name in zip(members, normalized_names, strict=True):
+            posix = PurePosixPath(member.name)
+            if (posix.is_absolute() or ".." in posix.parts
+                    or not (member.isdir() or member.isfile())):
+                raise ValueError("Kuna archive contains an unsafe entry")
+            if member.isdir():
+                if normalized_name != prefix:
+                    raise ValueError("Kuna archive contains an unexpected directory")
+                continue
+            if str(posix) != member.name or normalized_name not in expected - {prefix}:
+                raise ValueError("Kuna archive contains a non-canonical file path")
+            if member.size < 0 or member.size > MAX_MEMBER_BYTES:
+                raise ValueError("Kuna archive member is larger than the accepted limit")
+            stream = archive.extractfile(member)
+            if stream is None:
+                raise ValueError("Kuna archive member could not be read")
+            payload = stream.read(MAX_MEMBER_BYTES + 1)
+            if len(payload) != member.size or len(payload) > MAX_MEMBER_BYTES:
+                raise ValueError("Kuna archive member has an invalid size")
+            files[posix.name] = payload
+    if set(files) != {"kuna", "LICENSE", "NOTICE"}:
+        raise ValueError("Kuna archive did not contain the expected executable and notices")
+    return files
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def configured_env() -> dict:
+    path = ROOT / ".state" / "rea-extended.json"
+    if path.is_symlink() or not path.is_file():
+        return {}
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    env = value.get("env", {}) if isinstance(value, dict) else {}
+    return env if isinstance(env, dict) else {}
+
+
+def configure(binary: Path, cache: Path) -> None:
+    command = [sys.executable, str(ROOT / "bin" / "rea-engines"), "configure",
+               "--kuna-command", str(binary), "--kuna-cache-dir", str(cache),
+               "--kuna-jobs", "1"]
+    result = subprocess.run(command, cwd=ROOT, stdin=subprocess.DEVNULL,
+                            capture_output=True, text=True, timeout=30, check=False)
+    if result.returncode:
+        raise RuntimeError("Kuna installed, but REA configuration could not be saved")
+
+
+def existing_managed_install(target: Path, expected_archive_hash: str) -> Path | None:
+    if target.is_symlink():
+        raise ValueError("Kuna destination is a symlink; refusing to replace it")
+    if not target.exists():
+        return None
+    binary = target / "kuna"
+    marker = target / MANAGED_MARKER
+    if not target.is_dir() or marker.is_symlink() or not marker.is_file():
+        raise ValueError("existing Kuna destination is not a managed installation; refusing to replace it")
+    metadata = json.loads(marker.read_text(encoding="utf-8"))
+    if metadata.get("version") != VERSION or metadata.get("archive_sha256") != expected_archive_hash:
+        raise ValueError("existing Kuna installation marker does not match the pinned release")
+    if not binary.is_file() or binary.is_symlink() or metadata.get("binary_sha256") != sha256_file(binary):
+        raise ValueError("existing managed Kuna binary failed its recorded hash")
+    return binary
+
+
+def install(archive_path: Path | None = None) -> int:
+    asset_name, url, expected_archive_hash = asset_for()
+    base = data_root()
+    target = base / VERSION
+    binary = target / "kuna"
+    cache = cache_root()
+    ensure_private_dir(base)
+    existing_binary = existing_managed_install(target, expected_archive_hash)
+    if existing_binary is not None:
+        ensure_private_dir(cache)
+        configure(existing_binary, cache)
+        print(f"Kuna {VERSION} already installed and verified at {existing_binary}")
+        return 0
+    if archive_path is None:
+        with tempfile.TemporaryDirectory(prefix="rea-kuna-download-") as temporary:
+            archive_file = Path(temporary) / asset_name
+            data = download(url, archive_file)
+    else:
+        archive_file = archive_path.expanduser().resolve(strict=True)
+        if not archive_file.is_file() or archive_file.stat().st_size > MAX_ARCHIVE_BYTES:
+            raise ValueError("provided archive is not a regular file within the size limit")
+        data = archive_file.read_bytes()
+    if hashlib.sha256(data).hexdigest() != expected_archive_hash:
+        raise ValueError("Kuna archive SHA-256 does not match the pinned official release")
+    files = read_archive(data, asset_name)
+    stage = Path(tempfile.mkdtemp(prefix=f".{VERSION}.staging-", dir=base))
+    try:
+        (stage / "kuna").write_bytes(files["kuna"])
+        os.chmod(stage / "kuna", 0o700)
+        for name in ("LICENSE", "NOTICE"):
+            (stage / name).write_bytes(files[name])
+            os.chmod(stage / name, 0o600)
+        metadata = {"version": VERSION, "asset": asset_name,
+                    "archive_sha256": expected_archive_hash,
+                    "binary_sha256": hashlib.sha256(files["kuna"]).hexdigest(),
+                    "verification": "upstream-real-provider-tested-on-linux-for-REA-6.8.0"}
+        marker_path = stage / MANAGED_MARKER
+        marker_path.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+        os.chmod(marker_path, 0o600)
+        try:
+            stage.rename(target)
+        except FileExistsError:
+            raise ValueError("Kuna destination appeared during install; refusing to replace it") from None
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+    ensure_private_dir(cache)
+    try:
+        configure(binary, cache)
+    except BaseException:
+        shutil.rmtree(target, ignore_errors=True)
+        raise
+    print(f"Installed hash-verified Kuna {VERSION} at {binary}")
+    print("SHA-256 verified; cache is user-private; provider job count is pinned to 1.")
+    print("Run `bin/rea-engines status` to check REA's provider readiness.")
+    return 0
+
+
+def status() -> int:
+    _, _, expected_hash = asset_for()
+    target = data_root() / VERSION
+    binary = target / "kuna"
+    marker = target / MANAGED_MARKER
+    safe_managed_path(target)
+    if (not target.is_dir() or target.is_symlink() or marker.is_symlink() or binary.is_symlink()
+            or not marker.is_file() or not binary.is_file()):
+        print(f"Kuna {VERSION}: not installed by this helper")
+        return 1
+    metadata = json.loads(marker.read_text(encoding="utf-8"))
+    valid = (metadata.get("version") == VERSION and metadata.get("archive_sha256") == expected_hash
+             and metadata.get("binary_sha256") == sha256_file(binary))
+    print(f"Kuna {VERSION}: {'verified' if valid else 'hash mismatch'} ({binary})")
+    print("REA evidence: version 1.833 has a recorded real-provider test on Linux with REA 6.8.0; local readiness is separate"
+          if valid else "REA evidence: unknown")
+    print("Configured in REA: " + ("yes" if configured_env().get("REA_KUNA_COMMAND") == str(binary) else "no"))
+    return 0 if valid else 2
+
+
+def uninstall() -> int:
+    target = data_root() / VERSION
+    marker = target / MANAGED_MARKER
+    binary = target / "kuna"
+    safe_managed_path(target)
+    if target.is_symlink() or marker.is_symlink() or not marker.is_file():
+        print(f"Kuna {VERSION}: no managed installation to remove")
+        return 0
+    metadata = json.loads(marker.read_text(encoding="utf-8"))
+    _, _, expected_hash = asset_for()
+    if (metadata.get("version") != VERSION or metadata.get("archive_sha256") != expected_hash
+            or binary.is_symlink() or not binary.is_file()
+            or metadata.get("binary_sha256") != sha256_file(binary)):
+        raise ValueError("managed Kuna installation failed integrity checks; refusing to remove it")
+    expected_contents = {"kuna", "LICENSE", "NOTICE", MANAGED_MARKER}
+    if {item.name for item in target.iterdir()} != expected_contents:
+        raise ValueError("managed Kuna directory contains unexpected files; refusing to remove it")
+    if any(item.is_symlink() or not item.is_file() for item in target.iterdir()):
+        raise ValueError("managed Kuna directory contains an unsafe entry; refusing to remove it")
+    env = configured_env()
+    if env.get("REA_KUNA_COMMAND") == str(binary):
+        result = subprocess.run([sys.executable, str(ROOT / "bin" / "rea-engines"), "configure",
+                                 "--unset", "REA_KUNA_COMMAND"], cwd=ROOT,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                timeout=30, check=False)
+        if result.returncode:
+            raise RuntimeError("could not remove the REA path before uninstalling Kuna")
+    shutil.rmtree(target)
+    print(f"Removed managed Kuna {VERSION} from {target}")
+    print(f"Kept the analysis cache at {cache_root()}.")
+    return 0
+
+
+def parser() -> argparse.ArgumentParser:
+    result = argparse.ArgumentParser(description=__doc__)
+    commands = result.add_subparsers(dest="command", required=True)
+    install_parser = commands.add_parser("install", help="download or use a local pinned release archive")
+    install_parser.add_argument("--archive", type=Path, help="verified release archive; avoids network access")
+    commands.add_parser("status", help="verify the managed binary and REA configuration")
+    commands.add_parser("uninstall", help="remove only this helper's verified binary; keep cache")
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        if args.command == "install":
+            return install(args.archive)
+        if args.command == "status":
+            return status()
+        return uninstall()
+    except (OSError, ValueError, RuntimeError, json.JSONDecodeError,
+            urllib.error.URLError, tarfile.TarError, subprocess.TimeoutExpired) as error:
+        print(f"rea-kuna: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

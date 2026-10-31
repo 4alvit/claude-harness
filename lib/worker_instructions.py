@@ -13,7 +13,7 @@ except ImportError:  # Direct entrypoints also put lib itself on sys.path.
 
 
 PROFILES = frozenset({"observe", "desktop", "workspace", "browser", "browsentic", "research",
-                      "artifacts", "services", "services-write", "semantic", "headless", "evidence", "reverse", "reverse-extended", "full", "mobile", "mobile-observe"})
+                      "artifacts", "services", "services-write", "semantic", "headless", "evidence", "reverse", "reverse-extended", "acestream-study", "full", "mobile", "mobile-observe"})
 NATIVE_TOOLS = frozenset({"Read", "Edit", "Write", "Glob", "Grep", "Bash"})
 SERVER_SECTIONS = {"peekaboo": "desktop", "chrome": "browser", "browsentic": "browsentic", "web": "research",
                    "artifacts": "artifacts", "services": "services", "semantic": "semantic", "headless": "headless", "evidence": "evidence", "rea": "reverse", "rea_extended": "reverse-extended", "artemis": "mobile"}
@@ -39,11 +39,13 @@ def required_sections(profile: str, selected: tuple[str, ...], *, continued_brow
             sections.add(SERVER_SECTIONS[parts[1]])
     if profile == "full" and "Bash" in selected:
         sections.update(SECTION_ORDER)
+    if profile == "acestream-study":
+        sections.add("acestream-study")
     if continued_browser:
         if profile not in {"browser", "full"}:
             raise ValueError("Browser continuation needs a browser-capable profile")
         sections.add("browser")
-    return tuple(section for section in (*SECTION_ORDER, "reverse", "reverse-extended", "mobile", "browsentic") if section in sections)
+    return tuple(section for section in (*SECTION_ORDER, "reverse", "reverse-extended", "acestream-study", "mobile", "browsentic") if section in sections)
 
 
 def _read_source(root: Path, root_fd: int, relative: str) -> tuple[str, dict]:

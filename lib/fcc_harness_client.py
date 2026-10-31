@@ -14,7 +14,8 @@ from free_claude_code.harnesses.claude import build_claude_proxy_env as fcc_buil
 from free_claude_code.config.env_files import dotenv_values_from_file
 from free_claude_code.config.paths import managed_env_path
 from free_claude_code.config.loader import compose_settings_snapshot
-from model_policy import ModelPolicyError, custom_headers, known_model_ref, is_local_model
+from model_policy import (FCC_DEFAULT_OUTPUT_TOKENS, ModelPolicyError,
+                          custom_headers, known_model_ref, is_local_model)
 from gateway_policy import is_gateway_model, worker_environment
 import launch_lifetime
 import temporary_model_policy as temporary
@@ -45,6 +46,7 @@ ISOLATION_ENVIRONMENT = {
     # This CLI token limit is not a provider-token count or a whole-run budget.
     "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS": "4096",
 }
+OUTPUT_BUDGET_ENV = "CLAUDE_HARNESS_OUTPUT_TOKEN_BUDGET"
 INHERITED_CUSTOMIZATION_VARIABLES = (
     "CLAUDE_CODE_SIMPLE",
     "CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS_EXCEPT",
@@ -56,6 +58,18 @@ INHERITED_CUSTOMIZATION_VARIABLES = (
 )
 
 
+def output_token_budget(base_env):
+    value = base_env.get(OUTPUT_BUDGET_ENV)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.isascii() or not value.isdigit():
+        raise ModelPolicyError("Harness output-token budget must be an ASCII integer")
+    number = int(value)
+    if not 1024 <= number <= FCC_DEFAULT_OUTPUT_TOKENS:
+        raise ModelPolicyError("Harness output-token budget is outside the supported bounds")
+    return number
+
+
 def build_harness_env(*, proxy_root_url, auth_token, base_env):
     model = base_env.get("CLAUDE_HARNESS_MODEL")
     run_id = base_env.get("CLAUDE_HARNESS_CURRENT_RUN_ID")
@@ -64,6 +78,10 @@ def build_harness_env(*, proxy_root_url, auth_token, base_env):
         raise ModelPolicyError("CLAUDE_HARNESS_CLI_MODE must be bare or standard")
     if not known_model_ref(model):
         raise ModelPolicyError("The harness launcher requires a reviewed CLAUDE_HARNESS_MODEL")
+    output_budget = output_token_budget(base_env)
+    if output_budget is not None and (is_local_model(model) or is_gateway_model(model)
+                                     or temporary.is_temporary(model)):
+        raise ModelPolicyError("The explicit output-token budget is limited to automatic free FCC routes")
     headers = custom_headers({"fcc_model": model}, run_id)
     nonce = base_env.get("CLAUDE_HARNESS_LIVENESS_NONCE")
     if nonce is not None:
@@ -74,6 +92,9 @@ def build_harness_env(*, proxy_root_url, auth_token, base_env):
         headers += "\n" + liveness_store.HEADER + ": " + nonce
     environment = fcc_build_env(proxy_root_url=proxy_root_url, auth_token=auth_token,
                                 base_env=worker_environment(base_env, require_config=is_gateway_model(model)))
+    environment.pop(OUTPUT_BUDGET_ENV, None)
+    if output_budget is not None:
+        environment["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(output_budget)
     # These switches select a different Claude transport even when an
     # ANTHROPIC_BASE_URL is supplied, bypassing the isolated proxy policy.
     for variable in PROVIDER_SELECTOR_VARIABLES:

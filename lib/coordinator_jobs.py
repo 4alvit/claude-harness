@@ -31,6 +31,7 @@ import code_candidates
 import execution_backend
 import evidence_task_contracts
 import launch_lifetime
+import model_policy
 import run_reports
 import stage_handoff
 import verified_memory
@@ -46,6 +47,9 @@ RUN_FINISHED = {"completed", "failed", "blocked", "invalid_output", "timeout", "
 JOB_PATTERN = r"job-[0-9a-f]{32}"
 MAX_TASK_BYTES = 32 * 1024
 MAX_CRITERIA_BYTES = 8 * 1024
+DEFAULT_AUTO_FREE_OUTPUT_TOKENS = 32768
+MIN_AUTO_FREE_OUTPUT_TOKENS = 1024
+MAX_AUTO_FREE_OUTPUT_TOKENS = 81920
 MAX_OUTSTANDING = 100
 START_GRACE_SECONDS = 10
 UNCERTAIN_AUDIT_SECONDS = 60
@@ -119,6 +123,24 @@ def _lease(path):
         stream.close()
         return None
     return stream
+
+
+def _adopt_lease(path, fd):
+    """Adopt an inherited worker lease without opening a second lock handle."""
+    if type(fd) is not int or fd < 3:
+        raise ValueError("Inherited worker lease descriptor is invalid")
+    opened = os.fstat(fd)
+    current = os.stat(path, follow_symlinks=False)
+    identity = lambda value: (value.st_dev, value.st_ino)
+    if (not stat.S_ISREG(opened.st_mode) or opened.st_uid != os.getuid() or opened.st_nlink != 1
+            or not stat.S_ISREG(current.st_mode) or current.st_uid != os.getuid() or current.st_nlink != 1
+            or identity(opened) != identity(current)):
+        raise ValueError("Inherited worker lease does not match its private lock file")
+    # flock is associated with the open-file description. Reasserting the lock
+    # on this inherited descriptor preserves the parent's ownership continuously
+    # across exec; opening worker.lock again here would create a competing lock.
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return os.fdopen(fd, "a+")
 
 
 def _lease_held(path):
@@ -317,6 +339,8 @@ class Store:
         request = json.loads(row["request"])
         return {"job_id": row["job_id"], "run_id": row["run_id"], "state": row["state"],
                 "profile": request["profile"], "mode": request["mode"], "created_at": row["created_at"],
+                "model": request.get("model"), "selected_model": request.get("selected_model"),
+                "max_output_tokens": request.get("max_output_tokens"),
                 "updated_at": row["updated_at"], "cancel_requested": bool(row["cancel_requested"]),
                 "reason": row["reason"], "independently_accepted": False}
 
@@ -326,6 +350,9 @@ class Store:
                 "profiles": [profile for profile in _catalog() if self.execution["backend"] == "fcc"
                              or profile not in {"research", "full"}], "max_outstanding": MAX_OUTSTANDING,
                 "max_task_utf8_bytes": MAX_TASK_BYTES, "max_acceptance_utf8_bytes": MAX_CRITERIA_BYTES,
+                "auto_free_default_output_tokens": (DEFAULT_AUTO_FREE_OUTPUT_TOKENS
+                    if self.execution["backend"] == "fcc" else None),
+                "output_token_budget_bounds": [MIN_AUTO_FREE_OUTPUT_TOKENS, MAX_AUTO_FREE_OUTPUT_TOKENS],
                 "max_wait_seconds": 30, "filesystem_not_sandbox": True,
                 "dispatch": "at-most-once; uncertain jobs are never automatically retried",
                 "queue_progress": "submit dispatches available slots; one elected coordinator per pool maintains queued jobs and crash recovery",
@@ -340,10 +367,27 @@ class Store:
                 "workflow": "Host CLI: bin/coordinator-workflow; load docs/CODE_WORKFLOWS.md on demand"}
 
     def submit(self, *, task, workdir, idempotency_key, profile=None, only_tools=None,
-               model=None, timeout=None, max_turns=None, acceptance_criteria="", mode=None, base_commit=None,
+               model=None, timeout=None, max_turns=None, max_output_tokens=None,
+               acceptance_criteria="", mode=None, base_commit=None,
                continue_browser_from=None, handoff_from=None, candidate_id=None, dispatch_deadline=None,
                skills=None, recipe=None, evidence_contract=None, expected_skill_hashes=None):
         self.assert_runtime_current()
+        if (max_output_tokens is None and self.execution["backend"] == "fcc"
+                and model == "auto-free"):
+            # Coordinator auto-free jobs optimize for breadth by default;
+            # callers may ask for a larger per-response cap explicitly.
+            max_output_tokens = DEFAULT_AUTO_FREE_OUTPUT_TOKENS
+        if max_output_tokens is not None:
+            if (type(max_output_tokens) is not int
+                    or not MIN_AUTO_FREE_OUTPUT_TOKENS <= max_output_tokens <= MAX_AUTO_FREE_OUTPUT_TOKENS):
+                raise ValueError("max_output_tokens must be an integer from 1024 through 81920")
+            if self.execution["backend"] != "fcc":
+                raise ValueError("max_output_tokens is available only for FCC exact-free routes")
+            if model != "auto-free":
+                exact_free = (isinstance(model, str)
+                              and model_policy.is_exact_free_model_id(model.removeprefix("open_router/")))
+                if not exact_free:
+                    raise ValueError("max_output_tokens requires model=auto-free or an exact :free catalog route")
         recipe_intent = {"task": task, "profile": profile, "mode": mode,
                          "only_tools": sorted(only_tools) if isinstance(only_tools, (list, tuple)) and all(isinstance(t, str) for t in only_tools) else only_tools,
                          "skills": skills, "recipe": recipe, "model": model, "timeout": timeout,
@@ -351,6 +395,8 @@ class Store:
                          "base_commit": base_commit, "continue_browser_from": continue_browser_from,
                          "handoff_from": handoff_from, "candidate_id": candidate_id,
                          "dispatch_deadline": dispatch_deadline}
+        if max_output_tokens is not None:
+            recipe_intent["max_output_tokens"] = max_output_tokens
         if evidence_contract is not None:
             evidence_task_contracts.validate_contract(evidence_contract)
             evidence_contract = json.loads(_json(evidence_contract))
@@ -421,6 +467,8 @@ class Store:
         request = {"task": task, "workdir": str(directory), "profile": profile, "only_tools": sorted(only_tools),
                    "model": model, "timeout": float(timeout), "max_turns": max_turns,
                    "acceptance_criteria": acceptance_criteria, "mode": mode, "base_commit": base_commit}
+        if max_output_tokens is not None:
+            request["max_output_tokens"] = max_output_tokens
         if self.execution["backend"] != "fcc":
             request.update(self.execution)
         if evidence_contract is not None:
@@ -472,8 +520,17 @@ class Store:
                 require_image=tool_capabilities.requirements(profile, only_tools)["requires_image"])["model"]
         else:
             from model_policy import select_model
-            request["selected_model"] = select_model(model, profile=profile, offline=True,
-                require_image=tool_capabilities.requirements(profile, only_tools)["requires_image"])["fcc_model"]
+            automatic_free = model == "auto-free"
+            selection = select_model(model, profile=profile, offline=not automatic_free,
+                require_image=tool_capabilities.requirements(profile, only_tools)["requires_image"],
+                output_tokens=(max_output_tokens or model_policy.FCC_DEFAULT_OUTPUT_TOKENS),
+                rotation_key=idempotency_key if automatic_free else None,
+                input_token_estimate=(len(task.encode("utf-8")) + len(acceptance_criteria.encode("utf-8"))
+                                      + 32768 + 2048 * len(only_tools))
+                if automatic_free or max_output_tokens is not None else 0)
+            request["selected_model"] = selection["fcc_model"]
+            if automatic_free:
+                request["model_selection_policy"] = selection["automatic_selection"]
         if skills:
             request["pinned_skills"] = local_skills.snapshot(local_skills.load_selected(self.harness_root / "skills", list(skills)))
         if expected_skill_hashes is not None and {
@@ -934,6 +991,9 @@ class Store:
                 or status.get("timeout_seconds") != expected_timeout
                 or status.get("max_turns") != request["max_turns"]):
             raise ValueError("Runner route or execution limits do not match the submitted job")
+        if (request.get("max_output_tokens") is not None
+                and status.get("output_token_budget") != request["max_output_tokens"]):
+            raise ValueError("Runner output-token budget does not match the submitted job")
         if status.get("status") in RUN_FINISHED and (directory / "result.json").exists():
             if request.get("candidate_id") and request["mode"] == "read":
                 candidate = request["code_candidate"]
@@ -1278,11 +1338,31 @@ class Store:
     def _launch(self, job_id):
         self.assert_runtime_current()
         directory = self._directory(job_id)
-        with (directory / "worker.log").open("ab") as output:
-            (directory / "worker.log").chmod(0o600)
-            process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "worker", str(self.state_dir), job_id],
-                                       cwd=self.harness_root, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
-                                       start_new_session=True, close_fds=True)
+        lease = _lease(directory / "worker.lock")
+        if lease is None:
+            # Another worker already owns this dispatch. Never start a second
+            # child; reconciliation can observe the existing owner's lease.
+            return
+        try:
+            try:
+                with (directory / "worker.log").open("ab") as output:
+                    (directory / "worker.log").chmod(0o600)
+                    lease_fd = lease.fileno()
+                    process = subprocess.Popen(
+                        [sys.executable, str(Path(__file__).resolve()), "worker", str(self.state_dir), job_id,
+                         "--worker-lease-fd", str(lease_fd)],
+                        cwd=self.harness_root, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
+                        start_new_session=True, close_fds=True, pass_fds=(lease_fd,))
+            except OSError:
+                # Publish a definite pre-spawn failure before releasing the
+                # lock, so a concurrent tick cannot misclassify it as lost.
+                self._terminal(job_id, "failed", "Detached worker could not be launched; no runner was started")
+                return
+        finally:
+            # Popen's pass_fds handoff has installed the same open-file
+            # description in the child before returning. Closing our reference
+            # leaves the child's worker lease held across Python bootstrap.
+            lease.close()
         # Reap only our direct child; no PID-based signals or central daemon.
         threading.Thread(target=process.wait, daemon=True).start()
 
@@ -1317,6 +1397,7 @@ class Store:
                                "source_workdir": request["workdir"], "execution_workdir": row["execution_workdir"],
                                "base_commit": request.get("base_commit"), "model": request["model"],
                                "selected_model": request.get("selected_model"),
+                               "model_selection_policy": request.get("model_selection_policy"),
                                "backend": request.get("backend", "fcc"), "auth": request.get("auth"),
                                "skills": local_skills.metadata(local_skills.restore(request.get("pinned_skills", []))),
                                "recipe": request.get("recipe_snapshot"),
@@ -1441,11 +1522,16 @@ class Store:
         _git(repo, "worktree", "add", "--detach", str(destination), request["base_commit"])
         return destination / request["repository_subdirectory"]
 
-    def work(self, job_id):
+    def work(self, job_id, *, worker_lease=None):
         """Detached entry point. A second worker can never launch the same job."""
-        self.assert_runtime_current()
-        directory = self._directory(job_id)
-        lease = _lease(directory / "worker.lock")
+        try:
+            self.assert_runtime_current()
+            directory = self._directory(job_id)
+            lease = worker_lease if worker_lease is not None else _lease(directory / "worker.lock")
+        except BaseException:
+            if worker_lease is not None:
+                worker_lease.close()
+            raise
         if lease is None:
             return
         try:
@@ -1487,6 +1573,8 @@ class Store:
                            "--only-tools", ",".join(request["only_tools"]), "--timeout", str(request["timeout"]),
                            "--max-turns", str(request["max_turns"])]
                 command.extend(["--model", request["selected_model"], "--backend", request.get("backend", "fcc")])
+                if request.get("max_output_tokens") is not None:
+                    command.extend(["--max-output-tokens", str(request["max_output_tokens"])])
                 if request.get("backend") == "claude-native":
                     command.extend(["--auth", request["auth"]])
                 if request.get("evidence_contract") is not None:
@@ -1599,8 +1687,28 @@ def main():
     parser.add_argument("command", choices=["worker"])
     parser.add_argument("state_dir", type=Path)
     parser.add_argument("job_id")
+    parser.add_argument("--worker-lease-fd", type=int)
     args = parser.parse_args()
-    Store.reopen(args.state_dir).work(args.job_id)
+    lease = None
+    if args.worker_lease_fd is not None:
+        try:
+            if not isinstance(args.job_id, str) or not re.fullmatch(JOB_PATTERN, args.job_id):
+                raise ValueError("Invalid coordinator job_id")
+            lock_path = args.state_dir.expanduser().absolute() / "jobs" / args.job_id / "worker.lock"
+            lease = _adopt_lease(lock_path, args.worker_lease_fd)
+        except BaseException:
+            try:
+                os.close(args.worker_lease_fd)
+            except OSError:
+                pass
+            raise
+    try:
+        store = Store.reopen(args.state_dir)
+    except BaseException:
+        if lease is not None:
+            lease.close()
+        raise
+    store.work(args.job_id, worker_lease=lease)
 
 
 if __name__ == "__main__":

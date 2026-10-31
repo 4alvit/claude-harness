@@ -23,6 +23,7 @@ RECENT_SECONDS = 15 * 60
 MAX_RETRY_AFTER_SECONDS = 86400
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\Z")
 _OBSERVATION_ID = re.compile(r"[0-9a-f]{16}\Z")
+_EXACT_FREE_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}/[A-Za-z0-9][A-Za-z0-9._-]{0,119}:free\Z")
 _KINDS = {"proxy_request", "context_admission", "protocol_probe", "gateway_attempt"}
 _STATUSES = {"dispatching", "http_response", "http_error", "rate_limited", "interrupted",
              "passed", "failed", "timeout", "rejected"}
@@ -116,14 +117,19 @@ def _safe_record(value: object, *, now: float, selectors: dict, models: dict) ->
         return None
     identifiers = [value.get(key) for key in ("fcc_model", "alias", "catalog_id")]
     route = next((selectors[item] for item in identifiers if isinstance(item, str) and item in selectors), "unrecognized")
+    catalog_id = value.get("catalog_id")
+    alias = value.get("alias")
+    if (_EXACT_FREE_MODEL_ID.fullmatch(catalog_id) if isinstance(catalog_id, str) else False):
+        if (alias in {"catalog", "auto-free"}
+                and value.get("fcc_model") == "open_router/" + catalog_id):
+            route = "catalog:" + catalog_id
     for key in ("alias", "fcc_model"):
         identifier = value.get(key)
         if isinstance(identifier, str) and identifier in selectors and selectors[identifier] != route:
             return None
-    catalog_id = value.get("catalog_id")
     if isinstance(catalog_id, str) and catalog_id in selectors and models.get(route) != catalog_id:
         return None
-    requested_model = models.get(route)
+    requested_model = catalog_id if route.startswith("catalog:") else models.get(route)
     if route == "local":
         reference = value.get("fcc_model")
         if isinstance(reference, str) and reference.startswith("ollama/") and selectors.get(reference) == "local":
@@ -168,6 +174,8 @@ def _safe_record(value: object, *, now: float, selectors: dict, models: dict) ->
         "retry_after_until": _iso(retry_until) if retry_until is not None else None,
         "retry_after_basis": "header_observed_at_plus_reported_delay" if retry_until is not None else None,
         "retry_after_source": retry_source if retry is not None else None,
+        "context_pressure_mode": (value.get("context_pressure_mode")
+            if value.get("context_pressure_mode") in {"report_only", "final_response_only"} else None),
         "quota_limit": None, "quota_remaining": None, "quota_scope": "unknown",
         "gateway_dispatch_observed": _boolean(value.get("gateway_dispatch_observed")),
         "gateway_attempt_count": _number(value.get("gateway_attempt_count"), 10000),
@@ -177,7 +185,57 @@ def _safe_record(value: object, *, now: float, selectors: dict, models: dict) ->
         "gateway_reported_provider": None, "gateway_reported_model": None,
         "gateway_metadata_provenance": None,
         "resolved_upstream_provider": None, "resolved_upstream_model": None,
+        "free_failover_policy": None, "free_failover_primary_model": None,
+        "free_failover_eligible_count": None, "free_failover_candidate_count": None,
+        "free_failover_attempt_count": None, "free_failover_cooldown_skipped_count": None,
+        "free_failover_attempted_models": [], "free_failover_selected_model": None,
+        "free_failover_last_http_status": None, "free_failover_outcome": None,
+        "free_failover_catalog_sha256": None,
     }
+    failover_policy = value.get("free_failover_policy")
+    primary = value.get("free_failover_primary_model")
+    if (failover_policy == "exact_free_pre_response_v1"
+            and isinstance(primary, str) and _EXACT_FREE_MODEL_ID.fullmatch(primary)
+            and primary == requested_model):
+        count_fields = {
+            "free_failover_eligible_count": (value.get("free_failover_eligible_count"), 100000),
+            "free_failover_candidate_count": (value.get("free_failover_candidate_count"), 3),
+            "free_failover_attempt_count": (value.get("free_failover_attempt_count"), 4),
+            "free_failover_cooldown_skipped_count": (value.get("free_failover_cooldown_skipped_count"), 4),
+        }
+        for key, (raw_count, maximum) in count_fields.items():
+            if type(raw_count) is int and 0 <= raw_count <= maximum:
+                result[key] = raw_count
+        raw_attempted = value.get("free_failover_attempted_models")
+        attempted = raw_attempted.split(",") if isinstance(raw_attempted, str) and len(raw_attempted) <= 1024 else []
+        if (len(attempted) <= 4 and all(_EXACT_FREE_MODEL_ID.fullmatch(item) for item in attempted)
+                and len(set(attempted)) == len(attempted)):
+            result["free_failover_attempted_models"] = attempted
+        if (result["free_failover_attempt_count"] is not None
+                and result["free_failover_attempt_count"] != len(result["free_failover_attempted_models"])):
+            result["free_failover_attempt_count"] = None
+        selected = value.get("free_failover_selected_model")
+        if (isinstance(selected, str) and _EXACT_FREE_MODEL_ID.fullmatch(selected)
+                and selected in result["free_failover_attempted_models"]):
+            result["free_failover_selected_model"] = selected
+        status = value.get("free_failover_last_http_status")
+        if type(status) is int and 100 <= status <= 599:
+            result["free_failover_last_http_status"] = status
+        outcomes = {"pending", "no_eligible_alternates", "route_not_exact_free_or_catalog_unverified",
+                    "fresh_catalog_unavailable", "catalog_snapshot_changed_or_stale",
+                    "candidate_plan_validation_failed", "all_routes_in_cooldown", "run_cooldown",
+                    "stream_close_uncertain", "final_stream_close_uncertain", "primary_unavailable",
+                    "alternates_exhausted", "connect_failure_exhausted", "stopped_after_dispatch_error",
+                    "retrying_after_connect_error", "primary_success", "alternate_success",
+                    "non_retryable_http_error", "cancelled_during_dispatch"}
+        outcome = value.get("free_failover_outcome")
+        if isinstance(outcome, str) and outcome in outcomes:
+            result["free_failover_outcome"] = outcome
+        digest = value.get("free_failover_catalog_sha256")
+        if isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest):
+            result["free_failover_catalog_sha256"] = digest
+        result["free_failover_policy"] = failover_policy
+        result["free_failover_primary_model"] = primary
     if route.startswith("temporary:"):
         result["temporary_dispatch_observed"] = _boolean(value.get("temporary_dispatch_observed"))
         attempts = value.get("temporary_attempt_count")
@@ -304,9 +362,18 @@ def summarize_health(path: str | Path, *, run_id: str | None = None, model: str 
         raise ModelHealthError("Invalid observation time")
     configuration_status = {}
     selectors, models = _routes(configuration_status=configuration_status)
-    if model is not None and (not isinstance(model, str) or model not in selectors):
+    if model is not None and (not isinstance(model, str)
+                              or (model not in selectors and not _EXACT_FREE_MODEL_ID.fullmatch(model)
+                                  and not (model.startswith("open_router/")
+                                           and _EXACT_FREE_MODEL_ID.fullmatch(model.removeprefix("open_router/"))))):
         raise ModelHealthError("Health model filter must be a reviewed alias or exact reference")
-    route_filter = selectors[model] if model is not None else None
+    if model is None:
+        route_filter = None
+    elif model in selectors:
+        route_filter = selectors[model]
+    else:
+        dynamic_model = model.removeprefix("open_router/")
+        route_filter = "catalog:" + dynamic_model
     lines, source = _read_tail(Path(path))
     source.update(records_scanned=len(lines), invalid_records=0, matching_records=0, result_limit_reached=False)
     observations, seen = [], set()

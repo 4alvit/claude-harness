@@ -152,8 +152,18 @@ bin/harness run --profile workspace --model north \
 Prüfen Sie die Route, bevor Sie `--dry-run` entfernen. Der normale Proxy hört
 separat auf `127.0.0.1:18082`. `bin/proxy status` und `bin/proxy stop` verwalten
 nur den zugehörigen Prozess. Gespeicherte kostenpflichtige Ersatzrouten sind
-deaktiviert. Ein direkter Aufruf von `fcc-claude` übernimmt nicht automatisch
+deaktiviert. Bei einem bestätigten Fehler vor der Antwort an FCC kann eine
+Anfrage bis zu drei weitere exakte, kostenlose `:free`-Modelle versuchen. Die
+geeigneten Modelle zeigt `automatic_free_catalog` in `bin/models list`; Versuche
+zeigt `bin/models health --run-id RUN_ID`. Aufgabe und Werkzeugaufrufe werden
+nicht wiederholt. Ein direkter Aufruf von `fcc-claude` übernimmt nicht automatisch
 Werkzeuge und Routengarantien des Harness.
+Für unabhängige Prüfungen lässt sich `--model auto-free` ausdrücklich wählen:
+Das Harness verteilt pro Lauf ein geeignetes, exakt identifiziertes kostenloses
+OpenRouter-Modell im Rotationsverfahren. North bleibt der Standard; die Route
+bleibt fest, außer bei begrenztem Ausfall vor der ersten Antwort. Der kostenlose
+Katalog belegt weder Qualität noch Datenschutz. Vor dem Senden von Quelltext
+[`docs/MODELS.md`](docs/MODELS.md#distribute-independent-runs-across-the-eligible-pool) lesen.
 
 ## Claude koordiniert Claude-Worker
 
@@ -231,6 +241,7 @@ Modellantworten, Aufgaben und API-Kennungen werden nicht automatisch übersetzt.
   [Präsentationen](docs/NATIVE_PRESENTATIONS.md) und [Diagramme](docs/DIAGRAM_LAYOUTS.md).
 - [REA](docs/REVERSE_ENGINEERING.md), [erweiterter REA-Katalog](docs/REA_EXTENDED.md),
   [semantische Suche](docs/SEMANTIC.md) und [Dienste](docs/SERVICES.md).
+- [AceStream-Protokollanalyse](docs/ACESTREAM_PROTOCOL_STUDY.md) (englische Anleitung): Ghidra-Statikanalyse und Offline-Capture-Profil, eingeschränkte Operationen, evidenzbasierter Bericht und manuelle Freebuff-Nutzung.
 
 ```bash
 bash scripts/install-gateway-direct.sh

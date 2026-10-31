@@ -1,5 +1,6 @@
 """Free routing requires current capabilities and every advertised price to be zero."""
 from copy import deepcopy
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import http.client
 import json
@@ -58,6 +59,243 @@ class ModelPolicyTests(unittest.TestCase):
             self.assertEqual(chosen["configured_fallbacks"], [])
         self.assertEqual(policy.default_model("research"), "nemotron")
         self.assertEqual(policy.default_model("browser"), "north")
+
+    def test_automatic_free_fallback_plan_filters_prices_tools_modalities_and_capacity(self):
+        source = snapshot()
+        source["sha256"] = "a" * 64
+        def row(model_id, *, image=False, tools=True, price="0", context=196608, completion=65536):
+            return {"id": model_id, "context_length": context,
+                    "top_provider": {"context_length": context, "max_completion_tokens": completion},
+                    "architecture": {"input_modalities": ["text"] + (["image"] if image else []),
+                                     "output_modalities": ["text"]},
+                    "pricing": {"prompt": price, "completion": "0", "request": "0", "image": "0"},
+                    "supported_parameters": ["tools", "tool_choice"] if tools else ["tools"]}
+        source["data"].extend([
+            row("other-a/code:free"), row("other-b/vision:free", image=True),
+            row("other-c/no-tools:free", tools=False), row("other-d/paid:free", price="0.0001"),
+            row("other-e/tiny:free", context=32768, completion=8192),
+            row("openrouter/free"),
+            row("other-f/duplicate:free"), row("other-f/duplicate:free"),
+        ])
+        selected = policy.select_model("north", "workspace", snapshot=source)
+        with patch.object(policy, "load_catalog", return_value=source):
+            plan = policy.automatic_free_fallback_plan(
+                selected, require_image=False, input_token_estimate=12000,
+                output_tokens=32000, continued=False, rotation_key="run-one")
+            visual = policy.automatic_free_fallback_plan(
+                selected, require_image=True, input_token_estimate=12000,
+                output_tokens=32000, continued=False, rotation_key="run-one")
+        self.assertEqual(plan["eligible_count"], 7)  # Five registry rows plus two additional providers.
+        self.assertEqual(len(plan["fallback_models"]), 3)
+        self.assertNotIn("openrouter/free", plan["fallback_models"])
+        self.assertNotIn("cohere/north-mini-code:free", plan["fallback_models"])
+        self.assertTrue(all(value.endswith(":free") for value in plan["fallback_models"]))
+        self.assertIn("other-b/vision:free", visual["fallback_models"])
+        self.assertNotIn("other-a/code:free", visual["fallback_models"])
+
+    def test_missing_implicit_default_fails_closed_even_when_a_free_route_is_available(self):
+        cases = (
+            ("workspace", policy.REGISTRY["north"]["id"], "provider/text-capable:free", ["text"]),
+            ("desktop", policy.REGISTRY["qwen"]["id"], "provider/visual-capable:free", ["text", "image"]),
+        )
+        for profile, default_id, candidate_id, inputs in cases:
+            with self.subTest(profile=profile):
+                source = snapshot()
+                source["data"] = [row for row in source["data"] if row["id"] != default_id]
+                source["data"].append({"id": candidate_id, "context_length": 262144,
+                                        "top_provider": {"context_length": 262144,
+                                                         "max_completion_tokens": 100000},
+                                        "architecture": {"input_modalities": inputs,
+                                                         "output_modalities": ["text"]},
+                                        "pricing": {"prompt": "0", "completion": "0"},
+                                        "supported_parameters": ["tools", "tool_choice"]})
+                with self.assertRaisesRegex(policy.ModelPolicyError, "will not switch"):
+                    policy.select_model(profile=profile, snapshot=source)
+
+    def test_explicit_output_budget_widens_only_the_eligible_free_pool(self):
+        source = snapshot()
+        source["sha256"] = "e" * 64
+        source["data"] = [{"id": "sample/short-output:free", "context_length": 262144,
+                            "top_provider": {"context_length": 262144, "max_completion_tokens": 32768},
+                            "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+                            "pricing": {"prompt": "0", "completion": "0"},
+                            "supported_parameters": ["tools", "tool_choice"]}]
+        with tempfile.TemporaryDirectory() as directory:
+            rotation = Path(directory) / "rotation.json"
+            with patch.object(policy, "DEFAULT_AUTO_FREE_ROTATION", rotation):
+                with self.assertRaises(policy.ModelPolicyError):
+                    policy.select_model("auto-free", "workspace", snapshot=source,
+                                        rotation_key="large-default", output_tokens=81920)
+                selected = policy.select_model("auto-free", "workspace", snapshot=source,
+                                               rotation_key="bounded-audit", output_tokens=32768)
+        self.assertEqual(selected["catalog_id"], "sample/short-output:free")
+        self.assertEqual(selected["automatic_selection"]["eligible_count"], 1)
+
+    def test_free_catalog_inventory_is_metadata_and_labels_model_namespace_not_host_provider(self):
+        source = snapshot()
+        source["sha256"] = "d" * 64
+        source["data"].append({"id": "openrouter/free", "context_length": 256000,
+                               "top_provider": {"context_length": 256000, "max_completion_tokens": 64000},
+                               "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+                               "pricing": {"prompt": "0", "completion": "0"},
+                               "supported_parameters": ["tools", "tool_choice"]})
+        inventory = policy.free_catalog_inventory(snapshot=source)
+        self.assertEqual(inventory["catalog_eligible_count"], len(policy.REGISTRY) - 1)
+        self.assertFalse(inventory["live_probed"])
+        self.assertEqual(inventory["nondeterministic_router_excluded"], "openrouter/free")
+        self.assertEqual(inventory["models"][0]["model_namespace"],
+                         inventory["models"][0]["id"].split("/", 1)[0])
+        self.assertNotIn("provider", inventory["models"][0])
+
+    def test_auto_free_round_robins_a_large_eligible_pool_and_pins_idempotent_runs(self):
+        source = snapshot()
+        source["sha256"] = "e" * 64
+        source["data"] = [
+            {"id": f"provider-{index:04d}/model-{index:04d}:free",
+             "context_length": 262144,
+             "top_provider": {"context_length": 262144, "max_completion_tokens": 81920},
+             "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+             "pricing": {"prompt": "0", "completion": "0"},
+             "supported_parameters": ["tools", "tool_choice"]}
+            for index in range(815)]
+        with tempfile.TemporaryDirectory() as directory:
+            rotation = Path(directory) / "automatic-free-rotation.json"
+            with patch.object(policy, "DEFAULT_AUTO_FREE_ROTATION", rotation):
+                chosen = [policy.select_model("auto-free", "workspace", snapshot=source,
+                                              rotation_key=f"isolated-run-{index:04d}",
+                                              input_token_estimate=4096)["catalog_id"]
+                          for index in range(815)]
+                repeated = policy.select_model("auto-free", "workspace", snapshot=source,
+                                               rotation_key="isolated-run-0000",
+                                               input_token_estimate=4096)
+            self.assertEqual(len(set(chosen)), 815)
+            self.assertEqual(repeated["catalog_id"], chosen[0])
+            self.assertEqual(repeated["automatic_selection"]["pool_size"], 815)
+            state = json.loads(rotation.read_text())
+            pool = next(iter(state["pools"].values()))
+            self.assertEqual(pool["next_index"], 815)
+            self.assertNotIn("isolated-run-0000", rotation.read_text())
+
+    def test_auto_free_filters_route_capability_context_and_zero_price_before_assignment(self):
+        source = snapshot()
+        source["sha256"] = "f" * 64
+        source["data"] = [
+            {"id": "eligible/text:free", "context_length": 262144,
+             "top_provider": {"context_length": 262144, "max_completion_tokens": 81920},
+             "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+             "pricing": {"prompt": "0", "completion": "0"},
+             "supported_parameters": ["tools", "tool_choice"]},
+            {"id": "eligible/visual:free", "context_length": 262144,
+             "top_provider": {"context_length": 262144, "max_completion_tokens": 81920},
+             "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["text"]},
+             "pricing": {"prompt": "0", "completion": "0"},
+             "supported_parameters": ["tools", "tool_choice"]},
+            {"id": "ineligible/paid:free", "context_length": 262144,
+             "top_provider": {"context_length": 262144, "max_completion_tokens": 81920},
+             "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+             "pricing": {"prompt": "0.0001", "completion": "0"},
+             "supported_parameters": ["tools", "tool_choice"]},
+            {"id": "ineligible/no-tools:free", "context_length": 262144,
+             "top_provider": {"context_length": 262144, "max_completion_tokens": 81920},
+             "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+             "pricing": {"prompt": "0", "completion": "0"},
+             "supported_parameters": ["tools"]},
+            {"id": "ineligible/small:free", "context_length": 32768,
+             "top_provider": {"context_length": 32768, "max_completion_tokens": 81920},
+             "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+             "pricing": {"prompt": "0", "completion": "0"},
+             "supported_parameters": ["tools", "tool_choice"]},
+            {"id": "openrouter/free"},
+        ]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(policy, "DEFAULT_AUTO_FREE_ROTATION", Path(directory) / "rotation.json"):
+            text = policy.select_model("auto-free", "workspace", snapshot=source,
+                                       rotation_key="text-run", input_token_estimate=4096)
+            image = policy.select_model("auto-free", "observe", snapshot=source,
+                                        rotation_key="image-run", input_token_estimate=4096)
+            self.assertEqual(text["catalog_id"], "eligible/text:free")
+            self.assertEqual(image["catalog_id"], "eligible/visual:free")
+            self.assertTrue(text["catalog"]["fresh"])
+            self.assertFalse(text["nondeterministic"])
+            self.assertEqual(text["automatic_selection"]["eligible_count"], 2)
+            self.assertTrue(text["automatic_selection"]["catalog_price_zero"])
+
+    def test_auto_free_concurrent_assignments_are_serialized_without_duplicates(self):
+        source = snapshot()
+        source["sha256"] = "1" * 64
+        source["data"] = [
+            {"id": f"provider-{index:02d}/model-{index:02d}:free",
+             "context_length": 262144,
+             "top_provider": {"context_length": 262144, "max_completion_tokens": 81920},
+             "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+             "pricing": {"prompt": "0", "completion": "0"},
+             "supported_parameters": ["tools", "tool_choice"]}
+            for index in range(40)]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(policy, "DEFAULT_AUTO_FREE_ROTATION", Path(directory) / "rotation.json"):
+            def assign(index):
+                return policy.select_model("auto-free", "workspace", snapshot=source,
+                                           rotation_key=f"parallel-run-{index:02d}",
+                                           input_token_estimate=4096)["automatic_selection"]
+            with ThreadPoolExecutor(max_workers=12) as pool:
+                assignments = list(pool.map(assign, range(40)))
+            ordered = sorted(assignments, key=lambda item: item["ordinal"])
+            self.assertEqual([item["ordinal"] for item in ordered], list(range(1, 41)))
+            self.assertEqual(len({item["model_id"] for item in assignments}), 40)
+
+    def test_auto_free_offline_is_an_unresolved_plan_and_stale_catalog_blocks_assignment(self):
+        offline = policy.select_model("auto-free", "workspace", offline=True)
+        self.assertEqual(offline["fcc_model"], "auto-free")
+        self.assertFalse(offline["inference_allowed"])
+        source = snapshot()
+        source["fetched_at"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=7)).isoformat()
+        with self.assertRaisesRegex(policy.ModelPolicyError, "stale"):
+            policy.select_model("auto-free", "workspace", snapshot=source,
+                                rotation_key="stale-run")
+
+    def test_automatic_free_fallback_plan_rejects_stale_or_changed_catalog_and_rotates(self):
+        source = snapshot()
+        source["sha256"] = "b" * 64
+        source["data"].extend([
+            {"id": "provider-a/code:free", "context_length": 196608,
+             "top_provider": {"context_length": 196608, "max_completion_tokens": 65536},
+             "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+             "pricing": {"prompt": "0", "completion": "0"},
+             "supported_parameters": ["tools", "tool_choice"]},
+            {"id": "provider-b/code:free", "context_length": 196608,
+             "top_provider": {"context_length": 196608, "max_completion_tokens": 65536},
+             "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+             "pricing": {"prompt": "0", "completion": "0"},
+             "supported_parameters": ["tools", "tool_choice"]},
+        ])
+        selected = policy.select_model("north", "workspace", snapshot=source)
+        with patch.object(policy, "load_catalog", return_value=source):
+            first = policy.automatic_free_fallback_plan(
+                selected, require_image=False, input_token_estimate=12000,
+                output_tokens=32000, continued=False, rotation_key="one")
+            second = policy.automatic_free_fallback_plan(
+                selected, require_image=False, input_token_estimate=12000,
+                output_tokens=32000, continued=False, rotation_key="two")
+            changed = dict(source, sha256="c" * 64)
+            with patch.object(policy, "load_catalog", return_value=changed):
+                stale = policy.automatic_free_fallback_plan(
+                    selected, require_image=False, input_token_estimate=12000,
+                    output_tokens=32000, continued=False, rotation_key="three")
+        self.assertNotEqual(first["fallback_models"], second["fallback_models"])
+        self.assertEqual(stale["fallback_models"], [])
+        self.assertEqual(stale["reason"], "catalog_snapshot_changed_or_stale")
+
+    def test_exact_dynamic_free_route_can_be_selected_and_revalidated(self):
+        source = snapshot()
+        source["data"].append({"id": "new-provider/new-model:free", "context_length": 196608,
+                                "top_provider": {"context_length": 196608, "max_completion_tokens": 65536},
+                                "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+                                "pricing": {"prompt": "0", "completion": "0"},
+                                "supported_parameters": ["tools", "tool_choice"]})
+        chosen = policy.select_model("new-provider/new-model:free", "workspace", snapshot=source)
+        self.assertEqual(chosen["alias"], "catalog")
+        self.assertEqual(chosen["catalog_id"], "new-provider/new-model:free")
+        self.assertTrue(chosen["inference_allowed"])
 
     def test_context_limits_are_validated_and_exposed(self):
         source = snapshot()

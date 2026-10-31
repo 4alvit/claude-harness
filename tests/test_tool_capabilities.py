@@ -176,6 +176,28 @@ class PinnedContextTests(unittest.TestCase):
                     self.store.submit(task='Do not broaden capabilities.', workdir=self.root,
                                       idempotency_key='widen-' + name, recipe=name, only_tools=['Bash'])
 
+    def test_acestream_study_recipe_keeps_the_rea_surface_narrow(self):
+        recipe = task_recipes.get('acestream-protocol-study')
+        self.assertEqual(recipe['profile'], 'acestream-study')
+        self.assertEqual(recipe['mode'], 'act')
+        self.assertEqual(set(recipe['only_tools']), {
+            'mcp__rea_extended__rea_catalog', 'mcp__rea_extended__rea_execute',
+            'mcp__rea_extended__rea_result', 'mcp__rea_extended__rea_prompt'})
+        self.assertEqual(recipe['skills'], ['acestream-protocol-study'])
+        submitted = self.store.submit(task='Study only the authorized local fixture and supplied offline capture.',
+                                      workdir=self.root, idempotency_key='acestream-protocol-study',
+                                      recipe='acestream-protocol-study')
+        request = json.loads(self.store._job(submitted['job_id'])['request'])
+        self.assertEqual(request['profile'], 'acestream-study')
+        self.assertEqual(request['mode'], 'act')
+        self.assertEqual(request['only_tools'], sorted(recipe['only_tools']))
+        self.assertIn(recipe['acceptance'], self.store._task_text(request))
+        self.assertIn('cannot execute or attach to targets', recipe['acceptance'])
+        with self.assertRaisesRegex(ValueError, 'cannot add capabilities'):
+            self.store.submit(task='Widen the protocol study.', workdir=self.root,
+                              idempotency_key='acestream-widen', recipe='acestream-protocol-study',
+                              only_tools=['Bash'])
+
     def test_recipe_retry_returns_pinned_version_after_catalog_change(self):
         first = self.submit(recipe='repository-diagnosis')
         request = json.loads(self.store._job(first['job_id'])['request'])
