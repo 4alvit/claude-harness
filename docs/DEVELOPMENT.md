@@ -293,11 +293,12 @@ on another machine, or publish an installable package. Follow the
 [upgrade procedure](INSTALLATION.md#upgrade-an-existing-installation) for each
 installation.
 
-For reproducible source previews, use the separately reviewed
-[source beta procedure](RELEASES.md). It builds and verifies an archive from an
-exact commit and publishes it only through an explicit maintainer action.
-A prerelease preview may identify unmerged code and pending CI; it does not
-satisfy the merge gate above, qualify a platform or update an installation.
-There is no automatic package publication or promotion to RC/stable.
+For reproducible beta previews and release-candidate archives, use the separately
+reviewed [source release procedure](RELEASES.md). It builds and verifies an
+archive from an exact commit and publishes it only through an explicit maintainer
+action. A beta preview may identify unmerged code and pending CI; it does not
+satisfy the merge gate above, qualify a platform or update an installation. An
+RC archive is valid only after normal review, merge to `main` and required CI pass
+for the exact commit. There is no automatic package publication or promotion.
 
 Optional live fixtures use `HARNESS_TEST_HEADLESS=1` and `HARNESS_TEST_SOFFICE=/absolute/path/to/soffice`. CI installs these runtimes and runs their local fixtures; it does not call public models. The delivery corpus runner is a separate explicit evaluation command, never an implicit part of ordinary tests.
