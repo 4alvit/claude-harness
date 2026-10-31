@@ -6,8 +6,9 @@ description: Produce a bounded, evidence-backed protocol map from an authorized 
 Use the `acestream-study` profile only for a target whose exact local path,
 version/build identity and authorization are stated in the task. The profile
 pins Ghidra for static native analysis and narrows REA execution to the
-protocol-study operation set. It does not authorize running the target or
-contacting a peer or service.
+protocol-study operation set. Debug-session, process-capture and network
+operations are excluded; do not run or attach to the target or contact a peer
+or service.
 
 1. Start with the target hash, architecture, version/build, file inventory and
    the requested protocol feature. Discover exact operation schemas through
@@ -19,19 +20,15 @@ contacting a peer or service.
    For each item, record direction, framing/length evidence, fields, relevant
    state transition, supporting function/address and confidence. An absent
    search result is not proof that the feature does not exist.
-3. Treat dynamic work as a separate phase. Run Rizin only when the user
-   explicitly authorizes execution of the named local target and supplies a
-   bounded scenario. Keep arguments, files and expected effects explicit.
-   Inspect only user-supplied offline packet captures unless the user separately
-   authorizes a specific owned test endpoint. Never connect to public peers or
-   streaming services as part of this workflow.
-4. Correlate runtime observations with static evidence only when the evidence
-   actually supports the link. Mark a handler as runtime-confirmed only when a
-   retained observation identifies the target and event. Preserve failed,
-   unavailable and untested cases as gaps.
+3. Inspect only user-supplied offline packet captures. This recipe intentionally
+   omits debugger, process-capture and live-network operations. Do not infer that
+   a capture came from the analyzed build unless the supplied evidence proves it.
+4. Correlate offline-capture observations with static evidence only when the
+   evidence actually supports the link. Preserve unavailable and untested cases
+   as gaps.
 5. Return the report format in `docs/ACESTREAM_PROTOCOL_STUDY.md`. Include a
    coverage matrix and exact evidence references. Separate `static_observation`,
-   `runtime_observation`, `inference` and `unknown`. Do not say “all protocol
+   `offline_capture_observation`, `inference` and `unknown`. Do not say “all protocol
    functions” unless the finite scope and every item in it are independently
    covered; prefer “observed in this build/capture”.
 6. Do not implement a proxy, bypass authentication/encryption/DRM/access

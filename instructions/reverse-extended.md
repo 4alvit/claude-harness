@@ -37,6 +37,7 @@ in a separately scoped workspace job.
 
 For a native AceStream protocol study, select the dedicated `acestream-study`
 recipe/profile. It pins Ghidra and narrows upstream REA operations to the
-reviewed static/Rizin/offline-capture set. The specialized skill requires a
+reviewed static/offline-capture set. Debug-session, process-capture and network
+operations are excluded from that profile. The specialized skill requires a
 finite coverage matrix and a handoff with evidence IDs; it does not make
 Freebuff a Harness-controlled worker.

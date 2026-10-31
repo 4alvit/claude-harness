@@ -141,16 +141,15 @@ Omitting `--model` chooses the profile default:
   free router. Its underlying model may change between requests. Historical
   runs using this route remain valid continuation references.
 
-When a profile's implicit default is missing from a fresh catalog, Harness
-selects a compatible exact free replacement automatically, if one passes the
-same capability, context and zero-price checks. The choice is recorded as
-`auto-free`; the selection favors advertised context and output capacity, not
-independently measured model quality. An explicitly requested alias or model
-stays the run's primary route; only the bounded transport failover described
-below may use another model after a qualifying pre-response failure. Run
-`bin/models list` to inspect eligible routes, then use an explicit `--model`
-when you want a reviewed choice. Availability changes; a previous successful
-task is not proof of today's route health.
+If a profile's implicit default is missing or ambiguous in the fresh catalog,
+Harness fails closed and asks for an explicit route choice. It never substitutes
+an unreviewed provider just because that route is free. Use `--model auto-free`
+only as an explicit opt-in for data suitable for an unverified upstream, or
+select a reviewed alias or exact catalog ID. An explicitly requested alias or
+model stays the run's primary route; only the bounded transport failover
+described below may use another model after a qualifying pre-response failure.
+Run `bin/models list` to inspect eligible routes. Availability changes; a
+previous successful task is not proof of today's route health.
 
 For example:
 

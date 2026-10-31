@@ -241,7 +241,7 @@ Modellantworten, Aufgaben und API-Kennungen werden nicht automatisch übersetzt.
   [Präsentationen](docs/NATIVE_PRESENTATIONS.md) und [Diagramme](docs/DIAGRAM_LAYOUTS.md).
 - [REA](docs/REVERSE_ENGINEERING.md), [erweiterter REA-Katalog](docs/REA_EXTENDED.md),
   [semantische Suche](docs/SEMANTIC.md) und [Dienste](docs/SERVICES.md).
-- [AceStream-Protokollanalyse](docs/ACESTREAM_PROTOCOL_STUDY.md) (englische Anleitung): separates Ghidra/Rizin-Profil, evidenzbasierter Bericht und manuelle Freebuff-Nutzung.
+- [AceStream-Protokollanalyse](docs/ACESTREAM_PROTOCOL_STUDY.md) (englische Anleitung): Ghidra-Statikanalyse und Offline-Capture-Profil, eingeschränkte Operationen, evidenzbasierter Bericht und manuelle Freebuff-Nutzung.
 
 ```bash
 bash scripts/install-gateway-direct.sh

@@ -45,7 +45,7 @@ remain the worker's default guidance.
 - [ARTEMIS Android tools](ARTEMIS.md): explicit target configuration, observation and action profiles, lifecycle, bounded examples and troubleshooting.
 
 - [Optional Browsentic](BROWSENTIC.md): explicit native/FCC profile, direct npm installation, browser pairing, small tool catalog and timeout recovery.
-- [AceStream protocol study and Freebuff boundary](ACESTREAM_PROTOCOL_STUDY.md): narrow Ghidra/Rizin REA profile, evidence report and manual-only Freebuff use.
+- [AceStream protocol study and Freebuff boundary](ACESTREAM_PROTOCOL_STUDY.md): static-only Ghidra and offline-capture REA profile, evidence report and manual-only Freebuff use.
 - [Human-mediated Freebuff handoff](FREEBUFF_HANDOFF.md): clipboard prompt, Telegram/macOS notice, marker-checked local report, and read-only Harness follow-up.
 
 ## Install, operate and publish

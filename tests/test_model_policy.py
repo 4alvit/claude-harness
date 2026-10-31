@@ -93,35 +93,24 @@ class ModelPolicyTests(unittest.TestCase):
         self.assertIn("other-b/vision:free", visual["fallback_models"])
         self.assertNotIn("other-a/code:free", visual["fallback_models"])
 
-    def test_missing_implicit_default_selects_only_a_replacement_that_fits_this_request(self):
-        source = snapshot()
-        source["sha256"] = "9" * 64
-        source["data"] = [row for row in source["data"] if row["id"] != policy.REGISTRY["north"]["id"]]
-
-        def row(model_id, *, context, completion):
-            return {"id": model_id, "context_length": context,
-                    "top_provider": {"context_length": context, "max_completion_tokens": completion},
-                    "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
-                    "pricing": {"prompt": "0", "completion": "0"},
-                    "supported_parameters": ["tools", "tool_choice"]}
-
-        source["data"].extend([
-            row("provider/too-short-output:free", context=262144, completion=64000),
-            row("provider/too-small-context:free", context=150000, completion=100000),
-            row("provider/request-compatible:free", context=262144, completion=100000),
-        ])
-        selected = policy.select_model(profile="workspace", snapshot=source,
-                                       input_token_estimate=50000, output_tokens=81920,
-                                       continued=False)
-        self.assertEqual(selected["catalog_id"], "provider/request-compatible:free")
-        self.assertTrue(selected["inference_allowed"])
-
-        source["data"] = [row for row in source["data"]
-                           if row["id"] != "provider/request-compatible:free"]
-        with self.assertRaisesRegex(policy.ModelPolicyError, "no exact free replacement"):
-            policy.select_model(profile="workspace", snapshot=source,
-                                input_token_estimate=50000, output_tokens=81920,
-                                continued=False)
+    def test_missing_implicit_default_fails_closed_even_when_a_free_route_is_available(self):
+        cases = (
+            ("workspace", policy.REGISTRY["north"]["id"], "provider/text-capable:free", ["text"]),
+            ("desktop", policy.REGISTRY["qwen"]["id"], "provider/visual-capable:free", ["text", "image"]),
+        )
+        for profile, default_id, candidate_id, inputs in cases:
+            with self.subTest(profile=profile):
+                source = snapshot()
+                source["data"] = [row for row in source["data"] if row["id"] != default_id]
+                source["data"].append({"id": candidate_id, "context_length": 262144,
+                                        "top_provider": {"context_length": 262144,
+                                                         "max_completion_tokens": 100000},
+                                        "architecture": {"input_modalities": inputs,
+                                                         "output_modalities": ["text"]},
+                                        "pricing": {"prompt": "0", "completion": "0"},
+                                        "supported_parameters": ["tools", "tool_choice"]})
+                with self.assertRaisesRegex(policy.ModelPolicyError, "will not switch"):
+                    policy.select_model(profile=profile, snapshot=source)
 
     def test_explicit_output_budget_widens_only_the_eligible_free_pool(self):
         source = snapshot()
@@ -295,39 +284,6 @@ class ModelPolicyTests(unittest.TestCase):
         self.assertNotEqual(first["fallback_models"], second["fallback_models"])
         self.assertEqual(stale["fallback_models"], [])
         self.assertEqual(stale["reason"], "catalog_snapshot_changed_or_stale")
-
-    def test_missing_implicit_profile_default_automatically_selects_exact_eligible_free_route(self):
-        source = snapshot()
-        source["data"] = [row for row in source["data"] if row["id"] != policy.REGISTRY["qwen"]["id"]]
-        source["data"].append({"id": "provider/visual-capable:free", "context_length": 262144,
-                                "top_provider": {"context_length": 262144, "max_completion_tokens": 100000},
-                                "architecture": {"input_modalities": ["text", "image"],
-                                                 "output_modalities": ["text"]},
-                                "pricing": {"prompt": "0", "completion": "0"},
-                                "supported_parameters": ["tools", "tool_choice"]})
-        chosen = policy.select_model(profile="desktop", snapshot=source)
-        self.assertEqual(chosen["alias"], "auto-free")
-        self.assertTrue(chosen["automatic_selection"]["selected_because"])
-        self.assertIn("image", chosen["input_modalities"])
-        self.assertTrue(chosen["fcc_model"].endswith(":free"))
-        self.assertTrue(chosen["inference_allowed"])
-        self.assertTrue(policy.known_model_ref(chosen["fcc_model"]))
-
-    def test_missing_text_profile_default_automatically_selects_exact_free_route(self):
-        source = snapshot()
-        source["data"] = [row for row in source["data"]
-                          if row["id"] != policy.REGISTRY["north"]["id"]]
-        source["data"].append({"id": "provider/text-capable:free", "context_length": 262144,
-                                "top_provider": {"context_length": 262144, "max_completion_tokens": 100000},
-                                "architecture": {"input_modalities": ["text"],
-                                                 "output_modalities": ["text"]},
-                                "pricing": {"prompt": "0", "completion": "0"},
-                                "supported_parameters": ["tools", "tool_choice"]})
-        chosen = policy.select_model(profile="workspace", snapshot=source)
-        self.assertEqual(chosen["alias"], "auto-free")
-        self.assertEqual(chosen["automatic_selection"]["requested_default"], "north")
-        self.assertIn("tools", chosen["supported_parameters"])
-        self.assertEqual(chosen["pricing"]["prompt"], "0")
 
     def test_exact_dynamic_free_route_can_be_selected_and_revalidated(self):
         source = snapshot()

@@ -6,11 +6,17 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — release-candidate source bundles
+
+- Extend the signed source-bundle workflow to accept `-rc.N` versions and label
+  their manifests as `release-candidate`. RC publication still requires review,
+  merge to `main`, and required CI on the exact source commit.
+
 ## Unreleased — evidence-bounded AceStream protocol study
 
 - Add an opt-in `acestream-study` recipe/profile that pins Ghidra per target and
-  an inner REA operation allowlist for static binary analysis, Rizin debugging
-  and offline capture inspection. The narrower allowlist intersects the local
+  an inner REA operation allowlist for static binary analysis and offline
+  capture inspection. The narrower allowlist intersects the local
   REA policy and cannot widen it. `doctor` gates readiness on Ghidra 12.1.x and
   REA's Java/decompiler checks.
 - Restore REA 6.8's optional Frida dependency tree in the npm lock so clean
@@ -37,9 +43,10 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 ## Unreleased — bounded free-model request failover
 
 - Build a task-budget-aware pool from the fresh exact-free catalog and expose
-  eligible routes in `bin/models list` without probing them. When a profile's
-  implicit default is absent, select a capability-compatible zero-priced route;
-  keep explicitly requested models pinned.
+  eligible routes in `bin/models list` without probing them. Use that pool only
+  with explicit `auto-free`; if a profile's implicit default disappears, fail
+  closed rather than silently choosing another upstream. Explicit routes remain
+  pinned.
 - On eligible FCC chat requests, cap OpenRouter routing at zero price, disable
   provider fallback, and try up to three additional exact `:free` model IDs only
   after confirmed pre-response transient failures. Record model attempts and

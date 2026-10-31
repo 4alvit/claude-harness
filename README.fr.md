@@ -240,7 +240,7 @@ traduits. [Politique linguistique](docs/INTERNATIONALIZATION.md).
   [présentations](docs/NATIVE_PRESENTATIONS.md) et [diagrammes](docs/DIAGRAM_LAYOUTS.md).
 - [REA](docs/REVERSE_ENGINEERING.md), [REA étendu](docs/REA_EXTENDED.md),
   [requêtes sémantiques](docs/SEMANTIC.md) et [services](docs/SERVICES.md).
-- [Étude du protocole AceStream](docs/ACESTREAM_PROTOCOL_STUDY.md) (guide en anglais) : profil Ghidra/Rizin dédié, rapport avec preuves et utilisation manuelle de Freebuff.
+- [Étude du protocole AceStream](docs/ACESTREAM_PROTOCOL_STUDY.md) (guide en anglais) : analyse statique Ghidra et captures hors ligne, opérations restreintes, rapport étayé et utilisation manuelle de Freebuff.
 
 ```bash
 bash scripts/install-gateway-direct.sh
