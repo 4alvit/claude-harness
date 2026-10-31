@@ -154,7 +154,7 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 
 ## Unreleased — installed dependency checks
 
-- Report and enforce the reviewed Pillow 13.0.0 / pypdf 6.21.2 baseline before
+- Report and enforce the reviewed Pillow 13.0.0 / pypdf 6.21.4 baseline before
   document/image operations. Keep protocol discovery and stdlib diagrams
   available without optional document packages.
 - Make artifact diagnostics and their MCP handshake use the selected profile's
@@ -176,7 +176,7 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 
 ## Unreleased — dependency compatibility updates
 
-- Update optional test/runtime pins to Pillow 13.0.0 and pypdf 6.21.2, and the
+- Update optional test/runtime pins to Pillow 13.0.0 and pypdf 6.21.4, and the
   reverse adapter's transitive fast-uri package to 3.1.9. Keep REA, Ajv and the
   ARTEMIS upstream revision unchanged; the separate reviewed Pillow overlay
   updates its managed Python runtime.
