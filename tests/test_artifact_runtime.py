@@ -13,6 +13,7 @@ from artifacts import artifacts_mcp as target
 
 ROOT = Path(__file__).resolve().parents[1]
 OLD = {"Pillow": "12.3.0", "pypdf": "6.10.0"}
+PDF_MINIMUM = target.DEPENDENCY_MINIMUMS["pypdf"]
 
 
 class ArtifactRuntimeTests(unittest.TestCase):
@@ -26,10 +27,10 @@ class ArtifactRuntimeTests(unittest.TestCase):
 
     def test_only_stable_release_and_postrelease_metadata_is_accepted(self):
         for version in ("13.0", "13.0.0", "13.0.0.post1", "14.1.2"):
-            with self.subTest(version=version), self.versions({"Pillow": version, "pypdf": "6.21.2"}):
+            with self.subTest(version=version), self.versions({"Pillow": version, "pypdf": PDF_MINIMUM}):
                 self.assertTrue(all(v["meets_minimum"] for v in target.dependency_versions().values()))
         for version in ("12.3.0", "13.0.0rc1", "13.0.0.dev1", "13.0.0+local", "1!13.0.0", "13.0.0 ", "secret-value", "9" * 100):
-            with self.subTest(version=version), self.versions({"Pillow": version, "pypdf": "6.21.2"}):
+            with self.subTest(version=version), self.versions({"Pillow": version, "pypdf": PDF_MINIMUM}):
                 result = target.dependency_versions()["Pillow"]
                 self.assertFalse(result["meets_minimum"])
                 if version != "12.3.0":
