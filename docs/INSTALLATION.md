@@ -319,7 +319,7 @@ That fallback is a location, not a guarantee of current dependencies. Do not
 modify Codex's bundled environment to repair Harness. Select a separate
 application-owned environment with the reviewed libraries instead. The artifact
 adapter reports the selected executable and dependency versions; document/image
-operations reject versions below the reviewed Pillow 13.0.0 and pypdf 6.21.2
+operations reject versions below the reviewed Pillow 13.0.0 and pypdf 6.21.4
 baseline. Passing that baseline is not a claim that every dependency is free of
 vulnerabilities.
 
