@@ -192,6 +192,7 @@ class PinnedContextTests(unittest.TestCase):
         self.assertEqual(request['mode'], 'act')
         self.assertEqual(request['only_tools'], sorted(recipe['only_tools']))
         self.assertIn(recipe['acceptance'], self.store._task_text(request))
+        self.assertIn('cannot execute or attach to targets', recipe['acceptance'])
         with self.assertRaisesRegex(ValueError, 'cannot add capabilities'):
             self.store.submit(task='Widen the protocol study.', workdir=self.root,
                               idempotency_key='acestream-widen', recipe='acestream-protocol-study',

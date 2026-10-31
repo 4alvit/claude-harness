@@ -366,32 +366,6 @@ def _free_catalog_row_limits(row: dict, *, require_image: bool,
     return limits if input_token_estimate <= allowance else None
 
 
-def _automatic_default_candidate(snapshot: dict, *, require_image: bool,
-                                input_token_estimate: int, output_tokens: int,
-                                continued: bool) -> dict | None:
-    """Pick a verified exact free replacement only when an implicit default vanished."""
-    rows_by_id: dict[str, list[dict]] = {}
-    for row in snapshot["data"]:
-        if isinstance(row, dict) and is_exact_free_model_id(row.get("id")):
-            rows_by_id.setdefault(row["id"], []).append(row)
-    candidates = []
-    for model_id, rows in rows_by_id.items():
-        if len(rows) != 1:
-            continue
-        try:
-            limits = _free_catalog_row_limits(rows[0], require_image=require_image,
-                                              input_token_estimate=input_token_estimate,
-                                              output_tokens=output_tokens,
-                                              continued=continued)
-        except (ModelPolicyError, ContextBudgetError, TypeError, ValueError):
-            continue
-        if limits is not None:
-            candidates.append((limits["context_length"], limits["max_completion_tokens"], model_id, rows[0]))
-    if not candidates:
-        return None
-    return max(candidates, key=lambda item: (item[0], item[1], item[2]))[3]
-
-
 def _auto_free_candidates(snapshot: dict, *, require_image: bool,
                           input_token_estimate: int, output_tokens: int,
                           continued: bool) -> list[dict]:
@@ -787,22 +761,10 @@ def select_model(model_name: str | None = None, profile: str = "observe", *, ref
     rows = [row for row in snapshot["data"] if isinstance(row, dict) and row.get("id") == entry["id"]]
     if len(rows) != 1:
         if implicit_default:
-            replacement = _automatic_default_candidate(
-                snapshot, require_image=needs_image,
-                input_token_estimate=input_token_estimate,
-                output_tokens=output_tokens, continued=continued)
-            if replacement is not None:
-                entry = {"id": replacement["id"], "image": needs_image,
-                         "role": "Automatically selected exact free route because the profile default is absent"}
-                alias = "auto-free"
-                selected = {**selected, "alias": alias, "catalog_id": entry["id"],
-                            "fcc_model": "open_router/" + entry["id"],
-                            "automatic_selection": {"policy": "default_missing_exact_free_v1",
-                                                    "requested_default": default,
-                                                    "selected_because": "default_route_missing_from_fresh_catalog"}}
-                rows = [replacement]
-            else:
-                raise ModelPolicyError("Profile default is unavailable and the fresh catalog has no exact free replacement with the required capabilities")
+            raise ModelPolicyError(
+                "Profile default is unavailable or ambiguous in the current catalog; "
+                "select a reviewed model explicitly with --model. Harness will not "
+                "switch an implicit default to another provider")
         else:
             raise ModelPolicyError("Selected model is unavailable or ambiguous in the current catalog; inspect bin/models list and select a current exact free route")
     row = rows[0]

@@ -18,8 +18,10 @@ upstream schemas are retrieved from the installed package on demand.
 
 For a narrower native protocol workflow, use the opt-in
 [AceStream study profile](ACESTREAM_PROTOCOL_STUDY.md). It pins Ghidra and adds
-an inner operation allowlist for static analysis, Rizin debugging and offline
-capture review; it is not a network or filesystem sandbox.
+an inner operation allowlist for static analysis and offline capture review.
+Debugger, process-capture and network operations are excluded from that profile;
+the broader `reverse-extended` profile remains action-capable and is not a
+filesystem or network sandbox.
 
 The optional runtime explicitly overrides Zod to **4.6.6** to address
 [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5).

@@ -1,4 +1,4 @@
-"""Narrow REA operation set for an explicitly authorized AceStream study."""
+"""Static-analysis and offline-capture REA operations for a scoped study."""
 
 ALLOWED_TOOLS = (
     "open_binary",
@@ -17,16 +17,9 @@ ALLOWED_TOOLS = (
     "procedure_pseudo_code",
     "procedure_assembly",
     "xrefs",
-    "start_rizin_debug_session",
-    "rizin_debug_command",
-    "rizin_debug_session_status",
-    "close_rizin_debug_session",
     "inspect_pcap_capture",
     "inspect_packet_capture",
     "inspect_packet_fields",
-    "capture_process_scenario",
-    "compare_process_captures",
-    "correlate_static_and_runtime",
     "list_unknowns",
     "record_unknown",
     "update_unknown",

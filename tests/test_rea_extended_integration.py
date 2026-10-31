@@ -163,7 +163,7 @@ class ExtendedCoordinatorTests(unittest.TestCase):
         _, metadata = worker_instructions.load(ROOT, "acestream-study", TOOLS)
         self.assertIn("acestream-study", metadata["sections"])
         self.assertIn("reverse-extended", metadata["sections"])
-        self.assertIn("public peer", worker_instructions.load(ROOT, "acestream-study", TOOLS)[0])
+        self.assertIn("contact peers", worker_instructions.load(ROOT, "acestream-study", TOOLS)[0])
 
     def test_acestream_launch_config_rejects_missing_or_widened_scope(self):
         runner = runpy.run_path(str(ROOT / "bin/harness"))
@@ -255,8 +255,14 @@ class ExtendedNativeTests(unittest.TestCase):
         self.assertEqual(server["env"]["CLAUDE_HARNESS_REA_PROVIDER"], "ghidra")
         allowed = json.loads(server["env"]["CLAUDE_HARNESS_REA_ALLOWED_TOOLS"])
         self.assertIn("analyze_function", allowed)
-        self.assertIn("start_rizin_debug_session", allowed)
         self.assertIn("inspect_pcap_capture", allowed)
+        dynamic_operations = {
+            "start_rizin_debug_session", "rizin_debug_command",
+            "rizin_debug_session_status", "close_rizin_debug_session",
+            "capture_process_scenario", "compare_process_captures",
+            "correlate_static_and_runtime",
+        }
+        self.assertTrue(dynamic_operations.isdisjoint(allowed))
         self.assertNotIn("load_frida_script", allowed)
         self.assertEqual(len(allowed), len(set(allowed)))
         self.assertFalse((fixture.root / ".vendor").exists())

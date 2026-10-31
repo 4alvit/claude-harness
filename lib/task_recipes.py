@@ -30,11 +30,11 @@ RECIPES = {
         "skills": ["reverse-engineer-anything"], "timeout": 600, "max_turns": 20,
         "acceptance": "Stay within the declared targets and actions; cite retained hashes and evidence, distinguish observations from inferences, disclose missing engines and coverage, and leave independent acceptance to the host."},
     "acestream-protocol-study": {
-        "description": "Build an evidence-backed, bounded protocol map from an authorized local AceStream build and supplied offline captures using Ghidra and Rizin.",
+        "description": "Build an evidence-backed, bounded protocol map from an authorized local AceStream build and supplied offline captures using Ghidra static analysis.",
         "profile": "acestream-study", "mode": "act",
         "only_tools": ["mcp__rea_extended__rea_catalog", "mcp__rea_extended__rea_execute", "mcp__rea_extended__rea_result", "mcp__rea_extended__rea_prompt"],
         "skills": ["acestream-protocol-study"], "timeout": 1800, "max_turns": 36,
-        "acceptance": "Use only the explicitly authorized local target and supplied offline captures; do not contact public peers/services or bypass authentication, encryption, DRM or access controls. Return a finite coverage matrix, target/capture hashes, retained REA result IDs and evidence pointers; separate static observations, runtime-confirmed facts, inferences and unknowns. Never claim exhaustive protocol coverage from incomplete evidence; provide a handoff suitable for independent AceProxy review, without implementing changes."},
+        "acceptance": "Use only static analysis of the explicitly authorized local target and offline inspection of supplied captures; this recipe cannot execute or attach to targets, capture processes, or contact peers/services. Do not bypass authentication, encryption, DRM or access controls. Return a finite coverage matrix, target/capture hashes, retained REA result IDs and evidence pointers; separate static observations, offline capture observations, inferences and unknowns. Never claim exhaustive protocol coverage from incomplete evidence; provide a handoff suitable for independent AceProxy review, without implementing changes."},
     "reverse-javascript": {
         "description": "Investigate a captured JavaScript/Electron application with bounded REA evidence views.",
         "profile": "reverse", "mode": "read",

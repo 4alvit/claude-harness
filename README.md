@@ -259,7 +259,7 @@ CLI/API names, evidence and commands keep their original meaning in every locale
 - [Static REA](docs/REVERSE_ENGINEERING.md), [on-demand extended REA](docs/REA_EXTENDED.md)
   and [semantic queries](docs/SEMANTIC.md): optional investigation tools with
   separately installed engines and deliberately selected skills.
-- [AceStream protocol study](docs/ACESTREAM_PROTOCOL_STUDY.md): opt-in Ghidra/Rizin REA workflow, scoped operations, evidence handoff and Freebuff's manual-only boundary.
+- [AceStream protocol study](docs/ACESTREAM_PROTOCOL_STUDY.md): opt-in Ghidra static-analysis and offline-capture workflow, restricted operations, evidence handoff and Freebuff's manual-only boundary.
 - [Human-mediated Freebuff handoff](docs/FREEBUFF_HANDOFF.md): copy a bounded prompt, notify the operator, wait for a marked local report, and review it read-only.
 - [Services](docs/SERVICES.md) and [Git hosts](docs/GIT_HOSTS.md): configured account
   access; writes and messages require the task's explicit authorization.
