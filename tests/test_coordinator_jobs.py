@@ -224,7 +224,19 @@ class CoordinatorJobsTests(unittest.TestCase):
             if result["state"] in jobs.TERMINAL:
                 return result
             time.sleep(.05)
-        self.fail(f"Job failed to finish: {result}")
+        directory = self.store._directory(job_id)
+        diagnostics = []
+        for name in ("worker.log", "runner.stderr"):
+            path = directory / name
+            if path.is_file() and not path.is_symlink():
+                with path.open("rb") as stream:
+                    stream.seek(0, os.SEEK_END)
+                    size = stream.tell()
+                    stream.seek(max(0, size - 4000))
+                    tail = stream.read(4000).decode("utf-8", errors="replace")
+                diagnostics.append(f"{name} tail:\n{tail}")
+        detail = "\n".join(diagnostics)
+        self.fail(f"Job failed to finish: {result}" + (f"\n{detail}" if detail else ""))
 
     def started(self, job_id):
         deadline = time.monotonic() + 5
@@ -285,6 +297,44 @@ class CoordinatorJobsTests(unittest.TestCase):
         self.store.work(value["job_id"])
         self.assertEqual(self.store.result(value["job_id"])["state"], "cancelled")
         self.assertFalse((self.harness / "launches").exists())
+
+    def test_detached_worker_holds_lease_during_python_bootstrap(self):
+        bootstrap = self.root / "bootstrap"
+        bootstrap.mkdir()
+        marker = self.root / "worker-bootstrap-started"
+        (bootstrap / "sitecustomize.py").write_text(
+            "import os, pathlib, sys, time\n"
+            "if len(sys.argv) > 1 and sys.argv[1] == 'worker':\n"
+            "    pathlib.Path(os.environ['HARNESS_TEST_BOOTSTRAP_MARKER']).write_text('started')\n"
+            "    time.sleep(float(os.environ['HARNESS_TEST_BOOTSTRAP_SECONDS']))\n"
+        )
+        pythonpath = str(bootstrap)
+        if os.environ.get("PYTHONPATH"):
+            pythonpath += os.pathsep + os.environ["PYTHONPATH"]
+        environment = {"PYTHONPATH": pythonpath,
+                       "HARNESS_TEST_BOOTSTRAP_MARKER": str(marker),
+                       "HARNESS_TEST_BOOTSTRAP_SECONDS": "1.2"}
+        with mock.patch.dict(os.environ, environment), mock.patch.object(jobs, "START_GRACE_SECONDS", .2):
+            value = self.submit()
+            marker_deadline = time.monotonic() + 5
+            while not marker.exists() and time.monotonic() < marker_deadline:
+                time.sleep(.01)
+            self.assertTrue(marker.exists(), "Detached worker did not enter its delayed bootstrap")
+            time.sleep(.3)  # Exceed the coordinator grace period while bootstrap still owns the lease.
+            self.store.tick()
+            result = self.store.result(value["job_id"])
+            self.assertNotEqual(result["state"], "uncertain", result)
+            self.assertTrue(jobs._lease_held(self.store._directory(value["job_id"]) / "worker.lock"))
+            result = self.finished(value["job_id"], timeout=10)
+        self.assertEqual(result["state"], "completed", result)
+
+    def test_failed_detached_worker_spawn_releases_parent_lease(self):
+        with mock.patch.object(subprocess, "Popen", side_effect=OSError("synthetic spawn failure")):
+            value = self.submit()
+        result = self.store.result(value["job_id"])
+        self.assertEqual(result["state"], "failed", result)
+        self.assertIn("could not be launched", result["reason"])
+        self.assertFalse(jobs._lease_held(self.store._directory(value["job_id"]) / "worker.lock"))
 
     def test_lost_dispatch_is_uncertain_and_never_replayed(self):
         with mock.patch.object(self.store, "_launch"):

@@ -125,6 +125,24 @@ def _lease(path):
     return stream
 
 
+def _adopt_lease(path, fd):
+    """Adopt an inherited worker lease without opening a second lock handle."""
+    if type(fd) is not int or fd < 3:
+        raise ValueError("Inherited worker lease descriptor is invalid")
+    opened = os.fstat(fd)
+    current = os.stat(path, follow_symlinks=False)
+    identity = lambda value: (value.st_dev, value.st_ino)
+    if (not stat.S_ISREG(opened.st_mode) or opened.st_uid != os.getuid() or opened.st_nlink != 1
+            or not stat.S_ISREG(current.st_mode) or current.st_uid != os.getuid() or current.st_nlink != 1
+            or identity(opened) != identity(current)):
+        raise ValueError("Inherited worker lease does not match its private lock file")
+    # flock is associated with the open-file description. Reasserting the lock
+    # on this inherited descriptor preserves the parent's ownership continuously
+    # across exec; opening worker.lock again here would create a competing lock.
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return os.fdopen(fd, "a+")
+
+
 def _lease_held(path):
     # Occupancy readers must not mistake one another for live owners. Actual
     # worker/runner leases remain exclusive, so a shared probe still detects
@@ -1320,11 +1338,31 @@ class Store:
     def _launch(self, job_id):
         self.assert_runtime_current()
         directory = self._directory(job_id)
-        with (directory / "worker.log").open("ab") as output:
-            (directory / "worker.log").chmod(0o600)
-            process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "worker", str(self.state_dir), job_id],
-                                       cwd=self.harness_root, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
-                                       start_new_session=True, close_fds=True)
+        lease = _lease(directory / "worker.lock")
+        if lease is None:
+            # Another worker already owns this dispatch. Never start a second
+            # child; reconciliation can observe the existing owner's lease.
+            return
+        try:
+            try:
+                with (directory / "worker.log").open("ab") as output:
+                    (directory / "worker.log").chmod(0o600)
+                    lease_fd = lease.fileno()
+                    process = subprocess.Popen(
+                        [sys.executable, str(Path(__file__).resolve()), "worker", str(self.state_dir), job_id,
+                         "--worker-lease-fd", str(lease_fd)],
+                        cwd=self.harness_root, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
+                        start_new_session=True, close_fds=True, pass_fds=(lease_fd,))
+            except OSError:
+                # Publish a definite pre-spawn failure before releasing the
+                # lock, so a concurrent tick cannot misclassify it as lost.
+                self._terminal(job_id, "failed", "Detached worker could not be launched; no runner was started")
+                return
+        finally:
+            # Popen's pass_fds handoff has installed the same open-file
+            # description in the child before returning. Closing our reference
+            # leaves the child's worker lease held across Python bootstrap.
+            lease.close()
         # Reap only our direct child; no PID-based signals or central daemon.
         threading.Thread(target=process.wait, daemon=True).start()
 
@@ -1484,11 +1522,16 @@ class Store:
         _git(repo, "worktree", "add", "--detach", str(destination), request["base_commit"])
         return destination / request["repository_subdirectory"]
 
-    def work(self, job_id):
+    def work(self, job_id, *, worker_lease=None):
         """Detached entry point. A second worker can never launch the same job."""
-        self.assert_runtime_current()
-        directory = self._directory(job_id)
-        lease = _lease(directory / "worker.lock")
+        try:
+            self.assert_runtime_current()
+            directory = self._directory(job_id)
+            lease = worker_lease if worker_lease is not None else _lease(directory / "worker.lock")
+        except BaseException:
+            if worker_lease is not None:
+                worker_lease.close()
+            raise
         if lease is None:
             return
         try:
@@ -1644,8 +1687,28 @@ def main():
     parser.add_argument("command", choices=["worker"])
     parser.add_argument("state_dir", type=Path)
     parser.add_argument("job_id")
+    parser.add_argument("--worker-lease-fd", type=int)
     args = parser.parse_args()
-    Store.reopen(args.state_dir).work(args.job_id)
+    lease = None
+    if args.worker_lease_fd is not None:
+        try:
+            if not isinstance(args.job_id, str) or not re.fullmatch(JOB_PATTERN, args.job_id):
+                raise ValueError("Invalid coordinator job_id")
+            lock_path = args.state_dir.expanduser().absolute() / "jobs" / args.job_id / "worker.lock"
+            lease = _adopt_lease(lock_path, args.worker_lease_fd)
+        except BaseException:
+            try:
+                os.close(args.worker_lease_fd)
+            except OSError:
+                pass
+            raise
+    try:
+        store = Store.reopen(args.state_dir)
+    except BaseException:
+        if lease is not None:
+            lease.close()
+        raise
+    store.work(args.job_id, worker_lease=lease)
 
 
 if __name__ == "__main__":
