@@ -47,8 +47,10 @@ The supported manual workflow is: Harness prepares a bounded task and prompt;
 the operator manually submits it in the visible Freebuff session; Freebuff
 writes the report to a private local path (or the operator saves the finished
 response there); a host watcher accepts it only after the unique final marker
-and stable file checks; then Harness checks the report against the source with
-read-only tools. For the command, lifecycle, local-file boundary and recovery
+and stable file checks, then retains a private snapshot. Automatic Harness
+review is disabled because the built-in file tools are not path-confined to the
+selected project. The saved report remains unreviewed and is not sent to a
+Harness model. For the command, lifecycle, local-file boundary and recovery
 steps, see [Human-mediated Freebuff handoff](FREEBUFF_HANDOFF.md).
 
 The official `@codebuff/sdk` can start a separate Codebuff agent run with a
