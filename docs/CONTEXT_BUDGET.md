@@ -88,9 +88,24 @@ resource limits and must not be described as token budgets.
 
 Rejection returns HTTP 400 with `error.context_budget`: stage, component byte
 counts, image reservation, context/output limits, estimated allowance and excess.
-It never truncates messages, drops instructions, changes models, replays tools or
-silently reduces output. Narrow the exact tool subset, use fewer skills, shorten
-bounded reads or start a fresh scoped handoff after inspecting partial effects.
+For a continued conversation that approaches the limit, the proxy now tries to
+finish from retained evidence when the conservative headroom reaches 8% of the
+advertised context window, bounded between 8,192 and 32,768 input units. It
+reduces the response cap to at most 4,096, adds a fixed stop-and-report
+instruction, removes every task tool, and forces only the run's existing
+`mcp__reporting__report_result` tool. If a report has already been recorded, the
+proxy instead removes all tools and permits a brief final response of at most
+256 tokens. When a request is already over budget, it tries the same constrained
+finalization once; if that still does not fit, it returns the original hard
+rejection. `context_pressure_mode` in the private health record distinguishes
+`report_only` and `final_response_only` interventions.
+
+This does not truncate messages, discard evidence, change models, replay task
+tools, or claim task acceptance. Initial oversized requests, runs without the
+reporting tool, and conversations that already exhausted the bounded report
+correction attempts still fail closed. Inspect the saved partial effects and
+start a narrower handoff when recovery cannot fit. The pressure threshold is a
+byte-like policy estimate, not a token guarantee.
 Aggregate numeric metrics and the estimator name are saved to private
 `.state/models/health.jsonl` for admitted and rejected requests, with no prompt,
 image, tool arguments or credential contents. `/_harness/status` advertises

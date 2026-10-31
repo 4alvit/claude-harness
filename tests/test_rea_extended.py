@@ -25,6 +25,9 @@ class GatewayTests(unittest.TestCase):
         self.work, self.artifacts = self.root / "work", self.root / "artifacts"
         self.work.mkdir()
         self.artifacts.mkdir()
+        self.fake_node = self.root / "node"
+        self.fake_node.write_text("#!/bin/sh\nexit 0\n")
+        self.fake_node.chmod(0o700)
         (self.root / "reverse").mkdir()
         self.catalog = {"tools": [{"name": name, "description": f"Inspect {name} evidence.",
             "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}},
@@ -49,7 +52,7 @@ class GatewayTests(unittest.TestCase):
         self.failure = None
         self.identity = {"serverInfo": {"name": "rea", "version": rea.VERSION}}
         for patch in (mock.patch.object(rea, "ROOT", self.root),
-                      mock.patch.object(rea, "runtime", return_value=["/fixture/node", "/fixture/rea.mjs"])):
+                      mock.patch.object(rea, "runtime", return_value=[str(self.fake_node), "/fixture/rea.mjs"])):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -109,12 +112,12 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual("".join(parts), self.guide.decode())
         self.assertEqual(self.clients, [])
 
-    def test_catalog_pages_and_exact_schema_preserve_one_session(self):
+    def test_catalog_search_and_exact_schema_preserve_one_session(self):
         session = self.session()
-        first = session.call("rea_catalog", {"limit": 1})
-        second = session.call("rea_catalog", {"offset": first["next_offset"], "limit": 1})
-        self.assertEqual(first["tools"][0]["name"], "binary_session")
-        self.assertEqual(second["tools"][0]["name"], "inspect_fixture")
+        searched = session.call("rea_catalog", {"query": "inspect", "limit": 1})
+        self.assertEqual(searched["tools"][0]["name"], "binary_session")
+        self.assertTrue(searched["refine_query"])
+        self.assertNotIn("next_offset", searched)
         matched = session.call("rea_catalog", {"query": "INSPECT_FIXTURE"})
         self.assertEqual(matched["total_matches"], 1)
         schema = session.call("rea_catalog", {"name": "inspect_fixture"})
@@ -143,20 +146,26 @@ class GatewayTests(unittest.TestCase):
                 self.catalog["tools"][0][field] = changed
                 session = self.session()
                 with self.assertRaisesRegex(ValueError, "catalog"):
-                    session.call("rea_catalog", {})
+                    session.call("rea_catalog", {"name": "binary_session"})
                 self.assertTrue(self.clients[-1].closed)
                 self.assertTrue(session.failed)
                 self.catalog = original
         self.identity["serverInfo"]["version"] = "unexpected"
         with self.assertRaisesRegex(ValueError, "identity"):
-            self.session().call("rea_catalog", {})
+            self.session().call("rea_catalog", {"name": "binary_session"})
         self.assertFalse(self.dispatches())
 
     def test_selector_validation_unknown_tools_and_guides_cannot_dispatch(self):
         session = self.session()
-        invalid = [("rea_catalog", {"query": "x", "name": "inspect_fixture"}),
+        invalid = [("rea_catalog", {}), ("rea_catalog", {"limit": 1}),
+                   ("rea_catalog", {"query": " ", "limit": 1}),
+                   ("rea_catalog", {"query": "binary", "offset": 1}),
+                   ("rea_catalog", {"query": "binary", "offset": 0}),
+                   ("rea_catalog", {"query": "x", "name": "inspect_fixture"}),
                    ("rea_catalog", {"guide": "../SKILL.md"}),
+                   ("rea_catalog", {"guide": "SKILL.md", "limit": 1}),
                    ("rea_catalog", {"name": "not_a_tool"}),
+                   ("rea_catalog", {"name": "binary_session", "limit": 1}),
                    ("rea_catalog", {"offset": True}),
                    ("rea_execute", {"tool": "inspect_*", "arguments": {}}),
                    ("rea_execute", {"tool": "inspect_fixture", "arguments": []}),
@@ -186,11 +195,59 @@ class GatewayTests(unittest.TestCase):
     def test_empty_execution_allowlist_keeps_catalog_available(self):
         self.configure({"allowed_tools": []})
         session = self.session()
-        result = session.call("rea_catalog", {})
-        self.assertTrue(result["tools"])
-        self.assertTrue(all(not item["execution_allowed"] for item in result["tools"]))
+        result = session.call("rea_catalog", {"query": "binary_session"})
+        self.assertEqual(result["tools"][0]["name"], "binary_session")
+        self.assertFalse(result["tools"][0]["execution_allowed"])
         with self.assertRaisesRegex(ValueError, "allowlist"):
             self.execute(session)
+        self.assertFalse(self.dispatches())
+
+    def test_acestream_scope_intersects_local_policy_and_selects_configured_ghidra(self):
+        pin = {**self.pin, "tool_names": list(rea.ACESTREAM_REA_TOOLS)}
+        self.configure({"env": {"GHIDRA_INSTALL_DIR": "/opt/ghidra", "JAVA_HOME": "/opt/jdk"},
+                        "allowed_tools": ["open_binary", "analyze_function"]})
+        with mock.patch.dict(os.environ, {
+                "CLAUDE_HARNESS_REA_ALLOWED_TOOLS": json.dumps(rea.ACESTREAM_REA_TOOLS),
+                "CLAUDE_HARNESS_REA_PROVIDER": "ghidra"}):
+            result = rea.settings(pin, root=self.root)
+        self.assertEqual(result["allowed_tools"], ["open_binary", "analyze_function"])
+        self.assertEqual(result["env"]["REA_ANALYSIS_PROVIDER"], "ghidra")
+        self.assertEqual(result["env"]["GHIDRA_INSTALL_DIR"], "/opt/ghidra")
+
+    def test_acestream_scope_rejects_operations_outside_its_reviewed_set(self):
+        pin = {**self.pin, "tool_names": list(rea.ACESTREAM_REA_TOOLS)}
+        self.configure({"allowed_tools": list(rea.ACESTREAM_REA_TOOLS)})
+        with mock.patch.dict(os.environ, {
+                "CLAUDE_HARNESS_REA_ALLOWED_TOOLS": json.dumps(["open_binary", "load_frida_script"]),
+                "CLAUDE_HARNESS_REA_PROVIDER": "ghidra"}):
+            with self.assertRaisesRegex(ValueError, "reviewed AceStream"):
+                rea.settings(pin, root=self.root)
+
+    def test_acestream_provider_requires_exact_profile_allowlist(self):
+        pin = {**self.pin, "tool_names": list(rea.ACESTREAM_REA_TOOLS)}
+        self.configure({"env": {"GHIDRA_INSTALL_DIR": "/opt/ghidra", "JAVA_HOME": "/opt/jdk"},
+                        "allowed_tools": list(rea.ACESTREAM_REA_TOOLS)})
+        with mock.patch.dict(os.environ, {
+                "CLAUDE_HARNESS_REA_ALLOWED_TOOLS": json.dumps(["open_binary"]),
+                "CLAUDE_HARNESS_REA_PROVIDER": "ghidra"}):
+            with self.assertRaisesRegex(ValueError, "exact reviewed"):
+                rea.settings(pin, root=self.root)
+
+    def test_acestream_profile_rejects_per_target_provider_switch_before_dispatch(self):
+        self.pin["tool_names"] = list(rea.ACESTREAM_REA_TOOLS)
+        (self.root / "reverse/extended-contract.json").write_text(rea.dumps(self.pin))
+        self.configure({"env": {"GHIDRA_INSTALL_DIR": "/opt/ghidra", "JAVA_HOME": "/opt/jdk"},
+                        "allowed_tools": list(rea.ACESTREAM_REA_TOOLS)})
+        with mock.patch.dict(os.environ, {
+                "CLAUDE_HARNESS_REA_ALLOWED_TOOLS": json.dumps(rea.ACESTREAM_REA_TOOLS),
+                "CLAUDE_HARNESS_REA_PROVIDER": "ghidra"}):
+            session = self.session()
+            for provider in ("auto", "hopper", "ida", "kuna"):
+                with self.subTest(provider=provider), self.assertRaisesRegex(ValueError, "pinned to Ghidra"):
+                    session.call("rea_execute", {"tool": "open_binary",
+                                                  "arguments": {"path": str(self.work / "target"),
+                                                                "provider_id": provider}})
+        self.assertEqual(self.clients, [])
         self.assertFalse(self.dispatches())
 
     def test_explicit_engine_environment_excludes_inherited_secrets_and_startup_flags(self):
@@ -199,7 +256,7 @@ class GatewayTests(unittest.TestCase):
         session = self.session()
         with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "private-key", "REA_TARGET": "/bad/target",
                                           "NODE_OPTIONS": "--require /injected", "JAVA_HOME": "/wrong/java"}):
-            session.call("rea_catalog", {})
+            session.call("rea_catalog", {"name": "binary_session"})
         env = self.clients[0].options["env"]
         self.assertEqual(env["JAVA_HOME"], "/approved/java")
         self.assertEqual(env["REA_ANALYSIS_PROVIDER"], "ghidra")
@@ -207,10 +264,69 @@ class GatewayTests(unittest.TestCase):
             self.assertNotIn(key, env)
         self.assertEqual(self.clients[0].options["cwd"], self.work)
         self.assertEqual(self.clients[0].options["timeout"], 12)
-        self.assertEqual(self.clients[0].command, ["/fixture/node", "/fixture/rea.mjs", "mcp"])
+        self.assertEqual(self.clients[0].command, [str(self.fake_node), "/fixture/rea.mjs", "mcp"])
         policy = (session.directory / "policy.json").read_text()
         self.assertNotIn("/approved/java", policy)
         self.assertNotIn("private-key", policy)
+
+    def test_supported_binary_provider_settings_are_forwarded_without_values_in_policy(self):
+        selected = {
+            "REA_ANALYSIS_PROVIDER": "kuna",
+            "GHIDRA_INSTALL_DIR": "/opt/ghidra",
+            "JAVA_HOME": "/opt/jdk",
+            "REA_GHIDRA_DISABLED_ANALYZERS": "Objective-C Message Analyzer",
+            "GHIDRA_HEADLESS_MAXMEM": "1536M",
+            "REA_GHIDRA_LANGUAGE_ID": "AARCH64:LE:64:default",
+            "REA_GHIDRA_COMPILER_SPEC_ID": "default",
+            "HOPPER_LAUNCHER_PATH": "/Applications/Hopper.app/Contents/MacOS/hopper",
+            "REA_HOPPER_STARTUP_TIMEOUT_MS": "240000",
+            "HOPPER_TARGET_KIND": "database",
+            "REA_IDA_MCP_CONFIG": "/private/ida-mcp.json",
+            "REA_KUNA_COMMAND": "/opt/homebrew/bin/kuna",
+            "REA_KUNA_CACHE_DIR": "/private/kuna-cache",
+            "REA_KUNA_CACHE_MAX_BYTES": "2147483648",
+            "REA_KUNA_PROJECT_TIMEOUT_MS": "1800000",
+            "REA_KUNA_TIMEOUT_MS": "120000",
+            "REA_KUNA_JOBS": "1",
+        }
+        self.configure({"env": selected, "allowed_tools": ["inspect_fixture"], "timeout_seconds": 12})
+        session = self.session()
+        session.call("rea_catalog", {"name": "binary_session"})
+        received = self.clients[0].options["env"]
+        for key, value in selected.items():
+            self.assertEqual(received[key], value)
+        policy = json.loads((session.directory / "policy.json").read_text())
+        self.assertEqual(policy["environment_keys"], sorted(selected))
+        for key in ("GHIDRA_INSTALL_DIR", "JAVA_HOME", "HOPPER_LAUNCHER_PATH", "REA_IDA_MCP_CONFIG",
+                    "REA_KUNA_COMMAND", "REA_KUNA_CACHE_DIR"):
+            self.assertNotIn(selected[key], rea.dumps(policy))
+
+    def test_binary_provider_settings_reject_relative_paths_bad_selectors_and_unbounded_values(self):
+        invalid = [
+            {"REA_ANALYSIS_PROVIDER": "not-a-provider"},
+            {"GHIDRA_INSTALL_DIR": "relative/ghidra"},
+            {"REA_IDA_MCP_CONFIG": "ida.json"},
+            {"REA_KUNA_COMMAND": "kuna"},
+            {"REA_KUNA_CACHE_DIR": "cache"},
+            {"REA_KUNA_CACHE_MAX_BYTES": "1048575"},
+            {"REA_KUNA_CACHE_MAX_BYTES": "9007199254740992"},
+            {"REA_KUNA_PROJECT_TIMEOUT_MS": "0"},
+            {"REA_HOPPER_STARTUP_TIMEOUT_MS": "2147483648"},
+            {"REA_KUNA_JOBS": "33"},
+            {"HOPPER_TARGET_KIND": "startup-target"},
+            {"HOPPER_TARGET_PATH": "/private/target"},
+            {"REA_GHIDRA_DISABLED_ANALYZERS": "--script"},
+            {"GHIDRA_HEADLESS_MAXMEM": "unbounded"},
+            {"REA_GHIDRA_LANGUAGE_ID": "AARCH64;LE;64;default"},
+            {"REA_GHIDRA_COMPILER_SPEC_ID": "default"},
+            {"REA_GHIDRA_COMPILER_SPEC_ID": "bad id", "REA_GHIDRA_LANGUAGE_ID": "x86:LE:32:default"},
+        ]
+        for env in invalid:
+            with self.subTest(env=env):
+                self.configure({"env": env})
+                with self.assertRaises(ValueError):
+                    self.session()
+        self.assertEqual(self.clients, [])
 
     def test_execution_retains_exact_response_and_source_arguments_with_coverage(self):
         session = self.session()
@@ -325,9 +441,9 @@ class GatewayTests(unittest.TestCase):
 class ExtendedPublishedContractTests(unittest.TestCase):
     def test_published_contract_and_gateway_remain_bounded(self):
         pin = json.loads((ROOT / "reverse/extended-contract.json").read_text())
-        self.assertEqual(pin["version"], "6.7.0")
-        self.assertEqual(len(pin["tool_names"]), 207)
-        self.assertEqual(len(set(pin["tool_names"])), 207)
+        self.assertEqual(pin["version"], "6.8.0")
+        self.assertEqual(len(pin["tool_names"]), 229)
+        self.assertEqual(len(set(pin["tool_names"])), 229)
         self.assertEqual(len(pin["catalog_sha256"]), 64)
         self.assertIn("SKILL.md", pin["guides"])
         self.assertIn("binary_session", pin["tool_names"])
@@ -360,9 +476,9 @@ class RealExtendedTests(unittest.TestCase):
             before = {path.name: path.read_bytes() for path in app.iterdir()}
             session = rea.Session(str(root), str(artifacts))
             self.addCleanup(session.close)
-            catalog = session.call("rea_catalog", {})
-            self.assertEqual(catalog["total_matches"], 207)
-            self.assertEqual(len(session.upstream), 207)
+            catalog = session.call("rea_catalog", {"query": "binary_session"})
+            self.assertEqual(catalog["total_matches"], 1)
+            self.assertEqual(len(session.upstream), 229)
             status = session.call("rea_execute", {"tool": "binary_session", "arguments": {}})
             self.assertTrue(status["ok"], status)
             decoded = json.loads(Path(status["path"]).read_text())["decoded_content"]

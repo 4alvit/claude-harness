@@ -277,10 +277,18 @@ to preserve a coherent database, referenced run evidence and retained worktrees.
 The queue preassigns a run ID before dispatch and passes `--run-id` to the runner.
 The runner creates its evidence directory exclusively and rejects reuse. This
 lets recovery match durable job intent to one run without guessing by process
-name or task text. A process disappearing after dispatch is not proof that no
-action occurred. Ambiguous execution is retained as uncertain, never silently
-replayed. Inspect the job/run evidence and actual target before submitting a
-new corrective task. A cancellation request has the same limitation.
+name or task text. Dispatch acquires the worker lease before spawning the
+detached worker and passes that same lock descriptor across process startup.
+This closes the bootstrap gap while Python imports modules, reopens the store,
+and verifies the runtime; a slow worker startup is not mistaken for lost
+ownership. If spawning fails, the coordinator records a definite pre-launch
+failure before releasing the lease. Once the child starts, it keeps the lease
+through setup and forwards ownership to the runner as before. This uses
+POSIX `flock` descriptor inheritance on macOS and Linux. A process
+disappearing after dispatch is not proof that no action occurred. Ambiguous
+execution is retained as uncertain, never silently replayed. Inspect the
+job/run evidence and actual target before submitting a new corrective task. A
+cancellation request has the same limitation.
 
 JSON and task evidence are read from a single nonblocking regular-file
 descriptor with an enforced byte limit. Symlink/FIFO substitutions, growth

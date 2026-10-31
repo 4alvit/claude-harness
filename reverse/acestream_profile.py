@@ -1,0 +1,26 @@
+"""Static-analysis and offline-capture REA operations for a scoped study."""
+
+ALLOWED_TOOLS = (
+    "open_binary",
+    "close_binary",
+    "binary_overview",
+    "list_strings",
+    "search_strings",
+    "search_procedures",
+    "list_procedures",
+    "procedure_address",
+    "analyze_function",
+    "trace_feature",
+    "trace_call_path",
+    "procedure_callers",
+    "procedure_callees",
+    "procedure_pseudo_code",
+    "procedure_assembly",
+    "xrefs",
+    "inspect_pcap_capture",
+    "inspect_packet_capture",
+    "inspect_packet_fields",
+    "list_unknowns",
+    "record_unknown",
+    "update_unknown",
+)

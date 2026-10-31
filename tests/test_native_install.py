@@ -24,7 +24,7 @@ class NativeInstallTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name) / 'harness'
         self.root.mkdir()
-        for name in ('bin', 'lib', 'integrations', 'reporting', 'browser'):
+        for name in ('bin', 'lib', 'integrations', 'reporting', 'browser', 'reverse'):
             shutil.copytree(ROOT / name, self.root / name, ignore=shutil.ignore_patterns('__pycache__', 'node_modules'))
         self.binaries = self.root / 'fake-bin'
         self.binaries.mkdir()
@@ -327,7 +327,7 @@ print(json.dumps({'compatible': True, 'device_verified': False, 'config_valid': 
         with mock.patch.object(sys, 'path', [str(ROOT / 'bin'), *sys.path]):
             doctor = runpy.run_path(str(ROOT / 'bin/doctor'))
         profiles = ('observe', 'desktop', 'workspace', 'browser', 'browsentic', 'research', 'artifacts',
-                    'services', 'services-write', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'headless', 'full',
+                    'services', 'services-write', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'acestream-study', 'headless', 'full',
                     'mobile', 'mobile-observe')
         checks = {'backend': 'claude-native', 'native_runtime': {'compatible': True},
                   'claude_cli': {'compatible': True}, 'native_auth': {'ready': True},
@@ -340,6 +340,7 @@ print(json.dumps({'compatible': True, 'device_verified': False, 'config_valid': 
                   'services_available': True, 'semantic_available': True, 'evidence_available': True,
                   'rea_available': True, 'rea_extended_available': True, 'artemis_available': True,
                   'browsentic_available': True,
+                  'acestream_engine_readiness': {'ready': True},
                   'headless_available': True, 'headless_scope_valid': True}
         selected = ['mcp__artifacts__artifact_sheet_read']
         self.assertTrue(all(doctor['profile_readiness'](checks).values()))
@@ -347,6 +348,20 @@ print(json.dumps({'compatible': True, 'device_verified': False, 'config_valid': 
         checks['native_runtime']['compatible'] = False
         self.assertFalse(any(doctor['profile_readiness'](checks).values()))
         self.assertFalse(doctor['selected_readiness'](checks, 'artifacts', selected))
+
+    def test_acestream_readiness_requires_compatible_ghidra_and_engine_prerequisites(self):
+        with mock.patch.object(sys, 'path', [str(ROOT / 'bin'), *sys.path]):
+            doctor = runpy.run_path(str(ROOT / 'bin/doctor'))
+        summarize = doctor['summarize_acestream_engine_status']
+        compatible = summarize({'providers': [{'id': 'ghidra', 'available': True,
+                                                'provider_version': '12.1.4', 'failed_checks': []}]})
+        self.assertTrue(compatible['ready'])
+        self.assertTrue(compatible['runtime_prerequisites_verified'])
+        self.assertFalse(summarize({'providers': [{'id': 'ghidra', 'available': True,
+                                                    'provider_version': '12.2.0', 'failed_checks': []}]})['ready'])
+        self.assertFalse(summarize({'providers': [{'id': 'ghidra', 'available': False,
+                                                    'provider_version': '12.1.4',
+                                                    'failed_checks': ['unsupported_version']}]})['ready'])
 
     def test_native_runtime_minimum_versions_are_platform_specific(self):
         checker = runpy.run_path(str(ROOT / 'lib/execution_backend.py'))['native_runtime_check']

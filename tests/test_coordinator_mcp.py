@@ -19,7 +19,8 @@ import coordinator_mcp as mcp
 def summary(job_id="j1"):
     return {"job_id": job_id, "run_id": "r1", "state": "queued", "profile": "workspace", "mode": "read",
             "created_at": "now", "updated_at": "now", "cancel_requested": False, "reason": None,
-            "independently_accepted": False}
+            "independently_accepted": False, "model": None, "selected_model": None,
+            "max_output_tokens": None}
 
 
 class ProtocolTests(unittest.TestCase):
@@ -65,6 +66,8 @@ class ProtocolTests(unittest.TestCase):
             ("harness_wait", {"job_id": "x", "timeout": 21}),
             ("harness_wait", {"job_id": "x", "cursor": True}),
             ("harness_submit", {"task": "x" * 32769}),
+            ("harness_submit", {"idempotency_key": "budget", "task": "Inspect", "workdir": str(ROOT),
+                                "acceptance_criteria": "Verify", "model": "auto-free", "max_output_tokens": 81921}),
             ("harness_submit", {"idempotency_key": "stage", "task": "Inspect", "workdir": str(ROOT),
                                 "acceptance_criteria": "Verify", "handoff_from": {"path": "/private"}}),
             ("harness_submit", {"idempotency_key": "stage", "task": "Inspect", "workdir": str(ROOT),
@@ -80,7 +83,8 @@ class ProtocolTests(unittest.TestCase):
         self.request("initialize")
         arguments = {"idempotency_key": "task1", "task": "Read README", "workdir": str(ROOT),
                      "acceptance_criteria": "Cite README", "handoff_from": "job-" + "a" * 32,
-                     "continue_browser_from": "job-" + "b" * 32, "candidate_id": "candidate-" + "c" * 64}
+                     "continue_browser_from": "job-" + "b" * 32, "candidate_id": "candidate-" + "c" * 64,
+                     "max_output_tokens": 16384}
         self.store.submit.return_value = {**summary(), "deduplicated": False}
         self.assertFalse(self.request("tools/call", {"name": "harness_submit", "arguments": arguments})["result"]["isError"])
         self.store.submit.assert_called_once_with(**arguments)
@@ -200,7 +204,8 @@ class ProtocolTests(unittest.TestCase):
                 def summary(self, job_id):
                     return {'job_id': job_id, 'run_id': 'r1', 'state': 'running', 'profile': 'workspace', 'mode': 'read',
                             'created_at': 'now', 'updated_at': 'now', 'cancel_requested': False, 'reason': None,
-                            'independently_accepted': False}
+                            'independently_accepted': False, 'model': 'north', 'selected_model': 'open_router/cohere/north-mini-code:free',
+                            'max_output_tokens': None}
 
                 def hold(self, name, release, timeout):
                     marker = self.state / name

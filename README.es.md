@@ -151,8 +151,19 @@ bin/harness run --profile workspace --model north \
 
 Comprueba la ruta antes de quitar `--dry-run`. El proxy normal escucha por separado
 en `127.0.0.1:18082`. `bin/proxy status` y `bin/proxy stop` gestionan su proceso.
-No se habilitan rutas de respaldo guardadas de pago. Invocar `fcc-claude` directamente
-no aplica automáticamente las herramientas ni las garantías de rutas del harness.
+No se habilitan rutas de respaldo guardadas de pago. Si se confirma un fallo antes
+de devolver la respuesta a FCC, una petición puede probar hasta tres modelos
+`:free` exactos adicionales con precio cero. `automatic_free_catalog` en
+`bin/models list` muestra los modelos aptos; `bin/models health --run-id RUN_ID`
+muestra los intentos. No se repiten la tarea ni las llamadas a herramientas.
+Invocar `fcc-claude` directamente no aplica automáticamente las herramientas ni
+las garantías de rutas del harness.
+Para auditorías independientes, elige explícitamente `--model auto-free`: el
+harness asigna por turnos un modelo gratuito exacto de OpenRouter compatible en
+cada ejecución. North sigue siendo el valor predeterminado; la ruta queda fijada,
+salvo el cambio limitado tras un fallo anterior a la primera respuesta. El catálogo
+gratuito no demuestra calidad ni privacidad. Antes de enviar código, consulta
+[`docs/MODELS.md`](docs/MODELS.md#distribute-independent-runs-across-the-eligible-pool).
 
 ## Claude coordina a otros Claude
 
@@ -229,6 +240,7 @@ ni identificadores API. [Política de idiomas](docs/INTERNATIONALIZATION.md).
   [presentaciones](docs/NATIVE_PRESENTATIONS.md) y [diagramas](docs/DIAGRAM_LAYOUTS.md).
 - [REA](docs/REVERSE_ENGINEERING.md), [REA ampliado](docs/REA_EXTENDED.md),
   [consultas semánticas](docs/SEMANTIC.md) y [servicios](docs/SERVICES.md).
+- [Estudio del protocolo AceStream](docs/ACESTREAM_PROTOCOL_STUDY.md) (guía en inglés): análisis estático con Ghidra y capturas sin conexión, operaciones restringidas, informe con evidencias y uso manual de Freebuff.
 
 ```bash
 bash scripts/install-gateway-direct.sh

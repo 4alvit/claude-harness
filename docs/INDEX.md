@@ -21,6 +21,8 @@ remain the worker's default guidance.
 - [Установка на русском](i18n/ru/INSTALLATION.md) and
   [эксплуатация и устранение ошибок](i18n/ru/OPERATIONS.md): practical operator
   guides with exact commands and links to the detailed English references.
+- [Ручная передача Freebuff на русском](i18n/ru/FREEBUFF_HANDOFF.md): запуск,
+  уведомления, маркер окончания, мониторинг файла и read-only проверка Harness.
 - Deutsch: [Installation](i18n/de/INSTALLATION.md) and
   [Betrieb und Fehlerbehebung](i18n/de/OPERATIONS.md).
 - Español: [Instalación](i18n/es/INSTALLATION.md) and
@@ -43,6 +45,8 @@ remain the worker's default guidance.
 - [ARTEMIS Android tools](ARTEMIS.md): explicit target configuration, observation and action profiles, lifecycle, bounded examples and troubleshooting.
 
 - [Optional Browsentic](BROWSENTIC.md): explicit native/FCC profile, direct npm installation, browser pairing, small tool catalog and timeout recovery.
+- [AceStream protocol study and Freebuff boundary](ACESTREAM_PROTOCOL_STUDY.md): static-only Ghidra and offline-capture REA profile, evidence report and manual-only Freebuff use.
+- [Human-mediated Freebuff handoff](FREEBUFF_HANDOFF.md): clipboard prompt, Telegram/macOS notice, marker-checked local report, and read-only Harness follow-up.
 
 ## Install, operate and publish
 
@@ -107,8 +111,9 @@ remain the worker's default guidance.
 
 - [Static REA investigation](REVERSE_ENGINEERING.md): optional JavaScript/Electron analysis, bounded evidence, direct npm installation, task prompts and troubleshooting.
 - [On-demand full REA catalog](REA_EXTENDED.md): native/binary/APK/firmware/runtime
-  investigation through a separate optional profile, compact skill, engine
-  prerequisites, exact execution boundaries and native/FCC prompts.
+  investigation through a separate optional profile, compact skill, verified
+  Kuna installer, provider configuration with `bin/rea-engines`, readiness
+  checks and exact execution boundaries.
 
 - [FCC 6.16.0 upgrade](FCC_UPGRADE_2026_10.md): exact dependency pin, isolated
   inference runtime, native images, launcher compatibility and migration checks.
