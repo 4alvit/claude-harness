@@ -166,7 +166,7 @@ Git metadata; its `build` command needs a Git repository. Some broader
 development fixtures create temporary Git repositories and still require Git
 on `PATH`.
 
-## Publish a reviewed source preview
+## Publish a reviewed beta preview or qualified RC
 
 Publication is a separate, explicit maintainer action. Prepare an English notes
 file containing the exact source commit, integration/merge status, actual local
@@ -179,7 +179,7 @@ above. Run them from the reviewed Git checkout, not the extracted archive:
 ```bash
 release_tag="v$release_version"
 git tag -s "$release_tag" "$release_commit" \
-  -m "claude-harness $release_version source preview"
+  -m "claude-harness $release_version source release"
 git verify-tag "$release_tag"
 git push origin "refs/tags/$release_tag"
 

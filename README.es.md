@@ -240,7 +240,7 @@ ni identificadores API. [Política de idiomas](docs/INTERNATIONALIZATION.md).
   [presentaciones](docs/NATIVE_PRESENTATIONS.md) y [diagramas](docs/DIAGRAM_LAYOUTS.md).
 - [REA](docs/REVERSE_ENGINEERING.md), [REA ampliado](docs/REA_EXTENDED.md),
   [consultas semánticas](docs/SEMANTIC.md) y [servicios](docs/SERVICES.md).
-- [Estudio del protocolo AceStream](docs/ACESTREAM_PROTOCOL_STUDY.md) (guía en inglés): perfil Ghidra/Rizin independiente, informe con evidencias y uso manual de Freebuff.
+- [Estudio del protocolo AceStream](docs/ACESTREAM_PROTOCOL_STUDY.md) (guía en inglés): análisis estático con Ghidra y capturas sin conexión, operaciones restringidas, informe con evidencias y uso manual de Freebuff.
 
 ```bash
 bash scripts/install-gateway-direct.sh

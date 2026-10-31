@@ -2,13 +2,12 @@
 
 ## What the current Harness can do
 
-Harness has an opt-in REA 6.8 profile for evidence-backed native analysis. With
-the new `acestream-study` profile it can use Ghidra for static inspection and
-REA's separate Rizin operations for a user-authorized local runtime session. It
-can inspect supplied packet captures offline and retain bounded, hash-identified
-REA results. These are different evidence sources: Ghidra does not run or debug
-the target, and a packet capture does not by itself identify the code path that
-produced each packet.
+Harness has an opt-in REA 6.8 profile for evidence-backed native analysis. The
+`acestream-study` profile uses Ghidra for static inspection and can inspect
+supplied packet captures offline. It does not execute or attach to the target,
+start a debugger, capture processes, or contact network peers. Static findings
+and offline packet observations are separate evidence sources; a packet capture
+does not by itself identify the code path that produced each packet.
 
 Harness can also launch and inspect ordinary desktop apps through its generic
 Peekaboo profile. That is not a Freebuff integration: Harness has no Freebuff
@@ -70,9 +69,10 @@ The profile is opt-in and is not added to the default profile set. Use a
 compatible REA 6.8 installation, Ghidra 12.1.x and JDK 21 on this Mac; confirm
 the current host pairing in [REA native binary providers](REA_EXTENDED.md#native-binary-providers).
 The AceStream profile pins the Python interpreter used by `bin/setup`, pins
-Ghidra for each `open_binary` call and exposes only the reviewed protocol-study
-REA operations. Its runtime debugger is Rizin, a separate tool. Run setup and
-Harness with the same Python interpreter; rerun setup after changing it.
+Ghidra for each `open_binary` call and exposes only reviewed static-analysis and
+offline-capture REA operations. Debug-session and process-capture operations are
+excluded from this profile. Run setup and Harness with the same Python
+interpreter; rerun setup after changing it.
 
 ```bash
 bin/setup --profile acestream-study
@@ -91,7 +91,7 @@ python3 bin/doctor --backend claude-native --profile acestream-study --model son
 ```
 
 `doctor` verifies the pinned REA adapter and configured profile. It does not
-run Ghidra against a target, start Rizin, or test a protocol. For this profile,
+run an analysis against a target or test a protocol. For this profile,
 `doctor` also runs REA's target-free engine check and only marks it ready when
 Ghidra 12.1.x and its required JDK/decompiler checks pass. The separate
 `bin/rea-engines status` command reports every configured binary provider and
@@ -105,10 +105,10 @@ not a filesystem or network sandbox.
 Use `harness_capabilities` with `topic: "recipes"` and `query: "acestream"` to
 discover the frozen `acestream-protocol-study` recipe. Submit a task with the
 exact authorized local target, its version/build, the requested features, and
-any supplied offline PCAP. State whether local execution is authorized. If it
-is not, ask for static analysis only and omit runtime capture. The recipe uses
-the act mode because the REA tool can execute host actions; that mode is not
-permission by itself.
+any supplied offline PCAP. This recipe is limited to static analysis and offline
+capture inspection. Its `act` mode allows the REA wrapper to create analysis
+artifacts; the profile's exact allowlist excludes debug-session, process-capture
+and network operations.
 
 Example task text for `harness_submit`:
 
@@ -116,11 +116,11 @@ Example task text for `harness_submit`:
 > …) and `/absolute/path/to/supplied-capture.pcap` (SHA-256 …). I own or am
 > authorized to analyze these files. Do not contact peers or public services.
 > First map candidate message handlers and protocol state transitions with
-> Ghidra. Do not execute the binary unless this task explicitly says so. If
-> local execution is authorized, use only the named local scenario and Rizin;
-> do not alter persistent settings or make network connections. Return the
-> report in the documented format with REA result IDs, hashes, pointers, a
-> finite coverage matrix and unresolved questions. Do not implement anything.
+> Ghidra. Do not execute the binary, attach to a process, start a debugger,
+> capture a live scenario, or make network connections. Inspect only the supplied
+> offline capture. Return the report in the documented format with REA result
+> IDs, hashes, pointers, a finite coverage matrix and unresolved questions. Do
+> not implement anything.
 
 When a run finishes, inspect it with `harness_result`. A completed worker is not
 independent acceptance. The REA adapter itself does not automatically replay a
@@ -137,10 +137,10 @@ Include these fields in the retained result or a Markdown file copied from it:
 | --- | --- |
 | Target identity | Exact path, SHA-256, build/version, architecture and supplied authorization scope. |
 | Capture identity | Each supplied capture's SHA-256, source, time window and known omissions. |
-| Environment | Harness commit, REA version/catalog hash, Ghidra/JDK/Rizin versions and which engines actually ran. |
+| Environment | Harness commit, REA version/catalog hash, Ghidra/JDK versions and which static engines actually ran. |
 | Protocol item | Message/state/handler name or stable address; direction; observed framing/fields; transition; conditions. |
 | Evidence | REA result ID, evidence ID/pointer and source function/address or packet/frame range. Include hashes when present. |
-| Evidence class | Exactly one of `static_observation`, `runtime_observation`, `inference` or `unknown`; explain competing interpretations. |
+| Evidence class | Exactly one of `static_observation`, `offline_capture_observation`, `inference` or `unknown`; explain competing interpretations. |
 | Coverage | `examined`, `observed`, `not observed`, `not available` or `not attempted`, with a reason for gaps. |
 | Review questions | Claims that AceProxy agents should verify against their own implementation and fixtures. |
 
