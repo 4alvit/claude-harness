@@ -945,7 +945,7 @@ using the intended `HARNESS_ARTIFACT_PYTHON`. Generated native profiles invoke
 Python directly: use their `mcpServers.artifacts.command` with
 `artifacts/artifacts_mcp.py check` from the checkout. Compare the executable and
 dependency report with the selected profile's command and environment.
-The reviewed baseline is Pillow 13.0.0 and pypdf 6.21.2; missing, older or
+The reviewed baseline is Pillow 13.0.0 and pypdf 6.21.4; missing, older or
 unrecognized versions cannot establish compatibility. Initialization and tool
 discovery do not establish document-processing readiness. The stdlib diagram
 tool does not parse documents or images.
