@@ -449,8 +449,12 @@ or `--model omni` to the direct runner. Changing a task's model changes its
 idempotency payload. A registry entry, successful doctor check or requested
 route does not prove the upstream provider identity or task quality.
 
-For rate limiting, inspect numeric status/health evidence, reduce concurrent
-work and allow the provider to recover. There is no automatic paid fallback.
+For rate limiting, Harness can try up to three other exact zero-priced models
+for that one OpenRouter chat request, if the response has not yet been returned
+to FCC and the transport confirms closure. It never changes to a paid model or
+replays the task/tool action. Inspect the request's failover fields with
+`bin/models health --run-id RUN_ID`; after the bounded pool is exhausted, reduce
+concurrency and allow providers to recover.
 `bin/models health --model north` reads recent local transport observations
 without inference. Use `--run-id RUN_ID` for a task or `--model gateway:north`
 for the separate gateway route. It distinguishes HTTP start, complete response,
@@ -485,6 +489,14 @@ initial/continued stage, text bytes, image reservation, output reservation,
 advertised capacity and input allowance. Not every configuration/image failure
 has a completed metrics object. The estimator is conservative; UTF-8 bytes and
 image reserves are **not exact model tokens**.
+
+On continued requests, the proxy attempts an evidence-only report before the
+budget is exhausted. A health entry with `context_pressure_mode: report_only`
+means the model saw only the existing reporting tool; `final_response_only`
+means a report had already been recorded and the model was limited to a short
+closing message. Neither mode verifies the report. If the reduced request cannot
+fit, the original admission error remains and the run must be narrowed from its
+retained evidence rather than replayed unchanged.
 
 Reduce the actual input at its source:
 

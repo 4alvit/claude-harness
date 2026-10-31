@@ -1,21 +1,22 @@
 # Source previews and release qualification
 
-The harness has two delivery channels. A **source preview** is an explicitly
-labelled beta snapshot for inspection and isolated testing. A **qualified
-release** additionally requires the normal review, merge and CI gates. Publishing
-a preview neither merges its source nor qualifies an existing installation.
+The harness has two prerelease stages. A **source preview** is a beta snapshot
+for inspection and isolated testing. A **release candidate (RC)** is a
+qualified, merged snapshot that has passed the normal review, merge and CI
+gates. Publishing either artifact does not upgrade an existing installation.
 
 The [0.1.0-beta.4 operator guide](releases/0.1.0-beta.4.md) covers the preview's
 useful changes, a separate checkout, offline catalog smoke checks, asset
 verification and upgrade/rollback boundaries. The final release record supplies
 its publication status, exact source and qualification evidence.
 
-The first supported packaging workflow produces a source archive, a per-file
-manifest and checksums. It uses Python's standard library and Git. It does not
-install dependencies, contact a model, change MCP connections, publish to GitHub
-or restart services. It creates no pip/npm package or platform binary.
+The supported packaging workflow produces a source archive, a per-file manifest
+and checksums for beta previews and qualified RCs. It uses Python's standard
+library and Git. It does not install dependencies, contact a model, change MCP
+connections, publish to GitHub or restart services. It creates no pip/npm
+package or platform binary.
 
-## What a beta means
+## Beta previews and RC qualification
 
 Record software CI, host-installation checks and hardware qualification as
 separate outcomes. A maintainer may exclude physical-device checks from a
@@ -24,16 +25,22 @@ failures and pending checks, and do not claim device qualification. Optional
 experimental integrations keep their opt-in defaults. This distinction does
 not bypass required CI, code review or source-merge rules.
 
-- A published source preview uses a new `vMAJOR.MINOR.PATCH-beta.N` tag, GitHub's
-  **prerelease** flag and `latest=false`. It can describe a reviewed integration
-  commit that has not merged into `main` and whose remote CI is pending.
+- A beta source preview uses a new `vMAJOR.MINOR.PATCH-beta.N` tag, GitHub's
+  **prerelease** flag and `latest=false`. It may describe an integration commit
+  that has not merged into `main` and whose remote CI is pending. Its manifest
+  identifies the artifact as `source-preview`.
+- An RC uses a new `vMAJOR.MINOR.PATCH-rc.N` tag only after normal review, merge
+  into `main`, and required CI pass for that exact commit. Its manifest identifies
+  the artifact as `release-candidate`; the GitHub release remains a prerelease
+  with `latest=false` until stable promotion.
 - The release notes must name that exact commit and state whether it is merged,
   what local and extracted-artifact checks actually ran, their outcomes/skips,
   and the current remote CI limitations. Failed checks remain visible; local
   results do not substitute for required remote checks.
-- RC/stable qualification or promotion requires the ordinary
+- Stable qualification or promotion requires the ordinary
   [development review and merge gates](DEVELOPMENT.md), including required CI.
-  Packaging a preview does not introduce an alternative qualification route.
+  Neither packaging a beta nor building an RC archive introduces an alternative
+  qualification route.
 - A draft is unpublished preparation. A published prerelease is available to
   repository readers. Neither state proves that a running installation was
   upgraded.
@@ -43,7 +50,7 @@ The existing `v0.1.0-beta.2` draft was prepared from
 process. Its assets are historical inputs; this tool does not rewrite them and
 does not claim to verify that older manifest schema. Use a new version, such as
 `0.1.0-beta.3`, for this workflow. Check existing tags and releases before choosing
-the next unused version.
+the next unused beta or RC version, such as `0.1.0-beta.7` or `0.1.0-rc.1`.
 
 These versions identify harness source snapshots. They do not change the FCC,
 Claude CLI, REA or Workbench dependency versions. The repository's access and
@@ -85,7 +92,8 @@ The three output files are:
 
 - `claude-harness-0.1.0-beta.3-source.tar.gz`: tracked regular source files, with
   their executable bits preserved and a single versioned top-level directory.
-- `release-manifest.json`: schema version, `source-preview` artifact kind,
+- `release-manifest.json`: schema version, `source-preview` or
+  `release-candidate` artifact kind according to the version suffix,
   source commit/tree/timestamp, archive digest/size and each file's relative path,
   mode, byte size and SHA-256.
 - `SHA256SUMS`: SHA-256 of the archive and manifest.
@@ -158,7 +166,7 @@ Git metadata; its `build` command needs a Git repository. Some broader
 development fixtures create temporary Git repositories and still require Git
 on `PATH`.
 
-## Publish a reviewed source preview
+## Publish a reviewed beta preview or qualified RC
 
 Publication is a separate, explicit maintainer action. Prepare an English notes
 file containing the exact source commit, integration/merge status, actual local
@@ -171,7 +179,7 @@ above. Run them from the reviewed Git checkout, not the extracted archive:
 ```bash
 release_tag="v$release_version"
 git tag -s "$release_tag" "$release_commit" \
-  -m "claude-harness $release_version source preview"
+  -m "claude-harness $release_version source release"
 git verify-tag "$release_tag"
 git push origin "refs/tags/$release_tag"
 
@@ -180,16 +188,16 @@ gh release create "$release_tag" \
   "$release_bundle/release-manifest.json" \
   "$release_bundle/SHA256SUMS" \
   --verify-tag --prerelease --latest=false \
-  --title "claude-harness $release_version — source preview" \
+  --title "claude-harness $release_version" \
   --notes-file /absolute/path/to/reviewed-release-notes.md
 ```
 
 Add `--draft` when preparing an unpublished release. Never move an existing tag,
-overwrite another beta's assets or call a source preview stable to work around
-pending CI. If checks identify a defect, fix it in source and choose a new beta
-version. Re-download the published assets into another empty directory and run
-the trusted verifier again; compare their source commit and digest with the
-reviewed local output.
+overwrite another release's assets or call a source preview an RC to work around
+pending CI. If checks identify a defect, fix it in source and choose a new
+version in the same channel. Re-download the published assets into another
+empty directory and run the trusted verifier again; compare their source commit
+and digest with the reviewed local output.
 
 ## Install or upgrade on macOS and Linux
 

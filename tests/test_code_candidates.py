@@ -384,18 +384,29 @@ class DeadlineRunnerTests(unittest.TestCase):
             + 'os.execv(sys.executable,[sys.executable,' + repr(str(self.fixture.runner)) + ',*args])\n')
         store = jobs.Store(self.root / 'deadline-state', harness_root=self.root, allowed_roots=[workspace],
                            runner_command=[sys.executable, str(wrapper)])
-        deadline = time.time() + 2
+        # Leave enough time for the queue and runner preflight on slower CI
+        # workers; this test exercises the deadline after startup, not a
+        # dispatch deadline that can expire while the fixture is being queued.
+        deadline = time.time() + 15
         value = store.submit(task='timeout', workdir=workspace, idempotency_key='deadline',
                              timeout=60, dispatch_deadline=deadline)
-        end = time.monotonic() + 5
+        startup_end = time.monotonic() + 20
         try:
-            while not (workspace / 'received.json').exists() and time.monotonic() < end:
+            received = workspace / 'received.json'
+            while not received.exists() and time.monotonic() < startup_end:
                 time.sleep(.02)
-            self.assertTrue((workspace / 'received.json').exists())
+            if not received.exists():
+                path = self.root / '.runs' / value['run_id'] / 'status.json'
+                status = json.loads(path.read_text()) if path.exists() else {}
+                result = store.result(value['job_id'])
+                self.fail('runner did not start the fixture before its dispatch deadline: '
+                          f"job={result['state']!r}/{result['reason']!r}, "
+                          f"runner={status.get('status')!r}/{status.get('error')!r}")
             os.kill(store._job(value['job_id'])['worker_pid'], signal.SIGKILL)
             # No workflow advance or coordinator tick until the runner stops.
             path = self.root / '.runs' / value['run_id'] / 'status.json'
-            while time.monotonic() < end:
+            timeout_end = time.monotonic() + 20
+            while time.monotonic() < timeout_end:
                 status = json.loads(path.read_text())
                 if status['status'] == 'timeout':
                     break
@@ -404,7 +415,8 @@ class DeadlineRunnerTests(unittest.TestCase):
             self.assertEqual(status['dispatch_deadline'], deadline)
             self.assertLessEqual(status['worker_timeout_seconds'], status['timeout_seconds'])
             self.assertLess(time.time(), deadline + 3)
-            while store._execution_held(store._job(value['job_id'])) and time.monotonic() < end:
+            release_end = time.monotonic() + 10
+            while store._execution_held(store._job(value['job_id'])) and time.monotonic() < release_end:
                 time.sleep(.02)
             store.tick()
             self.assertEqual(store.result(value['job_id'])['state'], 'failed')

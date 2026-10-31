@@ -1,9 +1,15 @@
 # Model selection and routing evidence
 
-The normal FCC cloud route chooses a reviewed, fixed OpenRouter model for each run. The model
-must exist in a recent public catalog, advertise the required capabilities, and
-have exactly zero for **every** advertised price. No configured FCC fallback is
-retained. A failure never causes the harness to switch models or replay the task.
+The normal FCC cloud route starts with one exact OpenRouter model for each run.
+The route must exist in a recent public catalog, advertise the required
+capabilities, and have exactly zero for **every** advertised price. For each
+eligible OpenRouter chat request, the proxy can try up to three additional exact
+`:free` model IDs from the same fresh catalog when the requested route fails
+before returning a response to FCC. The route list is task-budget-aware and
+rotated across model-ID namespaces (the catalog's model owner prefix, not a
+verified hosting provider). This is request-level transport
+failover; it does not rerun a Harness task, repeat a tool call, or switch routes
+after a response has started. Paid routes are never used.
 
 For an offer that is free only until a particular date, see
 [temporary model routes](TEMPORARY_MODEL_ROUTES.md). A promotion needs separate
@@ -21,10 +27,100 @@ For discovery beyond the approved registry, use the separate
 suggestions, not additional `--model` values. Importing a catalog does not change
 this route policy, its freshness checks or its exact-zero-price requirements.
 
+## Distribute independent runs across the eligible pool
+
+Use the explicit `auto-free` route when a batch of independent, non-sensitive
+audits should sample the current exact-free OpenRouter pool instead of always
+starting on North:
+
+```bash
+bin/harness run --profile workspace --model auto-free \
+  --workdir "$PWD" --only-tools Read,Grep,Glob \
+  --task-file tasks/public-project-audit.txt
+```
+
+For a broader pool, an audit can cap each FCC response at a practical size:
+
+```bash
+bin/harness run --profile workspace --model auto-free --max-output-tokens 32768 \
+  --workdir "$PWD" --only-tools Read,Grep,Glob \
+  --task-file tasks/public-project-audit.txt
+```
+
+The cap is per assistant response, not a cumulative run-token budget. It is
+accepted only with FCC `auto-free` or an exact `:free` route and is enforced by
+the worker environment and the proxy's context admission. Omitting it on the
+direct CLI preserves the 81,920-token default. The fresh catalog on 2026-10-29 admitted 3 routes at that
+default and 11 routes for a typical roughly 45,000-token host estimate with a
+32,768-token cap; actual counts change with the catalog and selected tools.
+Check the selected pool and route in each retained run before treating that
+count as applicable to another task.
+
+Each run selects one exact model ID from the fresh catalog, then pins that
+route for the complete run. Independent runs use a private, locked round-robin
+assignment file at `.state/models/automatic-free-rotation.json`, so concurrent
+submissions do not all choose the same first row. The file stores only hashes
+of caller run keys, exact model IDs, pool fingerprints and counters; it stores
+no task or project content. Reusing an idempotency key reuses its assignment.
+When the eligible pool changes, its fingerprint changes and a new rotation
+starts. State is private to this Harness installation and bounded to eight
+recent pools with up to 1,024 assignments each.
+
+Because FCC model discovery is disabled in a bounded worker, the Claude CLI
+receives its built-in `sonnet` label for an exact catalog route. Harness pins
+the selected exact `open_router/<owner>/<model>:free` ID in a private routing
+header; the local proxy replaces the request body's label from that header
+before dispatch. Run metadata and proxy observations retain the exact route.
+This avoids a misleading `unrecognized_model` warning without enabling a
+general model catalog endpoint.
+
+`auto-free` is an explicit opt-in. It only assigns exact `:free` IDs that the
+fresh OpenRouter catalog lists once, with exactly zero values for every price,
+text/tool/tool-choice support, required image input, and enough advertised
+context and output capacity for the selected run budget. `openrouter/free` is
+excluded because it can silently change the underlying model. A separate
+provider-candidate list is not enough to enable a route: providers outside
+OpenRouter still need a supported adapter, credentials, endpoint policy, and
+privacy review.
+
+The coordinator accepts `model="auto-free"` for FCC jobs and resolves a
+specific route at submission. It defaults these jobs to a per-response cap of
+32,768 tokens; `max_output_tokens` can override it from 1,024 through 81,920.
+The result exposes the requested policy, selected model, and applied cap. The
+ordinary default remains the profile's reviewed alias. Route assignment uses a conservative host-side estimate of prompt bytes
+and selected tools; it cannot know the final provider-formatted request yet.
+The proxy checks the complete request exactly before dispatch and blocks it if
+it exceeds the selected model's budget; it does not silently assign a new model
+or replay the task. A selected `auto-free` model does not otherwise change
+mid-run; only the existing bounded pre-response availability failover may try
+up to three other exact free IDs. Neither path replays a Harness task or tool
+action.
+
+The catalog size is not the number of models suitable for every run.
+`bin/models list` reports the current number of eligible exact-free routes for
+at least a small text/tool request; its `default_text_run_eligible_count` and
+`default_image_run_eligible_count` fields show how many also advertise the
+current 81,920-token default output budget. A headline count such as 815 is the
+unfiltered catalog size, not a count of routes this Harness can safely dispatch.
+In the fresh 2026-10-29 OpenRouter snapshot, 12 exact-free routes qualified for
+a small text/tool request and 11 fit the approximate 45,000-token host estimate
+with a 32,768-token response cap. Counts change as the public catalog changes.
+Catalog eligibility does
+not prove reachability, correct tool behavior, quality, privacy, retention,
+jurisdiction, actual zero billing, or the identity of the serving provider.
+Use `auto-free` only for data you are comfortable sending to an unverified free
+upstream. For many-repository audits, assign one independent audit to each
+run; do not send private source to every route as a model benchmark.
+Other discovery catalogs do not expand this runtime pool: each additional
+provider needs a supported adapter, current price and capability evidence,
+authentication and privacy review, and a bounded live qualification before it
+can be selected by Harness.
+
 ## Choosing a model
 
 Use `--model <alias>` on `bin/harness run` or `bin/harness interactive`. You can
-also supply an exact reviewed catalog ID or its `open_router/` FCC reference.
+also supply an exact catalog ID with a `:free` suffix or its `open_router/` FCC
+reference; the current fresh catalog must still contain that ID exactly once.
 Omitting `--model` chooses the profile default:
 
 - `qwen`: `qwen/qwen3.8-27b:free`. Default for `observe`, `desktop`, `artifacts`,
@@ -45,11 +141,15 @@ Omitting `--model` chooses the profile default:
   free router. Its underlying model may change between requests. Historical
   runs using this route remain valid continuation references.
 
-On October 5 the fresh catalog no longer listed the reviewed Qwen ID. Its default
-is intentionally not silently replaced. Run `bin/models list` or `bin/models
-refresh`, then explicitly choose an available visual alias such as `--model omni`
-or `--model dots` and check that profile with `bin/doctor`. Availability changes;
-a previous successful visual task is not proof of today's route health.
+If a profile's implicit default is missing or ambiguous in the fresh catalog,
+Harness fails closed and asks for an explicit route choice. It never substitutes
+an unreviewed provider just because that route is free. Use `--model auto-free`
+only as an explicit opt-in for data suitable for an unverified upstream, or
+select a reviewed alias or exact catalog ID. An explicitly requested alias or
+model stays the run's primary route; only the bounded transport failover
+described below may use another model after a qualifying pre-response failure.
+Run `bin/models list` to inspect eligible routes. Availability changes; a
+previous successful task is not proof of today's route health.
 
 For example:
 
@@ -74,6 +174,7 @@ the fetched response. No API key is needed to fetch this catalog.
 bin/models refresh
 bin/models list
 bin/models select --model qwen --profile desktop
+bin/models select --model 'org/model-name:free' --profile workspace
 bin/models list --offline
 ```
 
@@ -95,8 +196,19 @@ must also be finite and exactly zero. Unknown, negative, nonzero, missing,
 nested or otherwise uninterpretable pricing is rejected. The `:free` suffix alone
 does not establish eligibility. Missing or duplicate model rows, missing text
 input/output, missing `tools` or `tool_choice`, and missing image input for an
-image profile are also rejected. Only reviewed registry IDs are selectable;
-new catalog entries do not become eligible automatically.
+image profile are also rejected. Exact `:free` catalog IDs are selectable only
+after this live validation. New rows may join the automatic request-level pool
+only when they also advertise tool support, fit the request's current context
+budget, and pass the exact-zero price check. `openrouter/free` is excluded
+because it may change the underlying model from request to request.
+
+`bin/models list` includes `automatic_free_catalog`: the model IDs that meet the
+minimum text, tool, context and exact-zero-price rules for a small tool request,
+along with the model namespace, catalog timestamp/hash and advertised capacity.
+The namespace is not the provider that will host an inference request. The list is
+metadata only (`live_probed: false`); it does not test endpoint availability,
+quality, retention, jurisdiction or provider identity. The number of models
+shown in a general catalog is therefore larger than the request-compatible pool.
 
 Offline selection and runner `--dry-run` use the reviewed registry for structural
 validation only. Their metadata explicitly says `verified: false`,
@@ -117,7 +229,7 @@ model ID.
 The runner replaces inherited `ANTHROPIC_CUSTOM_HEADERS` with exactly:
 
 ```text
-X-Harness-Model: open_router/<reviewed-catalog-id>
+X-Harness-Model: open_router/<exact-free-catalog-id>
 X-Harness-Run-ID: <run-id>
 ```
 
@@ -179,9 +291,10 @@ customizations. Revalidate the exact tool catalog and isolation behavior after
 a Claude CLI update.
 
 `/_harness/status` advertises `model_routing_protocol: 1`, the two supported
-`routing_headers`, and an empty `configured_fallbacks` array. Its
-`default_model` is `null`: no request is dispatched without explicit per-run
-routing metadata. After updating an older proxy, finish active runs, stop the
+`routing_headers`, and an empty `configured_fallbacks` array. That array means
+there is no saved/global fallback mapping; request-scoped exact-free failover is
+computed from the validated catalog at dispatch. Its `default_model` is `null`:
+no request is dispatched without explicit per-run routing metadata. After updating an older proxy, finish active runs, stop the
 owned isolated proxy, then start it again with `bin/proxy stop` and
 `bin/proxy start`. The globally installed FCC service is not changed.
 
@@ -226,12 +339,32 @@ status includes `assistant_placeholder_adapter: true` once the updated process
 is running. Restart only after active runs finish; do not replay an application
 action to diagnose a conversion failure.
 
+For an exact `:free` route, each OpenRouter chat request receives a hard
+`provider.max_price` ceiling of zero for prompt, completion, request and image
+pricing, `allow_fallbacks: false` and `require_parameters: true`. Harness may
+then try at most three other exact `:free` IDs from the validated plan, for a
+maximum of four model attempts on that one request. It does this only for a
+bounded set of transient HTTP statuses (404, 429, 500, 502, 503, 504 or 529) or
+connection-establishment errors, and only after the owned local transport has
+confirmed closure. Authentication, billing, policy and request errors do not
+switch models. Read/write errors, cancellation, uncertain closure, any response
+already returned to FCC, and failures during a streamed response stop the
+attempt. A 30-second process-local cooldown skips recently failed models and
+prevents another route cycle for an exhausted run; a proxy restart clears these
+short-lived cooldowns. The price-cap fields follow OpenRouter's [provider
+routing contract](https://github.com/OpenRouterTeam/docs/blob/main/guides/routing/provider-selection.mdx#max-price).
+The installed FCC currently dispatches one model stream at a time inside a
+`/v1/messages` scope; recheck this assumption when upgrading FCC. Because each model request still uses OpenRouter, this
+does not recover from an OpenRouter-wide outage or a disconnected local network;
+it only helps when one exact free model route is unavailable while OpenRouter
+itself can accept the next request. Free-tier quotas and rate limits still apply.
+
 This is local configuration isolation, not an authorization boundary against
 other processes running as the same macOS user. Exact MCP tool allowlists and
-the worker's task scope still govern actions. The middleware itself does not
-retry requests, change models, or replay tools. FCC may perform its own bounded
-provider-generation recovery; the harness never interprets a failed generation
-as permission to repeat an application action.
+the worker's task scope still govern actions. The middleware never replays a
+Harness task or repeats a tool action. FCC may perform its own generation
+recovery only after the bounded exact-free request attempts have stopped; a
+failed generation is never permission to repeat an application action.
 
 ## Health and protocol probes
 
@@ -245,6 +378,12 @@ tool arguments, response text and credentials. Raw FCC payload/SSE/messaging
 logging is disabled in the isolated proxy even if enabled in saved settings.
 `request_kind` distinguishes `token_count` from `inference`; a fast token-count
 response is not evidence of a successful provider generation.
+When request-level failover is enabled, the same record includes the eligible
+pool size, bounded candidate count, count of the bounded route-selection cycle,
+attempted exact model IDs, selected ID, last transient HTTP status and terminal
+failover outcome. Follow-up single-model calls in the same FCC request are not
+counted as failover attempts. It still does not identify the actual upstream
+provider or attest model quality.
 
 `http_response` means that an HTTP response started; a streamed response may
 still fail later. It is not a successful task or a successful model-quality test.
@@ -278,8 +417,10 @@ The first request uses the auxiliary alias `haiku` and requires a single
 nonce; it never executes an actual tool. The optional image is a generated solid
 color PNG inside that result. A second request uses the alias `sonnet` and must
 return strict JSON with the correct nonce and, when requested, color. The same
-per-run model header governs both requests. Probe failures are recorded without
-raw response bodies; there is no fallback or repeated probe.
+per-run model header governs both requests. Each individual request keeps the
+same bounded exact-free route policy as a normal request; a failed probe is not
+replayed as a new probe or Harness task. Probe failures are recorded without
+raw response bodies.
 Catalog, proxy-status and probe reads check both their byte bound and declared
 HTTP body length. A valid JSON prefix in a truncated body cannot establish a
 usable catalog or a passed probe; malformed chunk termination also fails.

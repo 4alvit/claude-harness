@@ -81,6 +81,61 @@ class ModelHealthTests(unittest.TestCase):
         self.assertFalse(result["live_check_performed"])
         self.assertIsNone(result["observations"][0]["resolved_upstream_model"])
 
+    def test_exact_free_failover_attempts_are_exposed_as_bounded_diagnostics(self):
+        primary = "cohere/north-mini-code:free"
+        alternate = "dots-studio/dots-3-note-preview:free"
+        self.write(event(free_failover_policy="exact_free_pre_response_v1",
+                         free_failover_primary_model=primary,
+                         free_failover_eligible_count=11,
+                         free_failover_candidate_count=3,
+                         free_failover_attempt_count=2,
+                         free_failover_cooldown_skipped_count=0,
+                         free_failover_attempted_models=primary + "," + alternate,
+                         free_failover_selected_model=alternate,
+                         free_failover_last_http_status=503,
+                         free_failover_outcome="alternate_success",
+                         free_failover_catalog_sha256="a" * 64))
+        item = self.summary(run_id="run-a")["observations"][0]
+        self.assertEqual(item["free_failover_attempt_count"], 2)
+        self.assertEqual(item["free_failover_attempted_models"], [primary, alternate])
+        self.assertEqual(item["free_failover_selected_model"], alternate)
+        self.assertEqual(item["free_failover_outcome"], "alternate_success")
+        self.assertEqual(item["free_failover_last_http_status"], 503)
+
+    def test_dynamic_exact_free_routes_can_be_filtered_without_registry_membership(self):
+        model = "example-org/example-model:free"
+        self.write(event(alias="auto-free", catalog_id=model,
+                         fcc_model="open_router/" + model,
+                         free_failover_policy="exact_free_pre_response_v1",
+                         free_failover_primary_model=model,
+                         free_failover_eligible_count=1,
+                         free_failover_candidate_count=0,
+                         free_failover_attempt_count=1,
+                         free_failover_attempted_models=model,
+                         free_failover_selected_model=model,
+                         free_failover_outcome="primary_success"))
+        result = self.summary(model=model)
+        self.assertEqual(result["observations"][0]["route"], "catalog:" + model)
+        self.assertEqual(result["observations"][0]["requested_model"], model)
+
+    def test_malformed_failover_identifiers_are_not_echoed_into_diagnostics(self):
+        self.write(event(free_failover_policy="exact_free_pre_response_v1",
+                         free_failover_primary_model=SECRET,
+                         free_failover_attempted_models=SECRET,
+                         free_failover_selected_model=SECRET,
+                         free_failover_outcome=SECRET))
+        result = self.summary()
+        self.assertNotIn(SECRET, json.dumps(result))
+
+    def test_failover_primary_must_match_the_recorded_requested_model(self):
+        self.write(event(free_failover_policy="exact_free_pre_response_v1",
+                         free_failover_primary_model="example-org/example-model:free",
+                         free_failover_attempt_count=1,
+                         free_failover_attempted_models="example-org/example-model:free"))
+        item = self.summary()["observations"][0]
+        self.assertIsNone(item["free_failover_policy"])
+        self.assertEqual(item["free_failover_attempted_models"], [])
+
     def test_http_200_without_terminal_is_not_complete(self):
         for change in ({"response_state": "headers_only", "response_terminal_observed": False},
                        {"response_body_complete": False}, {"response_terminal_observed": False},
@@ -94,6 +149,12 @@ class ModelHealthTests(unittest.TestCase):
                          response_body_complete=None, response_terminal_observed=None))
         route = self.summary()["routes"][0]
         self.assertEqual(route["current_status_inference"], "request_started_no_terminal_observed")
+
+    def test_context_pressure_mode_is_bounded_diagnostic_metadata(self):
+        self.write(event(context_pressure_mode="report_only"))
+        self.assertEqual(self.summary()["observations"][0]["context_pressure_mode"], "report_only")
+        self.write(event(context_pressure_mode="SECRET_PROMPT_KEY_AND_ERROR_BODY"))
+        self.assertIsNone(self.summary()["observations"][0]["context_pressure_mode"])
 
     def test_terminal_error_after_http_200_overrides_success(self):
         self.write(event(response_state="stream_error"))
