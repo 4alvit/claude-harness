@@ -668,8 +668,9 @@ test('comparisons load on demand, hide identities until vote, persist and render
   await page.locator('#compare-results').click();
   await page.getByRole('button', { name: 'Reviewed · Verify correctness against retained evidence.', exact: true }).click();
   await page.getByText('Vote: Candidate B', { exact: true }).waitFor();
-  f.state.authenticated = false; await page.locator('#comparison-dialog').getByRole('button', { name: 'Close', exact: true }).click();
-  await page.locator('#open-access').click(); await page.waitForSelector('#login-screen:not([hidden])');
+  f.state.authenticated = false;
+  await page.waitForSelector('#login-screen:not([hidden])');
+  assert.equal(await page.locator('#comparison-dialog').evaluate((node) => node.open), false);
   assert.equal(await page.locator('#comparison-dialog').textContent(), '');
 });
 
