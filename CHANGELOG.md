@@ -35,10 +35,11 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 - Add `bin/freebuff-handoff` for an operator-mediated prompt/file workflow: save
   and copy the complete prompt, notify through Telegram or a persistent macOS
   dialog, wait for a private report with its exact final marker and stable
-  contents, capture a hash-verified private snapshot, then run an independent
-  read-only Harness review. The helper never pastes into Freebuff or submits a
-  request; it serializes completion/cancel transitions, resumes by run ID, and
-  will not replay an uncertain review.
+  contents, and capture a hash-verified private snapshot. Automatic follow-up
+  model review stays disabled until file reads can be confined to the selected
+  project; the report remains explicitly unreviewed. The helper never pastes
+  into Freebuff or submits a request; it serializes completion/cancel
+  transitions and will not replay an uncertain legacy review.
 
 ## Unreleased — bounded free-model request failover
 

@@ -5992,3 +5992,25 @@ available. Kuna remains `version_unverified` on macOS because REA's recorded
 real-provider verification is Linux-specific. Hopper and IDA are not installed,
 so the complete four-provider matrix is not ready. These missing optional
 providers do not block the Ghidra-backed path.
+
+## 2026-10-31 — fail closed on unscoped Freebuff review
+
+The Freebuff watcher now verifies and retains a stable report snapshot without
+starting a Harness model review. Claude's built-in `Read`, `Glob` and `Grep`
+tools are not constrained to the selected project by `--workdir`; automatic
+review remains disabled until every read can be enforced within that project.
+The state `report_ready_unreviewed` and exit code 3 for `start`/`watch` make the
+saved-but-unreviewed result explicit; `status` for this state exits 0. A status
+query for a `legacy_unconfined` review persists its scope warning and exits 3.
+Legacy already-assigned reviews are only reconciled and are identified as
+unscoped; this change does not stop an already-running legacy process.
+
+The focused suite passed **7 tests** with
+`python3 -m unittest discover -s tests -p 'test_freebuff_handoff.py' -v`.
+Coverage includes prompt preparation without model dispatch, stable snapshot
+retention without launching a review, direct fail-closed guards before run-ID
+allocation or subprocess creation, rejection of a report state that claims a
+run, active and completed legacy-run reconciliation without replay, and CLI
+start/watch/status exit behavior.
+`git diff --check` passed. These are local synthetic fixtures: no Freebuff
+session was started and no report or project contents were sent to a model.
