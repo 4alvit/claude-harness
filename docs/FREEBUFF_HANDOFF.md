@@ -5,8 +5,10 @@ the clipboard, notifies the operator with the exact report path, and waits for
 the report to be written. The operator starts and observes the visible
 Freebuff session and manually pastes the prompt. Harness does not open Freebuff,
 paste into its UI, submit requests, or read its live session. After the local
-report file is complete, Harness runs a separate, read-only review against the
-selected project.
+report is complete, Harness validates and retains a private snapshot. Automatic
+model review is currently disabled because the workspace profile's built-in
+file tools are not confined to the selected project; the captured report remains
+unreviewed.
 
 ## Flow
 
@@ -16,9 +18,9 @@ flowchart LR
     B --> C[Telegram or persistent macOS dialog gives path and marker]
     C --> D[Operator manually pastes into visible Freebuff]
     D --> E[Freebuff writes report or operator saves visible answer]
-    E --> F[Watcher checks final marker and stable file contents]
-    F --> G[Harness independently reviews report and project read-only]
-    G --> H[Run ID, summary, evidence and retained result]
+    E --> F[Watcher checks marker, stable contents and saves a private snapshot]
+    F --> G[report_ready_unreviewed; no model is started]
+    G --> H[Operator reviews the retained report manually]
 ```
 
 ## Start a handoff
@@ -72,7 +74,7 @@ to update. The prompt, watcher state, and Harness stdout/stderr logs stay in
 the private state directory. The report itself remains in the project folder
 for inspection.
 
-## File completion and independent review
+## File completion and review status
 
 The watcher accepts the report only if it is a regular, user-owned, non-symlink
 file no larger than 512 KiB, valid UTF-8, and ends with the exact per-handoff
@@ -81,16 +83,23 @@ for at least three polls and five seconds (or two poll intervals, if longer)
 before continuing. The marker distinguishes a finished report from a partial
 file; stability checks catch a write still in progress. The accepted bytes are
 copied from a verified file descriptor into a private mode-400 snapshot, and
-the copy's SHA-256 is checked before and after the Harness review. The review
-reads that snapshot, not the mutable project response path.
+the copy's SHA-256 is verified against the accepted file. The snapshot is kept
+for local inspection and is not sent to a Harness model.
 
-Harness then launches a separate review with the `workspace` profile and the
-exact `Read,Glob,Grep` tool allowlist. `Edit`, `Write`, `Bash`, desktop, browser,
-network, and REA tools are not selected. The reviewer treats the Freebuff report
-as untrusted claims, checks them against the project source, and records its
-own run under `.runs/<run-id>/`. It does not modify the project or accept the
-Freebuff conclusions automatically. The console prints handoff and review
-status; the final JSON includes the review summary and the retained result path.
+Automatic follow-up review is disabled until Harness has a reader that enforces
+the selected project root for every file access. The previous implementation
+selected Claude's built-in `Read`, `Glob`, and `Grep` tools and passed
+`--workdir`; this filters tool names and sets the working directory, but it does
+not confine absolute paths, `..`, or symlink traversal. Prompt instructions and
+the private report snapshot are not a filesystem sandbox. The helper therefore
+does not send the captured report or project source to a model in the current
+release.
+
+When the report is safely captured, the state becomes
+`report_ready_unreviewed`. `start` and `watch` print the report path and return
+exit status 3 to distinguish a saved report from an independent review. Use
+`status HANDOFF_ID` to inspect the retained snapshot metadata. Review the report
+manually; do not describe it as verified by Harness.
 
 ## Resume, inspect, or stop
 
@@ -105,20 +114,46 @@ bin/freebuff-handoff copy HANDOFF_ID
 bin/freebuff-handoff cancel HANDOFF_ID
 ```
 
-`watch` resumes the file wait or reconciles the already assigned Harness run ID.
-It never starts a second analysis for a handoff whose run may already exist.
-If the review run is active, `watch` waits and reports its status. If its final
-state cannot be confirmed, inspect the retained run before deciding what to do;
+`watch` resumes the file wait or reconciles a Harness run that was already
+assigned by an older installation. It never creates a new model review in the
+current release and never starts a second run for a handoff whose run may exist.
+Older active reviews were not path-confined; the helper can only inspect their
+existing run and does not stop it. Treat their outputs as potentially based on
+out-of-project reads. If a legacy review is uncertain, inspect its exact run;
 there is no automatic retry. `cancel` only cancels a handoff still waiting for
-Freebuff. It does not close Freebuff or stop an active Harness run.
+Freebuff. It does not close Freebuff or stop a legacy Harness run.
 
-Optional bounds are available on `start` and `watch`:
+## Upgrade from a pre-fix version
+
+Before replacing an older checkout, stop every old `freebuff-handoff start` or
+`watch` process with Ctrl-C and confirm it has exited:
+
+```bash
+ps -axo pid=,command= | grep -E '[f]reebuff-handoff (start|watch)' || true
+```
+
+An old watcher keeps its old code in memory. If it races with the new watcher
+while a report arrives, it could still launch the unconfined review. After the
+old watcher exits, the new version can safely resume a waiting handoff and
+retain the report without starting a model. If the old version already assigned
+a Harness run, inspect it with `bin/harness status RUN_ID`; use
+`bin/harness stop RUN_ID` only when you intend to request cooperative
+cancellation, then check its final status. Stopping the watcher does not stop a
+separately launched `bin/harness` review. The new helper does not stop an
+already-running legacy review automatically.
+
+The `report_ready_unreviewed` state is not understood by pre-fix versions. Do
+not roll back the helper and run an older `watch`/`status` against that state.
+Keep the new checkout for status inspection, or review the retained report
+manually from its recorded `response_path` before restoring older source.
+
+Compatibility options are accepted on `start` and `watch` but currently ignored:
 
 ```text
 --wait-timeout SECONDS       default 43200 (12 hours)
 --poll-interval SECONDS      default 2, maximum 30
---analysis-timeout SECONDS   default 900, maximum 3600
---max-turns N                default 16, allowed 4–40
+--analysis-timeout SECONDS   accepted for compatibility; ignored
+--max-turns N                accepted for compatibility; ignored
 ```
 
 ## Safety and limits
@@ -137,8 +172,10 @@ Optional bounds are available on `start` and `watch`:
   task for sensitive data before starting. The prompt remains on the clipboard
   until another copy replaces it. The prompt and report are local files; the
   Telegram notice carries only handoff instructions.
-- Report contents are untrusted. The Harness review can still miss defects and
-  does not establish that Freebuff's claims are true.
+- Report contents are untrusted. A saved report has not been independently
+  checked by Harness and does not establish that Freebuff's claims are true.
+- `report_ready_unreviewed` means the file and marker passed local integrity
+  checks; it does not mean the report's claims were checked or accepted.
 - The helper is host-only and refuses to run from a delegated Harness worker.
 
 ## Troubleshooting
@@ -148,11 +185,13 @@ Optional bounds are available on `start` and `watch`:
 | `clipboard_failed` | Resolve macOS clipboard access, run `copy HANDOFF_ID`, then `watch HANDOFF_ID`; the saved prompt is reused and the notification is sent after the copy succeeds. |
 | Still `waiting_for_freebuff` | Check the exact response path and final marker from `status HANDOFF_ID`; then resume with `watch HANDOFF_ID`. |
 | Response file rejected | Ensure it is a regular file owned by this macOS user, valid UTF-8, under 512 KiB, in the private handoff directory, with the exact marker on its final non-empty line. |
-| `analysis_started` | `watch HANDOFF_ID` follows the existing Harness run. Check `bin/harness status RUN_ID` if needed. |
-| `analysis_unconfirmed` | Inspect `bin/harness status RUN_ID` and `.runs/RUN_ID/` before retrying. The handoff does not replay an uncertain analysis. |
+| `report_ready_unreviewed` | The stable report snapshot was saved, but automatic review is disabled. Inspect `response_path` manually; exit status 3 is expected. |
+| Legacy `analysis_started` | This is a review launched by an older installation. `watch HANDOFF_ID` only follows its existing run; file reads were not path-confined. |
+| Legacy `analysis_unconfirmed` | Inspect `bin/harness status RUN_ID` and `.runs/RUN_ID/`. Do not retry automatically; path confinement cannot be added to an already-started review. |
 | Telegram notification uncertain | Check the configured outbox with `python3 lib/telegram_delivery.py --help`; do not resend through macOS until the Telegram outcome is resolved. |
 
 The local handoff state is stored under
 `~/.local/state/claude-harness/freebuff-handoffs/`. It contains the original
-task and prompt. Remove an individual handoff directory only after retaining
-anything needed for the review; do not delete an active Harness `.runs/<id>`.
+task, prompt and verified report snapshot. Remove an individual handoff
+directory only after retaining anything needed for manual review; do not delete
+an active legacy Harness `.runs/<id>`.
