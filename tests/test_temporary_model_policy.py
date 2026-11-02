@@ -104,6 +104,13 @@ class TemporaryPolicyTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(policy.TemporaryModelError):
                 policy._validate_lease(changed)
 
+    def test_new_lease_accepts_submicrosecond_clock_rounding(self):
+        self.clock.return_value = self.now + 0.1234567
+        created = policy.enable_zenmux(
+            ["workspace"], "2026-10-26T00:00:00Z",
+            provider_credit_limit_usd="0.01", confirm_provider_credit_limit=True)
+        self.assertTrue(created["active"])
+
     def test_zenmux_fallback_plan_uses_only_fresh_exact_free_capable_routes(self):
         created = policy.enable_zenmux(["workspace"], "2026-10-26T00:00:00Z",
                                        provider_credit_limit_usd="0.00",
