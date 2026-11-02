@@ -118,7 +118,13 @@ variable to the exact value shown for the dedicated key before running it.
 The active FCC proxy must be started with the lease registered. Follow the
 [shared-process stop and reconnect procedure](INSTALLATION.md#step-2-disconnect-stop-and-back-up)
 before replacing the installed source. After applying the lease, verify
-`bin/proxy status`, `bin/temporary-model status` and `bin/harness doctor`.
+`bin/proxy status`, `bin/temporary-model status` and the read-only readiness
+check below. Replace `LEASE_ID` with the active ZenMux lease ID; this does not
+send a model inference request:
+
+```bash
+bin/doctor --backend fcc --profile workspace --model temporary:LEASE_ID
+```
 
 Stop early and restore the previous defaults with:
 
