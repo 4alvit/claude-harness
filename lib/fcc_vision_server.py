@@ -159,6 +159,9 @@ def preview_fcc_request(payload, *, local=False, temporary_selection=None):
         if local or (temporary_selection is not None and temporary_selection["temporary_runtime"]["provider"] == "ollama_cloud"):
             from free_claude_code.providers.openai_chat.profiles import OPENAI_CHAT_PROFILES
             profile = OPENAI_CHAT_PROFILES["ollama" if local else "ollama_cloud"]
+        elif temporary_selection is not None and temporary_selection["temporary_runtime"]["provider"] == "zenmux":
+            from free_claude_code.providers.openai_chat.profiles import OPENAI_CHAT_PROFILES
+            profile = OPENAI_CHAT_PROFILES["zenmux"]
         else:
             from free_claude_code.providers.open_router.client import _PROFILE
             profile = _PROFILE
@@ -463,6 +466,7 @@ class ModelRoutingMiddleware:
                 context["context_pressure_mode"] = context_pressure_mode
             request_observation_id = secrets.token_hex(8)
             free_failover_plan = None
+            temporary_fallback_plan = None
             if (not is_count and not local and self.gateway_config is None
                     and not selection.get("temporary_runtime")
                     and is_exact_free_model_id(selection.get("catalog_id"))):
@@ -483,6 +487,23 @@ class ModelRoutingMiddleware:
                                           "attempt_limit": 1,
                                           "catalog_sha256": selection.get("catalog", {}).get("sha256")}
                 free_failover_plan["run_id"] = run_id
+            elif (not is_count and selection.get("temporary_runtime", {}).get("provider") == "zenmux"):
+                import temporary_model_policy
+                try:
+                    temporary_fallback_plan = await asyncio.to_thread(
+                        temporary_model_policy.automatic_zenmux_free_fallback_plan, selection,
+                        require_image=needs_image,
+                        input_token_estimate=context["input_token_estimate"],
+                        output_tokens=context["output_token_reserve"],
+                        continued=context["stage"] == "continued",
+                        rotation_key=run_id + "." + request_observation_id)
+                except (ModelPolicyError, OSError, TypeError, ValueError):
+                    temporary_fallback_plan = {
+                        "enabled": False, "reason": "candidate_plan_validation_failed",
+                        "primary_model": "deepseek/deepseek-v4.1-flash", "fallback_models": [],
+                        "attempt_limit": 1, "catalog_sha256": None,
+                        "require_image": needs_image}
+                temporary_fallback_plan["run_id"] = run_id
             body = json.dumps(payload, separators=(",", ":")).encode()
         except ContextBudgetError as error:
             try:
@@ -594,7 +615,8 @@ class ModelRoutingMiddleware:
         elif selection.get("temporary_runtime"):
             import temporary_model_runtime
             transport_scope = temporary_model_runtime.request_scope(
-                selection, activity_callback=(lambda: persist_activity(force=True)) if activity is not None else None)
+                selection, activity_callback=(lambda: persist_activity(force=True)) if activity is not None else None,
+                fallback_plan=temporary_fallback_plan)
         else:
             import fcc_liveness_transport
             transport_scope = fcc_liveness_transport.request_scope(

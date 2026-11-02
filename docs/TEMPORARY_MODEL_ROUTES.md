@@ -8,11 +8,15 @@ offer ends. Preserve failures and restore the normal selection explicitly.
 ![Temporary priority for new jobs, return to baseline after expiry, and rejection of expired pinned requests](assets/temporary-model-routes.svg)
 
 `bin/temporary-model` records a finite routing lease for the reviewed Ollama
-offer or an explicitly selected free OpenRouter model. An active lease can
+offer, ZenMux DeepSeek promotion or an explicitly selected free OpenRouter model. An active lease can
 take priority when a new FCC task omits its model in a selected profile.
 Expiry or disable removes that preference; a run already pinned to the lease
 cannot silently switch providers. No persistent FCC default or credential is
 written by this command.
+
+For the six-day ZenMux DeepSeek V4.1 Flash promotion, exact-free failover rules,
+the selected UTC cutoff and separate local/K3s secret boundaries, see the
+[ZenMux promotion guide](ZENMUX_PROMOTION.md).
 
 The ordinary [FCC policy](MODELS.md) still checks catalog eligibility.
 Registering a lease is separate from account setup, compatibility testing and
@@ -244,6 +248,12 @@ offer. This example does not assert that any unnamed model is free through
 October 31. `--until` requires an ISO-8601 UTC timestamp ending in `Z`, not
 “month end” or a local date. The lease must last no more than 31 days and have
 more than the 60-second cutoff margin remaining.
+
+For the fixed ZenMux model, follow the full `enable-zenmux` command in the
+[promotion guide](ZENMUX_PROMOTION.md#enable-inspect-and-disable), including
+the configured per-key Credit Limit and its confirmation flag. It accepts no
+model override, allows at most six days, keeps the ZenMux key out of the lease,
+and can use only the bounded exact-free OpenRouter fallback.
 
 Repeat `--profile` for each explicitly approved profile. Priority is an integer
 from 1 to 1,000, default 100. Among active leases for a profile, the highest

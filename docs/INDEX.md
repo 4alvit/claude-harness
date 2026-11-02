@@ -89,6 +89,8 @@ remain the worker's default guidance.
 - [Temporary model offers](TEMPORARY_MODEL_ROUTES.md): verify promotional
   pricing and UTC expiry, qualify a route, configure a bounded routing lease
   and preserve the baseline when temporary preference ends.
+- [ZenMux promotion](ZENMUX_PROMOTION.md): six-day DeepSeek V4.1 Flash lease,
+  bounded connection/status failover, UTC cutoff and credential boundaries.
 
 - [Run liveness and bounded read-only retry](RUN_LIVENESS.md): optional output
   watchdogs, verified local closure, one conserved budget and separate attempt
