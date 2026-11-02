@@ -822,7 +822,8 @@ def record_health(event: dict, *, path: Path | None = None) -> None:
                     "free_failover_last_http_status", "free_failover_outcome",
                     "free_failover_catalog_sha256"})
     safe = {key: value for key, value in event.items() if key in allowed and (value is None or isinstance(value, (str, int, float, bool)))}
-    safe = {key: value[:256] if isinstance(value, str) else value for key, value in safe.items()}
+    safe = {key: value[:512 if key == "temporary_fallback_attempted_models" else 256]
+            if isinstance(value, str) else value for key, value in safe.items()}
     safe["recorded_at"] = utc_now()
     target = Path(path) if path is not None else DEFAULT_HEALTH
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -917,7 +918,10 @@ def probe_model(model_name: str, *, port: int | None = None, image: bool = False
         task = 'Call read_probe once, then return only JSON with exact key "nonce" containing the nonce received from its result.' + (' Add exact key "color" containing the dominant color of its image: red, green, or blue.' if image else "")
         messages = [{"role": "user", "content": task}]
         tools = [{"name": "read_probe", "description": "Read synthetic test evidence", "input_schema": {"type": "object", "properties": {}, "additionalProperties": False}}]
-        first = call({"model": "haiku", "max_tokens": 2048, "stream": False, "messages": messages, "tools": tools, "tool_choice": {"type": "tool", "name": "read_probe"}})
+        # Match ordinary agent requests: several compatible providers reject
+        # forced tool choice even though they correctly emit tools in auto
+        # mode. The probe still requires exactly one validated synthetic call.
+        first = call({"model": "haiku", "max_tokens": 2048, "stream": False, "messages": messages, "tools": tools, "tool_choice": {"type": "auto"}})
         blocks = _probe_content(first)
         calls = [block for block in blocks if block.get("type") == "tool_use"]
         if len(calls) != 1 or calls[0].get("name") != "read_probe" or calls[0].get("input") != {} or not isinstance(calls[0].get("id"), str) or not calls[0]["id"]:

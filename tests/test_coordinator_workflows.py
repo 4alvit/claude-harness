@@ -11,6 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import coordinator_jobs as jobs
 import coordinator_workflows as workflows
+import temporary_model_policy
 
 
 class FixtureStore:
@@ -192,6 +193,22 @@ class CoordinatorWorkflowTests(unittest.TestCase):
                 self.engine.create({**self.spec, **changes}, "invalid")
         with self.assertRaises(ValueError):
             self.engine.create({**self.spec, "checks": []}, "invalid")
+
+    def test_active_temporary_route_becomes_workflow_default_but_explicit_models_win(self):
+        route_file = self.root / "routes.json"
+        lease = temporary_model_policy.enable_zenmux(
+            expires_at=temporary_model_policy._stamp(time.time() + 3600),
+            profiles=["workspace"], priority=200, path=route_file,
+            provider_credit_limit_usd="0.01", confirm_provider_credit_limit=True)
+        with mock.patch.dict("os.environ", {temporary_model_policy.CONFIG_ENV: str(route_file)}):
+            resolved = self.engine._spec(self.spec)
+            self.assertEqual(resolved["implement_model"], lease["selector"])
+            self.assertEqual(resolved["review_model"], lease["selector"])
+
+            with mock.patch.object(workflows, "default_model", side_effect=AssertionError("explicit models are pinned")):
+                pinned = self.engine._spec({**self.spec, "implement_model": "north", "review_model": "nemotron"})
+            self.assertEqual(pinned["implement_model"], "north")
+            self.assertEqual(pinned["review_model"], "nemotron")
 
     def test_restart_recovers_saved_phase_without_duplicate_jobs(self):
         identifier = self.create()

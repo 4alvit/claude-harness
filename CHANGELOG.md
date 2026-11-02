@@ -37,6 +37,13 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   OpenRouter API keys remain in private provider configuration and outside
   lease/release state. Publishing source does not activate a lease; local and
   K3s deployment status are handled separately.
+- Document 403 access-denied recovery, the difference between key authorization
+  and Credit Limit, and that key formats may change. Health diagnostics now
+  expose bounded temporary-route fallback attempts and outcome codes without
+  logging provider error bodies. New coordinator workflow defaults now honor
+  active FCC model preferences unless a model is explicitly pinned. The model
+  readiness probe uses agent-style automatic tool choice for better provider
+  compatibility while still requiring a verified synthetic tool round-trip.
 
 ## Unreleased — REA dependency security fixes
 

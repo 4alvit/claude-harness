@@ -12,6 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import gateway_policy
 import model_health as health
+import temporary_model_policy
 
 NOW = 1792000000.0
 SECRET = "SECRET_PROMPT_KEY_AND_ERROR_BODY"
@@ -135,6 +136,86 @@ class ModelHealthTests(unittest.TestCase):
         item = self.summary()["observations"][0]
         self.assertIsNone(item["free_failover_policy"])
         self.assertEqual(item["free_failover_attempted_models"], [])
+
+    def test_temporary_fallback_diagnostics_are_bounded_and_sanitized(self):
+        lease_id = "a" * 32
+        route = "temporary:" + lease_id
+        fcc_model = "custom_" + lease_id + "/" + temporary_model_policy.ZENMUX_MODEL
+        first = "cohere/north-mini-code:free"
+        second = "qwen/qwen3.8-27b:free"
+        selectors = {route: route, fcc_model: route}
+        models = {route: temporary_model_policy.ZENMUX_MODEL}
+        with patch.object(health, "_routes", return_value=(selectors, models)):
+            self.write(event(alias=route, fcc_model=fcc_model,
+                             catalog_id=temporary_model_policy.ZENMUX_MODEL,
+                             temporary_attempt_count=3,
+                             temporary_fallback_policy="zenmux_to_exact_free_openrouter_pre_response_v1",
+                             temporary_fallback_candidate_count=2,
+                             temporary_fallback_attempt_count=2,
+                             temporary_fallback_attempted_models=first + "," + second,
+                             temporary_fallback_selected_model=second,
+                             temporary_fallback_last_http_status=200,
+                             temporary_fallback_outcome="exact_free_route_selected"))
+            item = self.summary(run_id="run-a")["observations"][0]
+            self.assertEqual(item["temporary_attempt_count"], 3)
+            self.assertEqual(item["temporary_fallback_candidate_count"], 2)
+            self.assertEqual(item["temporary_fallback_attempt_count"], 2)
+            self.assertEqual(item["temporary_fallback_attempted_models"], [first, second])
+            self.assertEqual(item["temporary_fallback_selected_model"], second)
+            self.assertEqual(item["temporary_fallback_last_http_status"], 200)
+            self.assertEqual(item["temporary_fallback_outcome"], "exact_free_route_selected")
+
+            self.write(event(alias=route, fcc_model=fcc_model,
+                             catalog_id=temporary_model_policy.ZENMUX_MODEL,
+                             temporary_attempt_count=4,
+                             temporary_fallback_policy="zenmux_to_exact_free_openrouter_pre_response_v1",
+                             temporary_fallback_candidate_count=3,
+                             temporary_fallback_attempt_count=3,
+                             temporary_fallback_attempted_models=SECRET,
+                             temporary_fallback_selected_model=SECRET,
+                             temporary_fallback_last_http_status=True,
+                             temporary_fallback_outcome=SECRET))
+            bad = self.summary(run_id="run-a")["observations"][0]
+            self.assertIsNone(bad["temporary_attempt_count"])
+            self.assertIsNone(bad["temporary_fallback_candidate_count"])
+            self.assertIsNone(bad["temporary_fallback_attempt_count"])
+            self.assertEqual(bad["temporary_fallback_attempted_models"], [])
+            self.assertIsNone(bad["temporary_fallback_selected_model"])
+            self.assertIsNone(bad["temporary_fallback_last_http_status"])
+            self.assertIsNone(bad["temporary_fallback_outcome"])
+            self.assertNotIn(SECRET, json.dumps(bad))
+
+            self.write(event(alias=route, fcc_model=fcc_model,
+                             catalog_id=temporary_model_policy.ZENMUX_MODEL,
+                             temporary_attempt_count=1,
+                             temporary_fallback_policy="zenmux_to_exact_free_openrouter_pre_response_v1",
+                             temporary_fallback_candidate_count=2,
+                             temporary_fallback_attempt_count=0,
+                             temporary_fallback_attempted_models="",
+                             temporary_fallback_outcome="primary_response_headers"))
+            primary = self.summary(run_id="run-a")["observations"][0]
+            self.assertEqual(primary["temporary_fallback_attempt_count"], 0)
+            self.assertEqual(primary["temporary_fallback_outcome"], "primary_response_headers")
+
+            self.write(event(alias=route, fcc_model=fcc_model,
+                             catalog_id=temporary_model_policy.ZENMUX_MODEL,
+                             temporary_attempt_count=3,
+                             temporary_fallback_policy="zenmux_to_exact_free_openrouter_pre_response_v1",
+                             temporary_fallback_candidate_count=1,
+                             temporary_fallback_attempt_count=2,
+                             temporary_fallback_attempted_models=first + "," + second,
+                             temporary_fallback_outcome="retrying_after_connect_error"))
+            inconsistent = self.summary(run_id="run-a")["observations"][0]
+            self.assertEqual(inconsistent["temporary_fallback_candidate_count"], 1)
+            self.assertIsNone(inconsistent["temporary_fallback_attempt_count"])
+            self.assertEqual(inconsistent["temporary_fallback_attempted_models"], [])
+
+        with patch.object(health, "_routes", return_value=(selectors, models)):
+            self.write(event(alias=route, fcc_model=fcc_model,
+                             catalog_id=temporary_model_policy.ZENMUX_MODEL,
+                             temporary_attempt_count=2))
+            non_zenmux = self.summary(run_id="run-a")["observations"][0]
+            self.assertIsNone(non_zenmux["temporary_attempt_count"])
 
     def test_http_200_without_terminal_is_not_complete(self):
         for change in ({"response_state": "headers_only", "response_terminal_observed": False},
