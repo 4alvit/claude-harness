@@ -236,6 +236,10 @@ def _write(path, value):
 
 def active(lease, *, now=None):
     now = time.time() if now is None else now
+    # Lease timestamps are serialized to microseconds. Normalize the comparison
+    # clock through the same representation so rounding a creation timestamp up
+    # by a fraction of a microsecond cannot make a brand-new lease look future.
+    now = _timestamp(_stamp(now))
     return lease["enabled"] and _timestamp(lease["created_at"]) <= now < _timestamp(lease["expires_at"]) - CUTOFF_MARGIN_SECONDS
 
 
