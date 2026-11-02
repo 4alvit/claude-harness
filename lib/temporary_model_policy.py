@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import datetime as dt
+from decimal import Decimal, InvalidOperation
 import fcntl
 import hashlib
 import importlib
@@ -30,12 +31,17 @@ OLLAMA_EXPIRES = "2026-10-22T23:59:00Z"
 OLLAMA_CATALOG = "https://ollama.com/api/tags"
 OLLAMA_REASONING_SOURCE = "https://platform.minimax.io/docs/api-reference/text-openai-api"
 OPENROUTER_SOURCE = "https://openrouter.ai/api/v1/models"
+ZENMUX_MODEL = "deepseek/deepseek-v4.1-flash"
+ZENMUX_SOURCE = "https://zenmux.ai/deepseek/deepseek-v4.1-flash"
+ZENMUX_MAX_LEASE_SECONDS = 6 * 86400
 CUTOFF_MARGIN_SECONDS = 60
 MAX_CONFIG_BYTES = 128 * 1024
 MAX_LEASES = 32
+MAX_ZENMUX_FREE_FALLBACKS = 2
 CAPACITY_PRESETS = {"conservative": (65536, 4096, 30), "reasoning": (131072, 8192, 90)}
 LEASE_FIELDS = {"lease_id", "registration_nonce", "provider", "model_id", "created_at", "expires_at", "enabled",
                 "profiles", "priority", "context_length", "max_completion_tokens", "source_url"}
+ZENMUX_BILLING_FIELDS = {"provider_credit_limit_usd", "provider_credit_limit_confirmed"}
 
 
 class TemporaryModelError(ValueError):
@@ -102,7 +108,10 @@ def lease_id(value):
 
 
 def _validate_lease(value):
-    if not isinstance(value, dict) or set(value) != LEASE_FIELDS:
+    if not isinstance(value, dict):
+        raise TemporaryModelError("Invalid temporary-model lease fields")
+    expected_fields = LEASE_FIELDS | (ZENMUX_BILLING_FIELDS if value.get("provider") == "zenmux" else set())
+    if set(value) != expected_fields:
         raise TemporaryModelError("Invalid temporary-model lease fields")
     if not isinstance(value["lease_id"], str) or not re.fullmatch(r"[0-9a-f]{32}", value["lease_id"]):
         raise TemporaryModelError("Invalid temporary-model lease ID")
@@ -117,13 +126,25 @@ def _validate_lease(value):
         if (value["model_id"] != OLLAMA_MODEL or end > _timestamp(OLLAMA_EXPIRES)
                 or value["source_url"] != OLLAMA_SOURCE):
             raise TemporaryModelError("Ollama lease must match the reviewed model, source and promotion deadline")
+    elif value["provider"] == "zenmux":
+        credit_limit = value.get("provider_credit_limit_usd")
+        try:
+            parsed_credit_limit = Decimal(credit_limit) if isinstance(credit_limit, str) else None
+        except InvalidOperation:
+            parsed_credit_limit = None
+        if (value["model_id"] != ZENMUX_MODEL or value["source_url"] != ZENMUX_SOURCE
+                or end - start > ZENMUX_MAX_LEASE_SECONDS
+                or parsed_credit_limit is None or not parsed_credit_limit.is_finite() or parsed_credit_limit < 0
+                or type(value.get("provider_credit_limit_confirmed")) is not bool
+                or value["provider_credit_limit_confirmed"] is not True):
+            raise TemporaryModelError("ZenMux lease needs the reviewed model, six-day window, and confirmed per-key Credit Limit")
     elif value["provider"] == "open_router":
         if (not isinstance(value["model_id"], str)
                 or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.:/-]{1,160}", value["model_id"])
                 or value["model_id"] == "openrouter/free" or value["source_url"] != OPENROUTER_SOURCE):
             raise TemporaryModelError("OpenRouter offers require one explicit model ID, not a model router")
     else:
-        raise TemporaryModelError("Only reviewed Ollama Cloud and explicit free OpenRouter offers are supported")
+        raise TemporaryModelError("Only reviewed Ollama Cloud, ZenMux and explicit free OpenRouter offers are supported")
     model_policy = importlib.import_module(".model_policy", __package__) if __package__ else importlib.import_module("model_policy")
     profiles = value["profiles"]
     if (not isinstance(profiles, list) or not profiles or any(not isinstance(item, str) for item in profiles)
@@ -355,7 +376,8 @@ def openrouter_row(model_id, *, require_image=False):
     return row, snapshot
 
 
-def _enable(provider, model_id, expires_at, profiles, priority, path, *, capacity="conservative"):
+def _enable(provider, model_id, expires_at, profiles, priority, path, *, capacity="conservative",
+            provider_credit_limit_usd=None, confirm_provider_credit_limit=False):
     if not isinstance(capacity, str) or capacity not in CAPACITY_PRESETS or (capacity != "conservative" and provider != "ollama_cloud"):
         raise TemporaryModelError("Unsupported temporary-model capacity preset")
     context_length, max_completion_tokens, _timeout = CAPACITY_PRESETS[capacity]
@@ -364,14 +386,28 @@ def _enable(provider, model_id, expires_at, profiles, priority, path, *, capacit
              "created_at": _stamp(now), "expires_at": expires_at, "enabled": True,
              "profiles": sorted(profiles) if isinstance(profiles, list) else profiles, "priority": priority,
              "context_length": context_length, "max_completion_tokens": max_completion_tokens,
-             "source_url": OLLAMA_SOURCE if provider == "ollama_cloud" else OPENROUTER_SOURCE}
+             "source_url": (OLLAMA_SOURCE if provider == "ollama_cloud" else
+                            ZENMUX_SOURCE if provider == "zenmux" else OPENROUTER_SOURCE)}
+    if provider == "zenmux":
+        if not isinstance(provider_credit_limit_usd, str):
+            raise TemporaryModelError("ZenMux requires an explicit provider per-key Credit Limit")
+        try:
+            credit_limit = Decimal(provider_credit_limit_usd)
+        except InvalidOperation:
+            raise TemporaryModelError("ZenMux Credit Limit must be a finite nonnegative USD amount") from None
+        if not credit_limit.is_finite() or credit_limit < 0 or type(confirm_provider_credit_limit) is not bool or not confirm_provider_credit_limit:
+            raise TemporaryModelError("Confirm the configured ZenMux per-key Credit Limit before enabling the route")
+        value["provider_credit_limit_usd"] = format(credit_limit, "f")
+        value["provider_credit_limit_confirmed"] = True
+    elif provider_credit_limit_usd is not None or confirm_provider_credit_limit:
+        raise TemporaryModelError("Provider credit-limit confirmation applies only to ZenMux")
     value["lease_id"] = lease_id(value)
     _validate_lease(value)
     if not active(value, now=now):
         raise TemporaryModelError("No usable promotion window remains")
     if provider == "ollama_cloud":
         validate_ollama_capacity(ollama_catalog(), value)
-    else:
+    elif provider == "open_router":
         model_policy = importlib.import_module(".model_policy", __package__) if __package__ else importlib.import_module("model_policy")
         openrouter_row(model_id, require_image=bool(set(profiles) & model_policy.IMAGE_PROFILES))
     if not active(value):
@@ -393,6 +429,82 @@ def enable_ollama(profiles, *, priority=100, path=None, capacity_preset="conserv
 
 def enable_openrouter(model_id, expires_at, profiles, *, priority=100, path=None):
     return _enable("open_router", model_id, expires_at, profiles, priority, path)
+
+
+def enable_zenmux(profiles, expires_at, *, provider_credit_limit_usd,
+                  confirm_provider_credit_limit=False, priority=100, path=None):
+    """Enable the reviewed DeepSeek offer after an operator confirms the key cap."""
+    return _enable("zenmux", ZENMUX_MODEL, expires_at, profiles, priority, path,
+                   provider_credit_limit_usd=provider_credit_limit_usd,
+                   confirm_provider_credit_limit=confirm_provider_credit_limit)
+
+
+def automatic_zenmux_free_fallback_plan(selection, *, require_image, input_token_estimate,
+                                        output_tokens, continued, rotation_key,
+                                        max_fallbacks=MAX_ZENMUX_FREE_FALLBACKS):
+    """Plan at most two exact-zero-price OpenRouter routes for a ZenMux request.
+
+    This reads only the existing model catalog cache. It performs no inference
+    and returns no fallback routes when that cache is missing, stale or changed.
+    The transport rechecks each candidate's price and capabilities immediately
+    before dispatch.
+    """
+    runtime = selection.get("temporary_runtime", {}) if isinstance(selection, dict) else {}
+    if runtime.get("provider") != "zenmux" or runtime.get("model_id") != ZENMUX_MODEL:
+        return {"enabled": False, "reason": "route_not_reviewed_zenmux", "primary_model": None,
+                "fallback_models": [], "attempt_limit": 1, "catalog_sha256": None,
+                "require_image": require_image if type(require_image) is bool else False}
+    if (type(require_image) is not bool or type(input_token_estimate) is not int
+            or input_token_estimate < 0 or type(output_tokens) is not int or output_tokens <= 0
+            or type(continued) is not bool or not isinstance(rotation_key, str)
+            or len(rotation_key) > 256 or type(max_fallbacks) is not int
+            or not 0 <= max_fallbacks <= MAX_ZENMUX_FREE_FALLBACKS):
+        raise TemporaryModelError("Invalid ZenMux free-fallback request")
+    model_policy = importlib.import_module(".model_policy", __package__) if __package__ else importlib.import_module("model_policy")
+    try:
+        # Fail closed for fallbacks rather than adding an unbounded metadata
+        # network wait to each ZenMux inference request.
+        snapshot = model_policy._cached_catalog(model_policy.DEFAULT_CACHE)
+        age = model_policy._snapshot_age(snapshot, time.time())
+    except (model_policy.ModelPolicyError, OSError, TypeError, ValueError):
+        snapshot, age = None, None
+    if (not isinstance(snapshot, dict) or age is None or age > model_policy.MAX_CATALOG_AGE
+            or not isinstance(snapshot.get("sha256"), str)):
+        return {"enabled": False, "reason": "fresh_free_catalog_unavailable",
+                "primary_model": ZENMUX_MODEL, "fallback_models": [], "attempt_limit": 1,
+                "catalog_sha256": None, "require_image": require_image}
+    try:
+        candidates = model_policy._auto_free_candidates(
+            snapshot, require_image=require_image, input_token_estimate=input_token_estimate,
+            output_tokens=output_tokens, continued=continued)
+    except (model_policy.ModelPolicyError, TypeError, ValueError):
+        candidates = []
+    by_namespace = {}
+    for row in candidates:
+        model_id = row.get("id") if isinstance(row, dict) else None
+        if model_policy.is_exact_free_model_id(model_id):
+            by_namespace.setdefault(model_id.split("/", 1)[0], []).append(model_id)
+    digest = hashlib.sha256((rotation_key + "\0" + snapshot["sha256"]).encode()).digest()
+    namespaces = sorted(by_namespace, key=lambda namespace: hashlib.sha256(digest + namespace.encode()).digest())
+    for namespace in namespaces:
+        by_namespace[namespace].sort(key=lambda model_id: hashlib.sha256(digest + model_id.encode()).digest())
+    ordered = []
+    depth = 0
+    while True:
+        added = False
+        for namespace in namespaces:
+            if depth < len(by_namespace[namespace]):
+                ordered.append(by_namespace[namespace][depth])
+                added = True
+        if not added:
+            break
+        depth += 1
+    chosen = ordered[:max_fallbacks]
+    return {"enabled": bool(chosen),
+            "reason": "eligible_exact_free_models" if chosen else "no_eligible_exact_free_models",
+            "primary_model": ZENMUX_MODEL, "fallback_models": chosen,
+            "attempt_limit": 1 + len(chosen), "catalog_sha256": snapshot["sha256"],
+            "require_image": require_image}
 
 
 def disable(lease_id, *, path=None):

@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1000" role="img" aria-labelledby="title desc">
+  <title id="title">ZenMux temporary route and failover policy</title>
+  <desc id="desc">FCC sends a temporary request to ZenMux DeepSeek V4.1 Flash. A bounded exact-free OpenRouter fallback is permitted only after a known connection failure or a selected non-success HTTP status. A successful response or ambiguous timeout stops retries. The six-day lease does not cap provider spending; set a ZenMux per-key credit limit and verify token pack expiry before activation.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0b1224"/><stop offset="1" stop-color="#1a2850"/></linearGradient>
+    <linearGradient id="mint" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#33e2b5"/><stop offset="1" stop-color="#449cff"/></linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffdf72"/><stop offset="1" stop-color="#ff925c"/></linearGradient>
+    <linearGradient id="rose" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ff718e"/><stop offset="1" stop-color="#c66aff"/></linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#020511" flood-opacity=".45"/></filter>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#93abd9"/></marker>
+    <style>
+      text{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;fill:#f4f7ff}
+      .kicker{font-size:15px;font-weight:800;letter-spacing:1.8px}.title{font-size:36px;font-weight:820}.h{font-size:24px;font-weight:760}.body{font-size:18px}.small{font-size:16px}.muted{fill:#b5c3df}.green{fill:#8bf0d5}.gold{fill:#ffe08a}.rose{fill:#ff9db4}.arrow{stroke:#93abd9;stroke-width:3;fill:none;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect width="1440" height="1000" rx="34" fill="url(#bg)"/>
+  <circle cx="1300" cy="60" r="180" fill="#4c61bb" opacity=".13"/>
+  <circle cx="80" cy="890" r="210" fill="#22cfaa" opacity=".07"/>
+  <text x="64" y="64" class="kicker green">FCC · TEMPORARY ROUTE</text>
+  <text x="64" y="112" class="title">ZenMux first. Retry only before a successful reply.</text>
+  <text x="64" y="148" class="body muted">Six-day maximum lease · 60-second stop margin · exact-free fallback · no task replay</text>
+
+  <g filter="url(#shadow)">
+    <rect x="64" y="194" width="330" height="178" rx="22" fill="#202e53" stroke="#5873af" stroke-width="2"/>
+    <rect x="64" y="194" width="330" height="9" rx="5" fill="url(#mint)"/>
+    <text x="92" y="239" class="kicker green">1 · REQUEST</text>
+    <text x="92" y="280" class="h">FCC task request</text>
+    <text x="92" y="315" class="body muted">Temporary route wins for</text>
+    <text x="92" y="342" class="body muted">configured FCC profiles</text>
+
+    <rect x="460" y="194" width="410" height="178" rx="22" fill="#1d3b54" stroke="#27c5a0" stroke-width="2"/>
+    <rect x="460" y="194" width="410" height="9" rx="5" fill="url(#mint)"/>
+    <text x="488" y="239" class="kicker green">2 · PRIMARY</text>
+    <text x="488" y="280" class="h">ZenMux · DeepSeek V4.1 Flash</text>
+    <text x="488" y="315" class="body muted">deepseek/deepseek-v4.1-flash</text>
+    <text x="488" y="342" class="small muted">Harness ceiling: 65K input / 4K output</text>
+
+    <rect x="936" y="194" width="440" height="178" rx="22" fill="#493d35" stroke="#d69d42" stroke-width="2"/>
+    <rect x="936" y="194" width="440" height="9" rx="5" fill="url(#gold)"/>
+    <text x="964" y="239" class="kicker gold">3 · OPTIONAL FALLBACK</text>
+    <text x="964" y="280" class="h">Up to 2 exact-free routes</text>
+    <text x="964" y="315" class="body muted">OpenRouter · fresh price/capability check</text>
+    <text x="964" y="342" class="small muted">$0 routing ceiling · provider fallback off</text>
+  </g>
+  <path d="M394 283H448" class="arrow"/><path d="M870 283H924" class="arrow"/>
+  <text x="872" y="262" class="small muted">eligible failure only</text>
+
+  <rect x="64" y="414" width="640" height="202" rx="22" fill="#1c3451" stroke="#35b894" stroke-width="2"/>
+  <text x="96" y="458" class="kicker green">FALLBACK MAY START</text>
+  <text x="96" y="496" class="h">Known connection failure</text>
+  <text x="96" y="530" class="body muted">Only before a response is received.</text>
+  <text x="96" y="564" class="small muted">Or selected HTTP errors: 401 · 402 · 403 · 404 · 408 · 429 ·</text>
+  <text x="96" y="589" class="small muted">500 · 502 · 503 · 504 · 529</text>
+
+  <rect x="736" y="414" width="640" height="202" rx="22" fill="#392e51" stroke="#b96adb" stroke-width="2"/>
+  <text x="768" y="458" class="kicker rose">STOP · NO AUTOMATIC REPLAY</text>
+  <text x="768" y="496" class="h">A 2xx reply or ambiguous timeout</text>
+  <text x="768" y="530" class="body muted">Once success headers arrive, partial output stays with that run.</text>
+  <text x="768" y="564" class="small muted">Header timeout, cleanup uncertainty, unsupported request field,</text>
+  <text x="768" y="589" class="small muted">tool failure, failed test or incomplete task also stop here.</text>
+
+  <rect x="64" y="658" width="850" height="252" rx="22" fill="#1c2947" stroke="#42537b" stroke-width="2"/>
+  <text x="96" y="702" class="kicker" fill="#c9d5f4">LEASE WINDOW · OPERATOR-SUPPLIED UTC EXPIRY</text>
+  <line x1="148" y1="770" x2="826" y2="770" stroke="#667da9" stroke-width="5" stroke-linecap="round"/>
+  <line x1="767" y1="770" x2="826" y2="770" stroke="#ff728d" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="148" cy="770" r="13" fill="#36d7b2"/><circle cx="767" cy="770" r="13" fill="#ffd669"/><circle cx="826" cy="770" r="13" fill="#ff728d"/>
+  <text x="116" y="815" class="small green">enable</text>
+  <text x="650" y="815" class="small gold">stop new requests 60s early</text>
+  <text x="794" y="844" text-anchor="end" class="small rose">lease expiry</text>
+  <text x="96" y="858" class="small muted">Maximum duration is six days. Verify Gift Center expiry separately.</text>
+  <text x="96" y="884" class="small muted">After expiry, new tasks return to the configured baseline.</text>
+
+  <rect x="946" y="658" width="430" height="252" rx="22" fill="#3b302e" stroke="#e2a94e" stroke-width="2"/>
+  <text x="978" y="702" class="kicker gold">BILLING GUARD · REQUIRED</text>
+  <text x="978" y="744" class="h">Lease time is not a spend cap</text>
+  <text x="978" y="780" class="small muted">Token packs can fall through to PAYG</text>
+  <text x="978" y="805" class="small muted">when an entire request no longer fits.</text>
+  <text x="978" y="845" class="small muted">Set a per-key Credit Limit and check</text>
+  <text x="978" y="870" class="small muted">remaining tokens before activation.</text>
+  <text x="64" y="960" class="small muted">No lease is enabled by this release. Native Claude bypasses FCC routing.</text>
+</svg>

@@ -183,12 +183,19 @@ def _select_temporary(model_name, profile, *, offline, needs_image):
             if lease["provider"] == "ollama_cloud":
                 catalog = temporary.ollama_catalog()
                 temporary.validate_ollama_capacity(catalog, lease)
-            else:
+            elif lease["provider"] == "open_router":
                 row, snapshot = temporary.openrouter_row(lease["model_id"], require_image=needs_image)
                 inputs, parameters, pricing = row["architecture"]["input_modalities"], row["supported_parameters"], row["pricing"]
                 catalog = {"source": temporary.OPENROUTER_SOURCE, "fetched_at": snapshot["fetched_at"],
                            "age_seconds": _snapshot_age(snapshot, time.time()), "fresh": True, "pricing_verified": True,
                            "sha256": snapshot.get("sha256")}
+            elif lease["provider"] == "zenmux":
+                # The slug and API contract are pinned to the reviewed ZenMux
+                # model page. We deliberately do not claim a live account or
+                # provider-availability check here.
+                catalog = {"source": temporary.ZENMUX_SOURCE, "fetched_at": None,
+                           "age_seconds": None, "fresh": False, "pricing_verified": False,
+                           "capability_evidence": "official_model_page"}
             # A slow catalog request must not extend the offer window.
             lease = temporary.find(model_name)
         return {"alias": temporary.selector(lease), "catalog_id": lease["model_id"],
@@ -803,7 +810,11 @@ def record_health(event: dict, *, path: Path | None = None) -> None:
                     "gateway_retry_after_observed_at", "gateway_route_metadata", "gateway_retry_blocked", "gateway_transport_status"})
     allowed.update({"temporary_attempt_count", "temporary_dispatch_observed", "temporary_http_status",
                     "temporary_transport_status", "temporary_lease_id", "temporary_reasoning_policy_version",
-                    "temporary_requested_reasoning_effort", "temporary_wire_reasoning_effort"})
+                    "temporary_requested_reasoning_effort", "temporary_wire_reasoning_effort",
+                    "temporary_fallback_attempt_count", "temporary_fallback_attempted_models",
+                    "temporary_fallback_selected_model", "temporary_fallback_last_http_status",
+                    "temporary_fallback_candidate_count", "temporary_fallback_policy",
+                    "temporary_fallback_outcome"})
     allowed.update({"free_failover_policy", "free_failover_primary_model", "free_failover_eligible_count",
                     "free_failover_candidate_count", "free_failover_attempt_count",
                     "free_failover_cooldown_skipped_count",

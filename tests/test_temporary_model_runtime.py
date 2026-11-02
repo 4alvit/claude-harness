@@ -22,7 +22,7 @@ from free_claude_code.config.settings import Settings
 class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
     setUp = policy_tests.TemporaryPolicyTests.setUp
     async def exercise(self, *, status=200, provider='ollama_cloud', request_fields=None, return_reasoning=False,
-                       capacity_preset='conservative', streaming_transport=False):
+                       capacity_preset='conservative', streaming_transport=False, zenmux_fallback=False):
         if provider == 'open_router':
             row = {'id': 'test/promotional:free', 'pricing': {'prompt': '0', 'completion': '0'},
                    'architecture': {'input_modalities': ['text', 'image'], 'output_modalities': ['text']},
@@ -32,6 +32,20 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
                         'fetched_at': '2026-10-20T00:00:00+00:00', 'data': [row]}
             refresh = self.enterContext(patch.object(model_policy, 'load_catalog', return_value=snapshot))
             created = policy.enable_openrouter(row['id'], '2026-10-21T00:00:00Z', ['workspace'])
+        elif provider == 'zenmux':
+            created = policy.enable_zenmux(['workspace'], '2026-10-26T00:00:00Z',
+                                           provider_credit_limit_usd='0.00',
+                                           confirm_provider_credit_limit=True)
+            rows = ([{'id': 'test/fallback-a:free', 'pricing': {'prompt': '0', 'completion': '0', 'request': '0', 'image': '0'},
+                      'architecture': {'input_modalities': ['text', 'image'], 'output_modalities': ['text']},
+                      'supported_parameters': ['tools', 'tool_choice'], 'context_length': 65536,
+                      'top_provider': {'context_length': 65536, 'max_completion_tokens': 4096}}]
+                    if zenmux_fallback else [])
+            snapshot = {'schema_version': 1, 'source': model_policy.CATALOG_URL,
+                        'fetched_at': '2026-10-20T00:00:00+00:00', 'sha256': 'b' * 64, 'data': rows}
+            self.enterContext(patch.object(model_policy, '_cached_catalog', return_value=snapshot))
+            if zenmux_fallback:
+                self.enterContext(patch.object(model_policy, 'load_catalog', return_value=snapshot))
         else:
             created = policy.enable_ollama(['workspace'], capacity_preset=capacity_preset)
         lease = policy.find(created['selector'])
@@ -39,10 +53,14 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
         seen = []
         async def upstream(request):
             seen.append(request)
-            if status != 200:
-                return httpx2.Response(status, headers={'retry-after': '86400'}, content=b'private upstream error')
+            is_zenmux_primary = str(request.url) == runtime.BASE_URLS['zenmux'] + '/chat/completions'
+            response_status = (429 if zenmux_fallback and is_zenmux_primary else
+                               200 if zenmux_fallback else status)
+            if response_status != 200:
+                return httpx2.Response(response_status, headers={'retry-after': '86400'}, content=b'private upstream error')
+            sent_model = json.loads(request.content).get('model', lease['model_id'])
             chunk = {'id': 'synthetic-completion', 'object': 'chat.completion.chunk', 'created': 1,
-                     'model': lease['model_id'], 'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': 'READY'}, 'finish_reason': None}]}
+                     'model': sent_model, 'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': 'READY'}, 'finish_reason': None}]}
             end = {**chunk, 'choices': [{'index': 0, 'delta': {}, 'finish_reason': 'stop'}]}
             chunks = [chunk, end]
             if return_reasoning:
@@ -58,9 +76,13 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 return httpx2.Response(200, headers={'content-type': 'text/event-stream'}, stream=Stream())
             return httpx2.Response(200, headers={'content-type': 'text/event-stream'}, content=body.encode())
         original = runtime.TemporaryTransport
-        def transport(current):
-            return original(current, transport=httpx2.MockTransport(upstream))
+        self.observed_fallback_keys = []
+        def transport(current, **options):
+            self.observed_fallback_keys.append(options.get('fallback_api_key'))
+            return original(current, transport_factory=lambda: httpx2.MockTransport(upstream),
+                            fallback_api_key=options.get('fallback_api_key'))
         settings = harness_settings(Settings.model_validate({'OLLAMA_API_KEY': ['synthetic-cloud-key'], 'OPENROUTER_API_KEY': ['synthetic-router-key'],
+             'ZENMUX_API_KEY': ['synthetic-zenmux-key'],
              'PROXY_AUTH_ENABLED': True, 'ANTHROPIC_AUTH_TOKEN': 'freecc', 'MESSAGING_PLATFORM': 'none'}))
         settings = runtime.augment_settings(settings, [lease])
         self.assertIsNone(settings.model_fallbacks)
@@ -76,22 +98,35 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
                         'x-harness-run-id': 'temporary-runtime-test'}, json={
                         'model': 'haiku', 'max_tokens': 128, 'messages': [{'role': 'user', 'content': 'Reply READY'}],
                         **(request_fields or {})}), timeout=5)
-        self.assertEqual(len(seen), 1, response.text)
+        health_record = json.loads((self.path.parent / 'health.jsonl').read_text().splitlines()[-1])
+        self.assertEqual(len(seen), 2 if zenmux_fallback else 1,
+                         response.text + "\n" + json.dumps(health_record, sort_keys=True))
         self.assertEqual(str(seen[0].url), runtime.BASE_URLS[provider] + '/chat/completions')
-        credential = 'synthetic-router-key' if provider == 'open_router' else 'synthetic-cloud-key'
+        credential = {'open_router': 'synthetic-router-key', 'ollama_cloud': 'synthetic-cloud-key',
+                      'zenmux': 'synthetic-zenmux-key'}[provider]
         self.assertEqual(seen[0].headers['authorization'], 'Bearer ' + credential)
         sent = json.loads(seen[0].content)
         self.assertEqual(sent['model'], lease['model_id'])
+        if zenmux_fallback:
+            fallback = json.loads(seen[1].content)
+            self.assertEqual(str(seen[1].url), runtime.BASE_URLS['open_router'] + '/chat/completions')
+            self.assertEqual(fallback['model'], 'test/fallback-a:free')
+            self.assertEqual(fallback['max_tokens'], 128)
+            self.assertEqual(fallback['provider'], runtime.OPENROUTER_ROUTING)
+            self.assertEqual(seen[1].headers['authorization'], 'Bearer synthetic-router-key')
         if provider == 'open_router':
             self.assertEqual(sent['provider'], runtime.OPENROUTER_ROUTING)
             self.assertGreaterEqual(refresh.call_count, 3)
             self.assertTrue(all(call.kwargs == {'refresh': True} for call in refresh.call_args_list))
-        else:
+        elif provider == 'ollama_cloud':
             self.assertNotIn('provider', sent)
             self.assertEqual(sent['reasoning_effort'], 'low')
+        else:
+            self.assertNotIn('provider', sent)
+            self.assertNotIn('reasoning_effort', sent)
         self.last_sent = sent
-        record = json.loads((self.path.parent / 'health.jsonl').read_text().splitlines()[-1])
-        self.assertEqual(record['temporary_attempt_count'], 1)
+        record = health_record
+        self.assertEqual(record['temporary_attempt_count'], 2 if zenmux_fallback else 1)
         self.assertTrue(record['temporary_dispatch_observed'])
         self.assertEqual(record['temporary_http_status'], status)
         if provider == 'ollama_cloud':
@@ -110,6 +145,257 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn('READY', response.text)
         self.assertNotIn('reasoning_effort', self.last_sent)
+
+    async def test_actual_fcc_uses_zenmux_model_profile_and_secret_without_persisting_it(self):
+        response = await self.exercise(provider='zenmux')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn('READY', response.text)
+        self.assertEqual(self.last_sent['model'], policy.ZENMUX_MODEL)
+        self.assertEqual(self.last_sent['max_completion_tokens'], 128)
+        self.assertEqual(self.observed_fallback_keys, ['synthetic-router-key'])
+        self.assertNotIn('synthetic-zenmux-key', self.path.read_text())
+
+    async def test_actual_fcc_zenmux_fallback_reprojects_captured_messages_request(self):
+        response = await self.exercise(provider='zenmux', status=429, zenmux_fallback=True)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn('READY', response.text)
+        self.assertEqual(self.last_sent['max_completion_tokens'], 128)
+
+    async def _direct_zenmux_transport(self, primary_status, free_statuses, *, primary_body=b'primary-error'):
+        created = policy.enable_zenmux(['workspace'], '2026-10-26T00:00:00Z',
+                                       provider_credit_limit_usd='0.00',
+                                       confirm_provider_credit_limit=True)
+        lease = policy.find(created['selector'])
+        models = ['fallback-a/model:free', 'fallback-b/model:free']
+        plan = {'enabled': True, 'reason': 'eligible_exact_free_models',
+                'primary_model': policy.ZENMUX_MODEL, 'fallback_models': models,
+                'attempt_limit': 3, 'catalog_sha256': 'c' * 64,
+                'require_image': False, 'run_id': 'temporary-fallback-test'}
+        rows = [{'id': model_id, 'pricing': {'prompt': '0', 'completion': '0', 'image': '0', 'request': '0'},
+                 'architecture': {'input_modalities': ['text', 'image'], 'output_modalities': ['text']},
+                 'supported_parameters': ['tools', 'tool_choice', 'reasoning'],
+                 'reasoning': {'supported_efforts': ['none', 'low', 'medium', 'high', 'max']},
+                 'context_length': 65536,
+                 'top_provider': {'context_length': 65536, 'max_completion_tokens': 4096}}
+                for model_id in models]
+        snapshot = {'schema_version': 1, 'source': model_policy.CATALOG_URL,
+                    'fetched_at': policy._stamp(), 'sha256': 'd' * 64, 'data': rows}
+        self.enterContext(patch.object(model_policy, 'load_catalog', return_value=snapshot))
+        seen = []
+        statuses = [primary_status, *free_statuses]
+        async def upstream(request):
+            seen.append(request)
+            status = statuses[len(seen) - 1]
+            if status == 'connect_error':
+                raise httpx2.ConnectError('synthetic connection refused')
+            if status == 'header_timeout':
+                raise httpx2.ReadTimeout('synthetic ambiguous response-header timeout')
+            content = primary_body if len(seen) == 1 else b'free-route-response'
+            return httpx2.Response(status, content=content)
+        transport = runtime.TemporaryTransport(
+            lease, fallback_api_key='synthetic-openrouter-key',
+            transport_factory=lambda: httpx2.MockTransport(upstream))
+        selection = {'temporary_runtime': policy.binding(lease)}
+        from free_claude_code.core.anthropic.models import MessagesRequest
+        from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
+        source_request = MessagesRequest.model_validate({
+            'model': 'haiku', 'max_tokens': 128,
+            'messages': [{'role': 'user', 'content': 'synthetic'}],
+            'tools': [{'name': 'read_file', 'description': 'Read a file',
+                       'input_schema': {'type': 'object', 'properties': {'path': {'type': 'string'}}}}],
+            'tool_choice': {'type': 'tool', 'name': 'read_file'}})
+        reasoning = ReasoningPolicy.on(effort=ReasoningEffort.MAX)
+        return transport, selection, plan, seen, source_request, reasoning
+
+    async def test_zenmux_429_falls_back_to_bounded_exact_free_openrouter_and_records_selection(self):
+        transport, selection, plan, seen, source_request, reasoning = await self._direct_zenmux_transport(429, [503, 200])
+        try:
+            with runtime.request_scope(selection, fallback_plan=plan,
+                                       fallback_source_request=source_request,
+                                       fallback_reasoning=reasoning) as metrics:
+                response = await transport.handle_async_request(httpx2.Request(
+                    'POST', runtime.BASE_URLS['zenmux'] + '/chat/completions',
+                    headers={'Authorization': 'Bearer synthetic-zenmux-key', 'Accept': 'application/json'},
+                    json={'model': policy.ZENMUX_MODEL, 'max_tokens': 128,
+                          'messages': [{'role': 'user', 'content': 'synthetic'}]}))
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(await response.aread(), b'free-route-response')
+                await response.aclose()
+                self.assertEqual(metrics['temporary_attempt_count'], 3)
+                self.assertEqual(metrics['temporary_fallback_attempt_count'], 2)
+                self.assertEqual(metrics['temporary_fallback_attempted_models'], ','.join(plan['fallback_models']))
+                self.assertEqual(metrics['temporary_fallback_selected_model'], plan['fallback_models'][1])
+                self.assertEqual(metrics['temporary_fallback_last_http_status'], 200)
+                self.assertEqual(metrics['temporary_fallback_outcome'], 'exact_free_route_selected')
+            self.assertEqual(len(seen), 3)
+            self.assertEqual(str(seen[0].url), runtime.BASE_URLS['zenmux'] + '/chat/completions')
+            self.assertEqual(seen[0].headers['authorization'], 'Bearer synthetic-zenmux-key')
+            for request, model_id in zip(seen[1:], plan['fallback_models']):
+                self.assertEqual(str(request.url), runtime.BASE_URLS['open_router'] + '/chat/completions')
+                self.assertEqual(request.headers['authorization'], 'Bearer synthetic-openrouter-key')
+                body = json.loads(request.content)
+                self.assertEqual(body['model'], model_id)
+                self.assertEqual(body['provider'], runtime.OPENROUTER_ROUTING)
+                self.assertEqual(body['max_tokens'], 128)
+                self.assertNotIn('max_completion_tokens', body)
+                self.assertEqual(body['reasoning'], {'effort': 'max'})
+                self.assertEqual(body['tool_choice'], {'type': 'function', 'function': {'name': 'read_file'}})
+                self.assertEqual(body['tools'][0]['function']['name'], 'read_file')
+            self.assertEqual(len(seen), 1 + policy.MAX_ZENMUX_FREE_FALLBACKS)
+        finally:
+            await transport.aclose()
+
+    async def test_zenmux_bad_request_or_started_response_never_triggers_a_fallback(self):
+        for status, body in ((400, b'bad request'), (200, b'partial answer')):
+            with self.subTest(status=status):
+                transport, selection, plan, seen, source_request, reasoning = await self._direct_zenmux_transport(status, [200, 200], primary_body=body)
+                try:
+                    with runtime.request_scope(selection, fallback_plan=plan,
+                                               fallback_source_request=source_request,
+                                               fallback_reasoning=reasoning) as metrics:
+                        response = await transport.handle_async_request(httpx2.Request(
+                            'POST', runtime.BASE_URLS['zenmux'] + '/chat/completions',
+                            json={'model': policy.ZENMUX_MODEL, 'max_tokens': 32,
+                                  'messages': [{'role': 'user', 'content': 'synthetic'}]}))
+                        if status == 400:
+                            self.assertGreaterEqual(response.status_code, 400)
+                        else:
+                            self.assertEqual(response.status_code, 200)
+                            current = runtime._CURRENT.get()
+                            self.assertIsNone(current["fallback_source_request"])
+                            self.assertIsNone(current["fallback_reasoning"])
+                            self.assertEqual(await response.aread(), body)
+                            await response.aclose()
+                        self.assertEqual(metrics['temporary_fallback_attempt_count'], 0)
+                    self.assertEqual(len(seen), 1)
+                finally:
+                    await transport.aclose()
+
+    async def test_zenmux_connect_failure_can_fall_back_but_ambiguous_header_timeout_cannot(self):
+        for failure, expected_calls in (('connect_error', 2), ('header_timeout', 1)):
+            with self.subTest(failure=failure):
+                transport, selection, plan, seen, source_request, reasoning = await self._direct_zenmux_transport(
+                    failure, [200, 200])
+                try:
+                    with runtime.request_scope(selection, fallback_plan=plan,
+                                               fallback_source_request=source_request,
+                                               fallback_reasoning=reasoning) as metrics:
+                        response = await transport.handle_async_request(httpx2.Request(
+                            'POST', runtime.BASE_URLS['zenmux'] + '/chat/completions',
+                            json={'model': policy.ZENMUX_MODEL, 'max_tokens': 128,
+                                  'messages': [{'role': 'user', 'content': 'synthetic'}]}))
+                        if failure == 'connect_error':
+                            self.assertEqual(response.status_code, 200)
+                            self.assertEqual(await response.aread(), b'free-route-response')
+                            await response.aclose()
+                            self.assertEqual(metrics['temporary_fallback_outcome'], 'exact_free_route_selected')
+                        else:
+                            self.assertGreaterEqual(response.status_code, 400)
+                            self.assertEqual(metrics['temporary_fallback_attempt_count'], 0)
+                    self.assertEqual(len(seen), expected_calls)
+                finally:
+                    await transport.aclose()
+
+    async def test_zenmux_fallback_requires_typed_source_and_current_zero_price(self):
+        transport, selection, plan, seen, source_request, reasoning = await self._direct_zenmux_transport(429, [200, 200])
+        try:
+            with runtime.request_scope(selection, fallback_plan=plan) as metrics:
+                response = await transport.handle_async_request(httpx2.Request(
+                    'POST', runtime.BASE_URLS['zenmux'] + '/chat/completions',
+                    json={'model': policy.ZENMUX_MODEL, 'max_tokens': 128,
+                          'messages': [{'role': 'user', 'content': 'synthetic'}]}))
+                self.assertGreaterEqual(response.status_code, 400)
+                self.assertEqual(metrics['temporary_fallback_outcome'], 'typed_fcc_request_unavailable')
+            self.assertEqual(len(seen), 1)
+        finally:
+            await transport.aclose()
+
+    async def test_zenmux_primary_remains_available_when_openrouter_credential_is_missing(self):
+        transport, selection, plan, seen, source_request, reasoning = await self._direct_zenmux_transport(429, [200, 200])
+        transport.fallback_api_key = None
+        try:
+            with runtime.request_scope(selection, fallback_plan=plan,
+                                       fallback_source_request=source_request,
+                                       fallback_reasoning=reasoning) as metrics:
+                response = await transport.handle_async_request(httpx2.Request(
+                    'POST', runtime.BASE_URLS['zenmux'] + '/chat/completions',
+                    json={'model': policy.ZENMUX_MODEL, 'max_tokens': 128,
+                          'messages': [{'role': 'user', 'content': 'synthetic'}]}))
+                self.assertGreaterEqual(response.status_code, 400)
+                self.assertEqual(metrics['temporary_fallback_outcome'], 'openrouter_credential_unavailable')
+                self.assertEqual(metrics['temporary_fallback_attempt_count'], 0)
+            self.assertEqual(len(seen), 1)
+        finally:
+            await transport.aclose()
+
+        # Revalidation sees the current price, not just the cached plan.
+        transport, selection, plan, seen, source_request, reasoning = await self._direct_zenmux_transport(429, [200, 200])
+        try:
+            model_policy.load_catalog.return_value['data'][0]['pricing']['completion'] = '0.000001'
+            with runtime.request_scope(selection, fallback_plan=plan,
+                                       fallback_source_request=source_request,
+                                       fallback_reasoning=reasoning) as metrics:
+                response = await transport.handle_async_request(httpx2.Request(
+                    'POST', runtime.BASE_URLS['zenmux'] + '/chat/completions',
+                    json={'model': policy.ZENMUX_MODEL, 'max_tokens': 128,
+                          'messages': [{'role': 'user', 'content': 'synthetic'}]}))
+                self.assertGreaterEqual(response.status_code, 400)
+                self.assertEqual(metrics['temporary_fallback_attempt_count'], 0)
+                self.assertEqual(metrics['temporary_fallback_outcome'], 'catalog_or_lease_revalidation_failed')
+            self.assertEqual(len(seen), 1)
+        finally:
+            await transport.aclose()
+
+    async def test_zenmux_skips_free_model_without_reasoning_parameter(self):
+        transport, selection, plan, seen, source_request, reasoning = await self._direct_zenmux_transport(429, [200, 200])
+        try:
+            model_policy.load_catalog.return_value['data'][0]['supported_parameters'] = ['tools', 'tool_choice']
+            with runtime.request_scope(selection, fallback_plan=plan,
+                                       fallback_source_request=source_request,
+                                       fallback_reasoning=reasoning) as metrics:
+                response = await transport.handle_async_request(httpx2.Request(
+                    'POST', runtime.BASE_URLS['zenmux'] + '/chat/completions',
+                    json={'model': policy.ZENMUX_MODEL, 'max_tokens': 128,
+                          'messages': [{'role': 'user', 'content': 'synthetic'}]}))
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(await response.aread(), b'free-route-response')
+                await response.aclose()
+                self.assertEqual(metrics['temporary_fallback_selected_model'], plan['fallback_models'][1])
+                self.assertEqual(metrics['temporary_fallback_attempt_count'], 1)
+            self.assertEqual(len(seen), 2)
+        finally:
+            await transport.aclose()
+
+    async def test_openrouter_reprojection_preserves_image_and_checks_candidate_budget(self):
+        transport, selection, _plan, _seen, _sample, _reasoning = await self._direct_zenmux_transport(429, [200, 200])
+        try:
+            from free_claude_code.core.anthropic.models import MessagesRequest
+            from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
+            from test_context_budget import png
+            image_request = MessagesRequest.model_validate({
+                'model': 'haiku', 'max_tokens': 128,
+                'messages': [{'role': 'user', 'content': [
+                    {'type': 'text', 'text': 'Inspect this synthetic image'}, png()]}]})
+            row = model_policy.load_catalog.return_value['data'][0]
+            lease = policy.find('temporary:' + selection['temporary_runtime']['lease_id'])
+            body = runtime._project_openrouter_fallback(
+                {'fallback_source_request': image_request,
+                 'fallback_reasoning': ReasoningPolicy.on(effort=ReasoningEffort.LOW)},
+                row['id'], lease, row)
+            self.assertEqual(body['model'], row['id'])
+            self.assertEqual(body['max_tokens'], 128)
+            self.assertEqual(body['reasoning'], {'effort': 'low'})
+            self.assertEqual(body['messages'][0]['content'][1]['type'], 'image_url')
+            self.assertTrue(body['messages'][0]['content'][1]['image_url']['url'].startswith('data:image/png;base64,'))
+            too_small = {**row, 'context_length': 16,
+                         'top_provider': {'context_length': 16, 'max_completion_tokens': 16}}
+            with self.assertRaises(runtime._FallbackIneligible):
+                runtime._project_openrouter_fallback(
+                    {'fallback_source_request': image_request,
+                     'fallback_reasoning': ReasoningPolicy.on(effort=ReasoningEffort.LOW)},
+                    row['id'], lease, too_small)
+        finally:
+            await transport.aclose()
 
     async def test_actual_fcc_low_overrides_client_disabled_and_preserves_reasoning(self):
         response = await self.exercise(request_fields={'thinking': {'type': 'disabled'}}, return_reasoning=True)

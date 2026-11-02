@@ -18,6 +18,10 @@ See [native Claude](NATIVE_CLAUDE.md) and [local models](LOCAL_MODELS.md).
 price and expiry checks, baseline preservation and the differences between
 Ollama cloud, local inference and direct native Claude.
 
+The [ZenMux promotion](ZENMUX_PROMOTION.md) is a separately bounded FCC route
+with connection and selected-status failover to exact-free OpenRouter models.
+It does not copy provider keys into lease state or switch native Claude tasks.
+
 [Run liveness and bounded retry](RUN_LIVENESS.md) adds optional output watchdogs
 and a separate controller for one fresh read-only attempt. Local stream closure,
 remote completion and independent task acceptance remain different facts.

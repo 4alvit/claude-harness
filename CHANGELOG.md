@@ -12,6 +12,26 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   their manifests as `release-candidate`. RC publication still requires review,
   merge to `main`, and required CI on the exact source commit.
 
+## Unreleased — bounded ZenMux promotion route
+
+- Add a fixed, six-day FCC lease for ZenMux DeepSeek V4.1 Flash 1017. It can
+  take priority for all supported profiles when no model is pinned; native
+  Claude, local inference and explicit per-run model selections are unchanged.
+- Require the operator to attest to the ZenMux API key's per-key Credit Limit
+  before enabling a lease. The route window itself is not a spend limit; check
+  the token-pack balance and actual Gift Center expiry before activation.
+- Permit at most two exact-free OpenRouter fallbacks after a known connection
+  failure or selected HTTP statuses. Re-project the in-memory FCC Messages
+  request with OpenRouter's own installed profile and re-check each model's
+  live price, parameters, image support, context and output capacity. A header
+  timeout, 2xx response, partial stream or uncertain cleanup never triggers a
+  retry. Never replay a Harness task or use a paid fallback.
+- Add protected scalar routing observations, focused synthetic tests, a
+  standalone operator guide and an accessible route/timeline SVG. ZenMux and
+  OpenRouter API keys remain in private provider configuration and outside
+  lease/release state. Publishing source does not activate a lease; local and
+  K3s deployment status are handled separately.
+
 ## Unreleased — evidence-bounded AceStream protocol study
 
 - Add an opt-in `acestream-study` recipe/profile that pins Ghidra per target and
