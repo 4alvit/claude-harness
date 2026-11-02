@@ -146,10 +146,7 @@ jobs:
 
       - name: Install dependencies
         if: ${{ inputs.install-dependencies }}
-        run: |
-          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
-          export NO_PROXY='*' no_proxy='*'
-          npm ci --ignore-scripts
+        run: npm ci --ignore-scripts
 
       - name: Lint
         if: ${{ inputs.run-lint }}
@@ -393,15 +390,9 @@ jobs:
       - name: Prepare application acceptance fixtures
         env:
           PREPARE_COMMAND: ${{ inputs.browser-prepare-command }}
-        run: |
-          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
-          export NO_PROXY='*' no_proxy='*'
-          bash -e -o pipefail -c "$PREPARE_COMMAND"
+        run: bash -e -o pipefail -c "$PREPARE_COMMAND"
       - name: Install exact locked browser toolchain
-        run: |
-          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
-          export NO_PROXY='*' no_proxy='*'
-          npm ci --prefix "$CI_BROWSER_TOOLCHAIN" --ignore-scripts --omit=optional --no-audit --no-fund
+        run: npm ci --prefix "$CI_BROWSER_TOOLCHAIN" --ignore-scripts --omit=optional --no-audit --no-fund
       # Playwright installs the Windows Media Foundation feature only through
       # its Chromium dependency group, but WebKit video playback needs it too.
       - name: Install Windows WebKit media dependencies

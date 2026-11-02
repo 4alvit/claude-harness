@@ -7,8 +7,11 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -118,6 +121,194 @@ class BrowserCIGateTests(unittest.TestCase):
                 hashlib.sha256((ROOT / relative).read_bytes()).hexdigest(), metadata["sha256"],
                 f"Regenerate the edited workflow instead of changing it manually: {relative}",
             )
+
+    def test_browser_prepare_commands_use_the_caller_owned_direct_npm_helper(self):
+        workflow = (ROOT / ".github/workflows/tests.yml").read_text()
+        for name in ("browser-compatibility", "workbench-browser"):
+            start = workflow.index(f"  {name}:\n") + len(f"  {name}:\n")
+            rest = workflow[start:]
+            following_job = re.search(r"(?m)^  [a-z0-9_-]+:\s*$", rest)
+            section = rest[:following_job.start()] if following_job else rest
+            self.assertIn("browser-prepare-command: >-", section)
+            self.assertIn("scripts/ci/with-direct-npm-env.sh", section)
+
+    def test_direct_npm_helper_clears_proxy_env_and_persists_without_logging_values(self):
+        helper = ROOT / "scripts/ci/with-direct-npm-env.sh"
+        secret = "proxy-secret-must-not-appear"
+        proxy = f"http://{secret}.invalid:8080"
+        expected = [
+            "EXISTING=keep", "HTTP_PROXY=", "HTTPS_PROXY=", "ALL_PROXY=",
+            "http_proxy=", "https_proxy=", "all_proxy=", "NO_PROXY=*", "no_proxy=*",
+            "NPM_CONFIG_PROXY=null", "NPM_CONFIG_HTTPS_PROXY=null", "NPM_CONFIG_NOPROXY=*",
+            "NPM_CONFIG_REGISTRY=https://registry.npmjs.org",
+            "npm_config_proxy=null", "npm_config_https_proxy=null", "npm_config_noproxy=*",
+            "npm_config_registry=https://registry.npmjs.org",
+        ]
+        probe = (
+            "import os,sys; "
+            "proxy_keys=('HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','http_proxy','https_proxy','all_proxy'); "
+            "npm_keys=('npm_config_proxy','npm_config_https_proxy','NPM_CONFIG_PROXY','NPM_CONFIG_HTTPS_PROXY'); "
+            "ok=(all(os.environ.get(k,'') == '' for k in proxy_keys) "
+            "and os.environ.get('NO_PROXY') == '*' and os.environ.get('no_proxy') == '*' "
+            "and all(os.environ.get(k) == 'null' for k in npm_keys) "
+            "and os.environ.get('npm_config_noproxy') == '*' "
+            "and os.environ.get('NPM_CONFIG_NOPROXY') == '*' "
+            "and os.environ.get('npm_config_registry') == 'https://registry.npmjs.org'); "
+            "sys.exit(0 if ok else 9)"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            github_env = Path(directory) / "github-env"
+            github_env.write_text("EXISTING=keep\n")
+            environment = {
+                **os.environ,
+                "GITHUB_ENV": str(github_env),
+                **{key: proxy for key in (
+                    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy",
+                    "npm_config_proxy", "npm_config_https_proxy", "NPM_CONFIG_PROXY",
+                    "NPM_CONFIG_HTTPS_PROXY", "NPM_CONFIG_NOPROXY", "NPM_CONFIG_REGISTRY",
+                )},
+            }
+            result = subprocess.run(
+                [str(helper), sys.executable, "-c", probe],
+                capture_output=True, text=True, env=environment, timeout=5,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(github_env.read_text().splitlines(), expected)
+            self.assertIn("egress audit remains active", result.stdout)
+            self.assertNotIn(secret, result.stdout + result.stderr + github_env.read_text())
+
+    @unittest.skipUnless(shutil.which("npm"), "npm is required for the direct-route regression")
+    def test_direct_npm_route_ignores_uppercase_proxy_for_current_and_next_step(self):
+        hits = {"registry": 0, "proxy": 0}
+
+        def handler_for(name, status):
+            class Handler(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    hits[name] += 1
+                    body = b"{}"
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+                def log_message(self, *_args):
+                    pass
+
+            return Handler
+
+        registry = ThreadingHTTPServer(("127.0.0.1", 0), handler_for("registry", 200))
+        proxy = ThreadingHTTPServer(("127.0.0.1", 0), handler_for("proxy", 502))
+        servers = (registry, proxy)
+        threads = [threading.Thread(target=server.serve_forever, daemon=True) for server in servers]
+        for thread in threads:
+            thread.start()
+
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                github_env = root / "github-env"
+                github_env.touch()
+                config_file = root / "npmrc"
+                config_file.write_text("")
+                cache = root / "npm-cache"
+                proxy_url = f"http://127.0.0.1:{proxy.server_port}"
+                registry_url = f"http://127.0.0.1:{registry.server_port}"
+
+                def environment_for_step():
+                    environment = os.environ.copy()
+                    for key in (
+                        "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy",
+                        "NO_PROXY", "no_proxy",
+                        "NPM_CONFIG_PROXY", "NPM_CONFIG_HTTPS_PROXY", "NPM_CONFIG_NOPROXY",
+                        "NPM_CONFIG_REGISTRY", "npm_config_proxy", "npm_config_https_proxy",
+                        "npm_config_noproxy", "npm_config_registry",
+                    ):
+                        environment.pop(key, None)
+                    return environment | {
+                        "GITHUB_ENV": str(github_env),
+                        "NPM_CONFIG_PROXY": proxy_url,
+                        "NPM_CONFIG_HTTPS_PROXY": proxy_url,
+                        "HTTP_PROXY": proxy_url,
+                        "HTTPS_PROXY": proxy_url,
+                        "http_proxy": proxy_url,
+                        "https_proxy": proxy_url,
+                        "npm_config_proxy": proxy_url,
+                        "npm_config_https_proxy": proxy_url,
+                        "NO_PROXY": "",
+                        "no_proxy": "",
+                        "npm_config_userconfig": str(config_file),
+                        "npm_config_cache": str(cache),
+                        "npm_config_update_notifier": "false",
+                    }
+
+                npm_args = [
+                    shutil.which("npm"), "ping", f"--registry={registry_url}",
+                    "--fetch-retries=0", "--fetch-timeout=3000", "--no-audit", "--no-fund",
+                ]
+                helper = ROOT / "scripts/ci/with-direct-npm-env.sh"
+                direct = subprocess.run(
+                    [
+                        str(helper), "bash", "-euo", "pipefail", "-c",
+                        'test "$(npm config get proxy)" = null && '
+                        'test "$(npm config get https-proxy)" = null && "$@"',
+                        "direct-npm-test", *npm_args,
+                    ], capture_output=True, text=True,
+                    env=environment_for_step(), timeout=15,
+                )
+                self.assertEqual(direct.returncode, 0, direct.stdout + direct.stderr)
+                self.assertNotIn("invalid config", (direct.stdout + direct.stderr).lower())
+                self.assertGreater(hits["registry"], 0)
+                self.assertEqual(hits["proxy"], 0)
+
+                next_step_env = os.environ.copy()
+                for key in (
+                    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy",
+                    "NO_PROXY", "no_proxy",
+                    "NPM_CONFIG_PROXY", "NPM_CONFIG_HTTPS_PROXY", "NPM_CONFIG_NOPROXY",
+                    "NPM_CONFIG_REGISTRY", "npm_config_proxy", "npm_config_https_proxy",
+                    "npm_config_noproxy", "npm_config_registry",
+                ):
+                    next_step_env.pop(key, None)
+                for line in github_env.read_text().splitlines():
+                    key, value = line.split("=", 1)
+                    next_step_env[key] = value
+                next_step_env.update({
+                    "npm_config_userconfig": str(config_file),
+                    "npm_config_cache": str(cache),
+                    "npm_config_update_notifier": "false",
+                })
+                before = hits["registry"]
+                next_step = subprocess.run(
+                    [
+                        "bash", "-euo", "pipefail", "-c",
+                        'test "$(npm config get proxy)" = null && '
+                        'test "$(npm config get https-proxy)" = null && "$@"',
+                        "next-step-npm-test", *npm_args,
+                    ], capture_output=True, text=True, env=next_step_env, timeout=15,
+                )
+                self.assertEqual(next_step.returncode, 0, next_step.stdout + next_step.stderr)
+                self.assertNotIn("invalid config", (next_step.stdout + next_step.stderr).lower())
+                self.assertGreater(hits["registry"], before)
+                self.assertEqual(hits["proxy"], 0)
+        finally:
+            for server in servers:
+                server.shutdown()
+                server.server_close()
+            for thread in threads:
+                thread.join(timeout=2)
+
+    def test_direct_npm_helper_requires_a_writable_github_env_file(self):
+        helper = ROOT / "scripts/ci/with-direct-npm-env.sh"
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                [str(helper), sys.executable, "-c", "raise SystemExit(99)"],
+                capture_output=True, text=True,
+                env={**os.environ, "GITHUB_ENV": directory}, timeout=5,
+            )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("GITHUB_ENV must point to a writable file", result.stderr)
+        self.assertNotIn("99", result.stdout + result.stderr)
 
 
 if __name__ == "__main__":
