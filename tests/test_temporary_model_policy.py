@@ -61,6 +61,89 @@ class TemporaryPolicyTests(unittest.TestCase):
         self.assertFalse(offline['inference_allowed'])
         self.assertEqual(self.catalog.call_count, calls)
 
+    def test_zenmux_offer_is_pinned_to_one_model_and_defaults_all_fcc_profiles(self):
+        profiles = sorted(model_policy.PROFILES)
+        defaults = {profile: model_policy.default_model(profile) for profile in profiles}
+        until = "2026-10-26T00:00:00Z"
+        created = policy.enable_zenmux(profiles, until, priority=200,
+                                       provider_credit_limit_usd="0.00",
+                                       confirm_provider_credit_limit=True)
+        self.assertEqual(created["provider"], "zenmux")
+        self.assertEqual(created["model_id"], policy.ZENMUX_MODEL)
+        self.assertEqual(created["expires_at"], until)
+        self.assertEqual(created["profiles"], profiles)
+        self.assertEqual((created["context_length"], created["max_completion_tokens"]), (65536, 4096))
+        self.assertFalse(created["persistent_defaults_changed"])
+        for profile in profiles:
+            with self.subTest(profile=profile):
+                self.assertEqual(model_policy.default_model(profile), created["selector"])
+        selected = model_policy.select_model(created["selector"], "workspace")
+        self.assertTrue(selected["inference_allowed"])
+        self.assertEqual(selected["input_modalities"], ["text", "image"])
+        self.assertEqual(selected["supported_parameters"], ["tools", "tool_choice"])
+        self.assertFalse(selected["catalog"]["pricing_verified"])
+        self.assertFalse(selected["catalog"]["fresh"])
+        self.assertEqual(selected["configured_fallbacks"], [])
+        policy.disable(created["lease_id"])
+        for profile in profiles:
+            self.assertEqual(model_policy.default_model(profile), defaults[profile])
+        self.catalog.assert_not_called()
+
+    def test_zenmux_offer_requires_exact_slug_and_maximum_six_day_window(self):
+        created = policy.enable_zenmux(["workspace"], "2026-10-26T00:00:00Z",
+                                       provider_credit_limit_usd="0.00",
+                                       confirm_provider_credit_limit=True)
+        lease = policy.find(created["selector"])
+        for changes in (
+                {"model_id": "deepseek/other-model"},
+                {"source_url": "https://example.invalid/model"},
+                {"expires_at": "2026-10-26T00:00:01Z"},
+        ):
+            changed = {**lease, **changes}
+            changed["lease_id"] = policy.lease_id(changed)
+            with self.subTest(changes=changes), self.assertRaises(policy.TemporaryModelError):
+                policy._validate_lease(changed)
+
+    def test_new_lease_accepts_submicrosecond_clock_rounding(self):
+        self.clock.return_value = self.now + 0.1234567
+        created = policy.enable_zenmux(
+            ["workspace"], "2026-10-26T00:00:00Z",
+            provider_credit_limit_usd="0.01", confirm_provider_credit_limit=True)
+        self.assertTrue(created["active"])
+
+    def test_zenmux_fallback_plan_uses_only_fresh_exact_free_capable_routes(self):
+        created = policy.enable_zenmux(["workspace"], "2026-10-26T00:00:00Z",
+                                       provider_credit_limit_usd="0.00",
+                                       confirm_provider_credit_limit=True)
+        selection = model_policy.select_model(created["selector"], "workspace")
+        rows = [
+            {"id": f"{namespace}/{name}:free", "pricing": {"prompt": "0", "completion": "0"},
+             "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["text"]},
+             "supported_parameters": ["tools", "tool_choice"], "context_length": 65536,
+             "top_provider": {"context_length": 65536, "max_completion_tokens": 8192}}
+            for namespace, name in (("free-a", "one"), ("free-b", "two"), ("free-c", "three"))
+        ]
+        snapshot = {"schema_version": 1, "source": model_policy.CATALOG_URL,
+                    "fetched_at": "2026-10-20T00:00:00+00:00", "sha256": "a" * 64, "data": rows}
+        with patch.object(model_policy, "_cached_catalog", return_value=snapshot):
+            plan = policy.automatic_zenmux_free_fallback_plan(
+                selection, require_image=True, input_token_estimate=1024,
+                output_tokens=1024, continued=False, rotation_key="run.request")
+        self.assertTrue(plan["enabled"])
+        self.assertEqual(plan["primary_model"], policy.ZENMUX_MODEL)
+        self.assertEqual(len(plan["fallback_models"]), 2)
+        self.assertEqual(len(set(plan["fallback_models"])), 2)
+        self.assertTrue(all(model_policy.is_exact_free_model_id(item) for item in plan["fallback_models"]))
+        self.assertTrue(plan["require_image"])
+        self.assertEqual(plan["attempt_limit"], 3)
+        stale = {**snapshot, "fetched_at": "2026-10-19T00:00:00+00:00"}
+        with patch.object(model_policy, "_cached_catalog", return_value=stale):
+            blocked = policy.automatic_zenmux_free_fallback_plan(
+                selection, require_image=False, input_token_estimate=1,
+                output_tokens=1, continued=False, rotation_key="run.other")
+        self.assertFalse(blocked["enabled"])
+        self.assertEqual(blocked["fallback_models"], [])
+
     def test_rechecks_deadline_after_catalog_before_persisting(self):
         def expire():
             self.clock.return_value = policy._timestamp(policy.OLLAMA_EXPIRES)

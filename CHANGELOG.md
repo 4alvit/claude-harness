@@ -12,6 +12,35 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   their manifests as `release-candidate`. RC publication still requires review,
   merge to `main`, and required CI on the exact source commit.
 
+## Unreleased — bounded ZenMux promotion route
+
+- Add a fixed, six-day FCC lease for ZenMux DeepSeek V4.1 Flash 1017. It can
+  take priority for all supported profiles when no model is pinned; native
+  Claude, local inference and explicit per-run model selections are unchanged.
+- Require the operator to attest to the ZenMux API key's per-key Credit Limit
+  before enabling a lease. The route window itself is not a spend limit; check
+  the token-pack balance and actual Gift Center expiry before activation.
+- Permit at most two exact-free OpenRouter fallbacks after a known connection
+  failure or selected HTTP statuses. Re-project the in-memory FCC Messages
+  request with OpenRouter's own installed profile and re-check each model's
+  live price, parameters, image support, context and output capacity. A header
+  timeout, 2xx response, partial stream or uncertain cleanup never triggers a
+  retry. Never replay a Harness task or use a paid fallback.
+- Add protected scalar routing observations, focused synthetic tests, a
+  standalone operator guide and an accessible route/timeline SVG. ZenMux and
+  OpenRouter API keys remain in private provider configuration and outside
+  lease/release state. Publishing source does not activate a lease; local and
+  K3s deployment status are handled separately.
+
+## Unreleased — REA dependency security fixes
+
+- Override the vulnerable transitive `glob` and `minimatch` copies in the
+  optional REA runtime with patched `glob@14.0.2` and `minimatch@11.0.1`.
+  This addresses [GHSA-3g3m-2fjr-6pw4](https://github.com/isaacs/node-glob/security/advisories/GHSA-3g3m-2fjr-6pw4)
+  and [GHSA-g3hv-75wg-m249](https://github.com/isaacs/minimatch/security/advisories/GHSA-g3hv-75wg-m249).
+  Keep the exact versions in `reverse/package.json` overrides and lockfile so
+  clean REA runtime installs receive the fixes.
+
 ## Unreleased — evidence-bounded AceStream protocol study
 
 - Add an opt-in `acestream-study` recipe/profile that pins Ghidra per target and
