@@ -136,10 +136,11 @@ rechecked. Do not edit lease JSON by hand.
 
 Offline tests cover the exact model binding, all-profile preference, fixed
 capacity limits, 6-day maximum, secret exclusion, profile conversion and
-pre-response fallback boundaries. Synthetic tests do not consume provider
-tokens. A live protocol probe consumes allowance and may incur PAYG cost if a
-whole request no longer fits the pack. Run it only after checking the live
-balance, expiry and per-key Credit Limit:
+request-level failover boundaries. Synthetic tests do not consume provider
+tokens. Treat any live protocol probe as potentially billable when pack
+coverage is unknown or exhausted; rely on the configured per-key Credit Limit
+as the paid-exposure bound. Run it only after checking the live balance, expiry
+and cap:
 
 ```bash
 bin/models probe --model temporary:LEASE_ID --timeout 60
@@ -158,10 +159,12 @@ new calls that omit a model return to the prior default.
 
 This lease is configured only in the Mac checkout. This repository currently
 has no Harness container image or Kubernetes workload/chart for the proxy and
-coordinator, and the reviewed namespace contains no application deployment or
-credential Secret. The K3s CI runner pool is separate from a deployed Harness
-service. Do not copy the Mac's `~/.fcc/.env` or ZenMux key into a manifest,
-runner registration PVC, or release asset.
+coordinator, so this release does not deploy a Harness service to K3s. The
+2026-11-02 inventory of namespace `github-actions-claude-harness` found only a
+bound 1 GiB runner-registration PVC, with no Harness application workload or
+provider credential Secret. The K3s CI runner pool is separate from a deployed
+Harness service. Do not copy the Mac's `~/.fcc/.env` or ZenMux key into a
+manifest, runner registration PVC, or release asset.
 
 A K3s service requires a reviewed image pinned by digest, an explicit runtime
 and persistent-state design, and an approved secret-delivery path for both
