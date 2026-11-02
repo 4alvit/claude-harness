@@ -267,6 +267,8 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(await response.aread(), body)
                             await response.aclose()
                         self.assertEqual(metrics['temporary_fallback_attempt_count'], 0)
+                        self.assertEqual(metrics['temporary_fallback_outcome'],
+                                         'non_retryable_primary_http_error' if status == 400 else 'primary_response_headers')
                     self.assertEqual(len(seen), 1)
                 finally:
                     await transport.aclose()

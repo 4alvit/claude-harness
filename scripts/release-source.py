@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and verify deterministic, offline beta and release-candidate bundles."""
+"""Build and verify deterministic, offline source-release bundles."""
 from __future__ import annotations
 
 import argparse
@@ -17,7 +17,8 @@ import tarfile
 import tempfile
 
 
-VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-(beta|rc)\.([1-9][0-9]*)\Z")
+VERSION = re.compile(
+    r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(beta|rc)\.([1-9][0-9]*))?\Z")
 OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 MAX_FILES = 20_000
@@ -42,8 +43,9 @@ def require(condition: bool, message: str) -> None:
 def artifact_kind_for_version(version: str) -> str:
     match = VERSION.fullmatch(version)
     require(match is not None,
-            "Version must be MAJOR.MINOR.PATCH-beta.N or MAJOR.MINOR.PATCH-rc.N")
-    return "source-preview" if match.group(4) == "beta" else "release-candidate"
+            "Version must be MAJOR.MINOR.PATCH, MAJOR.MINOR.PATCH-beta.N or MAJOR.MINOR.PATCH-rc.N")
+    channel = match.group(4)
+    return {None: "stable-release", "beta": "source-preview", "rc": "release-candidate"}[channel]
 
 
 def sha256(data: bytes) -> str:
@@ -306,7 +308,7 @@ def main() -> int:
     builder.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
     builder.add_argument("--commit", required=True, help="Full lowercase commit object ID")
     builder.add_argument("--version", required=True,
-                         help="MAJOR.MINOR.PATCH-beta.N or MAJOR.MINOR.PATCH-rc.N (without a v prefix)")
+                         help="MAJOR.MINOR.PATCH[-beta.N|-rc.N] (without a v prefix)")
     builder.add_argument("--output-dir", required=True, type=Path, help="New, nonexistent directory")
     checker = commands.add_parser("verify", help="Check integrity and safe archive structure; does not extract")
     checker.add_argument("bundle", type=Path, help="Directory containing all three release files")

@@ -15,6 +15,11 @@ import re
 import stat
 import time
 
+if __package__:
+    from .temporary_model_policy import MAX_ZENMUX_FREE_FALLBACKS
+else:
+    from temporary_model_policy import MAX_ZENMUX_FREE_FALLBACKS
+
 MAX_TAIL_BYTES = 512 * 1024
 MAX_SCAN_RECORDS = 2000
 MAX_RECORD_BYTES = 16 * 1024
@@ -32,6 +37,18 @@ _RESPONSE_STATES = {"complete", "not_started", "headers_only", "truncated", "inv
                     "disconnected", "interrupted"}
 _GATEWAY_TRANSPORT_STATES = {"not_dispatched", "request_rejected", "dispatched", "network_error",
                              "http_error", "route_rejected", "response_headers", "retry_blocked"}
+_TEMPORARY_FALLBACK_POLICY = "zenmux_to_exact_free_openrouter_pre_response_v1"
+_TEMPORARY_FALLBACK_OUTCOMES = {
+    "route_not_reviewed_zenmux", "fresh_free_catalog_unavailable", "candidate_plan_validation_failed",
+    "eligible_exact_free_models", "no_eligible_exact_free_models", "not_configured",
+    "not_applicable", "openrouter_credential_unavailable", "typed_fcc_request_unavailable",
+    "candidate_request_incompatible", "catalog_or_lease_revalidation_failed",
+    "stream_close_uncertain", "cancelled", "retrying_after_connect_error",
+    "free_routes_connect_failed", "stopped_after_dispatch_error",
+    "retrying_after_free_route_unavailable", "free_routes_exhausted",
+    "non_retryable_free_route_error", "exact_free_route_selected", "primary_unavailable",
+    "primary_response_headers", "non_retryable_primary_http_error",
+}
 
 
 class ModelHealthError(ValueError):
@@ -239,7 +256,9 @@ def _safe_record(value: object, *, now: float, selectors: dict, models: dict) ->
     if route.startswith("temporary:"):
         result["temporary_dispatch_observed"] = _boolean(value.get("temporary_dispatch_observed"))
         attempts = value.get("temporary_attempt_count")
-        result["temporary_attempt_count"] = attempts if type(attempts) is int and 0 <= attempts <= 1 else None
+        max_attempts = (1 + MAX_ZENMUX_FREE_FALLBACKS
+                        if value.get("temporary_fallback_policy") == _TEMPORARY_FALLBACK_POLICY else 1)
+        result["temporary_attempt_count"] = attempts if type(attempts) is int and 0 <= attempts <= max_attempts else None
         temporary_status = value.get("temporary_http_status")
         result["temporary_http_status"] = temporary_status if type(temporary_status) is int and 100 <= temporary_status <= 599 else None
         transport_status = value.get("temporary_transport_status")
@@ -247,6 +266,44 @@ def _safe_record(value: object, *, now: float, selectors: dict, models: dict) ->
         result["temporary_reasoning_policy_version"] = 1 if value.get("temporary_reasoning_policy_version") == 1 else None
         for key in ("temporary_requested_reasoning_effort", "temporary_wire_reasoning_effort"):
             result[key] = "low" if value.get(key) == "low" else None
+        result.update({
+            "temporary_fallback_policy": None,
+            "temporary_fallback_candidate_count": None,
+            "temporary_fallback_attempt_count": None,
+            "temporary_fallback_attempted_models": [],
+            "temporary_fallback_selected_model": None,
+            "temporary_fallback_last_http_status": None,
+            "temporary_fallback_outcome": None,
+        })
+        if value.get("temporary_fallback_policy") == _TEMPORARY_FALLBACK_POLICY:
+            result["temporary_fallback_policy"] = _TEMPORARY_FALLBACK_POLICY
+            candidate_count = value.get("temporary_fallback_candidate_count")
+            if type(candidate_count) is int and 0 <= candidate_count <= MAX_ZENMUX_FREE_FALLBACKS:
+                result["temporary_fallback_candidate_count"] = candidate_count
+            raw_attempted = value.get("temporary_fallback_attempted_models")
+            attempted = raw_attempted.split(",") if isinstance(raw_attempted, str) and len(raw_attempted) <= 512 else []
+            if (len(attempted) <= MAX_ZENMUX_FREE_FALLBACKS
+                    and all(_EXACT_FREE_MODEL_ID.fullmatch(item) for item in attempted)
+                    and len(set(attempted)) == len(attempted)):
+                if (result["temporary_fallback_candidate_count"] is not None
+                        and len(attempted) <= result["temporary_fallback_candidate_count"]):
+                    result["temporary_fallback_attempted_models"] = attempted
+            fallback_attempts = value.get("temporary_fallback_attempt_count")
+            if (type(fallback_attempts) is int
+                    and fallback_attempts == len(result["temporary_fallback_attempted_models"])
+                    and result["temporary_fallback_candidate_count"] is not None
+                    and fallback_attempts <= result["temporary_fallback_candidate_count"]):
+                result["temporary_fallback_attempt_count"] = fallback_attempts
+            selected = value.get("temporary_fallback_selected_model")
+            if (isinstance(selected, str) and _EXACT_FREE_MODEL_ID.fullmatch(selected)
+                    and selected in result["temporary_fallback_attempted_models"]):
+                result["temporary_fallback_selected_model"] = selected
+            fallback_status = value.get("temporary_fallback_last_http_status")
+            if type(fallback_status) is int and 100 <= fallback_status <= 599:
+                result["temporary_fallback_last_http_status"] = fallback_status
+            outcome = value.get("temporary_fallback_outcome")
+            if isinstance(outcome, str) and outcome in _TEMPORARY_FALLBACK_OUTCOMES:
+                result["temporary_fallback_outcome"] = outcome
     gateway_status = value.get("gateway_http_status")
     if type(gateway_status) is int and 100 <= gateway_status <= 599:
         result["gateway_http_status"] = gateway_status

@@ -110,10 +110,22 @@ class SourceReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(release.ReleaseError, "does not match the release channel"):
             release.verify(self.bundle)
 
+    def test_stable_bundle_has_stable_kind(self):
+        self.bundle = self.root / "stable-bundle"
+        result = release.build(self.repo, self.commit, "0.1.0", self.bundle)
+        self.assertEqual(result["artifact_kind"], "stable-release")
+        self.assertEqual(self.read_manifest()["artifact_kind"], "stable-release")
+        self.assertEqual(result, release.verify(self.bundle))
+        self.rewrite(manifest_transform=lambda manifest: manifest.__setitem__(
+            "artifact_kind", "release-candidate"))
+        with self.assertRaisesRegex(release.ReleaseError, "does not match the release channel"):
+            release.verify(self.bundle)
+
     def test_requires_explicit_commit_supported_version_and_unused_directory(self):
-        for revision, version in [("HEAD", "0.1.0-beta.3"), (self.commit, "0.1.0"),
+        for revision, version in [("HEAD", "0.1.0-beta.3"),
                                   (self.commit, "../beta.3"), (self.commit, "0.1.0-beta.0"),
-                                  (self.commit, "0.1.0-rc.0"), (self.commit, "0.1.0-preview.1")]:
+                                  (self.commit, "0.1.0-rc.0"), (self.commit, "0.1.0-preview.1"),
+                                  (self.commit, "v0.1.0")]:
             with self.subTest(revision=revision, version=version), self.assertRaises(release.ReleaseError):
                 release.build(self.repo, revision, version, self.bundle)
         self.build()

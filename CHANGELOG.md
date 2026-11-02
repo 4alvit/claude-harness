@@ -12,6 +12,12 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   their manifests as `release-candidate`. RC publication still requires review,
   merge to `main`, and required CI on the exact source commit.
 
+## Unreleased — stable source release bundles
+
+- Extend the deterministic source packager and verifier to accept plain stable
+  semantic versions and label manifests as `stable-release`. Stable publishing
+  requires the exact merged, CI-qualified commit from the final accepted RC.
+
 ## Unreleased — bounded ZenMux promotion route
 
 - Add a fixed, six-day FCC lease for ZenMux DeepSeek V4.1 Flash 1017. It can
@@ -31,6 +37,13 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   OpenRouter API keys remain in private provider configuration and outside
   lease/release state. Publishing source does not activate a lease; local and
   K3s deployment status are handled separately.
+- Document 403 access-denied recovery, the difference between key authorization
+  and Credit Limit, and that key formats may change. Health diagnostics now
+  expose bounded temporary-route fallback attempts and outcome codes without
+  logging provider error bodies. New coordinator workflow defaults now honor
+  active FCC model preferences unless a model is explicitly pinned. The model
+  readiness probe uses agent-style automatic tool choice for better provider
+  compatibility while still requiring a verified synthetic tool round-trip.
 
 ## Unreleased — REA dependency security fixes
 

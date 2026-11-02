@@ -123,6 +123,13 @@ pinned browser generations and available branded Chrome/Edge channels. The matri
 [`.github/workbench-browser-compatibility.json`](../.github/workbench-browser-compatibility.json).
 These are configured checks, not a claim that every target has already passed.
 
+Both caller-owned browser jobs route their prepare command through
+[`with-direct-npm-env.sh`](../scripts/ci/with-direct-npm-env.sh). It clears
+inherited proxy settings for npm, pins npm to the public registry used by the
+lockfiles, and passes the same values to the generated locked-toolchain install
+step through GitHub's job environment file. The vendored toolkit workflow stays
+byte-pinned; its egress audit remains enabled.
+
 The HTTP server serves only preloaded, hashed build assets. API and terminal
 responses are synthetic; no provider, personal session or installed native
 service is contacted. Unexpected outbound requests, page errors, skipped tests
