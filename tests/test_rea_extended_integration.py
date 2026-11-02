@@ -34,12 +34,18 @@ SKILL = "reverse-engineer-anything"
 
 
 class ExtendedCapabilityTests(unittest.TestCase):
-    def test_clean_install_lock_keeps_rea_optional_frida_dependency_resolvable(self):
+    def test_clean_install_lock_keeps_rea_dependencies_and_security_pins(self):
+        manifest = json.loads((ROOT / "reverse/package.json").read_text())
         lock = json.loads((ROOT / "reverse/package-lock.json").read_text())
         package = lock["packages"]["node_modules/rea-agents"]
         self.assertEqual(package["version"], "6.8.0")
         self.assertEqual(package["optionalDependencies"]["frida"], "17.23.2")
         self.assertEqual(lock["packages"]["node_modules/frida"]["version"], "17.23.2")
+        for name, version in (("glob", "14.0.2"), ("minimatch", "11.0.1")):
+            with self.subTest(package=name):
+                self.assertEqual(manifest["overrides"][name], version)
+                installed = lock["packages"][f"node_modules/{name}"]["version"]
+                self.assertEqual(installed, version)
         setup_script = (ROOT / "bin/setup-rea").read_text()
         self.assertIn("ci --ignore-scripts", setup_script)
 

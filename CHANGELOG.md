@@ -32,6 +32,15 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   lease/release state. Publishing source does not activate a lease; local and
   K3s deployment status are handled separately.
 
+## Unreleased — REA dependency security fixes
+
+- Override the vulnerable transitive `glob` and `minimatch` copies in the
+  optional REA runtime with patched `glob@14.0.2` and `minimatch@11.0.1`.
+  This addresses [GHSA-3g3m-2fjr-6pw4](https://github.com/isaacs/node-glob/security/advisories/GHSA-3g3m-2fjr-6pw4)
+  and [GHSA-g3hv-75wg-m249](https://github.com/isaacs/minimatch/security/advisories/GHSA-g3hv-75wg-m249).
+  Keep the exact versions in `reverse/package.json` overrides and lockfile so
+  clean REA runtime installs receive the fixes.
+
 ## Unreleased — evidence-bounded AceStream protocol study
 
 - Add an opt-in `acestream-study` recipe/profile that pins Ghidra per target and
