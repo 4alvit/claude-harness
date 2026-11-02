@@ -16,6 +16,11 @@ tokens must be checked in Gift Center before activation.
   profile when the caller leaves `--model` unset. The route uses conservative
   Harness ceilings of 65,536 input-context tokens and 4,096 output tokens,
   even though ZenMux advertises a substantially larger model context.
+- New FCC coordinator workflows also inherit the active `workspace` preference
+  for implementation and review. Without an active workspace preference, the
+  historical `north` implementation and `nemotron` review defaults remain. A
+  workflow that explicitly supplies `implement_model` or `review_model` keeps
+  that choice; existing saved workflow specifications are not rewritten.
 - Lets an FCC request fall back to at most two exact-free OpenRouter models
   only on a known connection-establishment failure or selected HTTP statuses
   (`401`, `402`, `403`, `404`, `408`, `429`, `500`, `502`, `503`, `504`, or
@@ -81,6 +86,54 @@ not use the model-restricted ZenMux key. If that separate credential is not
 available, ZenMux remains the primary and the report records that automatic
 fallback is unavailable.
 
+## Access-denied troubleshooting
+
+For ZenMux HTTP `403 access_denied`, check the key's current status in **Pay As
+You Go → API Keys** and use its request log as provider-side evidence. Key
+formats can change; do not reject a key just because it does not match a prefix
+shown in older guidance. Keep the value private; do not pass it on a command
+line, put it in a report, or paste it into chat.
+
+FCC reads `~/.fcc/.env` as dotenv text. Store `ZENMUX_API_KEY` as one scalar
+value, not a JSON array or JSON-quoted list; otherwise the brackets become part
+of the credential sent upstream. After changing this file, restart the owned
+proxy before testing. The readiness command checks configuration only and does
+not authenticate with ZenMux.
+
+Also confirm the key's **Supported Models** includes the exact slug
+`deepseek/deepseek-v4.1-flash`. A per-key **Credit Limit** controls maximum
+spend; it does not grant model access. A token pack is a billing allowance,
+not an authorization grant. Review the request log from that key's Details
+page, because the key-specific entry is the provider's authoritative record.
+
+Harness retains status and bounded routing metadata, not provider error bodies.
+A successful provider request log proves the provider accepted that request; it
+does not prove a local FCC proxy is using the same key or has reloaded it. After
+changing `~/.fcc/.env`, restart the owned local proxy before probing:
+
+```bash
+bin/proxy stop
+bin/proxy start
+bin/proxy status
+```
+
+Check the retained Harness run with `bin/models health --run-id RUN_ID`. The
+temporary route now reports bounded fallback candidate/attempt counts, exact
+free model IDs, last fallback HTTP status, and a safe outcome code. A nonzero
+`temporary_fallback_attempt_count` proves a fallback dispatch was attempted;
+it does not prove task success. `primary_response_headers` means the primary
+returned successful HTTP headers; it does not establish a complete stream or
+coding quality. A local HTTP `400` is intentionally not treated as a transient
+provider failure. After
+correcting the credential or request, create a new lease and run one supervised
+synthetic probe. Until then, disable the lease to return new default-model
+selection to the saved baseline:
+
+```bash
+bin/temporary-model disable LEASE_ID
+bin/models select --profile workspace
+```
+
 ## Enable, inspect and disable
 
 No lease is activated by this release. After checking the key's Credit Limit
@@ -118,7 +171,13 @@ variable to the exact value shown for the dedicated key before running it.
 The active FCC proxy must be started with the lease registered. Follow the
 [shared-process stop and reconnect procedure](INSTALLATION.md#step-2-disconnect-stop-and-back-up)
 before replacing the installed source. After applying the lease, verify
-`bin/proxy status`, `bin/temporary-model status` and `bin/harness doctor`.
+`bin/proxy status`, `bin/temporary-model status` and the read-only readiness
+check below. Replace `LEASE_ID` with the active ZenMux lease ID; this does not
+send a model inference request:
+
+```bash
+bin/doctor --backend fcc --profile workspace --model temporary:LEASE_ID
+```
 
 Stop early and restore the previous defaults with:
 
@@ -150,6 +209,11 @@ The probe does not verify long-running code-editing quality, every tool, or a
 full Harness project task. A passing probe permits a short supervised trial,
 not a correctness guarantee.
 
+The probe requests a synthetic tool call using the agent-style `auto` choice,
+then checks the returned nonce in a second request. This matches normal agent
+traffic more closely than forcing a named tool, which some compatible
+providers reject even when ordinary tool use works.
+
 This preference affects FCC-backed requests only. Direct native Claude, local
 Qwen, gateway-only routes and runs with an explicit `--model` remain on their
 chosen models. If the lease has expired, the temporary selector fails closed;
@@ -179,4 +243,6 @@ describe the Mac lease as deployed to K3s.
 - [ZenMux API quickstart: OpenAI-compatible endpoint and model slug format](https://zenmux.ai/docs/guide/quickstart)
 - [ZenMux Token Packs and uncovered usage](https://zenmux.ai/docs/guide/token-pack.html)
 - [ZenMux PAYG API keys and per-key Credit Limit](https://zenmux.ai/docs/guide/pay-as-you-go.html)
+- [ZenMux API error codes and access-denied troubleshooting](https://zenmux.ai/docs/guide/advanced/error-codes.html)
+- [ZenMux API key setup guidance](https://zenmux.ai/docs/best-practices/cc-switch.html)
 - [OpenRouter provider-selection constraints](https://openrouter.ai/docs/guides/routing/provider-selection)

@@ -607,6 +607,8 @@ class ProbeTests(unittest.TestCase):
                 result = policy.probe_model("qwen", image=True, health_path=health)
             self.assertEqual(result["status"], "passed")
             self.assertEqual([json.loads(request.data)["model"] for request in requests], ["haiku", "sonnet"])
+            self.assertEqual(json.loads(requests[0].data)["tool_choice"], {"type": "auto"})
+            self.assertEqual(json.loads(requests[1].data)["tool_choice"], {"type": "none"})
             self.assertTrue(all(request.get_header("X-harness-model") == selected["fcc_model"] for request in requests))
             self.assertNotIn("SECRET", health.read_text())
             self.assertNotIn("fixture-nonce", health.read_text())

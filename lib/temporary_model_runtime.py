@@ -493,8 +493,12 @@ class TemporaryTransport(httpx2.AsyncBaseTransport):
                 metrics["temporary_fallback_outcome"] = "primary_unavailable"
                 fallback = await self._free_fallback(current, value, request)
                 return fallback if fallback is not None else _failure()
+            if lease["provider"] == "zenmux":
+                metrics["temporary_fallback_outcome"] = "non_retryable_primary_http_error"
             return _failure()
         metrics["temporary_transport_status"] = "response_headers"
+        if lease["provider"] == "zenmux" and current.get("fallback_plan") is not None:
+            metrics["temporary_fallback_outcome"] = "primary_response_headers"
         # Fallback is permanently closed after a successful response starts.
         # Drop duplicate typed-request references immediately rather than
         # retaining prompt/tool payloads for the lifetime of a long stream.

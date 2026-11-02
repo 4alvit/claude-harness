@@ -22,7 +22,7 @@ for (const name of new Set(['index.html', ...manifest.assets])) {
   assert(info.isFile() && !info.isSymbolicLink());
   assets.set(name, await fs.readFile(source));
 }
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64');
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==', 'base64');
 let browser;
 before(async () => {
   assert(['chromium', 'firefox', 'webkit'].includes(engine));
