@@ -157,7 +157,8 @@ jobs:
       node-version: '24'
       run-node-ci: false
       browser-matrix-file: .github/browser-compatibility.json
-      browser-prepare-command: node --check browser/acceptance.cjs
+      browser-prepare-command: >-
+        scripts/ci/with-direct-npm-env.sh node --check browser/acceptance.cjs
       browser-test-command: node browser/acceptance.cjs
       browser-extended: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
@@ -171,7 +172,10 @@ jobs:
       run-node-ci: false
       browser-matrix-file: .github/workbench-browser-compatibility.json
       browser-evidence-prefix: workbench-browser
-      browser-prepare-command: npm ci --ignore-scripts --prefix workbench/ui && npm --prefix workbench/ui run build
+      browser-prepare-command: >-
+        scripts/ci/with-direct-npm-env.sh bash -e -o pipefail -c
+        "npm ci --ignore-scripts --prefix workbench/ui &&
+        npm --prefix workbench/ui run build"
       browser-test-command: node workbench/ui/tests/browser-compatibility.mjs
       browser-extended: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 

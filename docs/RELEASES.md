@@ -1,9 +1,11 @@
 # Source previews and release qualification
 
-The harness has two prerelease stages. A **source preview** is a beta snapshot
-for inspection and isolated testing. A **release candidate (RC)** is a
-qualified, merged snapshot that has passed the normal review, merge and CI
-gates. Publishing either artifact does not upgrade an existing installation.
+The harness has two prerelease stages and a stable channel. A **source preview**
+is a beta snapshot for inspection and isolated testing. A **release candidate
+(RC)** is a qualified, merged snapshot that has passed the normal review, merge
+and CI gates. A **stable release** is the reviewed production snapshot promoted
+from a qualified RC. Publishing any of these artifacts does not upgrade an
+existing installation.
 
 The [0.1.0-beta.4 operator guide](releases/0.1.0-beta.4.md) covers the preview's
 useful changes, a separate checkout, offline catalog smoke checks, asset
@@ -11,10 +13,10 @@ verification and upgrade/rollback boundaries. The final release record supplies
 its publication status, exact source and qualification evidence.
 
 The supported packaging workflow produces a source archive, a per-file manifest
-and checksums for beta previews and qualified RCs. It uses Python's standard
-library and Git. It does not install dependencies, contact a model, change MCP
-connections, publish to GitHub or restart services. It creates no pip/npm
-package or platform binary.
+and checksums for beta previews, qualified RCs and stable releases. It uses
+Python's standard library and Git. It does not install dependencies, contact a
+model, change MCP connections, publish to GitHub or restart services. It creates
+no pip/npm package or platform binary.
 
 ## Beta previews and RC qualification
 
@@ -33,6 +35,13 @@ not bypass required CI, code review or source-merge rules.
   into `main`, and required CI pass for that exact commit. Its manifest identifies
   the artifact as `release-candidate`; the GitHub release remains a prerelease
   with `latest=false` until stable promotion.
+- A stable release uses a new `vMAJOR.MINOR.PATCH` tag on the exact commit from
+  the final accepted RC. The RC must be merged into `main`, required CI must pass
+  for that exact commit, and normal review/merge gates must be complete before
+  promotion. If source changes after the RC, publish and qualify a new RC first.
+  The stable manifest identifies the artifact as `stable-release`; publish it as
+  a non-prerelease GitHub release and mark it latest only after the same
+  qualification gates pass.
 - The release notes must name that exact commit and state whether it is merged,
   what local and extracted-artifact checks actually ran, their outcomes/skips,
   and the current remote CI limitations. Failed checks remain visible; local
@@ -50,7 +59,8 @@ The existing `v0.1.0-beta.2` draft was prepared from
 process. Its assets are historical inputs; this tool does not rewrite them and
 does not claim to verify that older manifest schema. Use a new version, such as
 `0.1.0-beta.3`, for this workflow. Check existing tags and releases before choosing
-the next unused beta or RC version, such as `0.1.0-beta.7` or `0.1.0-rc.1`.
+the next unused beta, RC or stable version, such as `0.1.0-beta.8`,
+`0.1.0-rc.3` or `0.1.0`.
 
 These versions identify harness source snapshots. They do not change the FCC,
 Claude CLI, REA or Workbench dependency versions. The repository's access and
@@ -85,15 +95,25 @@ python3 scripts/release-source.py verify "$release_bundle"
 
 Review the resolved commit before building. `git verify-commit` checks its
 signature using your configured trust material; the packager does not interpret
-signature trust. The output directory must not already exist. To rebuild for a
-reproducibility comparison, use a second unused directory.
+signature trust. GitHub-generated squash commits may use a GitHub signing key
+that is not in the local keyring. In that case, verify the exact commit through
+GitHub and record its verification result before packaging:
+
+```bash
+gh api "repos/OWNER/REPO/commits/$release_commit" \
+  --jq '.commit.verification | select(.verified == true and .reason == "valid") | .verified'
+```
+
+The output must be `true`. The output directory must not already exist. To
+rebuild for a reproducibility comparison, use a second unused directory.
 
 The three output files are:
 
 - `claude-harness-0.1.0-beta.3-source.tar.gz`: tracked regular source files, with
   their executable bits preserved and a single versioned top-level directory.
-- `release-manifest.json`: schema version, `source-preview` or
-  `release-candidate` artifact kind according to the version suffix,
+- `release-manifest.json`: schema version, `source-preview`,
+  `release-candidate` or `stable-release` artifact kind according to the
+  version,
   source commit/tree/timestamp, archive digest/size and each file's relative path,
   mode, byte size and SHA-256.
 - `SHA256SUMS`: SHA-256 of the archive and manifest.
@@ -166,15 +186,16 @@ Git metadata; its `build` command needs a Git repository. Some broader
 development fixtures create temporary Git repositories and still require Git
 on `PATH`.
 
-## Publish a reviewed beta preview or qualified RC
+## Publish a reviewed beta preview, qualified RC or stable release
 
 Publication is a separate, explicit maintainer action. Prepare an English notes
 file containing the exact source commit, integration/merge status, actual local
 and extracted-artifact results, remote CI status, known limitations and links to
 the installation guides. Do not publish credentials or full private runtime logs.
 
-The following commands are for a newly approved, unused version after the checks
-above. Run them from the reviewed Git checkout, not the extracted archive:
+The following commands are for a newly approved, unused beta or RC version after
+the checks above. Run them from the reviewed Git checkout, not the extracted
+archive:
 
 ```bash
 release_tag="v$release_version"
@@ -198,6 +219,31 @@ pending CI. If checks identify a defect, fix it in source and choose a new
 version in the same channel. Re-download the published assets into another
 empty directory and run the trusted verifier again; compare their source commit
 and digest with the reviewed local output.
+
+For a stable release, first confirm that the exact source commit passed the final
+RC qualification above. Build and verify the plain semantic version with the
+same commands, then publish it without the prerelease flag:
+
+```bash
+release_version=0.1.0
+release_tag="v$release_version"
+git tag -s "$release_tag" "$release_commit" \
+  -m "claude-harness $release_version stable source release"
+git verify-tag "$release_tag"
+git push origin "refs/tags/$release_tag"
+
+gh release create "$release_tag" \
+  "$release_bundle/claude-harness-$release_version-source.tar.gz" \
+  "$release_bundle/release-manifest.json" \
+  "$release_bundle/SHA256SUMS" \
+  --verify-tag --latest \
+  --title "claude-harness $release_version" \
+  --notes-file /absolute/path/to/reviewed-release-notes.md
+```
+
+The stable release must reference the same commit as the final accepted RC; do
+not promote an RC after changing source. The manifest records `stable-release`
+and the plain version without the `-rc.N` suffix.
 
 ## Install or upgrade on macOS and Linux
 

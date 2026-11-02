@@ -51,7 +51,7 @@ under the same key is rejected.
 The JSON object requires `task` (up to 16 KiB UTF-8), `workdir`,
 `acceptance_criteria` (up to 4 KiB UTF-8) and `checks`. New workflows use
 `review_contract_version: 2` (optional; other values are rejected). Other optional fields are
-`implement_model` (FCC default `north`), `review_model` (FCC default `nemotron`),
+`implement_model` (FCC baseline `north`), `review_model` (FCC baseline `nemotron`),
 `implement_tools` (optional exact workspace tool subset; omission keeps the
 workspace catalog),
 `review_tools` (optional subset of `Read`, `Glob`, `Grep`; defaults to all three),
@@ -64,6 +64,13 @@ implementation skill name to its exact SHA-256),
 600), and `total_timeout` (1–86,400 seconds, default 3,600). Unknown keys,
 nonfinite numbers and invalid types are rejected. The deadline starts at
 creation, including time spent waiting for the driver or queue.
+
+For a new FCC workflow, omitted model fields inherit the active `workspace`
+profile preference. This makes a temporary model promotion apply to both
+implementation and review while it is active; the historical `north` and
+`nemotron` defaults remain when there is no workspace preference. Explicit
+model fields remain pinned, native Claude workflows keep their configured
+native defaults, and saved workflow specifications are never rewritten.
 
 The optional skill selection applies to implementation and repair workers,
 not reviewers. Expected skill hashes reject changed source bytes at submission;

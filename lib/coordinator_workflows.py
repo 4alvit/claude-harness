@@ -17,7 +17,7 @@ import uuid
 
 import coordinator_jobs as jobs
 import execution_backend
-from model_policy import resolve_alias
+from model_policy import default_model, resolve_alias
 import workflow_checks
 import review_coverage
 import skills as local_skills
@@ -147,6 +147,16 @@ class WorkflowStore:
         defaults = dict(DEFAULTS)
         if self.store.execution["backend"] == "claude-native":
             defaults.update(implement_model="sonnet", review_model="sonnet")
+        else:
+            # Use currently preferred profile routes when the workflow spec
+            # leaves its worker models unspecified. Explicit model fields in
+            # the submitted spec still win below.
+            workspace_default = (default_model("workspace")
+                                 if "implement_model" not in value or "review_model" not in value else None)
+            if "implement_model" not in value:
+                defaults["implement_model"] = workspace_default
+            if "review_model" not in value and workspace_default != "north":
+                defaults["review_model"] = workspace_default
         spec = {**defaults, **value}
         if type(spec["review_contract_version"]) is not int or spec["review_contract_version"] != 2:
             raise ValueError("New workflows require review_contract_version 2")
