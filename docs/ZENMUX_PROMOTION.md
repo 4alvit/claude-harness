@@ -154,6 +154,22 @@ Qwen, gateway-only routes and runs with an explicit `--model` remain on their
 chosen models. If the lease has expired, the temporary selector fails closed;
 new calls that omit a model return to the prior default.
 
+## K3s deployment boundary
+
+This lease is configured only in the Mac checkout. This repository currently
+has no Harness container image or Kubernetes workload/chart for the proxy and
+coordinator, and the reviewed namespace contains no application deployment or
+credential Secret. The K3s CI runner pool is separate from a deployed Harness
+service. Do not copy the Mac's `~/.fcc/.env` or ZenMux key into a manifest,
+runner registration PVC, or release asset.
+
+A K3s service requires a reviewed image pinned by digest, an explicit runtime
+and persistent-state design, and an approved secret-delivery path for both
+ZenMux and optional OpenRouter credentials. The ZenMux key must have its own
+confirmed per-key Credit Limit. Schedule placement must use the approved
+healthy node pool; never target `syn`. Until those prerequisites exist, do not
+describe the Mac lease as deployed to K3s.
+
 ## Upstream references
 
 - [ZenMux model page: slug, 1017 offer, multimodal and tool-use description](https://zenmux.ai/deepseek/deepseek-v4.1-flash)
