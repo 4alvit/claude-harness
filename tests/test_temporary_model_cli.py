@@ -71,6 +71,33 @@ class TemporaryModelCliTests(unittest.TestCase):
         self.assertEqual(disabled["selector"], created["selector"])
         self.assertEqual(len(policy.load(self.config)["leases"]), 1)
 
+    def test_enable_zenmux_requires_explicit_cutoff_and_keeps_key_out_of_lease(self):
+        code, output, _ = self.cli("enable-zenmux", "--profile", "workspace",
+                                   "--profile", "research", "--until", "2026-10-26T00:00:00Z",
+                                   "--provider-credit-limit-usd", "0.00",
+                                   "--confirm-provider-credit-limit")
+        self.assertEqual(code, 0, output)
+        created = json.loads(output)
+        self.assertTrue(created["active"])
+        self.assertEqual(created["provider"], "zenmux")
+        self.assertEqual(created["model_id"], policy.ZENMUX_MODEL)
+        self.assertEqual(created["expires_at"], "2026-10-26T00:00:00Z")
+        self.assertEqual(created["provider_credit_limit_usd"], "0.00")
+        self.assertTrue(created["provider_credit_limit_confirmed"])
+        self.assertNotIn("api_key", created)
+        self.assertNotIn("ZENMUX_API_KEY", output)
+        self.assertEqual(created["profiles"], ["research", "workspace"])
+
+    def test_zenmux_cutoff_cannot_exceed_the_six_day_offer_window(self):
+        for cutoff in ("2026-10-26T00:00:01Z", "2026-10-27T00:00:00Z"):
+            with self.subTest(cutoff=cutoff):
+                code, _, _ = self.cli("enable-zenmux", "--profile", "workspace", "--until", cutoff,
+                                      "--provider-credit-limit-usd", "0.00",
+                                      "--confirm-provider-credit-limit")
+                self.assertEqual(code, 2)
+                self.assertFalse(self.config.exists())
+        self.catalog.assert_not_called()
+
     def test_expiry_is_effective_without_a_restore_process_or_file_rewrite(self):
         code, output, _ = self.cli("enable-ollama", "--profile", "workspace")
         self.assertEqual(code, 0, output)
@@ -91,6 +118,8 @@ class TemporaryModelCliTests(unittest.TestCase):
              "--until", "2026-10-21T00:00:00Z"),
             ("enable-openrouter", "--profile", "workspace", "--model", "test/model",
              "--until", "2026-10-21T00:00:00"),
+            ("enable-zenmux", "--profile", "workspace", "--until", "2026-10-26T00:00:00",
+             "--provider-credit-limit-usd", "0.00", "--confirm-provider-credit-limit"),
         ]
         for arguments in requests:
             with self.subTest(arguments=arguments):
@@ -98,6 +127,19 @@ class TemporaryModelCliTests(unittest.TestCase):
                 self.assertEqual(code, 2, output)
                 self.assertFalse(self.config.exists())
         self.catalog.assert_not_called()
+
+    def test_enable_zenmux_requires_explicit_provider_spend_cap_attestation(self):
+        for arguments in (
+            ("enable-zenmux", "--profile", "workspace", "--until", "2026-10-26T00:00:00Z"),
+            ("enable-zenmux", "--profile", "workspace", "--until", "2026-10-26T00:00:00Z",
+             "--provider-credit-limit-usd", "0.00"),
+            ("enable-zenmux", "--profile", "workspace", "--until", "2026-10-26T00:00:00Z",
+             "--provider-credit-limit-usd", "-1", "--confirm-provider-credit-limit"),
+        ):
+            with self.subTest(arguments=arguments):
+                code, _, _ = self.cli(*arguments)
+                self.assertEqual(code, 2)
+                self.assertFalse(self.config.exists())
 
     def test_worker_environment_rejects_read_and_write_before_state_access(self):
         for name in ("HARNESS_RUN_DIR", "CLAUDE_HARNESS_CURRENT_RUN_ID"):
