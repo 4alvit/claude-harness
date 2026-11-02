@@ -12,6 +12,7 @@ only the capabilities your tasks need.
 - [Architecture](Architecture.md): control surfaces, execution routes and diagrams.
 - [Process and results](Process-and-results.md): an end-to-end delivery example and measured UI payloads.
 - [Operations and recovery](Operations.md): jobs, upgrades, local models and gateway installation.
+- [ZenMux promotion](../ZENMUX_PROMOTION.md): temporary DeepSeek routing, cutoff and exact-free fallback.
 - [Languages](Languages.md): translated entry points and Workbench localization.
 - [Development and delivery](Development.md): tests, reviews, CI, documentation and publication.
 - [Source beta releases](../RELEASES.md): reproducible previews and integrity verification.
