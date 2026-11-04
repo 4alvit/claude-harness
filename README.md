@@ -25,6 +25,8 @@ Optional [ARTEMIS Android tools](docs/ARTEMIS.md) add scoped device observation 
 
 [Compare agent strategies](docs/HARNESS_EXPERIMENTS.md): bounded native/FCC experiments with a fixed goal, retained baseline and explicit host selection.
 
+[Public research](docs/PUBLIC_RESEARCH.md) adds a separate native/FCC profile for public web, GitHub and YouTube sources. [Read-only strategy feedback](docs/STRATEGY_FEEDBACK.md) compares one instruction change on held-out evidence tasks without creating worktrees.
+
 [Temporary model offers](docs/TEMPORARY_MODEL_ROUTES.md): verify price and expiry, test the route and preserve the normal provider.
 
 [Source beta previews and integrity checks](docs/RELEASES.md) describe what a preview includes and what still needs release qualification.
@@ -112,7 +114,8 @@ free-price and capability checks. Inspect availability before a real task.
 [FCC installation](docs/INSTALLATION.md) · [model policy](docs/MODELS.md).
 
 Native `research`/`full` profiles are unavailable because their web adapter
-currently depends on FCC. macOS desktop automation is not Linux GUI support.
+currently depends on FCC. The separate optional [`research-public`](docs/PUBLIC_RESEARCH.md)
+profile uses a pinned Agent-Reach adapter without FCC. macOS desktop automation is not Linux GUI support.
 Other optional profiles retain their documented platform and package requirements.
 
 ## Native Claude quick start

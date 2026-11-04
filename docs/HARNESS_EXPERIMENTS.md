@@ -1,5 +1,11 @@
 # Compare working strategies without changing the goal
 
+For source-reading tasks, use [read-only strategy feedback](STRATEGY_FEEDBACK.md).
+It runs baseline/development/proposal/holdout comparisons through the same
+coordinator without linked worktrees. The code-edit workflow described below
+still requires worktrees; select the read-only workflow when checkout mutation
+or new worktrees are outside the task's scope.
+
 Harness experiments compare a baseline with small changes to how an agent
 approaches the same task. They are optional, bounded, host-operated comparisons.
 The task, acceptance conditions and permission limits remain the reference

@@ -102,6 +102,7 @@ def profile_readiness(checks):
         'browser_ready': browser and bool(valid.get('browser')),
         'browsentic_ready': base and bool(checks.get('browsentic_available')) and bool(valid.get('browsentic')),
         'research_ready': research and bool(valid.get('research')),
+        'research-public_ready': base and bool(checks.get('reach_available')) and bool(valid.get('research-public')),
         'artifacts_ready': artifacts and bool(valid.get('artifacts')),
         'services_ready': services and bool(valid.get('services')),
         'services-write_ready': services and bool(valid.get('services-write')),
@@ -192,7 +193,7 @@ def selected_readiness(checks, profile, selected):
     available = {'peekaboo': 'mcp' in checks,
                  'browsentic': checks.get('browsentic_available'),
                  'chrome': checks.get('chrome_connected') and checks.get('chrome_runtime', {}).get('compatible'),
-                 'web': checks.get('web_available'), 'artifacts': checks.get('artifacts_available'),
+                 'web': checks.get('web_available'), 'reach': checks.get('reach_available'), 'artifacts': checks.get('artifacts_available'),
                  'services': checks.get('services_available'), 'semantic': checks.get('semantic_available'),
                  'evidence': checks.get('evidence_available'), 'rea': checks.get('rea_available'),
                  'rea_extended': checks.get('rea_extended_available'),
@@ -313,7 +314,7 @@ def native_doctor(args, settings, parser):
             try:
                 if name == 'artifacts':
                     checks.update(artifact_checks(config))
-                elif name in ('semantic', 'evidence', 'rea', 'rea_extended', 'headless', 'artemis', 'browsentic'):
+                elif name in ('semantic', 'evidence', 'rea', 'rea_extended', 'headless', 'artemis', 'browsentic', 'reach'):
                     proc = probe_optional_backend(['--check' if name == 'headless' else 'check'], config, name)
                     details = json.loads(proc.stdout)
                     checks[name + '_adapter'] = details
@@ -538,6 +539,7 @@ def main():
         'headless': [shutil.which('node') or 'node', str(ROOT / 'headless/headless-mcp.mjs'), '--check'],
         'artemis': [str(ROOT / 'bin/artemis-mcp'), 'check'],
         'browsentic': [sys.executable, str(ROOT / 'bin/browsentic'), 'check'],
+        'reach': [sys.executable, str(ROOT / 'web/reach_mcp.py'), 'check'],
     }.items():
         # Optional backends are never launched by diagnostics for another subset.
         if name not in requirements['mcp_servers']:
