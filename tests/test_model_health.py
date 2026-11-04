@@ -149,6 +149,10 @@ class ModelHealthTests(unittest.TestCase):
             self.write(event(alias=route, fcc_model=fcc_model,
                              catalog_id=temporary_model_policy.ZENMUX_MODEL,
                              temporary_attempt_count=3,
+                             temporary_http_status=403,
+                             temporary_error_body_status="parsed",
+                             temporary_error_code="access_denied",
+                             temporary_error_type="permission_error",
                              temporary_fallback_policy="zenmux_to_exact_free_openrouter_pre_response_v1",
                              temporary_fallback_candidate_count=2,
                              temporary_fallback_attempt_count=2,
@@ -164,6 +168,10 @@ class ModelHealthTests(unittest.TestCase):
             self.assertEqual(item["temporary_fallback_selected_model"], second)
             self.assertEqual(item["temporary_fallback_last_http_status"], 200)
             self.assertEqual(item["temporary_fallback_outcome"], "exact_free_route_selected")
+            self.assertEqual(item["temporary_http_status"], 403)
+            self.assertEqual(item["temporary_error_body_status"], "parsed")
+            self.assertEqual(item["temporary_error_code"], "access_denied")
+            self.assertEqual(item["temporary_error_type"], "permission_error")
 
             self.write(event(alias=route, fcc_model=fcc_model,
                              catalog_id=temporary_model_policy.ZENMUX_MODEL,
@@ -174,7 +182,12 @@ class ModelHealthTests(unittest.TestCase):
                              temporary_fallback_attempted_models=SECRET,
                              temporary_fallback_selected_model=SECRET,
                              temporary_fallback_last_http_status=True,
-                             temporary_fallback_outcome=SECRET))
+                             temporary_fallback_outcome=SECRET,
+                             temporary_http_status=403,
+                             temporary_error_body_status=SECRET,
+                             temporary_error_code=SECRET,
+                             temporary_error_type=SECRET,
+                             temporary_error_param=SECRET))
             bad = self.summary(run_id="run-a")["observations"][0]
             self.assertIsNone(bad["temporary_attempt_count"])
             self.assertIsNone(bad["temporary_fallback_candidate_count"])
@@ -183,6 +196,11 @@ class ModelHealthTests(unittest.TestCase):
             self.assertIsNone(bad["temporary_fallback_selected_model"])
             self.assertIsNone(bad["temporary_fallback_last_http_status"])
             self.assertIsNone(bad["temporary_fallback_outcome"])
+            self.assertEqual(bad["temporary_http_status"], 403)
+            self.assertIsNone(bad.get("temporary_error_body_status"))
+            self.assertIsNone(bad.get("temporary_error_code"))
+            self.assertIsNone(bad.get("temporary_error_type"))
+            self.assertIsNone(bad.get("temporary_error_param"))
             self.assertNotIn(SECRET, json.dumps(bad))
 
             self.write(event(alias=route, fcc_model=fcc_model,

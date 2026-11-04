@@ -591,6 +591,19 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(event['temporary_fallback_attempt_count'], 0)
         self.assertNotIn(marker, response.text + json.dumps(event))
 
+    async def test_actual_fcc_retains_zenmux_access_denied_code_without_provider_message(self):
+        marker = 'PRIVATE_ZENMUX_ACCOUNT_DIAGNOSTIC'
+        response = await self.exercise(status=403, provider='zenmux', error_body={'error': {
+            'code': 'access_denied', 'type': 'permission_error', 'message': marker}})
+        event = json.loads((self.path.parent / 'health.jsonl').read_text().splitlines()[-1])
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(event['temporary_http_status'], 403)
+        self.assertEqual(event['temporary_error_body_status'], 'parsed')
+        self.assertEqual(event['temporary_error_code'], 'access_denied')
+        self.assertEqual(event['temporary_error_type'], 'permission_error')
+        self.assertEqual(event['temporary_fallback_attempt_count'], 0)
+        self.assertNotIn(marker, response.text + json.dumps(event))
+
     async def test_launcher_replaces_inherited_limits_from_current_trusted_lease(self):
         from fcc_harness_client import build_harness_env
         lease = policy.enable_ollama(['workspace'])

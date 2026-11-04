@@ -117,6 +117,30 @@ bin/proxy start
 bin/proxy status
 ```
 
+For an inference denial, inspect the sanitized observation rather than relying
+on the client-facing status alone:
+
+```bash
+bin/models health --run-id RUN_ID
+```
+
+`temporary_http_status` is the original upstream status, even when the guarded
+transport converts a failed primary/fallback sequence into a local HTTP 400.
+The health output also exposes `temporary_error_body_status` and recognized
+`temporary_error_code`, `temporary_error_type` and `temporary_error_param`
+values. For example, ZenMux may return code `access_denied` and type
+`permission_error`; the arbitrary provider message is never retained. These
+values identify the response classification, not why ZenMux denied the request.
+An allowed model in `GET /api/v1/models`, an Enabled key, and a zero net Credits
+row do not independently prove inference authorization or explain billing.
+Compare the key's **Usage Cost** with its configured **Credit Limit**, check the
+token pack's remaining balance and expiry, and inspect the matching key request
+log. If the key remains enabled and the model remains allowed but the denial
+persists, give ZenMux support the request ID and ask them to confirm the key's
+inference entitlement and how token-pack usage counts toward its limit. Do not
+raise the limit as a diagnostic step: that can permit PAYG charges after the
+pack is exhausted or expires.
+
 Check the retained Harness run with `bin/models health --run-id RUN_ID`. The
 temporary route now reports bounded fallback candidate/attempt counts, exact
 free model IDs, last fallback HTTP status, and a safe outcome code. A nonzero

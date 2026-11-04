@@ -5,7 +5,8 @@ ERROR_VALUES = {
         "invalid_request", "invalid_request_error", "invalid_parameter", "invalid_argument",
         "invalid_value", "unsupported_parameter", "unsupported_value", "context_length_exceeded",
         "max_tokens_exceeded", "model_not_found", "rate_limit_exceeded", "insufficient_quota",
-        "authentication_error", "permission_denied", "server_error", "content_policy_violation",
+        "authentication_error", "permission_denied", "access_denied", "server_error",
+        "content_policy_violation",
     }),
     "type": frozenset({
         "invalid_request_error", "authentication_error", "permission_error", "not_found_error",

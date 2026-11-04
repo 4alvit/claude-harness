@@ -761,9 +761,13 @@ was parsed, unavailable or rejected. When supplied in the provider's nested
 Unknown values, free-form messages and other response fields are discarded;
 compressed bodies are not decoded. Reading is limited to 16 KiB and 250 ms,
 or the remaining lease time if shorter. These fields describe the primary
-attempt only, not any policy-authorized fallback. Missing fields do not
-identify a cause; do not infer an unsupported tool or parameter from HTTP 400
-alone. The compact health summary does not display these additional fields.
+attempt only, not any policy-authorized fallback. Run
+`bin/models health --run-id RUN_ID` to see the original primary status and those
+sanitized fields. For
+example, `access_denied` is the provider's reported code, not a diagnosis of
+whether the cause is key state, model entitlement, account policy or billing
+configuration. Missing fields do not identify a cause; do not infer an
+unsupported tool or parameter from HTTP 400 alone.
 
 **The offer expired while a job was running.** Preserve that job and its
 effects. Stop new promotional calls, inspect its state and choose the next
