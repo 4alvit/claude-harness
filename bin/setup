@@ -63,6 +63,10 @@ def configurations(backend):
     chrome = {'command': str(ROOT / 'browser/browser-mcp'), 'args': ['--profile', 'control']}
     browsentic = {'command': python, 'args': [str(ROOT / 'bin/browsentic'), 'mcp']}
     web = {'command': str(ROOT / 'web/web-mcp'), 'args': []}
+    reach = {'command': sys.executable, 'args': [str(ROOT / 'web/reach_mcp.py'), 'mcp']}
+    reach_executable = os.environ.get('HARNESS_AGENT_REACH') or shutil.which('agent-reach')
+    if reach_executable:
+        reach['env'] = {'HARNESS_AGENT_REACH': str(Path(reach_executable).resolve())}
     artifacts = {'command': str(ROOT / 'artifacts/artifacts-mcp'), 'args': []}
     semantic = {'command': python,
                 'args': [str(ROOT / 'semantic/semantic_mcp.py'), 'mcp']}
@@ -105,6 +109,7 @@ def configurations(backend):
         'mcp.mobile.json': {'artemis': mobile},
         'mcp.mobile-observe.json': {'artemis': mobile_observe},
         'mcp.research.json': {'web': web},
+        'mcp.research-public.json': {'reach': reach},
         'mcp.artifacts.json': {'artifacts': artifacts},
         'mcp.services.json': {'services': services},
         'mcp.services-write.json': {'services': services_write},
@@ -115,10 +120,10 @@ def configurations(backend):
 PROFILE_CONFIGS = {
     'observe': 'mcp.observe.json', 'desktop': 'mcp.json', 'workspace': 'mcp.workspace.json',
     **{name: f'mcp.{name}.json' for name in ('browser', 'browsentic', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'acestream-study',
-        'headless', 'research', 'artifacts', 'services', 'services-write', 'full', 'mobile', 'mobile-observe')},
+        'headless', 'research', 'research-public', 'artifacts', 'services', 'services-write', 'full', 'mobile', 'mobile-observe')},
 }
 DEFAULT_PROFILES = tuple(name for name in PROFILE_CONFIGS if name not in {
-    'mobile', 'mobile-observe', 'browsentic', 'acestream-study'})
+    'mobile', 'mobile-observe', 'browsentic', 'acestream-study', 'research-public'})
 
 
 def write_private_json(path, data):
@@ -133,7 +138,7 @@ def main():
     parser.add_argument('--backend', choices=('fcc', 'claude-native'), help='default: saved installation, otherwise fcc')
     parser.add_argument('--auth', choices=('subscription', 'api'), help='native authentication mode; default subscription')
     parser.add_argument('--profile', action='append', choices=tuple(PROFILE_CONFIGS),
-                        help='configure an optional profile; repeatable (native default: workspace; FCC default excludes mobile, browsentic and acestream-study)')
+                        help='configure an optional profile; repeatable (native default: workspace; FCC default excludes mobile, browsentic, acestream-study and research-public)')
     args = parser.parse_args()
     settings = execution_backend.resolve_settings(ROOT, backend=args.backend, auth=args.auth)
     native = settings['backend'] == 'claude-native'
@@ -146,7 +151,7 @@ def main():
         if not shutil.which('claude') or not shutil.which('git'):
             parser.error('claude-native requires installed Claude CLI (claude) and Git; configure Claude authentication separately')
         if set(profiles) & {'research', 'full'}:
-            parser.error('research and full include the FCC-backed web adapter; select standalone native profiles instead')
+            parser.error('research and full include the FCC-backed web adapter; use research-public for native public research instead')
     os.umask(0o077)
     (ROOT / '.state').mkdir(exist_ok=True, mode=0o700)
     result = {'backend': settings['backend'], 'auth': settings['auth']}

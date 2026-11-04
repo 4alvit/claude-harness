@@ -434,7 +434,9 @@ This fixes the read-only workspace tool ceiling to `Read`, `Glob` and `Grep`,
 with only its own skill, at most 240 seconds and 12 turns. It is local repository
 research: the similarly named `research` profile is a different, unavailable
 FCC web adapter. Supply missing vendor documentation as named local inputs or
-retrieve it separately through an authorized parent capability.
+retrieve it separately through an authorized parent capability. For public web,
+GitHub and YouTube evidence, the optional [research-public profile](PUBLIC_RESEARCH.md)
+provides a separate native-compatible read-only adapter.
 
 **Review a possible reusable lesson.** The `learning-review` recipe compares
 supplied evidence with existing instructions and proposes at most one draft,
@@ -545,6 +547,9 @@ tools, permissions and account setup remain necessary. `observe`/`desktop`
 require the reviewed Apple Silicon macOS Peekaboo release. `research` and `full`
 are rejected in native mode because their current web adapter imports FCC;
 there is no hidden FCC installation to make them work.
+Use [research-public](PUBLIC_RESEARCH.md) for bounded web/GitHub/YouTube research
+without the FCC web runtime; it requires the separately installed reviewed
+Agent Reach release and does not grant browser or account-management tools.
 
 For `artifacts`, [select the qualified Python command](INSTALLATION.md#artifacts-research-and-services)
 in `mcp.artifacts.json`; the FCC wrapper's `HARNESS_ARTIFACT_PYTHON` setting does
