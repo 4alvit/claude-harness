@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Evaluate read-only working strategies and propose one development-driven edit."""
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+from coordinator_jobs import Store
+import strategy_evaluation as evaluation
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state-dir", type=Path, required=True)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("run", "propose"):
+        command = commands.add_parser(name)
+        command.add_argument("--spec", type=Path, required=True)
+        command.add_argument("--output", type=Path, required=True)
+        if name == "run":
+            command.add_argument("--split", choices=("development", "holdout", "all"), default="all")
+            command.add_argument("--proposal", type=Path)
+        else:
+            command.add_argument("--report", type=Path, required=True)
+    args = parser.parse_args()
+    if os.environ.get("HARNESS_RUN_DIR") or os.environ.get("CLAUDE_HARNESS_CURRENT_RUN_ID"):
+        parser.error("Delegated workers cannot operate host evaluations")
+    os.umask(0o077)
+    try:
+        spec = evaluation.read_json(args.spec)
+        store = Store.reopen(args.state_dir)
+        if args.command == "propose":
+            result = evaluation.propose(store, spec, args.report, args.output)
+        else:
+            if args.proposal:
+                proposal = evaluation.read_json(args.proposal)
+                if proposal.get("execution") != dict(store.execution):
+                    raise ValueError("Proposal and evaluation must use the same backend")
+                spec = evaluation.apply_proposal(spec, proposal)
+            result = evaluation.run(store, spec, args.output, args.split)
+        print(json.dumps(result, indent=2))
+        return 0
+    except KeyboardInterrupt:
+        print("Interrupted; resume the same output directory to observe existing jobs, not replay them.", file=sys.stderr)
+        return 130
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        print(f"Evaluation stopped: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -15,6 +15,7 @@ READ_NAMES = {
     "browsentic": {"browsentic_status", "page_getPageInfo", "page_extractText"},
     "artifacts": {"artifact_inspect", "artifact_sheet_read"},
     "web": {"web_fetch", "web_search"},
+    "reach": {"web_search", "web_fetch", "github_search", "github_read", "youtube_search", "youtube_subtitle"},
     "semantic": {"semantic_outline", "semantic_definition", "semantic_references"},
     "rea": {"rea_analyze", "rea_read_result", "rea_trace", "rea_compare"},
     "rea_extended": {"rea_catalog", "rea_result", "rea_prompt"},
@@ -24,7 +25,7 @@ READ_NAMES = {
 }
 IMAGE_NAMES = {"peekaboo": {"see", "image"}, "artifacts": {"artifact_render_pdf"},
                "headless": {"headless_screenshot"}, "artemis": {"take_screenshot"}}
-SERVERS = frozenset({"peekaboo", "chrome", "browsentic", "artifacts", "web", "services", "semantic", "headless", "evidence", "rea", "rea_extended", "reporting", "artemis"})
+SERVERS = frozenset({"peekaboo", "chrome", "browsentic", "artifacts", "web", "reach", "services", "semantic", "headless", "evidence", "rea", "rea_extended", "reporting", "artemis"})
 
 
 def describe(name: str, profile: str) -> dict:
