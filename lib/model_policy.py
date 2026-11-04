@@ -800,9 +800,9 @@ def custom_headers(selection: dict, run_id: str) -> str:
 def record_health(event: dict, *, path: Path | None = None) -> None:
     """Append only reviewed scalar metadata under an interprocess lock."""
     if __package__:
-        from .provider_error_metadata import safe_metadata
+        from .provider_error_metadata import safe_metadata, safe_zenmux_request_id
     else:
-        from provider_error_metadata import safe_metadata
+        from provider_error_metadata import safe_metadata, safe_zenmux_request_id
     allowed = {"run_id", "kind", "request_kind", "alias", "catalog_id", "fcc_model", "status", "http_status", "elapsed_seconds", "tool_roundtrip", "image_check", "resolved_upstream_model", "resolved_upstream_provider", "resolution_provenance", "error_type", "catalog_fetched_at", "rate_limit_origin", "provider_dispatch_observed", "context_policy_version", "context_estimator", "context_stage", "context_pressure_mode", "context_length", "input_token_estimate", "output_token_reserve", "uncertainty_token_reserve", "input_token_allowance", "estimated_remaining_tokens", "image_count", "image_token_reserve", "text_json_bytes", "converted_text_json_bytes"}
     allowed.update({"tokenizer_status", "tokenizer_method", "tokenizer_backend", "tokenizer_fingerprint",
                     "tokenizer_source", "tokenizer_exact_request", "tokenizer_anthropic_json_tokens",
@@ -820,7 +820,7 @@ def record_health(event: dict, *, path: Path | None = None) -> None:
                     "temporary_fallback_attempt_count", "temporary_fallback_attempted_models",
                     "temporary_fallback_selected_model", "temporary_fallback_last_http_status",
                     "temporary_fallback_candidate_count", "temporary_fallback_policy",
-                    "temporary_fallback_outcome"})
+                    "temporary_fallback_outcome", "temporary_provider_request_id"})
     allowed.update({"free_failover_policy", "free_failover_primary_model", "free_failover_eligible_count",
                     "free_failover_candidate_count", "free_failover_attempt_count",
                     "free_failover_cooldown_skipped_count",
@@ -840,6 +840,10 @@ def record_health(event: dict, *, path: Path | None = None) -> None:
         if type(value) is not int or not 0 <= value <= (1 << 63) - 1:
             safe.pop(key, None)
     safe.update(safe_metadata(event))
+    provider_request_id = safe_zenmux_request_id(event.get("temporary_provider_request_id"))
+    safe.pop("temporary_provider_request_id", None)
+    if provider_request_id is not None:
+        safe["temporary_provider_request_id"] = provider_request_id
     safe["recorded_at"] = utc_now()
     target = Path(path) if path is not None else DEFAULT_HEALTH
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

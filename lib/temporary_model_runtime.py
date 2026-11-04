@@ -11,7 +11,7 @@ import anyio
 import httpx2
 
 import temporary_model_policy as policy
-from provider_error_metadata import error_metadata
+from provider_error_metadata import error_metadata, safe_zenmux_request_id
 
 _CURRENT = ContextVar("temporary_model_request", default=None)
 BASE_URLS = {"ollama_cloud": "https://ollama.com/v1", "open_router": "https://openrouter.ai/api/v1",
@@ -584,6 +584,10 @@ class TemporaryTransport(httpx2.AsyncBaseTransport):
         metrics["temporary_http_status"] = response.status_code
         if not 200 <= response.status_code < 300:
             metrics["temporary_transport_status"] = "http_error"
+            if lease["provider"] == "zenmux":
+                provider_request_id = safe_zenmux_request_id(response.headers.get("x-zenmux-requestid"))
+                if provider_request_id is not None:
+                    metrics["temporary_provider_request_id"] = provider_request_id
             await _capture_error_and_close(response, resources, current["binding"], metrics)
             if lease["provider"] == "zenmux" and self._transient_status(response.status_code):
                 if not resources._close_finished or resources._close_failed:

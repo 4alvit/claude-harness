@@ -1,16 +1,17 @@
 """Closed vocabulary for provider diagnostics; never retain arbitrary response text."""
 
+import re
+
 ERROR_VALUES = {
     "code": frozenset({
         "invalid_request", "invalid_request_error", "invalid_parameter", "invalid_argument",
         "invalid_value", "unsupported_parameter", "unsupported_value", "context_length_exceeded",
         "max_tokens_exceeded", "model_not_found", "rate_limit_exceeded", "insufficient_quota",
-        "authentication_error", "permission_denied", "access_denied", "server_error",
-        "content_policy_violation",
+        "authentication_error", "permission_denied", "server_error", "content_policy_violation",
     }),
     "type": frozenset({
-        "invalid_request_error", "authentication_error", "permission_error", "not_found_error",
-        "rate_limit_error", "api_error", "server_error", "overloaded_error",
+        "invalid_request_error", "authentication_error", "permission_error", "access_denied",
+        "not_found_error", "rate_limit_error", "api_error", "server_error", "overloaded_error",
     }),
     "param": frozenset({
         "model", "messages", "tools", "tool_choice", "parallel_tool_calls", "max_tokens",
@@ -24,6 +25,12 @@ ERROR_BODY_STATUSES = frozenset({
 })
 METADATA_VALUES = {"temporary_error_" + field: values for field, values in ERROR_VALUES.items()}
 METADATA_VALUES["temporary_error_body_status"] = ERROR_BODY_STATUSES
+_ZENMUX_REQUEST_ID = re.compile(r"[A-Fa-f0-9]{32}\Z")
+
+
+def safe_zenmux_request_id(value):
+    """Retain only the observed fixed-width hexadecimal provider request ID."""
+    return value if isinstance(value, str) and _ZENMUX_REQUEST_ID.fullmatch(value) else None
 
 
 def error_metadata(body):

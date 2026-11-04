@@ -127,19 +127,23 @@ bin/models health --run-id RUN_ID
 `temporary_http_status` is the original upstream status, even when the guarded
 transport converts a failed primary/fallback sequence into a local HTTP 400.
 The health output also exposes `temporary_error_body_status` and recognized
-`temporary_error_code`, `temporary_error_type` and `temporary_error_param`
-values. For example, ZenMux may return code `access_denied` and type
-`permission_error`; the arbitrary provider message is never retained. These
-values identify the response classification, not why ZenMux denied the request.
-An allowed model in `GET /api/v1/models`, an Enabled key, and a zero net Credits
-row do not independently prove inference authorization or explain billing.
-Compare the key's **Usage Cost** with its configured **Credit Limit**, check the
-token pack's remaining balance and expiry, and inspect the matching key request
-log. If the key remains enabled and the model remains allowed but the denial
-persists, give ZenMux support the request ID and ask them to confirm the key's
-inference entitlement and how token-pack usage counts toward its limit. Do not
-raise the limit as a diagnostic step: that can permit PAYG charges after the
-pack is exhausted or expires.
+`temporary_error_type` / `temporary_error_param` values. ZenMux documents the
+403 shape as `code: "403", type: "access_denied"` and describes it as an
+invalid, expired or missing API key. The arbitrary provider message is never
+retained. A successful `GET /api/v1/models` only proves catalog access; it
+does not prove that the same credential is authorized for inference. A token
+pack is a billing allowance, not an authorization grant. ZenMux documents
+insufficient balance and quota errors as HTTP 402, so do not assume a 403
+`access_denied` is caused by the per-key Credit Limit or raise that limit as a
+diagnostic step.
+
+Check the exact request's key-specific log, confirm the active `~/.fcc/.env`
+credential privately, and compare the ZenMux `X-ZenMux-RequestId` with the
+retained Harness observation. If the key is enabled, the exact model is allowed,
+and the same key still lists models but receives inference `access_denied`, ask
+ZenMux support to reconcile that request ID and endpoint. The health summary
+retains a request ID only when it is 32 hexadecimal characters; other header
+values are discarded.
 
 Check the retained Harness run with `bin/models health --run-id RUN_ID`. The
 temporary route now reports bounded fallback candidate/attempt counts, exact

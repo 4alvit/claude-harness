@@ -763,11 +763,11 @@ compressed bodies are not decoded. Reading is limited to 16 KiB and 250 ms,
 or the remaining lease time if shorter. These fields describe the primary
 attempt only, not any policy-authorized fallback. Run
 `bin/models health --run-id RUN_ID` to see the original primary status and those
-sanitized fields. For
-example, `access_denied` is the provider's reported code, not a diagnosis of
-whether the cause is key state, model entitlement, account policy or billing
-configuration. Missing fields do not identify a cause; do not infer an
-unsupported tool or parameter from HTTP 400 alone.
+sanitized fields. ZenMux reports HTTP 403 key denial as
+`code: "403", type: "access_denied"`; this is its API-key error class, not a
+billing diagnosis. A correlated ZenMux `X-ZenMux-RequestId` is shown only when
+it matches the bounded hexadecimal format. Missing fields do not identify a
+cause; do not infer an unsupported tool or parameter from HTTP 400 alone.
 
 **The offer expired while a job was running.** Preserve that job and its
 effects. Stop new promotional calls, inspect its state and choose the next

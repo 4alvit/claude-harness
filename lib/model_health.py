@@ -17,10 +17,12 @@ import time
 
 if __package__:
     from .temporary_model_policy import MAX_ZENMUX_FREE_FALLBACKS
-    from .provider_error_metadata import safe_metadata as _safe_provider_error_metadata
+    from .provider_error_metadata import (safe_metadata as _safe_provider_error_metadata,
+                                          safe_zenmux_request_id as _safe_zenmux_request_id)
 else:
     from temporary_model_policy import MAX_ZENMUX_FREE_FALLBACKS
-    from provider_error_metadata import safe_metadata as _safe_provider_error_metadata
+    from provider_error_metadata import (safe_metadata as _safe_provider_error_metadata,
+                                         safe_zenmux_request_id as _safe_zenmux_request_id)
 
 MAX_TAIL_BYTES = 512 * 1024
 MAX_SCAN_RECORDS = 2000
@@ -266,6 +268,8 @@ def _safe_record(value: object, *, now: float, selectors: dict, models: dict) ->
         # Provider diagnostics use a closed vocabulary. Expose only the same
         # sanitized fields retained in the journal; never surface raw messages.
         result.update(_safe_provider_error_metadata(value))
+        result["temporary_provider_request_id"] = _safe_zenmux_request_id(
+            value.get("temporary_provider_request_id"))
         transport_status = value.get("temporary_transport_status")
         result["temporary_transport_status"] = transport_status if isinstance(transport_status, str) and transport_status in _GATEWAY_TRANSPORT_STATES else None
         stream_ends = {"not_started", "reading", "eof", "cancelled", "error", "consumer_closed_early",
