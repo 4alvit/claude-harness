@@ -217,6 +217,38 @@ class ModelHealthTests(unittest.TestCase):
             non_zenmux = self.summary(run_id="run-a")["observations"][0]
             self.assertIsNone(non_zenmux["temporary_attempt_count"])
 
+    def test_temporary_stream_diagnostics_accept_only_bounded_counts_and_terminal_states(self):
+        lease_id = "c" * 32
+        route = "temporary:" + lease_id
+        fcc_model = "custom_" + lease_id + "/" + temporary_model_policy.ZENMUX_MODEL
+        selectors = {route: route, fcc_model: route}
+        models = {route: temporary_model_policy.ZENMUX_MODEL}
+        with patch.object(health, "_routes", return_value=(selectors, models)):
+            self.write(event(alias=route, fcc_model=fcc_model,
+                             catalog_id=temporary_model_policy.ZENMUX_MODEL,
+                             temporary_primary_stream_bytes_yielded=17,
+                             temporary_primary_stream_end="eof",
+                             temporary_fallback_stream_bytes_yielded=0,
+                             temporary_fallback_stream_end="eof"))
+            item = self.summary(run_id="run-a")["observations"][0]
+            self.assertEqual(item["temporary_primary_stream_bytes_yielded"], 17)
+            self.assertEqual(item["temporary_primary_stream_end"], "eof")
+            self.assertEqual(item["temporary_fallback_stream_bytes_yielded"], 0)
+            self.assertEqual(item["temporary_fallback_stream_end"], "eof")
+
+            self.write(event(alias=route, fcc_model=fcc_model,
+                             catalog_id=temporary_model_policy.ZENMUX_MODEL,
+                             temporary_primary_stream_bytes_yielded=True,
+                             temporary_primary_stream_end=SECRET,
+                             temporary_fallback_stream_bytes_yielded=1 << 70,
+                             temporary_fallback_stream_end="body:" + SECRET))
+            bad = self.summary(run_id="run-a")["observations"][0]
+            self.assertIsNone(bad["temporary_primary_stream_bytes_yielded"])
+            self.assertIsNone(bad["temporary_primary_stream_end"])
+            self.assertIsNone(bad["temporary_fallback_stream_bytes_yielded"])
+            self.assertIsNone(bad["temporary_fallback_stream_end"])
+            self.assertNotIn(SECRET, json.dumps(bad))
+
     def test_http_200_without_terminal_is_not_complete(self):
         for change in ({"response_state": "headers_only", "response_terminal_observed": False},
                        {"response_body_complete": False}, {"response_terminal_observed": False},

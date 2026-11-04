@@ -263,6 +263,16 @@ def _safe_record(value: object, *, now: float, selectors: dict, models: dict) ->
         result["temporary_http_status"] = temporary_status if type(temporary_status) is int and 100 <= temporary_status <= 599 else None
         transport_status = value.get("temporary_transport_status")
         result["temporary_transport_status"] = transport_status if isinstance(transport_status, str) and transport_status in _GATEWAY_TRANSPORT_STATES else None
+        stream_ends = {"not_started", "reading", "eof", "cancelled", "error", "consumer_closed_early",
+                       "buffered_unobserved"}
+        for kind in ("primary", "fallback"):
+            bytes_key = f"temporary_{kind}_stream_bytes_yielded"
+            end_key = f"temporary_{kind}_stream_end"
+            byte_count = value.get(bytes_key)
+            result[bytes_key] = (byte_count if type(byte_count) is int and 0 <= byte_count <= (1 << 63) - 1
+                                 else None)
+            terminal = value.get(end_key)
+            result[end_key] = terminal if isinstance(terminal, str) and terminal in stream_ends else None
         result["temporary_reasoning_policy_version"] = 1 if value.get("temporary_reasoning_policy_version") == 1 else None
         for key in ("temporary_requested_reasoning_effort", "temporary_wire_reasoning_effort"):
             result[key] = "low" if value.get(key) == "low" else None

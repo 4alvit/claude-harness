@@ -814,6 +814,8 @@ def record_health(event: dict, *, path: Path | None = None) -> None:
                     "gateway_retry_after_observed_at", "gateway_route_metadata", "gateway_retry_blocked", "gateway_transport_status"})
     allowed.update({"temporary_attempt_count", "temporary_dispatch_observed", "temporary_http_status",
                     "temporary_transport_status", "temporary_lease_id", "temporary_reasoning_policy_version",
+                    "temporary_primary_stream_bytes_yielded", "temporary_primary_stream_end",
+                    "temporary_fallback_stream_bytes_yielded", "temporary_fallback_stream_end",
                     "temporary_requested_reasoning_effort", "temporary_wire_reasoning_effort",
                     "temporary_fallback_attempt_count", "temporary_fallback_attempted_models",
                     "temporary_fallback_selected_model", "temporary_fallback_last_http_status",
@@ -828,6 +830,15 @@ def record_health(event: dict, *, path: Path | None = None) -> None:
     safe = {key: value for key, value in event.items() if key in allowed and (value is None or isinstance(value, (str, int, float, bool)))}
     safe = {key: value[:512 if key == "temporary_fallback_attempted_models" else 256]
             if isinstance(value, str) else value for key, value in safe.items()}
+    stream_ends = {"not_started", "reading", "eof", "cancelled", "error", "consumer_closed_early",
+                   "buffered_unobserved"}
+    for key in ("temporary_primary_stream_end", "temporary_fallback_stream_end"):
+        if safe.get(key) not in stream_ends:
+            safe.pop(key, None)
+    for key in ("temporary_primary_stream_bytes_yielded", "temporary_fallback_stream_bytes_yielded"):
+        value = safe.get(key)
+        if type(value) is not int or not 0 <= value <= (1 << 63) - 1:
+            safe.pop(key, None)
     safe.update(safe_metadata(event))
     safe["recorded_at"] = utc_now()
     target = Path(path) if path is not None else DEFAULT_HEALTH

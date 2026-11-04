@@ -561,6 +561,55 @@ result does not guarantee unlimited requests, exemption from rate limits or
 free use after the deadline. Record the source and time of every pricing
 conclusion, and keep historical documentation clearly dated.
 
+## Post-header stream diagnostics
+
+An HTTP `200` confirms response headers, not a complete provider answer. A
+truncated or empty streaming body can make the FCC parser request recovery; the
+temporary-route single-dispatch guard then blocks a second upstream attempt in
+the same request scope. Keep that guard in place: it prevents an ambiguous
+response from silently consuming another route or quota.
+
+Retained temporary-route health events include scalar
+`temporary_primary_stream_bytes_yielded` and
+`temporary_fallback_stream_bytes_yielded` counts, plus matching
+`*_stream_end` states: `not_started`, `reading`, `eof`, `cancelled`, `error`,
+`consumer_closed_early` or `buffered_unobserved`. These counts measure bytes yielded by
+the temporary stream wrapper to its consumer. They are not token counts,
+provider billing, proof of tool use or task completion. `0` with `eof` means
+the wrapper reached EOF without yielding body bytes; `0` with
+`buffered_unobserved` means the transport returned an already-buffered response
+whose body length was not observed by the wrapper. `cancelled`, `error` and
+`consumer_closed_early` distinguish cancellation, read failure and a consumer stop
+before EOF. The latter can be an intentional stop after a terminal model event;
+interpret it with the FCC result and worker receipt, not by itself.
+
+The health journal stores no response body, prompt, tool arguments, headers or
+exception text for these fields. For a primary non-2xx response, the separate
+bounded error diagnostic records only a closed set of provider `code`, `type`
+and `param` values; unknown values and arbitrary messages remain unavailable.
+Use the route's retained observation IDs and terminal statuses to correlate
+these facts. Do not infer a cause from response headers alone, and do not retry
+a failed run until its retained evidence has been reviewed.
+
+## Offline runner-to-report regression
+
+The test at tests/test_fcc_harness_worker_e2e.py runs a disposable copy of the
+real bin/harness, an FCC inference app, a fake worker and the real reporting
+MCP. The synthetic provider returns a ZenMux 403 followed by an OpenRouter
+:free 200; the test checks the lease/model mapping through the worker and
+confirms the report tool records the terminal result. All provider fixtures
+are loopback-only and use synthetic credentials. The Python audit guard in
+the child processes denies audited non-loopback socket and DNS operations; it
+is test instrumentation, not an operating-system network sandbox.
+
+Run this test inside the FCC Python environment used by the checkout:
+
+    PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=tests/offline_network:tests:lib <fcc-python> -m unittest test_fcc_harness_worker_e2e
+
+This proves the local runner/FCC/reporting control flow and selector mapping.
+It does not test model quality, a real provider, actual free billing, or a
+completed task from the ZenMux/OpenRouter accounts.
+
 ## Validation on 20 October 2026
 
 Two direct-API smoke cohorts made **seven successful synthetic requests** to

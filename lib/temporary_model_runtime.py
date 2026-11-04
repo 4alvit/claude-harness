@@ -53,6 +53,8 @@ def request_scope(selection, *, activity_callback=None, fallback_plan=None,
         "temporary_http_status": None, "temporary_transport_status": "not_dispatched",
         "temporary_lease_id": selection["temporary_runtime"]["lease_id"],
         "temporary_local_stream_closed": False, "temporary_local_stream_close_error": False,
+        "temporary_primary_stream_bytes_yielded": 0, "temporary_primary_stream_end": "not_started",
+        "temporary_fallback_stream_bytes_yielded": 0, "temporary_fallback_stream_end": "not_started",
         "temporary_fallback_attempt_count": 0, "temporary_fallback_attempted_models": "",
         "temporary_fallback_selected_model": None, "temporary_fallback_last_http_status": None,
         "temporary_fallback_candidate_count": len(fallback_plan.get("fallback_models", [])) if fallback_plan else 0,
@@ -254,16 +256,24 @@ def _project_openrouter_fallback(current, model_id, lease, row):
 
 class _ExpiringStream(httpx2.AsyncByteStream):
     def __init__(self, stream, binding, *, metrics=None, activity_callback=None,
-                 owned_transport=None, on_closed=None):
+                 owned_transport=None, on_closed=None, stream_kind="primary"):
+        if stream_kind not in {"primary", "fallback"}:
+            raise ValueError("Unknown temporary response stream kind")
         self.stream, self.binding = stream, binding
         self.owned_transport, self.on_closed = owned_transport, on_closed
         self.metrics = metrics if metrics is not None else {}
         self.activity_callback = activity_callback
+        self._stream_bytes_key = f"temporary_{stream_kind}_stream_bytes_yielded"
+        self._stream_end_key = f"temporary_{stream_kind}_stream_end"
+        self.metrics.setdefault(self._stream_bytes_key, 0)
+        self.metrics.setdefault(self._stream_end_key, "not_started")
         self._close_finished = self._close_failed = False
         self._close_lock = asyncio.Lock()
 
     async def __aiter__(self):
         iterator = self.stream.__aiter__()
+        self.metrics[self._stream_end_key] = "reading"
+        first_error = None
         try:
             while True:
                 policy.verify_binding(self.binding)
@@ -274,15 +284,37 @@ class _ExpiringStream(httpx2.AsyncByteStream):
                     async with asyncio.timeout(remaining):
                         chunk = await iterator.__anext__()
                 except StopAsyncIteration:
+                    self.metrics[self._stream_end_key] = "eof"
                     break
                 policy.verify_binding(self.binding)
+                self.metrics[self._stream_bytes_key] += len(chunk)
                 yield chunk
+        except asyncio.CancelledError as error:
+            self.metrics[self._stream_end_key] = "cancelled"
+            first_error = error
+            raise
+        except GeneratorExit as error:
+            self.metrics[self._stream_end_key] = "consumer_closed_early"
+            first_error = error
+            raise
+        except BaseException as error:
+            self.metrics[self._stream_end_key] = "error"
+            first_error = error
+            raise
         finally:
-            await self.aclose()
+            if self.metrics.get(self._stream_end_key) == "reading":
+                self.metrics[self._stream_end_key] = "consumer_closed_early"
+            try:
+                await self.aclose()
+            except BaseException:
+                if first_error is None:
+                    raise
 
     async def aclose(self):
         if self._close_finished:
             return
+        if self.metrics.get(self._stream_end_key) == "reading":
+            self.metrics[self._stream_end_key] = "consumer_closed_early"
         resources = [value for value in (self.stream, self.owned_transport) if value is not None]
         if not resources:
             # A borrowed transport cancelled before headers has no owned
@@ -392,7 +424,8 @@ class TemporaryTransport(httpx2.AsyncBaseTransport):
             transport = self._transport_factory()
             resources = _ExpiringStream(None, current["binding"], metrics=metrics,
                                         activity_callback=current["activity_callback"],
-                                        owned_transport=transport, on_closed=self._active.discard)
+                                        owned_transport=transport, on_closed=self._active.discard,
+                                        stream_kind="fallback")
             self._active.add(resources)
             metrics["temporary_attempt_count"] += 1
             metrics["temporary_fallback_attempt_count"] += 1
@@ -452,6 +485,7 @@ class TemporaryTransport(httpx2.AsyncBaseTransport):
             metrics["temporary_fallback_outcome"] = "exact_free_route_selected"
             metrics["temporary_transport_status"] = "fallback_response_headers"
             if response.is_closed:
+                metrics["temporary_fallback_stream_end"] = "buffered_unobserved"
                 await resources.aclose()
                 return response
             response.stream = resources
@@ -570,6 +604,7 @@ class TemporaryTransport(httpx2.AsyncBaseTransport):
         current["fallback_source_request"] = None
         current["fallback_reasoning"] = None
         if response.is_closed:
+            metrics["temporary_primary_stream_end"] = "buffered_unobserved"
             await resources.aclose()
             return response
         response.stream = resources
