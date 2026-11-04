@@ -14,6 +14,17 @@ DOCTOR = runpy.run_path(str(ROOT / 'bin/doctor'))
 
 
 class BrowserReadinessTests(unittest.TestCase):
+    def test_public_research_runtime_does_not_require_fcc_or_claim_live_health(self):
+        checks = {'backend': 'claude-native', 'native_runtime': {'compatible': True},
+                  'claude_cli': {'compatible': True}, 'native_auth': {'ready': True},
+                  'reporting_available': True, 'profile_configs': {'research-public': {'valid': True}},
+                  'reach_available': True}
+        selected = ['mcp__reach__web_search']
+        self.assertTrue(DOCTOR['profile_readiness'](checks)['research-public_ready'])
+        self.assertTrue(DOCTOR['selected_readiness'](checks, 'research-public', selected))
+        checks['reach_available'] = False
+        self.assertFalse(DOCTOR['selected_readiness'](checks, 'research-public', selected))
+
     def test_old_connected_extension_needs_reload(self):
         result = DOCTOR['browser_runtime_check'](
             {'connected': True, 'extensionVersion': '1.0.0'}, '1.1.0', ['browser_submit'])

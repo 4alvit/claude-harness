@@ -57,6 +57,7 @@ CHROME_TOOLS = (
 BROWSENTIC_TOOLS = ("browsentic_status", "page_getPageInfo", "page_extractText",
                     "page_navigate", "page_clickElement", "page_fillInput", "page_scrollTo")
 WEB_TOOLS = ("web_fetch", "web_search")
+REACH_TOOLS = ("web_search", "web_fetch", "github_search", "github_read", "youtube_search", "youtube_subtitle")
 ARTIFACT_TOOLS = ("artifact_inspect", "artifact_create", "artifact_sheet_read", "artifact_render_pdf", "artifact_office_convert", "artifact_diagram")
 SEMANTIC_TOOLS = ("semantic_outline", "semantic_definition", "semantic_references")
 REA_TOOLS = ("rea_analyze", "rea_read_result", "rea_trace", "rea_compare")
@@ -83,6 +84,7 @@ PROFILES = {
     "mobile": {"config": "mcp.mobile.json", "native": (), "mcp": {"artemis": MOBILE_TOOLS}},
     "headless": {"config": "mcp.headless.json", "native": (), "mcp": {"headless": HEADLESS_TOOLS}},
     "research": {"config": "mcp.research.json", "native": (), "mcp": {"web": WEB_TOOLS}},
+    "research-public": {"config": "mcp.research-public.json", "native": (), "mcp": {"reach": REACH_TOOLS}},
     "artifacts": {"config": "mcp.artifacts.json", "native": (), "mcp": {"artifacts": ARTIFACT_TOOLS}},
     "services": {"config": "mcp.services.json", "native": (), "mcp": {"services": service_profiles.RAW_READ_TOOLS}},
     "services-write": {"config": "mcp.services-write.json", "native": (),
