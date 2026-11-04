@@ -156,6 +156,14 @@ response counts and canonical UTF-8 payload sizes from verified receipts. It
 does not add fields to worker tool responses or count model tokens. The repository's documentation, wiki, translations and SVGs
 are operator resources and are not injected into worker prompts.
 
+For a saved code workflow, the host can run `bin/coordinator-workflow brief WORKFLOW_ID`
+after interruption or parent-context compaction. It reconstructs a short resume
+view from the workflow specification and checkpoint, without loading transcripts
+or advancing the workflow. It cannot reconstruct decisions that existed only in
+an arbitrary parent chat; those must be restated explicitly. This view also
+reports Harness job/time ceilings separately from provider subscription usage,
+which is not measured by this component.
+
 Workbench's result/comparison panels and non-default locale data are separate
 browser assets. Documentation assets do not belong in the UI bundle. Translation
 changes presentation, not API identifiers, task content, terminal output or
