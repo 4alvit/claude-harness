@@ -6043,7 +6043,7 @@ continuing when finding evidence or failed-check output changes, and preserving
 cancellation during final review. `python3 scripts/docs.py check` checked
 159 Markdown files with **0 issues**; the CLI help check and `git diff --check`
 passed. No live model/provider run or subscription-usage measurement was
-performed. The change is prepared for a feature-branch push; CI, merge, release
-and deployment remain separate steps. The feature resumes saved coordinator
-workflows only; it does not recover arbitrary decisions or transcript history
-from parent chats.
+performed. The change is pushed to `feat/workflow-resume-brief`; GitHub showed no
+CI runs for the branch when checked. Merge, release and deployment remain
+separate steps. The feature resumes saved coordinator workflows only; it does
+not recover arbitrary decisions or transcript history from parent chats.
