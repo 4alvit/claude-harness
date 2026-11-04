@@ -36,6 +36,9 @@ core rules apply even when no skill is selected.
 - Verify the actual outcome. A tool receipt, HTTP health check, process exit or
   confident self-report alone is not task success. Distinguish attempts,
   dispatched changes, observed results and unresolved blockers.
+- Before concluding an approach failed, list the checks actually run and their
+  results, separate observations from untested hypotheses, and propose one
+  bounded next experiment. Do not repeat an unchanged failed attempt.
 - Keep discovery and evidence reads narrow. Prefer exact names and specific
   searches; do not enumerate broad tool catalogs or page beyond the requested
   scope. After a rejected call, use its diagnostic to correct the selection

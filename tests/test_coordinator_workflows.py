@@ -1,5 +1,6 @@
 """Deterministic durable workflow tests; command/candidate modules have real fixtures."""
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -27,6 +28,8 @@ class FixtureStore:
         self.candidates = {}
         self.review_rounds = []
         self.same_tree = False
+        self.repeat_findings = False
+        self.change_finding_evidence = False
         self.uncertain = False
 
     def submit(self, **request):
@@ -41,8 +44,10 @@ class FixtureStore:
             job_id = "job-" + f"{count:032x}"
             if request["mode"] == "read":
                 index = len(self.review_rounds)
-                findings = ([{"id": "missing-check", "priority": 1, "title": "Missing input check", "evidence": "app.py:1 accepts invalid input", "location": {"path": "app.py", "side": "new", "line": 1}}]
-                            if index == 0 else [])
+                evidence = ("app.py:2 still accepts invalid input" if self.change_finding_evidence and index > 0
+                            else "app.py:1 accepts invalid input")
+                findings = ([{"id": "missing-check", "priority": 1, "title": "Missing input check", "evidence": evidence, "location": {"path": "app.py", "side": "new", "line": 1}}]
+                            if self.repeat_findings or index == 0 else [])
                 review = {"candidate_id": request["candidate_id"], "verdict": "request_changes" if findings else "approve",
                           "findings": findings, "resolved_findings": [] if findings else [{"id": "missing-check", "evidence": "app.py:1 now rejects invalid input"}]}
                 if "Bundle reference: " in request["task"]:
@@ -152,6 +157,99 @@ class CoordinatorWorkflowTests(unittest.TestCase):
         self.assertIn("missing-check", requests[2]["task"])
         self.assertNotIn("pending_request", result)
         self.assertNotIn(self.spec["task"], jobs._json(result))
+
+    def test_same_open_findings_after_changed_candidate_halt_for_replanning(self):
+        self.store.repeat_findings = True
+        identifier = self.create()
+        result = self.advance_to(identifier)
+        self.assertEqual(result["state"], "halted", result)
+        self.assertEqual(result["round"], 2)
+        self.assertEqual(result["jobs_used"], 4)
+        self.assertEqual([finding["id"] for finding in result["findings"]], ["missing-check"])
+        self.assertIn("No review progress after a repair", result["reason"])
+        self.assertIn("choose a different approach", result["reason"])
+
+    def test_changed_finding_evidence_allows_another_bounded_round(self):
+        self.store.repeat_findings = True
+        self.store.change_finding_evidence = True
+        identifier = self.create()
+        for _ in range(50):
+            result = self.engine.status(identifier)
+            if result["phase"] == "next_round" and result["round"] == 2:
+                break
+            self.engine.advance(identifier)
+        else:
+            self.fail("Workflow did not complete the second review round")
+        self.assertEqual(result["state"], "running", result)
+        self.assertEqual(result["round"], 2)
+        self.assertEqual(result["jobs_used"], 4)
+        self.assertNotIn("No review progress after a repair", result.get("reason") or "")
+        result = self.engine.advance(identifier)
+        self.assertEqual(result["round"], 3)
+        self.assertEqual(result["phase"], "start")
+
+    def test_changed_failed_check_output_allows_another_bounded_round(self):
+        self.store.repeat_findings = True
+        def failed_checks(directory, candidate, manifest, **kwargs):
+            receipts = kwargs["receipts_dir"]
+            receipts.mkdir(parents=True, exist_ok=True)
+            (receipts / "intent.json").touch()
+            (receipts / "receipt.json").touch()
+            round_text = "first failed output" if candidate["candidate_id"].endswith("1") else "changed failed output"
+            raw = round_text.encode()
+            (receipts / "stdout.log").write_bytes(raw)
+            return {"receipt_id": "receipt-" + candidate["candidate_id"], "status": "failed",
+                    "all_required_passed": False,
+                    "checks": [{"id": "tests", "kind": "unit", "required": True, "status": "failed",
+                                "reason": "command_completed", "returncode": 1,
+                                "output": {"path": "stdout.log", "sha256": hashlib.sha256(raw).hexdigest(),
+                                           "bytes": len(raw), "truncated": False}}]}
+        with mock.patch.object(workflows.workflow_checks, "run_checks", side_effect=failed_checks):
+            identifier = self.create()
+            for _ in range(50):
+                result = self.engine.status(identifier)
+                if result["phase"] == "next_round" and result["round"] == 2:
+                    break
+                self.engine.advance(identifier)
+            else:
+                self.fail("Workflow did not complete the second review round")
+        self.assertEqual(result["state"], "running", result)
+        self.assertEqual(result["jobs_used"], 4)
+        first_hash = result["history"][0]["check_signature"][0]["output"]["sha256"]
+        second_hash = result["history"][1]["check_signature"][0]["output"]["sha256"]
+        self.assertNotEqual(first_hash, second_hash)
+
+    def test_resume_brief_is_read_only_and_explains_limits_and_next_action(self):
+        identifier = self.create()
+        with mock.patch.object(self.engine, "status", side_effect=AssertionError("brief must use one checkpoint snapshot")):
+            brief = self.engine.brief(identifier)
+        self.assertIn(f"# Workflow resume brief: {identifier}", brief)
+        self.assertIn(json.dumps(self.spec["task"], ensure_ascii=False), brief)
+        self.assertIn(json.dumps(self.spec["acceptance_criteria"], ensure_ascii=False), brief)
+        self.assertIn(json.dumps(str(self.store.workspace), ensure_ascii=False), brief)
+        self.assertIn("jobs: 0/6", brief)
+        self.assertIn("Provider subscription or weekly quota usage: not measured", brief)
+        self.assertIn("Independent acceptance: **not recorded**", brief)
+        self.assertEqual(brief.count("saved host task remains"), 1)
+        self.assertIn("Run this same workflow ID to prepare its first implementation job.", brief)
+        self.assertEqual(self.job_requests(), [])
+        full = self.engine.brief(identifier, full_task=True)
+        self.assertEqual(brief, full)
+
+    def test_resume_brief_clips_long_task_and_keeps_full_task_opt_in(self):
+        self.spec["task"] = "x" * 5000
+        identifier = self.create()
+        brief = self.engine.brief(identifier)
+        self.assertIn("Preview clipped at 3,072 UTF-8 bytes", brief)
+        self.assertNotIn("x" * 4000, brief)
+        full = self.engine.brief(identifier, full_task=True)
+        self.assertIn("x" * 5000, full)
+
+    def test_resume_brief_warns_against_restarting_a_live_check(self):
+        action = workflows._next_action(
+            {"state": "running", "phase": "verifying"}, {"host_checks_may_be_live": True})
+        self.assertIn("Wait for it to drain", action)
+        self.assertIn("do not rerun", action)
 
     def test_saved_legacy_workflow_resumes_without_requiring_new_coverage_fields(self):
         identifier = self.create()
@@ -374,6 +472,27 @@ class CoordinatorWorkflowTests(unittest.TestCase):
         with mock.patch.object(workflows.workflow_checks, "run_checks", side_effect=racing_cancel):
             result = self.engine.advance(identifier)
         self.assertEqual(result["state"], "cancelled")
+
+    def test_cancel_during_repeated_finding_halt_is_not_lost(self):
+        self.store.repeat_findings = True
+        identifier = self.create()
+        while True:
+            status = self.engine.status(identifier)
+            if status["phase"] == "reviewing" and status["round"] == 2:
+                break
+            self.engine.advance(identifier)
+        runner = workflows.workflow_checks.run_checks
+        def racing_cancel(*args, **kwargs):
+            result = runner(*args, **kwargs)
+            if kwargs.get("require_existing"):
+                with self.store._db() as db:
+                    db.execute("UPDATE workflows SET cancel_requested=1 WHERE workflow_id=?", (identifier,))
+            return result
+        with mock.patch.object(workflows.workflow_checks, "run_checks", side_effect=racing_cancel):
+            result = self.engine.advance(identifier)
+        self.assertEqual(result["state"], "cancelled", result)
+        self.assertEqual(result["jobs_used"], 4)
+        self.assertEqual([finding["id"] for finding in result["findings"]], ["missing-check"])
 
     def test_list_omits_task_history_and_check_logs(self):
         identifier = self.create()

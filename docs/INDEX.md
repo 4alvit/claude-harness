@@ -213,7 +213,8 @@ remain the worker's default guidance.
 - [Coordinator architecture](COORDINATOR.md): shared pool, modes, delegation,
   persistence, context and independent acceptance.
 - [Durable code workflows](CODE_WORKFLOWS.md): immutable code candidates,
-  bounded implementation/review/repair, host checks and restart recovery.
+  bounded implementation/review/repair, host checks, restart recovery and
+  human-readable resume briefs.
 - [Coordinator idle operation](COORDINATOR_PERFORMANCE.md): shared maintenance
   ownership, safe stopping, strict runtime guards and repeatable CPU measurement.
 - [Coordinator API](COORDINATOR_API.md): exact fields/defaults/bounds, state

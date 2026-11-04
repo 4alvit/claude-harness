@@ -159,6 +159,81 @@ class TemporaryTransportCleanupTests(unittest.IsolatedAsyncioTestCase):
     def scope(self, **kwargs):
         return runtime.request_scope({"temporary_runtime": self.binding}, **kwargs)
 
+    async def test_primary_success_stream_records_yielded_bytes_and_eof(self):
+        expected = b"primary streaming answer"
+        class PrimaryBody(httpx2.AsyncByteStream):
+            async def __aiter__(self):
+                yield b"primary "
+                yield b"streaming answer"
+            async def aclose(self):
+                pass
+        async def respond(_request):
+            return httpx2.Response(200, stream=PrimaryBody())
+        transport = runtime.TemporaryTransport(
+            self.lease, transport=httpx2.MockTransport(respond))
+        with self.scope() as metrics:
+            response = await transport.handle_async_request(self.request())
+            self.assertEqual(await response.aread(), expected)
+            self.assertEqual(metrics["temporary_primary_stream_bytes_yielded"], len(expected))
+            self.assertEqual(metrics["temporary_primary_stream_end"], "eof")
+            self.assertEqual(metrics["temporary_fallback_stream_bytes_yielded"], 0)
+            self.assertEqual(metrics["temporary_fallback_stream_end"], "not_started")
+        await transport.aclose()
+
+    async def test_stream_observation_distinguishes_buffered_and_cancelled(self):
+        async def buffered(_request):
+            return httpx2.Response(200, content=b"buffered bytes")
+        empty_transport = runtime.TemporaryTransport(
+            self.lease, transport=httpx2.MockTransport(buffered))
+        with self.scope() as metrics:
+            response = await empty_transport.handle_async_request(self.request())
+            self.assertEqual(await response.aread(), b"buffered bytes")
+            self.assertEqual(metrics["temporary_primary_stream_bytes_yielded"], 0)
+            self.assertEqual(metrics["temporary_primary_stream_end"], "buffered_unobserved")
+        await empty_transport.aclose()
+
+        first_chunk, never_release = asyncio.Event(), asyncio.Event()
+        class PartialBody(httpx2.AsyncByteStream):
+            async def __aiter__(self):
+                first_chunk.set()
+                yield b"ab"
+                await never_release.wait()
+            async def aclose(self):
+                pass
+        binding = self.binding
+        metrics = {}
+        stream = runtime._ExpiringStream(PartialBody(), binding, metrics=metrics, stream_kind="fallback")
+        async def consume():
+            async for _chunk in stream:
+                pass
+        task = asyncio.create_task(consume())
+        await first_chunk.wait()
+        await asyncio.sleep(0)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual(metrics["temporary_fallback_stream_bytes_yielded"], 2)
+        self.assertEqual(metrics["temporary_fallback_stream_end"], "cancelled")
+
+    async def test_stream_error_is_preserved_when_owned_close_also_fails(self):
+        class BrokenBody(httpx2.AsyncByteStream):
+            async def __aiter__(self):
+                yield b"partial"
+                raise ValueError("synthetic stream failure")
+            async def aclose(self):
+                raise OSError("synthetic close failure")
+        metrics = {}
+        stream = runtime._ExpiringStream(BrokenBody(), self.binding, metrics=metrics)
+        async def consume():
+            async for _chunk in stream:
+                pass
+        with self.assertRaisesRegex(ValueError, "synthetic stream failure"):
+            await consume()
+        self.assertEqual(metrics["temporary_primary_stream_bytes_yielded"], len(b"partial"))
+        self.assertEqual(metrics["temporary_primary_stream_end"], "error")
+        self.assertTrue(metrics["temporary_local_stream_close_error"])
+        self.assertFalse(metrics["temporary_local_stream_closed"])
+
     async def test_http_error_body_close_failure_is_sticky_and_still_closes_owned_pool(self):
         calls = []
         class Body(httpx2.AsyncByteStream):
