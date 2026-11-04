@@ -22,7 +22,7 @@ concurrency:
 jobs:
   native-core:
     runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
-    timeout-minutes: 10
+    timeout-minutes: 25
     strategy:
       matrix:
         python: ['3.11', '3.14.7']
@@ -31,6 +31,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        timeout-minutes: 10
         with:
           python-version: ${{ matrix.python }}
       - name: Create an isolated Python environment
@@ -43,6 +44,7 @@ jobs:
           printf '%s/bin\n' "$ci_venv" >> "$GITHUB_PATH"
           printf 'PYTHONPATH=\nPYTHONHOME=\n' >> "$GITHUB_ENV"
       - name: Verify native core without FCC or provider packages
+        timeout-minutes: 10
         run: |
           python -c 'import importlib.util; assert importlib.util.find_spec("free_claude_code") is None'
           HARNESS_PYTHON="$(command -v python)" bash scripts/test-native.sh -v
