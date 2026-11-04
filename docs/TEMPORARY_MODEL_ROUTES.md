@@ -702,6 +702,20 @@ failed run rather than deleting prior thinking or raising the lease limits.
 If a proposal was recorded before a later failure, it can be reviewed as a
 proposal, but it does not turn that run into successful execution.
 
+**The temporary route reports HTTP 400 with only a generic error.** The guarded
+transport keeps the client-facing failure non-retryable. Inspect the retained
+route health event: `temporary_http_status` is the original primary-provider
+status. `temporary_error_body_status` records whether its bounded error body
+was parsed, unavailable or rejected. When supplied in the provider's nested
+`error` object, known `code`, `type` and `param` values are retained as
+`temporary_error_code`, `temporary_error_type` and `temporary_error_param`.
+Unknown values, free-form messages and other response fields are discarded;
+compressed bodies are not decoded. Reading is limited to 16 KiB and 250 ms,
+or the remaining lease time if shorter. These fields describe the primary
+attempt only, not any policy-authorized fallback. Missing fields do not
+identify a cause; do not infer an unsupported tool or parameter from HTTP 400
+alone. The compact health summary does not display these additional fields.
+
 **The offer expired while a job was running.** Preserve that job and its
 effects. Stop new promotional calls, inspect its state and choose the next
 authorized step explicitly. Switching providers is not a safe automatic retry.

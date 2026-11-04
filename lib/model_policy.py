@@ -799,6 +799,10 @@ def custom_headers(selection: dict, run_id: str) -> str:
 
 def record_health(event: dict, *, path: Path | None = None) -> None:
     """Append only reviewed scalar metadata under an interprocess lock."""
+    if __package__:
+        from .provider_error_metadata import safe_metadata
+    else:
+        from provider_error_metadata import safe_metadata
     allowed = {"run_id", "kind", "request_kind", "alias", "catalog_id", "fcc_model", "status", "http_status", "elapsed_seconds", "tool_roundtrip", "image_check", "resolved_upstream_model", "resolved_upstream_provider", "resolution_provenance", "error_type", "catalog_fetched_at", "rate_limit_origin", "provider_dispatch_observed", "context_policy_version", "context_estimator", "context_stage", "context_pressure_mode", "context_length", "input_token_estimate", "output_token_reserve", "uncertainty_token_reserve", "input_token_allowance", "estimated_remaining_tokens", "image_count", "image_token_reserve", "text_json_bytes", "converted_text_json_bytes"}
     allowed.update({"tokenizer_status", "tokenizer_method", "tokenizer_backend", "tokenizer_fingerprint",
                     "tokenizer_source", "tokenizer_exact_request", "tokenizer_anthropic_json_tokens",
@@ -824,6 +828,7 @@ def record_health(event: dict, *, path: Path | None = None) -> None:
     safe = {key: value for key, value in event.items() if key in allowed and (value is None or isinstance(value, (str, int, float, bool)))}
     safe = {key: value[:512 if key == "temporary_fallback_attempted_models" else 256]
             if isinstance(value, str) else value for key, value in safe.items()}
+    safe.update(safe_metadata(event))
     safe["recorded_at"] = utc_now()
     target = Path(path) if path is not None else DEFAULT_HEALTH
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
