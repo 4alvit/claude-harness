@@ -179,7 +179,9 @@ class BrowsenticTests(unittest.TestCase):
         for mode in ('timeout', 'big'):
             with self.subTest(mode=mode):
                 self.log.unlink(missing_ok=True)
-                session = self.session(mode, timeout=.15)
+                session = self.session(mode, timeout=5)
+                # Startup has its own budget; uncertainty is tested after action dispatch.
+                session._connect().timeout = .15
                 start = time.monotonic()
                 result = session.call('page_clickElement', {'target': {'selector': '#a'}})
                 self.assertLess(time.monotonic() - start, 5)

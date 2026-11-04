@@ -20,6 +20,24 @@ import tool_capabilities as capabilities
 
 
 class CapabilityTests(unittest.TestCase):
+    def test_public_research_is_explicit_native_read_only_without_desktop_authority(self):
+        runner = runpy.run_path(str(ROOT / 'bin/harness'))
+        setup = runpy.run_path(str(ROOT / 'bin/setup'))
+        import execution_backend
+        profile = 'research-public'
+        self.assertIn(profile, execution_backend.NATIVE_PROFILES)
+        self.assertNotIn(profile, setup['DEFAULT_PROFILES'])
+        selected = runner['permitted_tools'](profile)
+        self.assertEqual(len(selected), 6)
+        self.assertTrue(all(name.startswith('mcp__reach__') for name in selected))
+        self.assertFalse(capabilities.requirements(profile, selected)['desktop_lock'])
+        self.assertFalse(capabilities.requirements(profile, selected)['requires_image'])
+        self.assertIn('read', capabilities.allowed_modes(profile, selected))
+        for forbidden in ('Bash', 'mcp__reach__setup', 'mcp__reach__login', 'mcp__web__web_search'):
+            with self.assertRaises(ValueError):
+                runner['selected_tools'](profile, forbidden)
+        self.assertNotIn('reach', setup['configurations']('fcc')['mcp.full.json'])
+
     def test_mobile_scope_is_optional_and_hierarchy_can_use_a_text_model(self):
         runner = runpy.run_path(str(ROOT / 'bin/harness'))
         setup = runpy.run_path(str(ROOT / 'bin/setup'))

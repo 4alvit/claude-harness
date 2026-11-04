@@ -191,6 +191,20 @@ else:
         self.assertFalse((self.root / 'mcp.research.json').exists())
         self.assertFalse(self.log.exists())
 
+    def test_public_research_setup_is_optional_and_does_not_install_upstream(self):
+        self.setup_native('--profile', 'research-public')
+        config = json.loads((self.root / 'mcp.research-public.json').read_text())
+        self.assertEqual(set(config['mcpServers']), {'reach'})
+        server = config['mcpServers']['reach']
+        self.assertEqual(Path(server['command']).resolve(), Path(sys.executable).resolve())
+        self.assertEqual(server['args'], [str(self.root.resolve() / 'web/reach_mcp.py'), 'mcp'])
+        self.assertFalse((self.root / 'mcp.research.json').exists())
+        self.assertFalse((self.root / '.vendor').exists())
+        result = self.run_command('doctor', '--profile', 'research-public')
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertFalse(json.loads(result.stdout)['profile_ready'])
+
+
     def test_only_selected_optional_dependencies_gate_native_readiness(self):
         self.setup_native('--profile', 'reverse')
         # No Node, REA install or optional adapter source exists in this fixture.
@@ -326,7 +340,7 @@ print(json.dumps({'compatible': True, 'device_verified': False, 'config_valid': 
     def test_runtime_gate_overrides_otherwise_ready_native_profiles_and_selected_tools(self):
         with mock.patch.object(sys, 'path', [str(ROOT / 'bin'), *sys.path]):
             doctor = runpy.run_path(str(ROOT / 'bin/doctor'))
-        profiles = ('observe', 'desktop', 'workspace', 'browser', 'browsentic', 'research', 'artifacts',
+        profiles = ('observe', 'desktop', 'workspace', 'browser', 'browsentic', 'research', 'research-public', 'artifacts',
                     'services', 'services-write', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'acestream-study', 'headless', 'full',
                     'mobile', 'mobile-observe')
         checks = {'backend': 'claude-native', 'native_runtime': {'compatible': True},
@@ -336,7 +350,7 @@ print(json.dumps({'compatible': True, 'device_verified': False, 'config_valid': 
                   'permissions': {'screen_recording': True, 'required_permissions_granted': True,
                                   'event_synthesizing': True},
                   'chrome_connected': True, 'chrome_runtime': {'compatible': True},
-                  'web_available': True, 'artifacts_available': True, 'office_converter_available': True,
+                  'web_available': True, 'reach_available': True, 'artifacts_available': True, 'office_converter_available': True,
                   'services_available': True, 'semantic_available': True, 'evidence_available': True,
                   'rea_available': True, 'rea_extended_available': True, 'artemis_available': True,
                   'browsentic_available': True,

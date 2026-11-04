@@ -186,6 +186,24 @@ class NativeRunnerTests(unittest.TestCase):
         self.assertNotIn('test-api', (run_dir / 'command.json').read_text())
         self.assertNotIn('test-subscription', (run_dir / 'command.json').read_text())
 
+    def test_public_research_selects_only_reviewed_mcp_tools_without_fcc(self):
+        (self.root / 'mcp.research-public.json').write_text(json.dumps({
+            'mcpServers': {'reach': {'command': sys.executable,
+                                   'args': [str(self.root / 'public-research-fixture.py')]}}}))
+        process, status = self.run_task('--profile', 'research-public',
+                                        '--only-tools', 'mcp__reach__youtube_search')
+        self.assertEqual(process.returncode, 0, status)
+        self.assertEqual(status['backend'], 'claude-native')
+        received = json.loads((self.root / 'received.json').read_text())
+        argv = received['argv']
+        self.assertEqual(argv[argv.index('--tools') + 1], '')
+        allowed = argv[argv.index('--allowedTools') + 1]
+        self.assertIn('mcp__reach__youtube_search', allowed)
+        self.assertNotIn('Bash', allowed)
+        self.assertNotIn('mcp__reach__github_read', allowed)
+        config = json.loads((Path(status['artifacts']) / 'mcp.run.json').read_text())
+        self.assertEqual(set(config['mcpServers']), {'reach', 'reporting'})
+
     def test_native_api_auth_is_explicit_and_preserved_only_in_worker_environment(self):
         process, status = self.run_task('--auth', 'api')
         self.assertEqual(process.returncode, 0, status)
