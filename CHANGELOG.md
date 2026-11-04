@@ -48,6 +48,8 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   ZenMux request ID in `bin/models health`; `access_denied` can now be
   distinguished from the guarded local HTTP 400 without retaining arbitrary
   provider messages.
+- Keep the isolated runner fixture's copied runtime modules complete when
+  `model_health.py` imports the new bounded-error metadata helper.
 
 ## Unreleased — REA dependency security fixes
 

@@ -6030,3 +6030,14 @@ run, active and completed legacy-run reconciliation without replay, and CLI
 start/watch/status exit behavior.
 `git diff --check` passed. These are local synthetic fixtures: no Freebuff
 session was started and no report or project contents were sent to a model.
+
+## 2026-11-03 — ZenMux diagnostics fixture closure
+
+The first PR #71 offline-fixture run exposed an isolated `test_runner.py`
+fixture that copied `model_health.py` without its new
+`provider_error_metadata.py` dependency. The 138 related runner failures were
+fixture import failures, not ZenMux response or runtime regressions. Added the
+missing module to the fixture's explicit copy list. The focused runner suite
+then passed **80 tests in 59.601 seconds** with the installed FCC Python 3.14.7.
+`git diff --check` passed. A fresh full PR CI run is required after this fix;
+the previous full run did not pass.
