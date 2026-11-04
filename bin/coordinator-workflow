@@ -63,6 +63,9 @@ def main():
         if name == "run":
             command.add_argument("--wait-timeout", type=positive_seconds, default=3600)
             command.add_argument("--poll-interval", type=positive_seconds, default=1)
+    brief = commands.add_parser("brief", help="Print a bounded human-readable resume brief without advancing the workflow")
+    brief.add_argument("workflow_id")
+    brief.add_argument("--full-task", action="store_true", help="Include the complete saved task instead of a 3 KiB preview")
     listing = commands.add_parser("list", help="List recent workflows")
     listing.add_argument("--limit", type=int, default=10)
     capture = commands.add_parser("capture", help="Capture a completed successful edit job as a code candidate")
@@ -91,6 +94,9 @@ def main():
                     value = workflows.create(read_spec(args.spec), args.key)
                 elif args.command == "list":
                     value = {"workflows": workflows.list(limit=args.limit)}
+                elif args.command == "brief":
+                    sys.stdout.write(workflows.brief(args.workflow_id, full_task=args.full_task))
+                    return 0
                 elif args.command == "run":
                     deadline = time.monotonic() + args.wait_timeout
                     previous = None
