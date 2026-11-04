@@ -22,7 +22,7 @@ concurrency:
 jobs:
   native-core:
     runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
-    timeout-minutes: 10
+    timeout-minutes: 25
     strategy:
       matrix:
         python: ['3.11', '3.14.7']
@@ -31,6 +31,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        timeout-minutes: 10
         with:
           python-version: ${{ matrix.python }}
       - name: Create an isolated Python environment
@@ -43,6 +44,7 @@ jobs:
           printf '%s/bin\n' "$ci_venv" >> "$GITHUB_PATH"
           printf 'PYTHONPATH=\nPYTHONHOME=\n' >> "$GITHUB_ENV"
       - name: Verify native core without FCC or provider packages
+        timeout-minutes: 10
         run: |
           python -c 'import importlib.util; assert importlib.util.find_spec("free_claude_code") is None'
           HARNESS_PYTHON="$(command -v python)" bash scripts/test-native.sh -v
@@ -150,12 +152,13 @@ jobs:
 
   browser-compatibility:
     name: Extension browser acceptance
-    uses: ./.github/workflows/toolkit-typescript-ci-872b9d2e96f30473e88d378cd1b457e15e11a0d5.yml
+    uses: ./.github/workflows/toolkit-typescript-ci-b6834179e5cf4819a97afa5c94b087525c419834.yml
     permissions:
       contents: read
     with:
       node-version: '24'
       run-node-ci: false
+      browser-success-report-retention-days: 1
       browser-matrix-file: .github/browser-compatibility.json
       browser-prepare-command: >-
         scripts/ci/with-direct-npm-env.sh node --check browser/acceptance.cjs
@@ -164,12 +167,13 @@ jobs:
 
   workbench-browser:
     name: Workbench browser acceptance
-    uses: ./.github/workflows/toolkit-typescript-ci-872b9d2e96f30473e88d378cd1b457e15e11a0d5.yml
+    uses: ./.github/workflows/toolkit-typescript-ci-b6834179e5cf4819a97afa5c94b087525c419834.yml
     permissions:
       contents: read
     with:
       node-version: '24'
       run-node-ci: false
+      browser-success-report-retention-days: 1
       browser-matrix-file: .github/workbench-browser-compatibility.json
       browser-evidence-prefix: workbench-browser
       browser-prepare-command: >-
