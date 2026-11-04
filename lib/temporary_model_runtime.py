@@ -294,7 +294,9 @@ class _ExpiringStream(httpx2.AsyncByteStream):
             first_error = error
             raise
         except GeneratorExit as error:
-            self.metrics[self._stream_end_key] = "consumer_closed_early"
+            # A second iterator may already have drained the transport to EOF.
+            if self.metrics.get(self._stream_end_key) != "eof":
+                self.metrics[self._stream_end_key] = "consumer_closed_early"
             first_error = error
             raise
         except BaseException as error:

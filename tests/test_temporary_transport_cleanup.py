@@ -180,6 +180,51 @@ class TemporaryTransportCleanupTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(metrics["temporary_fallback_stream_end"], "not_started")
         await transport.aclose()
 
+    async def test_completed_drain_remains_eof_when_original_iterator_closes(self):
+        for kind in ("primary", "fallback"):
+            with self.subTest(kind=kind):
+                class Body(httpx2.AsyncByteStream):
+                    def __init__(self):
+                        self.chunks = iter((b"first", b"remaining"))
+                        self.closes = 0
+                    async def __aiter__(self):
+                        for chunk in self.chunks:
+                            yield chunk
+                    async def aclose(self):
+                        self.closes += 1
+                class Owner:
+                    closes = 0
+                    async def aclose(self):
+                        self.closes += 1
+                body, owner, metrics = Body(), Owner(), {}
+                stream = runtime._ExpiringStream(body, self.binding, metrics=metrics,
+                                                 owned_transport=owner, stream_kind=kind)
+                initial = stream.__aiter__()
+                self.assertEqual(await anext(initial), b"first")
+                self.assertEqual([chunk async for chunk in stream], [b"remaining"])
+                self.assertEqual(metrics[f"temporary_{kind}_stream_end"], "eof")
+                await initial.aclose()
+                self.assertEqual(metrics[f"temporary_{kind}_stream_end"], "eof")
+                self.assertEqual(metrics[f"temporary_{kind}_stream_bytes_yielded"], 14)
+                self.assertEqual((body.closes, owner.closes), (1, 1))
+                self.assertTrue(metrics["temporary_local_stream_closed"])
+
+    async def test_unfinished_stream_still_records_consumer_early_close(self):
+        class Body(httpx2.AsyncByteStream):
+            async def __aiter__(self):
+                yield b"first"
+                yield b"unread"
+            async def aclose(self):
+                pass
+        metrics = {}
+        stream = runtime._ExpiringStream(Body(), self.binding, metrics=metrics)
+        initial = stream.__aiter__()
+        self.assertEqual(await anext(initial), b"first")
+        await initial.aclose()
+        self.assertEqual(metrics["temporary_primary_stream_end"], "consumer_closed_early")
+        self.assertEqual(metrics["temporary_primary_stream_bytes_yielded"], 5)
+        self.assertTrue(metrics["temporary_local_stream_closed"])
+
     async def test_stream_observation_distinguishes_buffered_and_cancelled(self):
         async def buffered(_request):
             return httpx2.Response(200, content=b"buffered bytes")

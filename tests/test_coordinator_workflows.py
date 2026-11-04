@@ -221,7 +221,9 @@ class CoordinatorWorkflowTests(unittest.TestCase):
 
     def test_resume_brief_is_read_only_and_explains_limits_and_next_action(self):
         identifier = self.create()
-        with mock.patch.object(self.engine, "status", side_effect=AssertionError("brief must use one checkpoint snapshot")):
+        now = time.time()
+        with mock.patch.object(workflows.time, "time", return_value=now), mock.patch.object(
+                self.engine, "status", side_effect=AssertionError("brief must use one checkpoint snapshot")):
             brief = self.engine.brief(identifier)
         self.assertIn(f"# Workflow resume brief: {identifier}", brief)
         self.assertIn(json.dumps(self.spec["task"], ensure_ascii=False), brief)
@@ -233,8 +235,21 @@ class CoordinatorWorkflowTests(unittest.TestCase):
         self.assertEqual(brief.count("saved host task remains"), 1)
         self.assertIn("Run this same workflow ID to prepare its first implementation job.", brief)
         self.assertEqual(self.job_requests(), [])
-        full = self.engine.brief(identifier, full_task=True)
+        with mock.patch.object(workflows.time, "time", return_value=now):
+            full = self.engine.brief(identifier, full_task=True)
         self.assertEqual(brief, full)
+
+    def test_resume_brief_refreshes_remaining_time_without_mutating_checkpoint(self):
+        with mock.patch.object(workflows.time, "time", return_value=2_000_000_000.0) as clock:
+            identifier = self.create()
+            before = dict(self.engine._row(identifier))
+            brief = self.engine.brief(identifier)
+            clock.return_value += .1
+            later = self.engine.brief(identifier, full_task=True)
+        self.assertIn("Harness time remaining: 3600.0s of 3600.0s", brief)
+        self.assertIn("Harness time remaining: 3599.9s of 3600.0s", later)
+        self.assertEqual(before, dict(self.engine._row(identifier)))
+        self.assertEqual(self.job_requests(), [])
 
     def test_resume_brief_clips_long_task_and_keeps_full_task_opt_in(self):
         self.spec["task"] = "x" * 5000

@@ -65,6 +65,9 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   ZenMux request ID in `bin/models health`; `access_denied` can now be
   distinguished from the guarded local HTTP 400 without retaining arbitrary
   provider messages.
+- Preserve verified response EOF when a client drains the remaining stream
+  before closing its original iterator. Stream byte counts and early-close
+  diagnostics remain distinct; offline transport fixtures consume bytes once.
 - Keep the isolated runner fixture's copied runtime modules complete when
   `model_health.py` imports the new bounded-error metadata helper.
 

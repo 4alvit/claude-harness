@@ -13,6 +13,19 @@ httpx = base.httpx
 httpx2 = base.httpx2
 
 
+class OneShotStream(httpx2.AsyncByteStream):
+    """Keep one transport cursor when the SDK drains a partially read response."""
+    def __init__(self, chunks):
+        self.chunks = iter(chunks)
+
+    async def __aiter__(self):
+        for chunk in self.chunks:
+            yield chunk
+
+    async def aclose(self):
+        pass
+
+
 class FallbackErrorResponseProbe(unittest.IsolatedAsyncioTestCase):
     setUp = base.FallbackConversationTests.setUp
     arrange = base.FallbackConversationTests.arrange
@@ -31,13 +44,9 @@ class FallbackErrorResponseProbe(unittest.IsolatedAsyncioTestCase):
             if str(request.url) == runtime.BASE_URLS['zenmux'] + '/chat/completions':
                 return httpx2.Response(403, content=b'synthetic primary unavailable')
             self.assertEqual(str(request.url), runtime.BASE_URLS['open_router'] + '/chat/completions')
-            class Stream(httpx2.AsyncByteStream):
-                async def __aiter__(self):
-                    if payloads[case]:
-                        yield payloads[case]
-                async def aclose(self):
-                    pass
-            return httpx2.Response(200, headers={'content-type': 'text/event-stream'}, stream=Stream())
+            chunks = [payloads[case]] if payloads[case] else []
+            return httpx2.Response(200, headers={'content-type': 'text/event-stream'},
+                                   stream=OneShotStream(chunks))
         original = runtime.TemporaryTransport
         class ObservedTransport(original):
             async def handle_async_request(self, request):
@@ -104,6 +113,15 @@ class FallbackErrorResponseProbe(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([entry['already_attempted'] for entry in entries], [False, True])
             self.assertEqual(event['temporary_transport_status'], 'retry_blocked')
             self.assertEqual(event['temporary_fallback_stream_bytes_yielded'], 0)
+
+    async def test_transport_fixture_drain_continues_without_replaying_bytes(self):
+        stream = OneShotStream([b'first', b'remaining'])
+        initial = stream.__aiter__()
+        self.assertEqual(await anext(initial), b'first')
+        self.assertEqual([chunk async for chunk in stream], [b'remaining'])
+        self.assertEqual([chunk async for chunk in initial], [])
+        self.assertEqual([chunk async for chunk in stream], [])
+        await stream.aclose()
 
     async def test_valid_sse_control(self):
         await self.exercise_case('valid_sse')
