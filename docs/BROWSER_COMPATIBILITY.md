@@ -39,7 +39,7 @@ not redefine the upstream WebKit error as harmless or remove the page-error guar
 
 The browser jobs call local copies of the shared TypeScript workflow and its
 change-scope dependency. The authoritative source remains toolkit commit
-`872b9d2e96f30473e88d378cd1b457e15e11a0d5`; the original references and generated
+`b6834179e5cf4819a97afa5c94b087525c419834`; the original references and generated
 SHA-256 hashes are recorded in
 [the workflow lock](../.github/ci-toolkit-workflows.lock.json). This keeps jobs
 under the caller's owner when selecting private runners. Never edit the generated
@@ -53,6 +53,17 @@ The toolkit checkout must contain the source commit recorded in the lock.
 Linux browser jobs use the existing `CI_RUNNER_MODE` and `CI_RUNNER_LABELS`.
 The final `CI gate` uses `CI_RUNNER_AUTOMATION_LABELS` for trusted private jobs.
 Provisioning and runtime admission remain separate; see [RUNNERS.md](../RUNNERS.md).
+
+### Browser report retention
+
+Both ordinary browser callers set `browser-success-report-retention-days: 1`.
+Successful target reports expire after one day; qualification receipts retain
+14 days. Targets failed or cancelled when their upload step runs keep 14-day
+reports, and release-qualification reports keep 14 days. A later post-action or
+downstream-gate failure does not retroactively extend an uploaded report's
+retention. Inspect an ordinary successful run promptly when its full traces or
+screenshots are needed. Artifact contents, selected targets and acceptance gates
+are unchanged.
 
 ### Hosted budget and selected acceptance
 
