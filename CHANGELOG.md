@@ -44,6 +44,10 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   active FCC model preferences unless a model is explicitly pinned. The model
   readiness probe uses agent-style automatic tool choice for better provider
   compatibility while still requiring a verified synthetic tool round-trip.
+- Surface the sanitized upstream error type/parameter fields and bounded
+  ZenMux request ID in `bin/models health`; `access_denied` can now be
+  distinguished from the guarded local HTTP 400 without retaining arbitrary
+  provider messages.
 
 ## Unreleased — REA dependency security fixes
 

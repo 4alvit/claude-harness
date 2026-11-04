@@ -12,6 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import gateway_policy
 import model_health as health
+import model_policy
 import temporary_model_policy
 
 NOW = 1792000000.0
@@ -46,6 +47,14 @@ class ModelHealthTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.path = Path(self.directory.name) / "health.jsonl"
+
+    def test_health_journal_rejects_unrecognized_provider_request_ids(self):
+        model_policy.record_health({
+            "kind": "proxy_request", "run_id": "run-a", "alias": "north",
+            "temporary_provider_request_id": "SECRET_PROMPT_KEY_AND_ERROR_BODY",
+        }, path=self.path)
+        record = json.loads(self.path.read_text().splitlines()[-1])
+        self.assertNotIn("temporary_provider_request_id", record)
 
     def write(self, *events):
         self.path.write_text("".join(json.dumps(value) + "\n" for value in events))
@@ -149,6 +158,11 @@ class ModelHealthTests(unittest.TestCase):
             self.write(event(alias=route, fcc_model=fcc_model,
                              catalog_id=temporary_model_policy.ZENMUX_MODEL,
                              temporary_attempt_count=3,
+                             temporary_http_status=403,
+                             temporary_error_body_status="parsed",
+                             temporary_error_code="403",
+                             temporary_error_type="access_denied",
+                             temporary_provider_request_id="0123456789abcdef0123456789abcdef",
                              temporary_fallback_policy="zenmux_to_exact_free_openrouter_pre_response_v1",
                              temporary_fallback_candidate_count=2,
                              temporary_fallback_attempt_count=2,
@@ -164,6 +178,11 @@ class ModelHealthTests(unittest.TestCase):
             self.assertEqual(item["temporary_fallback_selected_model"], second)
             self.assertEqual(item["temporary_fallback_last_http_status"], 200)
             self.assertEqual(item["temporary_fallback_outcome"], "exact_free_route_selected")
+            self.assertEqual(item["temporary_http_status"], 403)
+            self.assertEqual(item["temporary_error_body_status"], "parsed")
+            self.assertIsNone(item.get("temporary_error_code"))
+            self.assertEqual(item["temporary_error_type"], "access_denied")
+            self.assertEqual(item["temporary_provider_request_id"], "0123456789abcdef0123456789abcdef")
 
             self.write(event(alias=route, fcc_model=fcc_model,
                              catalog_id=temporary_model_policy.ZENMUX_MODEL,
@@ -174,7 +193,13 @@ class ModelHealthTests(unittest.TestCase):
                              temporary_fallback_attempted_models=SECRET,
                              temporary_fallback_selected_model=SECRET,
                              temporary_fallback_last_http_status=True,
-                             temporary_fallback_outcome=SECRET))
+                             temporary_fallback_outcome=SECRET,
+                             temporary_http_status=403,
+                             temporary_error_body_status=SECRET,
+                             temporary_error_code=SECRET,
+                             temporary_error_type=SECRET,
+                             temporary_error_param=SECRET,
+                             temporary_provider_request_id=SECRET))
             bad = self.summary(run_id="run-a")["observations"][0]
             self.assertIsNone(bad["temporary_attempt_count"])
             self.assertIsNone(bad["temporary_fallback_candidate_count"])
@@ -183,6 +208,12 @@ class ModelHealthTests(unittest.TestCase):
             self.assertIsNone(bad["temporary_fallback_selected_model"])
             self.assertIsNone(bad["temporary_fallback_last_http_status"])
             self.assertIsNone(bad["temporary_fallback_outcome"])
+            self.assertEqual(bad["temporary_http_status"], 403)
+            self.assertIsNone(bad.get("temporary_error_body_status"))
+            self.assertIsNone(bad.get("temporary_error_code"))
+            self.assertIsNone(bad.get("temporary_error_type"))
+            self.assertIsNone(bad.get("temporary_error_param"))
+            self.assertIsNone(bad["temporary_provider_request_id"])
             self.assertNotIn(SECRET, json.dumps(bad))
 
             self.write(event(alias=route, fcc_model=fcc_model,

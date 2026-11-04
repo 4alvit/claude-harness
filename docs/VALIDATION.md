@@ -1,5 +1,21 @@
 # Validation records
 
+## 2026-11-03 — ZenMux denial diagnostics
+
+The route health summary now exposes only the closed-vocabulary ZenMux error
+type/parameter fields already retained by the local health journal, plus a
+32-hex `X-ZenMux-RequestId` when present. The regression uses the documented
+HTTP 403 shape (`code: "403", type: "access_denied"`), preserves that primary
+status when the guarded client response is a local 400, and confirms the
+provider's free-form message is absent. A second regression checks that health
+summaries show only allowlisted fields and reject arbitrary message-shaped or
+request-ID values at the journal and summary boundaries. This improves
+diagnosis; it does not establish the
+provider-side reason for an account denial or test live billing/entitlement.
+The focused FCC Python 3.14.7 runs passed: 27 runtime tests (one skipped), 33
+health-summary tests, 10 bounded-error metadata tests and two fallback
+conversation regressions. All transports were synthetic.
+
 ## 2026-10-27 — browser navigation qualification follow-up
 
 PR #64's first private CI run passed both native Python versions, the fixture
