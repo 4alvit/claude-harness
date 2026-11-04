@@ -24,6 +24,12 @@ profile, limits, and run evidence are supplied together.
 - [app-interface-review](../skills/app-interface-review/SKILL.md): improve
   working screens with consistent data, explicit states and bounded visual
   verification. See [workflow and examples](APP_INTERFACE_REVIEW.md).
+- [product-showcase](../skills/product-showcase/SKILL.md): create compact
+  illustrative product mockups and short demos for marketing pages, feature
+  cards and bento grids. It is opt-in, uses the project's existing stack, and
+  does not test or change real product interactions. This original, compact
+  workflow is informed by [Stageshow](https://github.com/benjitaylor/skills/tree/main/stageshow);
+  upstream code and assets are not bundled.
 
 - [repository-research](../skills/repository-research/SKILL.md): inspect existing
   code, dependencies and tests before proposing reuse, extension or new code.
