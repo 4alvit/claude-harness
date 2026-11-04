@@ -22,7 +22,8 @@ from free_claude_code.config.settings import Settings
 class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
     setUp = policy_tests.TemporaryPolicyTests.setUp
     async def exercise(self, *, status=200, provider='ollama_cloud', request_fields=None, return_reasoning=False,
-                       capacity_preset='conservative', streaming_transport=False, zenmux_fallback=False):
+                       capacity_preset='conservative', streaming_transport=False, zenmux_fallback=False,
+                       error_body=None, provider_request_id=None):
         if provider == 'open_router':
             row = {'id': 'test/promotional:free', 'pricing': {'prompt': '0', 'completion': '0'},
                    'architecture': {'input_modalities': ['text', 'image'], 'output_modalities': ['text']},
@@ -57,7 +58,11 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
             response_status = (429 if zenmux_fallback and is_zenmux_primary else
                                200 if zenmux_fallback else status)
             if response_status != 200:
-                return httpx2.Response(response_status, headers={'retry-after': '86400'}, content=b'private upstream error')
+                body = json.dumps(error_body).encode() if error_body is not None else b'private upstream error'
+                headers = {'retry-after': '86400'}
+                if provider_request_id is not None:
+                    headers['X-ZenMux-RequestId'] = provider_request_id
+                return httpx2.Response(response_status, headers=headers, content=body)
             sent_model = json.loads(request.content).get('model', lease['model_id'])
             chunk = {'id': 'synthetic-completion', 'object': 'chat.completion.chunk', 'created': 1,
                      'model': sent_model, 'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': 'READY'}, 'finish_reason': None}]}
@@ -574,6 +579,37 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
         response = await self.exercise(status=429)
         self.assertGreaterEqual(response.status_code, 400, response.text)
         self.assertNotIn('private upstream error', response.text)
+
+    async def test_actual_fcc_retains_only_closed_error_metadata_in_route_evidence(self):
+        marker = 'PRIVATE_PROVIDER_MESSAGE_MUST_NOT_SURVIVE'
+        response = await self.exercise(status=400, provider='zenmux', error_body={'error': {
+            'code': 'unsupported_parameter', 'type': 'invalid_request_error',
+            'param': 'tool_choice', 'message': marker, 'request': {'secret': marker}}})
+        event = json.loads((self.path.parent / 'health.jsonl').read_text().splitlines()[-1])
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(event['temporary_error_body_status'], 'parsed')
+        self.assertEqual(event['temporary_error_code'], 'unsupported_parameter')
+        self.assertEqual(event['temporary_error_type'], 'invalid_request_error')
+        self.assertEqual(event['temporary_error_param'], 'tool_choice')
+        self.assertEqual(event['temporary_attempt_count'], 1)
+        self.assertEqual(event['temporary_fallback_attempt_count'], 0)
+        self.assertNotIn(marker, response.text + json.dumps(event))
+
+    async def test_actual_fcc_retains_zenmux_access_denied_type_and_request_id(self):
+        marker = 'PRIVATE_ZENMUX_ACCOUNT_DIAGNOSTIC'
+        request_id = '0123456789abcdef0123456789abcdef'
+        response = await self.exercise(status=403, provider='zenmux', error_body={'error': {
+            'code': '403', 'type': 'access_denied', 'message': marker}},
+            provider_request_id=request_id)
+        event = json.loads((self.path.parent / 'health.jsonl').read_text().splitlines()[-1])
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(event['temporary_http_status'], 403)
+        self.assertEqual(event['temporary_error_body_status'], 'parsed')
+        self.assertEqual(event['temporary_error_type'], 'access_denied')
+        self.assertNotIn('temporary_error_code', event)
+        self.assertEqual(event['temporary_provider_request_id'], request_id)
+        self.assertEqual(event['temporary_fallback_attempt_count'], 0)
+        self.assertNotIn(marker, response.text + json.dumps(event))
 
     async def test_launcher_replaces_inherited_limits_from_current_trusted_lease(self):
         from fcc_harness_client import build_harness_env

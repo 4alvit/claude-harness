@@ -11,12 +11,15 @@ import anyio
 import httpx2
 
 import temporary_model_policy as policy
+from provider_error_metadata import error_metadata, safe_zenmux_request_id
 
 _CURRENT = ContextVar("temporary_model_request", default=None)
 BASE_URLS = {"ollama_cloud": "https://ollama.com/v1", "open_router": "https://openrouter.ai/api/v1",
              "zenmux": "https://zenmux.ai/api/v1"}
 MAX_REQUEST_BYTES = 24 * 1024 * 1024
 CLOSE_TIMEOUT_SECONDS = 3
+ERROR_BODY_MAX_BYTES = 16 * 1024
+ERROR_BODY_TIMEOUT_SECONDS = 0.25
 OPENROUTER_ROUTING = {"allow_fallbacks": False, "require_parameters": True,
                       "max_price": {"prompt": 0, "completion": 0, "request": 0, "image": 0}}
 ZENMUX_FAILOVER_STATUSES = frozenset({401, 402, 403, 404, 408, 429, 500, 502, 503, 504, 529})
@@ -98,6 +101,68 @@ def _failure():
     # temporary offer after its deadline or an ambiguous provider failure.
     return httpx2.Response(400, json={"error": {"type": "invalid_request_error",
                                               "message": "Temporary model request stopped; inspect retained route evidence before retrying"}})
+
+
+async def _capture_error_metadata(response, binding, metrics):
+    """Read a bounded error body for closed-vocabulary metadata, never response text."""
+    status = "temporary_error_body_status"
+    if response.headers.get("content-encoding", "identity").lower() not in {"", "identity"}:
+        metrics[status] = "unsupported_encoding"
+        return
+    remaining = policy._timestamp(binding["effective_cutoff"]) - time.time()
+    if remaining <= 0:
+        metrics[status] = "timeout"
+        return
+    data = bytearray()
+    try:
+        async with asyncio.timeout(min(ERROR_BODY_TIMEOUT_SECONDS, remaining)):
+            # Pre-buffered MockTransport responses have already consumed their stream.
+            # Streaming responses remain owned by _ExpiringStream and are closed there.
+            if response.is_stream_consumed:
+                if len(response.content) > ERROR_BODY_MAX_BYTES:
+                    metrics[status] = "too_large"
+                    return
+                data.extend(response.content)
+            else:
+                async for chunk in response.stream:
+                    # Also bound a stream that repeatedly yields empty chunks
+                    # without awaiting transport IO itself.
+                    await asyncio.sleep(0)
+                    if len(data) + len(chunk) > ERROR_BODY_MAX_BYTES:
+                        metrics[status] = "too_large"
+                        return
+                    data.extend(chunk)
+        if not data:
+            metrics[status] = "empty"
+            return
+        try:
+            value = json.loads(data)
+        except (ValueError, UnicodeError, RecursionError):
+            metrics[status] = "invalid_json"
+            return
+        metrics.update(error_metadata(value))
+    except asyncio.CancelledError:
+        metrics[status] = "cancelled"
+        raise
+    except TimeoutError:
+        metrics[status] = "timeout"
+    except (httpx2.HTTPError, OSError, ValueError, TypeError, NotImplementedError):
+        metrics[status] = "read_error"
+
+
+async def _capture_error_and_close(response, resources, binding, metrics):
+    try:
+        await _capture_error_metadata(response, binding, metrics)
+    except BaseException as error:
+        # Match pre-header cleanup: preserve cancellation/first failure, but do
+        # not turn a new cancellation during cleanup into a successful response.
+        try:
+            await resources.aclose()
+        except BaseException as cleanup_error:
+            if isinstance(cleanup_error, asyncio.CancelledError) and not isinstance(error, asyncio.CancelledError):
+                raise
+        raise
+    await resources.aclose()
 
 
 def enforce_reasoning_policy(value, route):
@@ -485,7 +550,11 @@ class TemporaryTransport(httpx2.AsyncBaseTransport):
         metrics["temporary_http_status"] = response.status_code
         if not 200 <= response.status_code < 300:
             metrics["temporary_transport_status"] = "http_error"
-            await resources.aclose()
+            if lease["provider"] == "zenmux":
+                provider_request_id = safe_zenmux_request_id(response.headers.get("x-zenmux-requestid"))
+                if provider_request_id is not None:
+                    metrics["temporary_provider_request_id"] = provider_request_id
+            await _capture_error_and_close(response, resources, current["binding"], metrics)
             if lease["provider"] == "zenmux" and self._transient_status(response.status_code):
                 if not resources._close_finished or resources._close_failed:
                     metrics["temporary_fallback_outcome"] = "stream_close_uncertain"

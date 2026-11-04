@@ -1,5 +1,21 @@
 # Validation records
 
+## 2026-11-03 — ZenMux denial diagnostics
+
+The route health summary now exposes only the closed-vocabulary ZenMux error
+type/parameter fields already retained by the local health journal, plus a
+32-hex `X-ZenMux-RequestId` when present. The regression uses the documented
+HTTP 403 shape (`code: "403", type: "access_denied"`), preserves that primary
+status when the guarded client response is a local 400, and confirms the
+provider's free-form message is absent. A second regression checks that health
+summaries show only allowlisted fields and reject arbitrary message-shaped or
+request-ID values at the journal and summary boundaries. This improves
+diagnosis; it does not establish the
+provider-side reason for an account denial or test live billing/entitlement.
+The focused FCC Python 3.14.7 runs passed: 27 runtime tests (one skipped), 33
+health-summary tests, 10 bounded-error metadata tests and two fallback
+conversation regressions. All transports were synthetic.
+
 ## 2026-10-27 — browser navigation qualification follow-up
 
 PR #64's first private CI run passed both native Python versions, the fixture
@@ -6014,3 +6030,14 @@ run, active and completed legacy-run reconciliation without replay, and CLI
 start/watch/status exit behavior.
 `git diff --check` passed. These are local synthetic fixtures: no Freebuff
 session was started and no report or project contents were sent to a model.
+
+## 2026-11-03 — ZenMux diagnostics fixture closure
+
+The first PR #71 offline-fixture run exposed an isolated `test_runner.py`
+fixture that copied `model_health.py` without its new
+`provider_error_metadata.py` dependency. The 138 related runner failures were
+fixture import failures, not ZenMux response or runtime regressions. Added the
+missing module to the fixture's explicit copy list. The focused runner suite
+then passed **80 tests in 59.601 seconds** with the installed FCC Python 3.14.7.
+`git diff --check` passed. A fresh full PR CI run is required after this fix;
+the previous full run did not pass.
