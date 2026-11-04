@@ -6,6 +6,23 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — workflow resume briefs and stalled-review stop
+
+- Add a host-only, read-only `coordinator-workflow brief` command that renders
+  the saved task, acceptance criteria, current checkpoint, configured model IDs,
+  review findings, harness budgets and next safe action without reading worker
+  transcripts or starting work. Long tasks are clipped unless `--full-task` is
+  explicitly requested. Provider subscription usage is clearly marked unknown.
+- Halt a code workflow after a repair when a changed candidate still has the
+  same full nonempty finding details and unchanged host-check results. The
+  parent receives the evidence and can choose a new approach; this indicates
+  stagnation, not impossibility. Check comparison includes exit code, reason and
+  retained output fingerprint; changed evidence or diagnostics allow another
+  bounded round.
+- Tighten the compact worker contract: a blocked/failing conclusion must list
+  checks actually run, separate observations from hypotheses and name one
+  bounded next experiment. No repeated failed attempt is allowed unchanged.
+
 ## Unreleased — release-candidate source bundles
 
 - Extend the signed source-bundle workflow to accept `-rc.N` versions and label

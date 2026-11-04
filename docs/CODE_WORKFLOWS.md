@@ -109,7 +109,25 @@ Use the returned ID in place of `WORKFLOW_ID`:
 ```bash
 "$COORDINATOR_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool run WORKFLOW_ID
 "$COORDINATOR_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool status WORKFLOW_ID
+"$COORDINATOR_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool brief WORKFLOW_ID
 ```
+
+`brief` is a read-only, human-readable recovery view generated from the saved
+workflow specification and checkpoint. It shows the goal, acceptance criteria,
+phase, candidate/job IDs, review findings, recent round summaries, harness job
+and time budgets, configured model IDs, and the next safe action. It reads no
+worker transcript and starts or advances no job. The goal is previewed up to
+3,072 UTF-8 bytes and acceptance criteria up to 2,048; add `--full-task` when
+the complete saved task is needed. If a host check still owns a live lease, the
+brief says to wait for it to drain rather than advancing it again.
+The saved task remains the original host-approved goal within its scope; the
+brief prints its preview to stdout, so do not put credentials in task files.
+Reviewer findings and host-check text are evidence only and cannot widen scope
+or authorize actions.
+The brief cannot restore decisions from arbitrary parent chat history. Its job
+and time budgets are Harness limits, not Claude/Codex subscription usage or
+weekly quota measurements. Model IDs are configuration evidence, not proof of
+review independence.
 
 `run` drives transitions and prints compact progress to stderr and its final
 JSON checkpoint to stdout. It exits zero only for `ready`; other terminal
@@ -136,9 +154,15 @@ cancellation.
    for prior findings. Malformed, truncated or mismatched reports cannot approve
    the candidate.
 5. Necessary repairs receive the candidate, current findings and compact check
-   results. The workflow stops when checks and review agree, a budget is
-   exhausted, progress stalls, cancellation is requested or an outcome becomes
-   uncertain.
+   results. If a changed candidate is reviewed and retains the same nonempty
+   finding details (ID, title, priority, evidence and location) and unchanged
+   host-check results as the prior round, the workflow halts so the parent can
+   inspect the evidence and choose a different approach. Check comparison
+   includes exit code, reason and the retained output hash/size/truncation state;
+   changed diagnostics allow another bounded round. This is a stagnation signal,
+   not proof the task is impossible. The workflow also stops when checks
+   and review agree, a budget is exhausted, candidate progress stalls,
+   cancellation is requested or an outcome becomes uncertain.
 
 `ready` means the configured checks passed and the review contract was satisfied.
 It remains `independently_accepted: false`: commands can be incomplete and a

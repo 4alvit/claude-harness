@@ -6014,3 +6014,36 @@ run, active and completed legacy-run reconciliation without replay, and CLI
 start/watch/status exit behavior.
 `git diff --check` passed. These are local synthetic fixtures: no Freebuff
 session was started and no report or project contents were sent to a model.
+
+## 2026-11-03 — workflow resume brief and repeated-finding halt
+
+Added host-only `coordinator-workflow brief WORKFLOW_ID`. It renders a bounded
+Markdown view from the persisted workflow specification and checkpoint: goal,
+acceptance criteria, phase, budgets, configured model IDs, candidate/job
+references, checks/findings, completed rounds and the next safe action. It does
+not load worker transcripts, advance state or dispatch a job. The brief labels
+subscription usage as unmeasured and model IDs as configuration rather than
+proof of independent review. Long task text is previewed at 3,072 UTF-8 bytes;
+`--full-task` opts in to the complete stored task.
+
+Code workflows now halt after a repair when a changed candidate retains the
+same nonempty finding details and host-check results as the previous round.
+Changed finding evidence or check results permit another bounded round. The
+reason asks the parent to inspect evidence and choose a different approach; it
+does not claim the task is impossible. Cancellation is rechecked when publishing
+the halt, so a concurrent cancel remains terminally visible. The compact worker contract also requires
+failed/blocked reports to identify checks actually run, distinguish observed
+facts from hypotheses, and suggest one bounded next experiment.
+
+Validation: all **39 coordinator-workflow tests passed in 91.452 seconds** using
+the installed FCC Python. New fixtures cover read-only brief generation,
+single-snapshot rendering, task-output privacy/authority wording, long-task
+clipping/full-task opt-in, stopping a repeated finding after one repair,
+continuing when finding evidence or failed-check output changes, and preserving
+cancellation during final review. `python3 scripts/docs.py check` checked
+159 Markdown files with **0 issues**; the CLI help check and `git diff --check`
+passed. No live model/provider run or subscription-usage measurement was
+performed. The change is prepared for a feature-branch push; CI, merge, release
+and deployment remain separate steps. The feature resumes saved coordinator
+workflows only; it does not recover arbitrary decisions or transcript history
+from parent chats.
