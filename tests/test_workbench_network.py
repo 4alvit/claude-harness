@@ -274,9 +274,32 @@ class LANLifecycleTests(unittest.TestCase):
         config = self.state / "fixture.cnf"
         write_private(config, network._certificate_config(lan.host))
         csr = network._openssl("req", "-new", "-key", lan.key, "-config", config)
-        expired = network._openssl("x509", "-req", "-CA", self.ca,
-                                   "-CAkey", lan.tls / "workbench-ca.key", "-set_serial", "2", "-days", "0",
-                                   "-extfile", config, "-extensions", "server", input=csr)
+        # Explicit historical dates work across OpenSSL versions without relying
+        # on zero-day certificates or the wall clock crossing a second boundary.
+        request = self.state / "fixture.csr"
+        write_private(request, csr.decode("ascii"))
+        database = self.state / "fixture-index.txt"
+        serial = self.state / "fixture-serial.txt"
+        certificates = self.state / "fixture-certificates"
+        write_private(database, "")
+        write_private(serial, "02\n")
+        certificates.mkdir(mode=0o700)
+        write_private(config, config.read_text() + f"""
+[ca]
+default_ca = fixture_ca
+[fixture_ca]
+database = {database}
+serial = {serial}
+new_certs_dir = {certificates}
+default_md = sha256
+policy = fixture_policy
+[fixture_policy]
+commonName = supplied
+""")
+        expired = network._openssl("ca", "-batch", "-notext", "-config", config, "-in", request,
+                                   "-cert", self.ca, "-keyfile", lan.tls / "workbench-ca.key",
+                                   "-startdate", "20200101000000Z", "-enddate", "20200102000000Z",
+                                   "-extensions", "server")
         write_private(lan.cert, expired.decode())
         with self.assertRaisesRegex(ValueError, "expired"):
             lan.ssl_context()
