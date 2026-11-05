@@ -47,6 +47,9 @@ if task.startswith("structured"):
     run_dir = pathlib.Path(os.environ["HARNESS_RUN_DIR"])
     report = {"outcome": "succeeded", "summary": "Structured fixture completed",
               "evidence": ["Read back fixture state: ready"], "changes": [], "blockers": []}
+    if task == "structured_zero_findings":
+        report.update(summary="No findings in the inspected fixture scope.",
+                      evidence=["Read the requested fixture and observed no findings."], changes=[])
     if task.startswith("structured_evidence"):
         sys.path.insert(0, str(pathlib.Path(__file__).parent / "evidence"))
         import evidence_mcp
@@ -108,11 +111,17 @@ else:
     elif task == "context_budget":
         result.update(is_error=True, api_error_status=400,
                       result="API Error: 400 Complete request exceeds the harness context budget; narrow tools/skills, shorten the task or tool results, or start a fresh bounded handoff")
+    elif task == "api_error_result":
+        result.update(is_error=True, result="API Error: provider rejected the request")
     elif task.startswith("report:"):
         result["result"] = task[len("report:"):]
+    elif task.startswith("prose:"):
+        result["result"] = task[len("prose:"):]
     print(json.dumps(result), flush=True)
     if task == "context_budget":
         sys.exit(1)
+    if task == "prose_failure":
+        sys.exit(7)
 '''
 
 
@@ -1005,6 +1014,8 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result["diagnostic"]["code"], "context_budget_exceeded")
         self.assertIn("context admission", result["reason"])
         self.assertFalse(result["independently_accepted"])
+        self.assertFalse((Path(result["artifacts"]) / "unverified-output.json").exists())
+        self.assertNotIn("unverified_output_artifact", result)
         saved = json.loads((Path(result["artifacts"]) / "result.json").read_text())
         self.assertEqual(saved["diagnostic"], result["diagnostic"])
 
@@ -1014,6 +1025,36 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result["status"], "completed")
         self.assertEqual(result["task_outcome"], "unverified")
         self.assertEqual(result["diagnostic"]["code"], "missing_worker_report")
+        directory = Path(result["artifacts"])
+        artifact_path = directory / "unverified-output.json"
+        artifact = json.loads(artifact_path.read_text())
+        self.assertEqual(artifact["kind"], "unverified_worker_output")
+        self.assertEqual(artifact["text"], "Fixture task completed")
+        self.assertTrue(artifact["untrusted"])
+        self.assertFalse(artifact["independently_accepted"])
+        self.assertEqual(result["unverified_output_artifact"]["path"], str(artifact_path))
+        self.assertIn("unverified-output.json", result["diagnostic"]["next_action"])
+
+    def test_unverified_final_output_is_bounded_at_utf8_boundaries(self):
+        source = "é" * 4094 + "🧪" * 4000
+        process, result = self.run_task("prose:" + source)
+        self.assertEqual(process.returncode, 0, result)
+        artifact = json.loads((Path(result["artifacts"]) / "unverified-output.json").read_text())
+        self.assertLessEqual(artifact["retained_bytes"], 8192)
+        self.assertEqual(artifact["text"].encode("utf-8"), ("é" * 4094 + "🧪" * 4000).encode("utf-8")[:8192].decode("utf-8", "ignore").encode("utf-8"))
+        self.assertTrue(artifact["truncated"])
+        self.assertEqual(artifact["source_bytes"], len(source.encode("utf-8")))
+
+    def test_nonzero_worker_exit_cannot_publish_success_or_missing_report_artifact(self):
+        process, result = self.run_task("prose_failure")
+        self.assertEqual(process.returncode, 1)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["task_outcome"], "unverified")
+        self.assertFalse((Path(result["artifacts"]) / "unverified-output.json").exists())
+
+    def test_error_terminal_text_is_not_retained_as_worker_output(self):
+        process, result = self.run_task("api_error_result")
+        self.assertFalse((Path(result["artifacts"]) / "unverified-output.json").exists())
 
     def test_permission_denial_is_blocked(self):
         process, result = self.run_task("denied")
@@ -1369,6 +1410,11 @@ class RunnerTests(unittest.TestCase):
         self.assertIsNone(receipt["report_error"])
         command = json.loads((directory / "command.json").read_text())
         self.assertEqual(command["control_tools"], result["control_tools"])
+        prompt = (directory / "system-prompt.md").read_text()
+        self.assertIn("available in every automated run, including read-only runs", prompt)
+        self.assertIn("exactly the required fields outcome, summary, evidence, changes and blockers", prompt)
+        self.assertIn("include evidence_claims when retained-evidence tools are selected", prompt)
+        self.assertIn("mcp__reporting__report_result", prompt)
         self.assertEqual(command["environment_overrides"]["HARNESS_RUN_DIR"], str(directory))
         config = json.loads((directory / "mcp.run.json").read_text())
         self.assertEqual(set(config["mcpServers"]), {"reporting"})
@@ -1381,6 +1427,17 @@ class RunnerTests(unittest.TestCase):
         nonce = json.loads((directory / "report-context.json").read_text())["nonce"]
         self.assertNotIn(nonce, json.dumps(result))
         self.assertNotIn(nonce, json.dumps(command))
+
+    def test_zero_finding_worker_report_is_valid_without_unverified_output(self):
+        process, result = self.run_task("structured_zero_findings", "--profile", "workspace", "--only-tools", "Read")
+        self.assertEqual(process.returncode, 0, result)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["task_outcome"], "succeeded")
+        self.assertEqual(result["report_source"], "report_result")
+        receipt = json.loads((Path(result["artifacts"]) / "result.json").read_text())
+        self.assertEqual(receipt["worker_report"]["summary"], "No findings in the inspected fixture scope.")
+        self.assertEqual(receipt["worker_report"]["changes"], [])
+        self.assertFalse((Path(result["artifacts"]) / "unverified-output.json").exists())
 
     def test_corrupt_structured_report_never_falls_back_to_successful_final_json(self):
         process, result = self.run_task("structured_invalid", "--profile", "workspace")
