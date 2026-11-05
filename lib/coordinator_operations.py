@@ -34,6 +34,15 @@ BOOL = {"type": "boolean"}
 FALSE = {"type": "boolean", "const": False}
 OPEN_OBJECT = {"type": "object", "additionalProperties": True}
 TEXT = {"type": "string", "maxLength": 65536}
+UNVERIFIED_OUTPUT = schema({
+    "schema_version": {"const": 1}, "kind": {"const": "unverified_worker_output"},
+    "run_id": string(80), "source": {"const": "claude_result.result"},
+    "source_sha256": string(64, pattern="^[0-9a-f]{64}$"),
+    "source_bytes": integer(0, 2 ** 31 - 1), "retained_bytes": integer(0, 8192),
+    "text": string(8192), "truncated": BOOL, "untrusted": {"const": True},
+    "independently_accepted": FALSE, "artifact_path": string(4096),
+}, ("schema_version", "kind", "run_id", "source", "source_sha256", "source_bytes",
+    "retained_bytes", "text", "truncated", "untrusted", "independently_accepted", "artifact_path"))
 JOB_PROPERTIES = {
     "job_id": string(80), "run_id": string(80), "state": string(40), "profile": string(40),
     "mode": string(enum=["read", "edit", "act"]), "created_at": string(80), "updated_at": string(80),
@@ -51,6 +60,7 @@ RESULT_OUTPUT = schema({**JOB_PROPERTIES, "result": nullable(schema({
     "process_status": string(40), "task_outcome": string(40), "independently_accepted": FALSE,
     "worker_report": nullable(schema({"outcome": string(40), "summary": TEXT, "evidence": array(TEXT),
                                       "changes": array(TEXT), "blockers": array(TEXT)}, additional=True)),
+    "unverified_output": nullable(UNVERIFIED_OUTPUT),
 }, additional=True)), "provenance": schema({
     "source_workdir": string(4096), "execution_workdir": nullable(string(4096)), "model": nullable(string(160)),
     "only_tools": array(string(120), 32), "request_sha256": string(64), "resolved_request_sha256": string(64),

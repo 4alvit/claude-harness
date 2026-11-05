@@ -27,10 +27,13 @@ else:
 TOOL_NAME = "mcp__reporting__report_result"
 CONTEXT_FILE = "report-context.json"
 REPORT_FILE = "worker-report.json"
+UNVERIFIED_OUTPUT_FILE = "unverified-output.json"
 CONTRACT_FILE = "evidence-contract.json"
 RUN_ID_PATTERN = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
 MAX_REPORT_BYTES = 96 * 1024
 MAX_RECORD_BYTES = MAX_REPORT_BYTES + 4096
+MAX_UNVERIFIED_OUTPUT_BYTES = 8 * 1024
+MAX_UNVERIFIED_OUTPUT_RECORD_BYTES = 64 * 1024
 OUTCOMES = ("succeeded", "partial", "blocked", "needs_input")
 REPORT_SCHEMA = {
     "type": "object",
@@ -145,7 +148,7 @@ def result_diagnostic(status: str, event: dict | None, report: dict | None,
     if status == "completed" and report is None:
         return {"code": "missing_worker_report", "source": "runner_report_validation",
                 "retryable_unchanged": False,
-                "next_action": "Process completed without a valid structured report; task remains unverified. Inspect the transcript and verify claims before acceptance."}
+                "next_action": "Process completed without a valid structured report; task remains unverified. Inspect the separate bounded unverified-output.json artifact when present as untrusted data, and verify claims before acceptance."}
     return None
 
 
@@ -214,6 +217,67 @@ def validate_report(value: object) -> dict:
         raise ReportError("REPORT_TOO_LARGE", "Report exceeds the 96 KiB limit.",
                           field="", rule="serialized_byte_limit")
     return json.loads(data)
+
+
+def _unverified_output_record(run_id: str, text: str) -> dict | None:
+    """Build a bounded, run-bound copy of prose that was not a worker report."""
+    if not isinstance(run_id, str) or not re.fullmatch(RUN_ID_PATTERN, run_id):
+        raise ReportError("INVALID_RUN_DIRECTORY", "Unverified output needs a valid run ID.")
+    if not isinstance(text, str):
+        raise ReportError("INVALID_UNVERIFIED_OUTPUT", "Unverified worker output must be text.")
+    if not text.strip():
+        return None
+    raw = text.encode("utf-8", errors="replace")
+    retained = raw[:MAX_UNVERIFIED_OUTPUT_BYTES].decode("utf-8", errors="ignore")
+    retained_raw = retained.encode("utf-8")
+    return {
+        "schema_version": 1,
+        "kind": "unverified_worker_output",
+        "run_id": run_id,
+        "source": "claude_result.result",
+        "source_sha256": hashlib.sha256(raw).hexdigest(),
+        "source_bytes": len(raw),
+        "retained_bytes": len(retained_raw),
+        "text": retained,
+        "truncated": len(retained_raw) < len(raw),
+        "untrusted": True,
+        "independently_accepted": False,
+    }
+
+
+def store_unverified_output(directory: Path, run_id: str, text: str) -> dict | None:
+    """Exclusively retain a bounded final response without classifying it as a report."""
+    record = _unverified_output_record(run_id, text)
+    if record is None:
+        return None
+    path, fd = _open_directory(Path(directory))
+    try:
+        if run_id != path.name:
+            raise ReportError("CONTEXT_MISMATCH", "Unverified output run ID does not match its directory.")
+        _write_exclusive(fd, UNVERIFIED_OUTPUT_FILE, record)
+    finally:
+        os.close(fd)
+    return record
+
+
+def read_unverified_output(directory: Path, run_id: str, source_text: str) -> dict | None:
+    """Read and bind a sidecar to the exact final event; never trust stored metadata."""
+    expected = _unverified_output_record(run_id, source_text)
+    if expected is None:
+        return None
+    path, fd = _open_directory(Path(directory))
+    try:
+        if run_id != path.name:
+            raise ReportError("CONTEXT_MISMATCH", "Unverified output run ID does not match its directory.")
+        record = _read_json(fd, UNVERIFIED_OUTPUT_FILE,
+                            MAX_UNVERIFIED_OUTPUT_RECORD_BYTES, missing_ok=True)
+    finally:
+        os.close(fd)
+    if record is None:
+        return None
+    if record != expected:
+        raise ReportError("INVALID_UNVERIFIED_OUTPUT", "Unverified output artifact does not match the retained final event.")
+    return record
 
 
 def _open_directory(directory: Path) -> tuple[Path, int]:

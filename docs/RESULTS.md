@@ -97,6 +97,23 @@ calls; existing host acceptance and tool permissions still govern those checks.
 
 ## Runner behavior and review
 
+Every non-interactive run exposes `mcp__reporting__report_result` as a separate
+completion control tool, including when the selected task tools are read-only.
+It is outside the task-tool permission set and grants no task capability. The
+runner prompt names this exception and supplies the exact report fields; a
+plain final response still does not satisfy the report contract.
+
+When a process exits normally without a valid report, the runner preserves its
+final response in a separate private `unverified-output.json` sidecar, bounded
+to 8 KiB of UTF-8. The sidecar identifies the source run, includes the full
+response hash and byte counts, and marks the text untrusted and not independently
+accepted. The coordinator verifies it against the exact retained terminal
+event before exposing `result.unverified_output` and its path in
+`result.references`. This is context for human review, not a worker report,
+evidence of correctness, or permission to repeat task actions. Existing raw
+run evidence remains unchanged. No sidecar is made for context-admission
+failures, nonzero worker exits, or invalid structured reports.
+
 ### Evidence-selected reports
 
 When any retained-evidence tool is selected, a new run pins
@@ -224,6 +241,8 @@ with `code`, `source`, `retryable_unchanged: false`, and `next_action`:
 - `invalid_worker_report`: stored report validation failed.
 - `missing_worker_report`: normal process completion supplied neither a valid
   stored report nor valid legacy final JSON; task outcome stays `unverified`.
+  A separately retained, bounded `unverified-output.json` may be available for
+  review; its contents are untrusted and never promoted to a worker report.
 
 These codes use terminal/report evidence, never a keyword in successful prose.
 Unknown provider errors remain unclassified. Diagnostic text does not echo raw
