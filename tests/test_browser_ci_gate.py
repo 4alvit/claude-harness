@@ -122,6 +122,18 @@ class BrowserCIGateTests(unittest.TestCase):
                 f"Regenerate the edited workflow instead of changing it manually: {relative}",
             )
 
+    def test_browser_scope_gate_allows_private_runner_cold_node_setup(self):
+        lock = json.loads((ROOT / ".github/ci-toolkit-workflows.lock.json").read_text())
+        relative = next(
+            path for path, metadata in lock["files"].items()
+            if metadata["source_path"] == ".github/workflows/typescript-ci.yml"
+        )
+        workflow = (ROOT / relative).read_text()
+        gate = workflow.split("  browser-gate:\n", 1)[1].split("\n  browser-verdict:", 1)[0]
+        timeout = re.search(r"(?m)^    timeout-minutes: (\d+)$", gate)
+        self.assertIsNotNone(timeout)
+        self.assertGreaterEqual(int(timeout.group(1)), 10)
+
     def test_browser_prepare_commands_use_the_caller_owned_direct_npm_helper(self):
         workflow = (ROOT / ".github/workflows/tests.yml").read_text()
         for name in ("browser-compatibility", "workbench-browser"):

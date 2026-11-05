@@ -39,7 +39,7 @@ not redefine the upstream WebKit error as harmless or remove the page-error guar
 
 The browser jobs call local copies of the shared TypeScript workflow and its
 change-scope dependency. The authoritative source remains toolkit commit
-`b6834179e5cf4819a97afa5c94b087525c419834`; the original references and generated
+`028cbd550296562c1d3ff94aba9d435d984b0849`; the original references and generated
 SHA-256 hashes are recorded in
 [the workflow lock](../.github/ci-toolkit-workflows.lock.json). This keeps jobs
 under the caller's owner when selecting private runners. Never edit the generated
@@ -93,6 +93,12 @@ qualified. The inventories and browser/version pins remain intact.
 An explicit documentation-only receipt can pass without browser scenarios, and
 the gate reports that they were not exercised. This requires successful reusable
 checks and an exact empty-scope receipt, not a missing or skipped required job.
+
+The final scope-verification job allows 10 minutes for its pinned Node 22
+tool-cache setup on private runners; a cold download has taken longer than the
+previous five-minute job budget. This changes only setup allowance. It does not
+extend browser acceptance tests, alter the selected matrix or relax the coverage
+receipt checks.
 
 The owner explicitly permits reduced Linux acceptance while hosted minutes are
 unavailable. A green current-source Linux run can therefore make this PR ready;
