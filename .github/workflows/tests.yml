@@ -152,7 +152,7 @@ jobs:
 
   browser-compatibility:
     name: Extension browser acceptance
-    uses: ./.github/workflows/toolkit-typescript-ci-b6834179e5cf4819a97afa5c94b087525c419834.yml
+    uses: ./.github/workflows/toolkit-typescript-ci-028cbd550296562c1d3ff94aba9d435d984b0849.yml
     permissions:
       contents: read
     with:
@@ -167,7 +167,7 @@ jobs:
 
   workbench-browser:
     name: Workbench browser acceptance
-    uses: ./.github/workflows/toolkit-typescript-ci-b6834179e5cf4819a97afa5c94b087525c419834.yml
+    uses: ./.github/workflows/toolkit-typescript-ci-028cbd550296562c1d3ff94aba9d435d984b0849.yml
     permissions:
       contents: read
     with:
