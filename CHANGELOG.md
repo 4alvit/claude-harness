@@ -23,6 +23,13 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   checks actually run, separate observations from hypotheses and name one
   bounded next experiment. No repeated failed attempt is allowed unchanged.
 
+## Unreleased — compact product showcase skill
+
+- Add an opt-in `product-showcase` workflow for illustrative product UI stills
+  and short React/CSS demos. It reuses the project's stack and distinguishes
+  staged visuals from real product interactions and visual checks.
+- Ignore paths matching `A*S.md` in this source checkout.
+
 ## Unreleased — release-candidate source bundles
 
 - Extend the signed source-bundle workflow to accept `-rc.N` versions and label
