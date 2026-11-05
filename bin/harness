@@ -947,7 +947,7 @@ def run_task(args: argparse.Namespace) -> int:
         raise ValueError("absolute deadline expired during runner preflight; no worker was started")
     instructions += (
         f"\n\nThis run uses the {args.profile!r} capability profile. Only the explicitly "
-        f"permitted tools may be used: {', '.join(selected)}. "
+        f"selected task tools may be used for task actions: {', '.join(selected)}. "
         f"Your working directory is {str(workdir)!r}. Project CLAUDE.md files and "
         "memory are not automatically loaded; read relevant project instructions "
         "explicitly when the task authorizes working in a project. This working "
@@ -955,6 +955,12 @@ def run_task(args: argparse.Namespace) -> int:
         "tool or permission, stop and report the specific blocker. The final "
         "report must distinguish verified outcomes from attempted actions."
     )
+    if not interactive:
+        instructions += (
+            " A separate control tool, mcp__reporting__report_result, is available in every "
+            "automated run, including read-only runs. It may be used only to submit the required "
+            "completion report and does not expand the selected task tools or grant task permissions."
+        )
     instructions += f" This run is pinned to model {args.model_ref!r}. Do not change the model or launch another worker."
     if args.profile == "workspace":
         needed_profile = "an appropriate desktop or browser profile" if native else "a full-profile run"
@@ -1014,8 +1020,9 @@ def run_task(args: argparse.Namespace) -> int:
         if native:
             configuration["mcpServers"]["reporting"]["env"] = {"HARNESS_REPORTING_PYTHON": sys.executable}
         instructions += (
-            " On completion publish exactly one report through mcp__reporting__report_result with outcome, summary, "
-            "evidence, changes and blockers. This control tool records your self-report only and "
+            " On completion publish exactly one report through mcp__reporting__report_result with exactly the required "
+            "fields outcome, summary, evidence, changes and blockers; include evidence_claims when retained-evidence "
+            "tools are selected. This control tool records your self-report only and "
             "does not grant any additional task permissions. Include nonempty blockers for "
             "blocked or needs_input outcomes. Do not invent evidence or repeat actions to produce "
             "a success report. If input validation returns INVALID_REPORT with recorded:false, "
@@ -1166,6 +1173,27 @@ def run_task(args: argparse.Namespace) -> int:
             if outcome == "succeeded" and not contract_passed:
                 outcome = "unverified"
         diagnostic = run_reports.result_diagnostic(status, event, report, report_error)
+        unverified_output_artifact = None
+        unverified_output_artifact_error = None
+        if (diagnostic and diagnostic.get("code") == "missing_worker_report"
+                and isinstance(event, dict) and event.get("is_error") is not True
+                and isinstance(event.get("result"), str)):
+            try:
+                retained = run_reports.store_unverified_output(directory, run_id, event["result"])
+                if retained is not None:
+                    unverified_output_artifact = {
+                        "path": str(directory / run_reports.UNVERIFIED_OUTPUT_FILE),
+                        "source_sha256": retained["source_sha256"],
+                        "source_bytes": retained["source_bytes"],
+                        "retained_bytes": retained["retained_bytes"],
+                        "truncated": retained["truncated"],
+                        "untrusted": True,
+                        "independently_accepted": False,
+                    }
+            except run_reports.ReportError as error:
+                # Retention is supplemental. Preserve the original process and
+                # report classification if this separate artifact cannot be made.
+                unverified_output_artifact_error = error.code
         if not cleanup_failed and diagnostic and diagnostic["code"] == "context_budget_exceeded":
             reason = "harness context admission rejected accumulated input; inspect evidence and narrow the next task"
         elif not cleanup_failed and diagnostic and diagnostic["code"] == "missing_worker_report":
@@ -1181,6 +1209,10 @@ def run_task(args: argparse.Namespace) -> int:
                         report_error=report_error, diagnostic=diagnostic, independently_accepted=False,
                         evidence_verification=verification, transport_observations=transport,
                         finished_at=now(), exit_code=exit_code, reason=reason)
+        if unverified_output_artifact is not None:
+            metadata["unverified_output_artifact"] = unverified_output_artifact
+        if unverified_output_artifact_error is not None:
+            metadata["unverified_output_artifact_error"] = unverified_output_artifact_error
         metadata.update(contract_fields)
         write_json(directory / "status.json", metadata)
         write_json(directory / "result.json", {"status": status, "task_outcome": outcome,
@@ -1189,6 +1221,10 @@ def run_task(args: argparse.Namespace) -> int:
                                                "diagnostic": diagnostic,
                                                "evidence_verification": verification,
                                                "transport_observations": transport,
+                                               **({"unverified_output_artifact": unverified_output_artifact}
+                                                  if unverified_output_artifact is not None else {}),
+                                               **({"unverified_output_artifact_error": unverified_output_artifact_error}
+                                                  if unverified_output_artifact_error is not None else {}),
                                                **({"cleanup": metadata["cleanup"]} if "cleanup" in metadata else {}),
                                                **({"result_before_cleanup_override": metadata["result_before_cleanup_override"]}
                                                   if "result_before_cleanup_override" in metadata else {}),

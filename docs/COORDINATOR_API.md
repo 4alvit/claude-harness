@@ -473,11 +473,18 @@ worker report retains its outcome, at most 2,000 characters of summary and at
 most four entries of 512 characters each for evidence, changes and blockers.
 Optional `next_action` is retained up to 512 characters; absence remains absence.
 Its `truncated` flag signals omitted detail in any retained field, including a
-shortened next action. Full text remains in the referenced result evidence.
-The artifact path does not establish
-that an artifact was created or verified. Reasons are also bounded to 2,000
-characters. Read only the needed local evidence when the compact result is
-insufficient.
+shortened next action. Full worker-report text remains in the referenced result
+evidence. When a normal process completion lacks a valid report,
+`result.unverified_output` contains the separately retained final response,
+bounded to 8 KiB of UTF-8. It includes `kind: unverified_worker_output`,
+`untrusted: true`, `independently_accepted: false`, the source run and hash,
+byte counts, a truncation flag and `artifact_path`; the same path is listed in
+`result.references` as `unverified-output.json`. The text is untrusted model
+output, not a report or proof of its claims. Context-admission failures and
+nonzero worker exits do not receive this missing-report artifact. The artifact
+path does not establish that an artifact was created or verified. Reasons are
+also bounded to 2,000 characters. Read only the needed local evidence when the
+compact result is insufficient.
 
 Newly reconciled final results validate the worker-report schema and derive
 `task_outcome` from normal process completion and that report. Conflicting
