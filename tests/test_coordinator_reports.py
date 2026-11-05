@@ -30,7 +30,7 @@ class CoordinatorReportTests(unittest.TestCase):
         self.row = self.store._job(self.job["job_id"])
         request = json.loads(self.row["request"])
         self.directory = self.root / ".runs" / self.row["run_id"]
-        self.directory.mkdir(parents=True)
+        self.directory.mkdir(parents=True, mode=0o700)
         (self.directory / "task.md").write_text(request["task"])
         status = {"run_id": self.row["run_id"], "workdir": str(self.workspace),
                   "profile": request["profile"], "permitted_tools": request["only_tools"],
@@ -113,6 +113,56 @@ class CoordinatorReportTests(unittest.TestCase):
                 self.assertFalse(evidence["independently_accepted"])
                 self.assertFalse(evidence["diagnostic"]["retryable_unchanged"])
                 self.assertEqual(result_path.read_bytes(), raw)
+
+    def test_missing_report_returns_bounded_unverified_output_and_sidecar_reference(self):
+        final_text = "Observed a candidate issue, but this prose is not a report."
+        artifact = jobs.run_reports.store_unverified_output(self.directory, self.row["run_id"], final_text)
+        runner_metadata = {
+            "path": str(self.directory / "unverified-output.json"),
+            "source_sha256": artifact["source_sha256"],
+            "source_bytes": artifact["source_bytes"],
+            "retained_bytes": artifact["retained_bytes"],
+            "truncated": artifact["truncated"],
+            "untrusted": True,
+            "independently_accepted": False,
+        }
+        status_path = self.directory / "status.json"
+        status = json.loads(status_path.read_text())
+        status["unverified_output_artifact"] = runner_metadata
+        status_path.write_text(json.dumps(status))
+        result_path = self.directory / "result.json"
+        raw = json.dumps({"status": "completed", "task_outcome": "unverified",
+                          "reason": "missing report", "worker_report": None,
+                          "claude_result": {"is_error": False, "result": final_text},
+                          "report_error": None,
+                          "unverified_output_artifact": runner_metadata}, ensure_ascii=False).encode()
+        result_path.write_bytes(raw)
+
+        evidence = self.store._run_evidence(self.row)
+        output = evidence["unverified_output"]
+        self.assertEqual(output["kind"], "unverified_worker_output")
+        self.assertEqual(output["text"], artifact["text"])
+        self.assertTrue(output["untrusted"])
+        self.assertFalse(output["independently_accepted"])
+        self.assertEqual(output["artifact_path"], str(self.directory / "unverified-output.json"))
+        self.assertEqual(evidence["references"]["unverified-output.json"], output["artifact_path"])
+        self.assertEqual(evidence["task_outcome"], "unverified")
+        self.assertEqual(evidence["diagnostic"]["code"], "missing_worker_report")
+        self.assertEqual(result_path.read_bytes(), raw, "Coordinator reads must not rewrite run evidence")
+
+        (self.directory / "unverified-output.json").unlink()
+        with self.assertRaisesRegex(ValueError, "sidecar that is missing"):
+            self.store._run_evidence(self.row)
+
+    def test_unverifiable_sidecar_is_not_exposed_as_a_reference(self):
+        (self.directory / "unverified-output.json").write_text('{"untrusted":true}')
+        (self.directory / "result.json").write_text(json.dumps({
+            "status": "completed", "task_outcome": "unverified", "worker_report": None,
+            "report_error": None, "claude_result": {"is_error": True, "result": "provider error"},
+        }))
+        evidence = self.store._run_evidence(self.row)
+        self.assertIsNone(evidence["unverified_output"])
+        self.assertNotIn("unverified-output.json", evidence["references"])
 
 
 if __name__ == "__main__":
