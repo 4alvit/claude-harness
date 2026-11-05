@@ -103,6 +103,41 @@ class ReportTests(unittest.TestCase):
     def read(self):
         return reports.read_report(self.directory, self.run_id, self.nonce)
 
+    def test_unverified_final_output_is_bounded_and_bound_to_run_result(self):
+        source = "é" * 4094 + "🧪" * 4000
+        record = reports.store_unverified_output(self.directory, self.run_id, source)
+        self.assertEqual(record["kind"], "unverified_worker_output")
+        self.assertEqual(record["source"], "claude_result.result")
+        self.assertEqual(record["run_id"], self.run_id)
+        self.assertLessEqual(record["retained_bytes"], reports.MAX_UNVERIFIED_OUTPUT_BYTES)
+        self.assertEqual(record["source_bytes"], len(source.encode("utf-8")))
+        self.assertTrue(record["truncated"])
+        self.assertTrue(record["untrusted"])
+        self.assertFalse(record["independently_accepted"])
+        self.assertEqual(reports.read_unverified_output(self.directory, self.run_id, source), record)
+        with self.assertRaisesRegex(reports.ReportError, "does not match"):
+            reports.read_unverified_output(self.directory, self.run_id, source + " changed")
+        with self.assertRaises(reports.ReportError):
+            reports.store_unverified_output(self.directory, self.run_id, source)
+
+    def test_empty_or_wrong_run_unverified_output_is_not_published(self):
+        self.assertIsNone(reports.store_unverified_output(self.directory, self.run_id, "  \n"))
+        with self.assertRaises(reports.ReportError):
+            reports.store_unverified_output(self.directory, "20261002T010204Z-1234abce", "prose")
+        self.assertFalse((self.directory / reports.UNVERIFIED_OUTPUT_FILE).exists())
+
+    def test_unverified_output_sidecar_never_follows_or_replaces_symlink(self):
+        outside = self.root / "outside-output.json"
+        outside.write_text('{"fixture":"preserved"}')
+        original = outside.read_bytes()
+        sidecar = self.directory / reports.UNVERIFIED_OUTPUT_FILE
+        sidecar.symlink_to(outside)
+        with self.assertRaises(reports.ReportError):
+            reports.read_unverified_output(self.directory, self.run_id, "candidate prose")
+        with self.assertRaises(reports.ReportError):
+            reports.store_unverified_output(self.directory, self.run_id, "candidate prose")
+        self.assertEqual(outside.read_bytes(), original)
+
     def test_single_assignment_private_files_and_independent_acceptance(self):
         self.assertIsNone(self.read())
         value = sample()

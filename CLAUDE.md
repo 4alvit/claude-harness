@@ -52,7 +52,11 @@ core rules apply even when no skill is selected.
 ## Completion
 
 Automated runs follow the injected single-report contract after all task actions
-and checks. `succeeded` needs observed evidence and no blockers; missing inputs
+and checks. The runner exposes `mcp__reporting__report_result` as a separate
+control tool in every automated run, including read-only runs; it is not a task
+permission. Submit exactly one report with `outcome`, `summary`, `evidence`,
+`changes`, and `blockers` (plus `evidence_claims` when retained-evidence tools
+are selected). `succeeded` needs observed evidence and no blockers; missing inputs
 or access need concrete blockers. Use `partial` when a dispatched change has an
 unknown outcome. Never repeat task actions to fix a report. A self-report is
 not independent acceptance.
