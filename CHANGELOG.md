@@ -30,6 +30,12 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   staged visuals from real product interactions and visual checks.
 - Ignore paths matching `A*S.md` in this source checkout.
 
+## Unreleased — cold-start budget for browser scope checks
+
+- Give the private browser scope gate up to 10 minutes to provision its pinned
+  Node 22 runtime on a cold runner. The gate keeps all existing coverage checks;
+  the browser acceptance timeout and selected targets do not change.
+
 ## Unreleased — release-candidate source bundles
 
 - Extend the signed source-bundle workflow to accept `-rc.N` versions and label
