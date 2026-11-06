@@ -27,10 +27,10 @@ jobs:
       matrix:
         python: ['3.11', '3.14.7']
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         timeout-minutes: 10
         with:
           python-version: ${{ matrix.python }}
@@ -63,10 +63,10 @@ jobs:
       npm_config_https_proxy: ''
       npm_config_registry: https://registry.npmjs.org
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.14.7'
       - name: Create an isolated Python environment
@@ -78,7 +78,7 @@ jobs:
           python -I -m venv "$ci_venv"
           printf '%s/bin\n' "$ci_venv" >> "$GITHUB_PATH"
           printf 'PYTHONPATH=\nPYTHONHOME=\n' >> "$GITHUB_ENV"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
       - name: Validate documentation and language entry points
