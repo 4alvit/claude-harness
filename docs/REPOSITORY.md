@@ -3,8 +3,8 @@
 The private source repository is [4alvit/claude-harness](https://github.com/4alvit/claude-harness).
 Repository provisioning belongs to the independent
 [`claude-harness-repository` Terraform stack](https://github.com/4alvit/terraform-github-4alvit/tree/codex/add-claude-harness-repository/stacks/claude-harness-repository).
-It owns only this repository, vulnerability alerts, and Dependabot security
-updates. State is held in the HCP workspace
+It owns only this repository, vulnerability alerts, and the disabled Dependabot
+security-update setting. Renovate owns dependency update PRs. State is held in the HCP workspace
 [`victron-venus/github-claude-harness-repository`](https://app.terraform.io/app/victron-venus/workspaces/github-claude-harness-repository).
 The GitHub owner is `4alvit`; the HCP organization name does not change that owner.
 No existing Terraform resources or state were migrated.

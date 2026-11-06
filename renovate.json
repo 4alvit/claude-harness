@@ -1,0 +1,33 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "local>victron-venus/venus-os-ci-toolkit:renovate-fleet"
+  ],
+  "enabledManagers": [
+    "github-actions",
+    "custom.regex",
+    "custom.jsonata",
+    "npm",
+    "pip_requirements"
+  ],
+  "pip_requirements": {
+    "managerFilePatterns": [
+      "/(^|/)requirements[^/]*\\.(txt|pip)$/"
+    ]
+  },
+  "ignorePaths": [
+    "**/vendor/**",
+    "**/node_modules/**",
+    "**/fixtures/**",
+    "tools/browser-compatibility/**"
+  ],
+  "packageRules": [
+    {
+      "description": "Historical browser generations advance only together with the reviewed compatibility inventory.",
+      "matchFileNames": [
+        "tools/browser-compatibility/**"
+      ],
+      "enabled": false
+    }
+  ]
+}
