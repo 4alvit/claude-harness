@@ -20,17 +20,38 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    name: Change scope
+    uses: ./.github/workflows/toolkit-change-scope-028cbd550296562c1d3ff94aba9d435d984b0849.yml
+    with:
+      required-paths: '["docs/PROJECT_ONBOARDING.md"]'
+  docs-check:
+    name: Documentation and language entry points
+    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
+    timeout-minutes: 5
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate documentation and language entry points
+        run: python3 scripts/docs.py check
   native-core:
+    needs: [scope, docs-check]
+    if: ${{ needs.scope.outputs.run != 'false' || needs.scope.outputs.reason != 'documentation-only' }}
     runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
     timeout-minutes: 25
     strategy:
       matrix:
         python: ['3.11', '3.14.7']
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         timeout-minutes: 10
         with:
           python-version: ${{ matrix.python }}
@@ -56,6 +77,8 @@ jobs:
             "$RUNNER_TEMP"/harness-python.*) rm -rf -- "$HARNESS_CI_VENV" ;;
           esac
   fixtures:
+    needs: [scope, docs-check]
+    if: ${{ needs.scope.outputs.run != 'false' || needs.scope.outputs.reason != 'documentation-only' }}
     runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
     timeout-minutes: 25
     env:
@@ -63,10 +86,10 @@ jobs:
       npm_config_https_proxy: ''
       npm_config_registry: https://registry.npmjs.org
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.14.7'
       - name: Create an isolated Python environment
@@ -78,11 +101,9 @@ jobs:
           python -I -m venv "$ci_venv"
           printf '%s/bin\n' "$ci_venv" >> "$GITHUB_PATH"
           printf 'PYTHONPATH=\nPYTHONHOME=\n' >> "$GITHUB_ENV"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
-      - name: Validate documentation and language entry points
-        run: python scripts/docs.py check
       - name: Set up Java for optional helper regressions
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         timeout-minutes: 5
@@ -151,6 +172,8 @@ jobs:
           esac
 
   browser-compatibility:
+    needs: [scope, docs-check]
+    if: ${{ needs.scope.outputs.run != 'false' || needs.scope.outputs.reason != 'documentation-only' }}
     name: Extension browser acceptance
     uses: ./.github/workflows/toolkit-typescript-ci-028cbd550296562c1d3ff94aba9d435d984b0849.yml
     permissions:
@@ -158,6 +181,7 @@ jobs:
     with:
       node-version: '24'
       run-node-ci: false
+      force-full: true
       browser-success-report-retention-days: 1
       browser-matrix-file: .github/browser-compatibility.json
       browser-prepare-command: >-
@@ -166,6 +190,8 @@ jobs:
       browser-extended: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
   workbench-browser:
+    needs: [scope, docs-check]
+    if: ${{ needs.scope.outputs.run != 'false' || needs.scope.outputs.reason != 'documentation-only' }}
     name: Workbench browser acceptance
     uses: ./.github/workflows/toolkit-typescript-ci-028cbd550296562c1d3ff94aba9d435d984b0849.yml
     permissions:
@@ -173,6 +199,7 @@ jobs:
     with:
       node-version: '24'
       run-node-ci: false
+      force-full: true
       browser-success-report-retention-days: 1
       browser-matrix-file: .github/workbench-browser-compatibility.json
       browser-evidence-prefix: workbench-browser
@@ -186,7 +213,7 @@ jobs:
   ci-gate:
     name: CI gate
     if: ${{ !cancelled() }}
-    needs: [native-core, fixtures, browser-compatibility, workbench-browser]
+    needs: [scope, docs-check, native-core, fixtures, browser-compatibility, workbench-browser]
     runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_AUTOMATION_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
     timeout-minutes: 5
     steps:
@@ -199,11 +226,26 @@ jobs:
           import json, os
           from pathlib import Path
           results = json.loads(os.environ['CHECK_RESULTS'])
-          if set(results) != {'native-core', 'fixtures', 'browser-compatibility', 'workbench-browser'}:
+          if set(results) != {'scope', 'docs-check', 'native-core', 'fixtures', 'browser-compatibility', 'workbench-browser'}:
               raise SystemExit('Required check inventory differs')
-          failed = {name: job['result'] for name, job in results.items() if job['result'] != 'success'}
+          scope = results['scope']
+          if scope.get('result') != 'success':
+              raise SystemExit('Change classification did not succeed')
+          outputs = scope.get('outputs', {})
+          docs = outputs.get('run') == 'false' and outputs.get('reason') == 'documentation-only'
+          if not docs and outputs.get('run') != 'true':
+              raise SystemExit('Invalid change classification outputs')
+          wanted = {name: ('skipped' if docs and name not in {'scope', 'docs-check'} else 'success') for name in results}
+          failed = {name: job.get('result') for name, job in results.items() if job.get('result') != wanted[name]}
           if failed:
               raise SystemExit(f'Required checks did not succeed: {failed}')
+          if docs:
+              text = 'Documentation checks passed. Native, fixture and browser acceptance were not exercised.\n'
+              print(text)
+              if os.environ.get('GITHUB_STEP_SUMMARY'):
+                  with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as output:
+                      output.write(text)
+              raise SystemExit(0)
           summary = ['## Selected browser acceptance', '']
           for name in ('browser-compatibility', 'workbench-browser'):
               raw = results[name].get('outputs', {}).get('browser-coverage', '')
@@ -211,10 +253,6 @@ jobs:
                   coverage = json.loads(raw)
               except (TypeError, ValueError):
                   raise SystemExit(f'{name}: missing browser coverage receipt') from None
-              documentation_only = {'schema': 1, 'status': 'documentation-only', 'selectedTargetIds': [], 'skippedTargets': []}
-              if coverage == documentation_only:
-                  summary.extend([f'{name}: documentation-only; browser scenarios were not exercised.', ''])
-                  continue
               if not isinstance(coverage, dict) or coverage.get('schema') != 1 or coverage.get('status') != 'selected-targets-passed' or not coverage.get('selectedTargetIds') or not isinstance(coverage.get('skippedTargets'), list):
                   raise SystemExit(f'{name}: incomplete browser coverage receipt')
               if os.environ.get('CI_HOSTED_RUNNERS_ENABLED') == 'false' and (coverage.get('hostedRunnersEnabled') is not False or coverage.get('platformScope') != 'linux'):
