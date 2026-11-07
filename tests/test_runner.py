@@ -154,7 +154,7 @@ class RunnerTests(unittest.TestCase):
         self.runner = self.root / "bin/harness"
         shutil.copy2(SOURCE, self.runner)
         (self.root / "lib").mkdir()
-        for module in ("skills.py", "nofollow.py", "model_policy.py", "context_budget.py", "run_reports.py", "service_profiles.py",
+        for module in ("skills.py", "nofollow.py", "model_policy.py", "context_budget.py", "run_reports.py", "service_profiles.py", "kronos_profile.py",
                        "gateway_policy.py", "temporary_model_policy.py", "routing_observation.py", "model_health.py", "provider_error_metadata.py", "local_model_runtime.py",
                        "run_liveness.py", "liveness_store.py",
                        "worker_instructions.py", "launch_lifetime.py", "stage_handoff.py", "verified_memory.py",
@@ -225,6 +225,17 @@ class RunnerTests(unittest.TestCase):
         process = subprocess.run(self.command(task, *extra), capture_output=True, text=True, timeout=15)
         self.assertEqual(process.stderr, "")
         return process, json.loads(process.stdout)
+
+    def test_kronos_fcc_dry_run_preserves_exact_subset_and_deadline(self):
+        (self.root / 'mcp.kronos.json').write_text('{"mcpServers":{"kronos":{"command":"/unused/ssh"}}}')
+        process, result = self.run_task('saved research', '--profile', 'kronos', '--dry-run',
+            '--only-tools', 'mcp__kronos__watchlist_brief', '--timeout', '75')
+        self.assertEqual(process.returncode, 0, result)
+        self.assertEqual(result['profile'], 'kronos')
+        command = json.loads((self.root / '.runs' / result['run_id'] / 'command.json').read_text())
+        self.assertEqual(command['environment_overrides']['MCP_TIMEOUT'], '180000')
+        self.assertEqual(command['selected_tools'], ['mcp__kronos__watchlist_brief'])
+        self.assertIn('mcp__kronos__forecast', command['disallowed_tools'])
 
     def add_skill(self, name="fixture-workflow", body="Inspect the file and verify the output."):
         directory = self.root / "skills" / name

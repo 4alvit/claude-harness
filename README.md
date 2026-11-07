@@ -19,6 +19,8 @@ Use **Claude Code alone** on macOS or Linux, or the **FCC backend** with explici
 selected free cloud routes and an optional local model on Apple Silicon macOS.
 Native Claude does not require FCC, OpenCode, agy or a gateway.
 
+Optional [Kronos research profiles](docs/KRONOS.md) read saved scenarios through the existing SSH MCP service. New forecast generation is a separate explicit action; neither profile is enabled by default.
+
 Optional [ARTEMIS Android tools](docs/ARTEMIS.md) add scoped device observation and interaction through `mobile-observe` and `mobile`. They require explicit installation and target configuration; default profiles and worker context stay unchanged.
 
 [Measure evidence output and compare native/FCC results](docs/EVIDENCE_EFFICIENCY.md).

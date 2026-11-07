@@ -42,6 +42,7 @@ remain the worker's default guidance.
   translated and untranslated content, README parity and contributor checks.
   [Language manifest](i18n/languages.json) lists maintained README/guide paths.
 
+- [Kronos research profiles](KRONOS.md): optional SSH MCP saved-result reads, explicitly separate forecast actions, precise scenario populations and qualification limits.
 - [ARTEMIS Android tools](ARTEMIS.md): explicit target configuration, observation and action profiles, lifecycle, bounded examples and troubleshooting.
 
 - [Optional Browsentic](BROWSENTIC.md): explicit native/FCC profile, direct npm installation, browser pairing, small tool catalog and timeout recovery.

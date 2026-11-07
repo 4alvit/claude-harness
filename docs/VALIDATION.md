@@ -6074,3 +6074,42 @@ performed. The change is pushed to `feat/workflow-resume-brief`; GitHub showed n
 CI runs for the branch when checked. Merge, release and deployment remain
 separate steps. The feature resumes saved coordinator workflows only; it does
 not recover arbitrary decisions or transcript history from parent chats.
+
+
+## Saved research profiles and host observations — 2026-11-07
+
+Three bounded FCC CLI trials used only saved `watchlist_brief` and
+`forecast_quality` reads against the existing SSH service, with no new forecast.
+Both North trials and the Lightning trial lost required information in model
+summaries despite reporting success. The failures differed: generic summary,
+missing targets/caveats and lost percent units/UTC offsets. These observations
+are not an upstream-identity attestation or a reliability benchmark.
+
+The host projection replays the actual linked tool responses, preserves joint-valid
+counts/quantiles and original timestamp precision/offsets, and marks naive times
+as timezone-unspecified. Coordinator results rederive it from the transcript;
+forged stored host blobs are ignored. The model report and independent acceptance
+are unchanged. Independent review found and reproduced global-ID/role ambiguity,
+post-scaling overflow and FIFO blocking; regression fixtures cover the corrections.
+
+Broader qualification also exposed an outdated artifact interpreter (`pypdf`
+6.21.2 versus the reviewed 6.21.4 minimum) and the existing Reach cancellation
+fixture's delayed marker. That marker alone did not prove a process survived
+cancellation: its timer started before readiness and the cancel request. The
+fixture now identifies a blocked descendant through a private Unix socket and
+nonce/PID/process-group handshake, checks that it is live before cancellation,
+and requires EOF within the previous cleanup allowance. An uncancelled positive
+control releases it and observes its marker. Production cancellation behavior and
+timeouts are unchanged; the historical failure's exact timing cause remains unknown.
+
+Native fixtures run separately without FCC; live native-Claude authentication,
+new inference, shared-parent refresh and general provider reliability are separate
+acceptance boundaries. See [Kronos qualification](KRONOS.md#qualification-boundaries).
+
+Final frozen-code qualification on Python 3.14.7 passed 1,665 native cases with
+nine optional skips (1,656 passes) in a fresh environment without FCC, and 3,270
+FCC cases with 28 optional skips (3,242 passes) in a compatible isolated environment.
+The latter used the declared pypdf 6.21.4 minimum; the shared installation was not
+modified to obtain that result. Installed-Claude catalog, real LibreOffice/REA and
+Serena checks remain separately scoped where skipped. Both completed runs recorded
+an unchanged staged source fingerprint. Documentation was checked separately.
