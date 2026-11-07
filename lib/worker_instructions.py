@@ -12,10 +12,10 @@ except ImportError:  # Direct entrypoints also put lib itself on sys.path.
     from nofollow import open_directory_component
 
 
-PROFILES = frozenset({"observe", "desktop", "workspace", "browser", "browsentic", "research", "research-public",
+PROFILES = frozenset({"kronos", "kronos-forecast", "observe", "desktop", "workspace", "browser", "browsentic", "research", "research-public",
                       "artifacts", "services", "services-write", "semantic", "headless", "evidence", "reverse", "reverse-extended", "acestream-study", "full", "mobile", "mobile-observe"})
 NATIVE_TOOLS = frozenset({"Read", "Edit", "Write", "Glob", "Grep", "Bash"})
-SERVER_SECTIONS = {"peekaboo": "desktop", "chrome": "browser", "browsentic": "browsentic", "web": "research", "reach": "public-research",
+SERVER_SECTIONS = {"kronos": "kronos", "peekaboo": "desktop", "chrome": "browser", "browsentic": "browsentic", "web": "research", "reach": "public-research",
                    "artifacts": "artifacts", "services": "services", "semantic": "semantic", "headless": "headless", "evidence": "evidence", "rea": "reverse", "rea_extended": "reverse-extended", "artemis": "mobile"}
 SECTION_ORDER = ("desktop", "browser", "workspace", "research", "artifacts", "services", "semantic", "headless", "evidence")
 MAX_CONTEXT_BYTES = 64 * 1024
@@ -45,7 +45,7 @@ def required_sections(profile: str, selected: tuple[str, ...], *, continued_brow
         if profile not in {"browser", "full"}:
             raise ValueError("Browser continuation needs a browser-capable profile")
         sections.add("browser")
-    return tuple(section for section in (*SECTION_ORDER, "reverse", "reverse-extended", "acestream-study", "mobile", "browsentic", "public-research") if section in sections)
+    return tuple(section for section in (*SECTION_ORDER, "reverse", "reverse-extended", "acestream-study", "mobile", "browsentic", "public-research", "kronos") if section in sections)
 
 
 def _read_source(root: Path, root_fd: int, relative: str) -> tuple[str, dict]:
