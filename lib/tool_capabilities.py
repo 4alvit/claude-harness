@@ -7,10 +7,12 @@ image tasks must select an image-capable route explicitly or an image tool.
 from __future__ import annotations
 
 import copy
+import kronos_profile
 
 NATIVE = frozenset({"Read", "Edit", "Write", "Glob", "Grep", "Bash"})
 READ_NATIVE = frozenset({"Read", "Glob", "Grep"})
 READ_NAMES = {
+    "kronos": set(kronos_profile.READ_TOOLS),
     "chrome": {"browser_status", "browser_tabs", "browser_snapshot"},
     "browsentic": {"browsentic_status", "page_getPageInfo", "page_extractText"},
     "artifacts": {"artifact_inspect", "artifact_sheet_read"},
@@ -25,7 +27,7 @@ READ_NAMES = {
 }
 IMAGE_NAMES = {"peekaboo": {"see", "image"}, "artifacts": {"artifact_render_pdf"},
                "headless": {"headless_screenshot"}, "artemis": {"take_screenshot"}}
-SERVERS = frozenset({"peekaboo", "chrome", "browsentic", "artifacts", "web", "reach", "services", "semantic", "headless", "evidence", "rea", "rea_extended", "reporting", "artemis"})
+SERVERS = frozenset({"kronos", "peekaboo", "chrome", "browsentic", "artifacts", "web", "reach", "services", "semantic", "headless", "evidence", "rea", "rea_extended", "reporting", "artemis"})
 
 
 def describe(name: str, profile: str) -> dict:
