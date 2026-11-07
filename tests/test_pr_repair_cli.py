@@ -32,6 +32,20 @@ class ConfigurationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cli.configuration(path)
 
+    def test_private_image_credentials_are_explicit_names_only(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "config.json"
+            config = json.loads((ROOT / "deployments/pr-repair/config.example.json").read_bytes())
+            for names in (["registry-pull"], [], ["bad/name"], ["same", "same"], "registry-pull"):
+                config["runtime"]["worker_image_pull_secrets"] = names
+                path.write_text(json.dumps(config))
+                with self.subTest(names=names):
+                    if names in (["registry-pull"], []):
+                        self.assertEqual(cli.configuration(path)[1]["worker_image_pull_secrets"], names)
+                    else:
+                        with self.assertRaises(ValueError):
+                            cli.configuration(path)
+
     def test_secondary_secret_redaction_preserves_failure_evidence(self):
         fake = "ghp_" + "X" * 36
         text = f"AssertionError: 2 != 3\nAuthorization: Bearer {fake}\nhttps://user:password@example.invalid/log\n{fake}"

@@ -55,6 +55,7 @@ class Client:
         self.page_responses = {}
         self.logs = []
         self.responses[f'repos/{REPO}/pulls/1'] = pull()
+        self.responses[f'repos/{REPO}/git/ref/heads/main'] = {'ref': 'refs/heads/main', 'object': {'type': 'commit', 'sha': TARGET}}
         self.page_responses[f'repos/{REPO}/commits/{HEAD}/check-runs?filter=latest'] = [check()]
         self.page_responses[f'repos/{REPO}/commits/{HEAD}/statuses'] = []
         self.responses[f'repos/{REPO}/actions/runs?event=workflow_run&per_page=100'] = {'workflow_runs': []}
@@ -104,7 +105,7 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(repair.GitHubRepair(client,policy).observe(REPO,1)['eligible'])
         client.responses['user']={'login':'4alvit'}
         with self.assertRaisesRegex(repair.RepairError,'head ref held'):
-            repair.GitHubRepair(client,policy).publish(REPO,1,HEAD,changes(),'fix')
+            repair.GitHubRepair(client,policy).publish(REPO,1,HEAD,changes(),'fix',expected_target=TARGET)
         self.assertFalse(any(c[1]=='POST' for c in client.calls))
 
 
@@ -204,6 +205,31 @@ class ObservationTests(unittest.TestCase):
         self.client.responses[f'repos/{REPO}/pulls/1']=lambda *a:next(seq)
         self.assertFalse(self.api.observe(REPO,1)['eligible'])
 
+    def test_live_target_ref_overrides_stale_pull_base_and_merge_parents(self):
+        self.client.responses[f'repos/{REPO}/pulls/1']['base']['sha'] = NEW
+        self.client.responses[f'repos/{REPO}/pulls/1']['merge_commit_sha'] = MERGE
+        self.client.responses[f'repos/{REPO}/commits/{MERGE}'] = {'parents': [{'sha': NEW}, {'sha': HEAD}]}
+        seen = self.api.observe(REPO, 1)
+        self.assertTrue(seen['eligible']); self.assertEqual(seen['target_sha'], TARGET)
+        self.assertFalse(any('/commits/' + MERGE + '/check-runs' in c[0] for c in self.client.calls))
+        refs = [c for c in self.client.calls if c[0].endswith('/git/ref/heads/main')]
+        self.assertEqual(len(refs), 2)
+
+    def test_target_advance_during_observation_invalidates_even_cached_pull(self):
+        endpoint = f'repos/{REPO}/git/ref/heads/main'
+        rows = iter([{'ref': 'refs/heads/main', 'object': {'type': 'commit', 'sha': sha}} for sha in [TARGET, NEW]])
+        self.client.responses[endpoint] = lambda *a: next(rows)
+        seen = self.api.observe(REPO, 1)
+        self.assertFalse(seen['eligible']); self.assertEqual(seen['ci_state'], 'unknown')
+        self.assertIn('pr_changed_during_observation', seen['reasons'])
+
+    def test_wrong_target_ref_or_object_fails_closed(self):
+        endpoint = f'repos/{REPO}/git/ref/heads/main'
+        for row in [{'ref': 'refs/heads/other', 'object': {'type': 'commit', 'sha': TARGET}},
+                    {'ref': 'refs/heads/main', 'object': {'type': 'tag', 'sha': TARGET}}]:
+            self.client.responses[endpoint] = row
+            with self.assertRaises(repair.RepairError): self.api.observe(REPO, 1)
+
     def test_synthetic_merge_requires_exact_two_parents(self):
         self.client.responses[f'repos/{REPO}/pulls/1']['merge_commit_sha']=MERGE
         self.client.responses[f'repos/{REPO}/commits/{MERGE}']={'parents':[{'sha':TARGET},{'sha':NEW}]}
@@ -287,7 +313,7 @@ class PublicationTests(unittest.TestCase):
         self.client.responses[f'repos/{REPO}/commits/{NEW}']={'sha':NEW,'parents':[{'sha':HEAD}],'author':{'login':'4alvit'},'commit':{'message':self.message,'verification':{'verified':True}},'files':[{'filename':'app.py','status':'modified','sha':hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()}]}
 
     def test_server_cas_and_exact_signed_file_readback(self):
-        self.assertEqual(self.api.publish(REPO,1,HEAD,changes(),self.message),NEW)
+        self.assertEqual(self.api.publish(REPO,1,HEAD,changes(),self.message,expected_target=TARGET),NEW)
         request=next(c for c in self.client.calls if c[0]=='graphql')
         args=request[2]['variables']['input']
         self.assertEqual(args['expectedHeadOid'],HEAD);self.assertEqual(args['branch']['refName'],'fix/test')
@@ -303,8 +329,19 @@ class PublicationTests(unittest.TestCase):
             if mode=='submodule':self.client.responses[f'repos/{REPO}/git/trees/{TARGET}?recursive=1']['tree'][0]['type']='commit'
             if mode=='truncated':self.client.responses[f'repos/{REPO}/git/trees/{TARGET}?recursive=1']['truncated']=True
             if mode=='control':candidate['additions'][0]['path']='.github/workflows/ci.yml'
-            with self.subTest(mode=mode),self.assertRaises(repair.RepairError):self.api.publish(REPO,1,HEAD,candidate,self.message)
+            with self.subTest(mode=mode),self.assertRaises(repair.RepairError):self.api.publish(REPO,1,HEAD,candidate,self.message,expected_target=TARGET)
             self.assertFalse(any(c[1]=='POST' for c in self.client.calls))
+
+    def test_publication_rechecks_actual_target_immediately_before_post(self):
+        endpoint = f'repos/{REPO}/git/ref/heads/main'
+        self.client.responses[endpoint]['object']['sha'] = NEW
+        with self.assertRaisesRegex(repair.RepairError, 'Target branch changed'):
+            self.api.publish(REPO, 1, HEAD, changes(), self.message, expected_target=TARGET)
+        self.assertFalse(any(c[1] == 'POST' for c in self.client.calls))
+        self.client.responses[endpoint] = GitHubError('GET unavailable', status=503)
+        with self.assertRaises(GitHubError):
+            self.api.publish(REPO, 1, HEAD, changes(), self.message, expected_target=TARGET)
+        self.assertFalse(any(c[1] == 'POST' for c in self.client.calls))
 
     def test_bad_readback_is_uncertain_not_success(self):
         for kind in ['signature','bytes','parent','actor','message']:
@@ -314,7 +351,7 @@ class PublicationTests(unittest.TestCase):
             if kind=='parent':row['parents']=[{'sha':MERGE}]
             if kind=='actor':row['author']['login']='other'
             if kind=='message':row['commit']['message']='other'
-            with self.subTest(kind=kind),self.assertRaises(repair.UncertainWrite):self.api.publish(REPO,1,HEAD,changes(),self.message)
+            with self.subTest(kind=kind),self.assertRaises(repair.UncertainWrite):self.api.publish(REPO,1,HEAD,changes(),self.message,expected_target=TARGET)
 
     def test_readonly_reconcile_verifies_exact_intent(self):
         intent={'expected_head':HEAD,'file_changes':changes(),'message':self.message}
@@ -346,7 +383,8 @@ class StubRepair(repair.GitHubRepair):
 
     def inventory(self):return self.repositories
     def observe(self,repository,number):return copy.deepcopy(self.states[(repository,number)])
-    def publish(self,repository,number,expected_head,file_changes,message):
+    def publish(self,repository,number,expected_head,file_changes,message,*,expected_target):
+        assert expected_target == TARGET
         self.published.append((repository,number,expected_head,file_changes,message))
         if self.publish_error:raise repair.UncertainWrite('lost acknowledgement')
         self.states[(repository,number)]['head_sha']=NEW
@@ -505,6 +543,166 @@ class ReconcileTests(unittest.TestCase):
         for i in range(14):self.tick(1000+i*120)
         self.assertEqual(len(self.dispatch.tasks),1)
         self.assertEqual(self.dispatch.tasks[0]['repository'],repos[-1])
+
+    def test_first_observation_error_backoff_survives_restart_and_caps(self):
+        key = 'read:pr:' + REPO + '#1'
+        with patch.object(self.api, 'observe', side_effect=GitHubError('unavailable', status=503)) as observe:
+            now = 1000
+            for attempt in range(8):
+                self.tick(now)
+                state = self.store.cursor(key)
+                self.assertEqual(state['failures'], attempt + 1)
+                self.assertEqual(state['next_at'] - now, min(3600, 120 * 2**attempt))
+                self.tick(state['next_at'] - 1)
+                self.assertEqual(observe.call_count, attempt + 1)
+                now = state['next_at']
+        self.assertIsNone(self.store.get(REPO, 1))
+        self.store.close(); self.store = repair.RepairStore(self.path); self.addCleanup(self.store.close)
+        self.assertEqual(self.tick(now)['actions'][0]['kind'], 'dispatched')
+        self.assertIsNone(self.store.cursor(key))
+        self.assertEqual(self.store.get(REPO, 1)['round'], 1)
+
+    def test_recorded_observation_error_does_not_permanently_hold(self):
+        self.api.config['apply'] = False
+        self.tick()
+        before = self.store.get(REPO, 1)
+        with patch.object(self.api, 'observe', side_effect=GitHubError('rate limit', status=429)):
+            self.tick(1120)
+        self.assertEqual(self.store.get(REPO, 1), before)
+        self.api.config['apply'] = True
+        self.assertEqual(self.tick(1240)['actions'][0]['kind'], 'dispatched')
+
+    def test_inventory_and_listing_errors_are_readonly_and_do_not_starve(self):
+        with patch.object(self.api, 'inventory', side_effect=GitHubError('unavailable', status=503)) as inventory:
+            self.assertEqual(self.tick()['status'], 'read_backoff')
+            self.tick(1001)
+            self.assertEqual(inventory.call_count, 1)
+        self.api = StubRepair(repositories=[REPO, 'owner/second'])
+        original = self.api.client.pages
+        def pages(endpoint, **kwargs):
+            if endpoint == f'repos/{REPO}/pulls?state=open':
+                raise GitHubError('unavailable', status=503)
+            return original(endpoint, **kwargs)
+        with patch.object(self.api.client, 'pages', side_effect=pages):
+            self.assertEqual(self.tick(1120)['actions'][0]['kind'], 'dispatched')
+        self.assertEqual(self.dispatch.tasks[0]['repository'], 'owner/second')
+        self.assertIsNone(self.store.cursor('read:inventory'))
+        self.assertEqual(self.store.cursor('read:pulls:' + REPO)['next_at'], 1240)
+
+    def test_log_read_error_preserves_round_and_resets_only_after_full_read(self):
+        with patch.object(self.api.client, 'job_log', side_effect=GitHubError('unavailable', status=503)) as log:
+            self.tick(); self.tick(1120); self.tick(1240); self.tick(1360)
+            self.assertEqual(log.call_count, 2)
+            self.assertEqual(self.store.cursor('read:pr:' + REPO + '#1')['next_at'], 1480)
+        episode = self.store.get(REPO, 1)
+        self.assertEqual((episode['status'], episode['round']), ('observed', 0))
+        self.assertNotIn('intent', episode)
+        self.assertEqual(self.tick(1480)['actions'][0]['kind'], 'dispatched')
+        self.assertEqual(len(self.dispatch.tasks), 1)
+
+    def test_active_read_error_preserves_worker_and_unknown_write_intent(self):
+        self.tick(); task = self.dispatch.tasks[0]
+        before = self.store.get(REPO, 1)
+        with patch.object(self.api, 'observe', side_effect=GitHubError('unavailable', status=503)):
+            self.tick(1120); self.tick(1121)
+        self.assertEqual(self.store.get(REPO, 1), before)
+        self.assertEqual((len(self.dispatch.tasks), self.dispatch.cancelled), (1, []))
+        self.dispatch.complete(task); self.api.publish_error = True; self.tick(1240)
+        intent = self.store.get(REPO, 1)['intent']
+        with patch.object(self.api, 'reconcile_publish', side_effect=GitHubError('unavailable', status=503)):
+            self.tick(1360)
+        self.assertEqual(self.store.get(REPO, 1)['intent'], intent)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'publish_uncertain')
+        self.tick(1480)
+        self.assertEqual(len(self.api.published), 1)
+
+    def test_publication_preflight_read_error_can_retry_without_post_replay(self):
+        self.tick(); self.dispatch.complete(self.dispatch.tasks[0])
+        with patch.object(self.api, 'publish', side_effect=GitHubError('GET unavailable', status=503)):
+            self.tick(1120)
+        episode = self.store.get(REPO, 1)
+        self.assertEqual(episode['status'], 'running'); self.assertNotIn('intent', episode)
+        self.assertEqual(self.tick(1240)['actions'][0]['kind'], 'published')
+        self.assertEqual(len(self.api.published), 1)
+
+    def test_actual_target_drift_after_final_observe_retires_without_uncertainty(self):
+        self.tick(); task = self.dispatch.tasks[0]; self.dispatch.complete(task)
+        client = self.api.client
+        client.responses['user'] = {'login': '4alvit'}
+        client.responses[f'repos/{REPO}/commits/{HEAD}'] = {'sha': HEAD, 'commit': {'tree': {'sha': TARGET}}}
+        client.responses[f'repos/{REPO}/git/trees/{TARGET}?recursive=1'] = {'truncated': False, 'tree': [{'path': 'app.py', 'type': 'blob', 'mode': '100644'}]}
+        real = repair.GitHubRepair(client, self.api.config)
+        def drift_then_publish(*args, **kwargs):
+            # Both completed observations still reported TARGET; the actual
+            # ref moves only before the final publication preflight read.
+            client.responses[f'repos/{REPO}/git/ref/heads/main']['object']['sha'] = NEW
+            return real.publish(*args, **kwargs)
+        with patch.object(self.api, 'publish', side_effect=drift_then_publish): self.tick(1120)
+        episode = self.store.get(REPO, 1)
+        self.assertEqual(episode['status'], 'held'); self.assertFalse(episode['worker_open'])
+        self.assertNotIn('intent', episode)
+        self.assertEqual(self.dispatch.retired, [task['task_id']])
+        self.assertFalse(any(call[1] == 'POST' for call in client.calls))
+        self.assertEqual(self.api.reconciliations, [])
+
+    def test_read_recovery_does_not_clear_manual_hold(self):
+        self.api.client.job_log = None
+        self.tick()
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'held')
+        with patch.object(self.api, 'observe', side_effect=GitHubError('forbidden', status=403)):
+            self.tick(1120)
+        self.tick(1240)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'held')
+        self.assertEqual(self.dispatch.tasks, [])
+
+    def test_journal_is_compact_but_uncertain_intent_remains_exact(self):
+        self.tick(); task = self.dispatch.tasks[0]
+        episode = self.store.get(REPO, 1)
+        candidate = changes(b'x' * (2 * 1024 * 1024))
+        intent = {'expected_head': HEAD, 'file_changes': candidate, 'message': 'exact mutation'}
+        episode.update(status='publish_uncertain', intent=intent)
+        for i in range(4): self.store.save(episode, 1120 + i, 'publication_still_uncertain')
+        self.assertEqual(self.store.get(REPO, 1)['intent'], intent)
+        rows = [json.loads(row[0]) for row in self.store.db.execute('SELECT payload FROM journal')]
+        self.assertTrue(all(len(json.dumps(row)) < 2048 for row in rows))
+        self.assertEqual(rows[-1]['intent_sha256'], repair._digest(intent))
+        self.assertEqual(rows[-1]['task_id'], task['task_id'])
+        self.assertNotIn('file_changes', json.dumps(rows))
+        self.store.close(); self.store = repair.RepairStore(self.path); self.addCleanup(self.store.close)
+        self.assertEqual(self.store.get(REPO, 1)['intent'], intent)
+
+    def test_verified_publication_compacts_only_after_confirmation(self):
+        self.tick(); task = self.dispatch.tasks[0]; self.dispatch.complete(task)
+        self.api.publish_error = True; self.tick(1120)
+        intent = self.store.get(REPO, 1)['intent']
+        self.tick(1240)
+        self.assertEqual(self.store.get(REPO, 1)['intent'], intent)
+        self.api.reconciled = NEW; self.api.states[(REPO, 1)]['head_sha'] = NEW
+        self.tick(1360)
+        episode = self.store.get(REPO, 1)
+        self.assertNotIn('intent', episode)
+        self.assertEqual(episode['publication']['candidate_sha256'], repair.candidate_digest(changes()))
+        self.assertEqual(episode['publication']['intent_sha256'], repair._digest(intent))
+        self.assertEqual(episode['publication']['commit'], NEW)
+        self.assertEqual(episode['round'], 1)
+
+    def test_state_budget_blocks_new_work_without_dropping_active_evidence(self):
+        for mode in ['database', 'space']:
+            self.setUp()
+            if mode == 'database':
+                guard = patch.object(repair, 'MAX_DATABASE_BYTES', 0)
+            else:
+                guard = patch.object(repair.shutil, 'disk_usage', return_value=type('Disk', (), {'free': 0})())
+            with guard:
+                self.assertEqual(self.tick()['status'], 'state_budget_blocked')
+            self.assertEqual(self.dispatch.tasks, []); self.assertEqual(self.api.client.logs, [])
+            self.assertEqual(self.store.get(REPO, 1)['round'], 0)
+            self.tick(1120); self.tick(1240)
+            self.assertEqual(len(self.dispatch.tasks), 1)
+            task = self.dispatch.tasks[0]; self.dispatch.complete(task)
+            with patch.object(repair, 'MAX_DATABASE_BYTES', 0): self.tick(1360)
+            self.assertEqual(self.store.get(REPO, 1)['status'], 'waiting_ci')
+            self.assertEqual(self.dispatch.retired, [task['task_id']])
 
     def test_store_private_paths_lock_and_snapshot(self):
         self.tick()
