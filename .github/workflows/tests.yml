@@ -37,6 +37,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Test reviewed merge against the actual default branch
+        run: python3 -I .github/scripts/test_renovate_merge_base.py
       - name: Validate documentation and language entry points
         run: python3 scripts/docs.py check
   native-core:
