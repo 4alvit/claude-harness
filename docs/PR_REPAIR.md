@@ -71,6 +71,18 @@ Missing, stale, unknown or pending checks are not success. Optional neutral and
 skipped results alone do not start repair. A repository without a PR CI contract
 stays held until its owner defines one.
 
+List repositories with readable GitHub protection APIs in
+`policy.live_required_policy`. Every observation then reads effective rulesets
+and the matching classic branch rule, binding the authenticated administrator,
+repository, ref and current target. Before reporting green, it reads the policy
+again and requires the same fingerprint. A policy change during a repair stops
+publication of that candidate. Missing fields, partial responses, inaccessible
+policy or unsupported required-workflow rules cause read backoff, never fallback
+to an old snapshot. Explicit operator check requirements are added to the live
+requirements; remove imported historical snapshots from those extra requirements
+when enabling live reads. This reports status-check completion, not satisfaction
+of every merge protection such as reviews, signatures or deployment approvals.
+
 Retain the repository, PR number, base/head commits and failed run/job/attempt
 identities with each task. Recheck the head before publication and each later
 mutation. Persist intent before writes; reconcile ambiguous acknowledgements
@@ -95,6 +107,9 @@ than relying on a mutable alias. A worker has at most three rounds within one
 30–3600-second budget; up to sixteen trusted checks each have a 1–600-second
 limit, clipped to that remaining budget. Per-repository and wildcard
 `held_head_refs` patterns supplement explicit repository/PR `holds`.
+A malformed reviewer response may use a later bounded round to obtain a fresh
+verdict, under the original deadline. It cannot reuse an earlier approval;
+an explicit conflicting candidate identity stops the task immediately.
 
 Archive admission checks each declared size before advancing past that TAR
 header, then validates the complete internal symlink graph before writing

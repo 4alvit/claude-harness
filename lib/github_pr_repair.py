@@ -23,6 +23,7 @@ import time
 from urllib.parse import quote
 
 from github_maintenance import GitHubError, MaintenanceError, SHA, _repo, discover_repositories
+from pr_repair_requirements import live_required_checks
 
 MAX_FILES = 100
 MAX_CONTENT_BYTES = 2 * 1024 * 1024
@@ -54,6 +55,15 @@ def _integer(value, low, high, name):
 
 def _digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+
+
+def _policy_digest(config):
+    # An omitted/empty opt-in preserves existing static-policy episode identity.
+    # Selecting any repository remains a real policy change, not a migration.
+    values = dict(config)
+    if not values.get("live_required_policy"):
+        values.pop("live_required_policy", None)
+    return _digest(values)
 
 
 def _mapping(config, name, validator):
@@ -98,7 +108,7 @@ def _required_checks(value):
 
 def validate_config(config):
     _need(isinstance(config, dict), "Repair policy must be an object")
-    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login"}
+    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login"}
     _need(not set(config) - allowed, "Unknown repair policy option")
     owners = config.get("owners")
     _need(isinstance(owners, list) and 1 <= len(owners) <= 20 and all(isinstance(o, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", o) for o in owners) and len(set(owners)) == len(owners), "Supply exact owned accounts")
@@ -108,6 +118,12 @@ def validate_config(config):
     for repo in repos:
         _need(_repo(repo).split("/")[0] in owners, "Repository outside owned scope")
     result["repositories"] = repos
+    live = config.get("live_required_policy", [])
+    _strings(live)
+    for repo in live:
+        _need(_repo(repo).split("/")[0] in owners and (not repos or repo in repos),
+              "Live required-policy repository outside owned scope")
+    result["live_required_policy"] = list(live)
     result["checks"] = _mapping(result, "checks", _checks)
     for key in ["trusted_workflows", "required_contexts", "allowed_control_paths", "held_head_refs"]:
         result[key] = _mapping(result, key, _strings)
@@ -257,6 +273,11 @@ class GitHubRepair:
             return state
         target = self._target(repository, base["ref"])
         state["target_sha"] = target
+        live = None
+        if repository in self.config["live_required_policy"]:
+            live = live_required_checks(self.client, repository, base["ref"], target)
+            state["live_required_policy_fingerprint"] = live["fingerprint"]
+            state["live_required_policy_not_evaluated_types"] = live["not_evaluated_types"]
         prefix = "repos/" + repository
         revisions = [head["sha"]]
         merge = pull.get("merge_commit_sha")
@@ -321,13 +342,15 @@ class GitHubRepair:
         state["failures"] = list(failed_jobs.values())
         state["checks"] = checks
         required = [{"context": name, "app_id": None} for name in _policy(self.config, "required_contexts", repository)] + _policy(self.config, "required_checks", repository)
+        if live is not None:
+            required += [rule for rule in live["checks"] if rule not in required]
         def matches(check, requirement):
             return check["name"] == requirement["context"] and (requirement["app_id"] is None or check["app_id"] == requirement["app_id"])
         missing = [rule for rule in required if not any(matches(c, rule) and c["status"] == "completed" and c["conclusion"] == "success" for c in checks)]
         failed = any(c["status"] == "completed" and c["conclusion"] in FAILED for c in checks)
         pending = any(c["status"] != "completed" or c["conclusion"] not in ROUTINE | FAILED for c in checks)
         meaningful = any(c["status"] == "completed" and c["conclusion"] == "success" for c in checks)
-        known = _policy(self.config, "required_policy_known", repository) is True
+        known = live is not None or _policy(self.config, "required_policy_known", repository) is True
         state["required_policy_known"] = known
         state["ci_state"] = "pending" if pending else "failed" if failed else "unknown" if missing or not meaningful or not known or state["reasons"] else "green"
         if any(not any(matches(c, rule) for c in checks) for rule in missing):
@@ -350,6 +373,10 @@ class GitHubRepair:
                 or final_target != target or not self._identity(repository, fresh)):
             state.update(eligible=False, ci_state="unknown")
             state["reasons"].append("pr_changed_during_observation")
+        if live is not None and state["ci_state"] == "green":
+            final_live = live_required_checks(self.client, repository, base["ref"], target)
+            if final_live["fingerprint"] != live["fingerprint"]:
+                raise GitHubError("Live required policy changed during observation")
         return state
 
     def _path_policy(self, repository, changes):
@@ -606,7 +633,7 @@ def _confirmed_publication(episode, oid):
 
 def _advance(api, store, dispatch, config, observation, episode, now, report):
     repository, number = observation["repository"], observation["pull_request"]
-    policy_hash = _digest(config)
+    policy_hash = _policy_digest(config)
     if episode and episode["status"] in {"publish_intent", "publish_uncertain"}:
         oid = api.reconcile_publish(repository, number, episode["intent"])
         episode["next_at"] = now + config["backoff_seconds"]
@@ -635,6 +662,15 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
             _cancel(dispatch, store, episode, now)
             return True
         reply = dispatch.status(episode["task"]["task_id"])
+        if observation.get("live_required_policy_fingerprint") != episode.get("live_required_policy_fingerprint"):
+            if reply.get("status") == "pending":
+                _cancel(dispatch, store, episode, now)
+            else:
+                _need(reply.get("status") in {"completed", "failed"}, "Worker outcome unknown")
+                episode.update(status="held", reason="live_required_policy_changed")
+                store.save(episode, now, "live_required_policy_changed")
+                _retire(dispatch, store, episode, now)
+            return True
         if reply.get("status") == "pending":
             store.save(episode, now, "worker_pending")
             return True
@@ -654,6 +690,11 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         # Recheck source and CI after the worker; publish() then checks the head
         # again and the server enforces expectedHeadOid at the mutation boundary.
         fresh = api.observe(repository, number)
+        if fresh.get("live_required_policy_fingerprint") != episode.get("live_required_policy_fingerprint"):
+            episode.update(status="held", reason="live_required_policy_changed")
+            store.save(episode, now, "live_required_policy_changed")
+            _retire(dispatch, store, episode, now)
+            return True
         _need(fresh["eligible"] and fresh["head_sha"] == task["base_sha"] and fresh["target_sha"] == task["target_sha"], "Source changed before publication")
         if fresh["ci_state"] != "failed":
             episode.update(status="held", reason="ci_changed_before_publication")
@@ -733,6 +774,8 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         return False
     context = _failure_context(api, observation)
     episode["round"] += 1
+    if "live_required_policy_fingerprint" in observation:
+        episode["live_required_policy_fingerprint"] = observation["live_required_policy_fingerprint"]
     episode["task"] = _task(observation, config, episode, context)
     episode.update(status="dispatch_intent", worker_open=True)
     store.save(episode, now, "dispatch_intent")
