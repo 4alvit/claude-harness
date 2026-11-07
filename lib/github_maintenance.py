@@ -39,6 +39,10 @@ class GitHubError(MaintenanceError):
         self.status = status
 
 
+class GitHubBudgetError(GitHubError):
+    """Shared tick budget expired before admitting another external request."""
+
+
 def _repo(value):
     if not isinstance(value, str) or len(value.split("/")) != 2 or not all(NAME.fullmatch(p) for p in value.split("/")):
         raise MaintenanceError("Expected an exact owner/repository name")
@@ -108,7 +112,7 @@ class GitHubClient:
 
     def request(self, endpoint, *, method="GET", body=None):
         if self.requests >= self.max_requests or time.time() >= self.deadline:
-            raise GitHubError("GitHub request budget exhausted")
+            raise GitHubBudgetError("GitHub request budget exhausted")
         if endpoint.startswith(("http:", "https:", "/", "-")) or ".." in endpoint:
             raise GitHubError("Only bounded GitHub API paths are accepted")
         self.requests += 1
@@ -162,7 +166,7 @@ class GitHubClient:
     def delete_branch_lease(self, repository, branch, sha):
         """Git's expected-old-SHA lease closes the REST ref-deletion race."""
         if self.requests >= self.max_requests or time.time() >= self.deadline:
-            raise GitHubError("GitHub request budget exhausted")
+            raise GitHubBudgetError("GitHub request budget exhausted")
         self.requests += 1
         _repo(repository)
         if not re.fullmatch(r"renovate/[A-Za-z0-9_./-]+", branch) or ".." in branch or not SHA.fullmatch(sha):
