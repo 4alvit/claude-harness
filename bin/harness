@@ -47,7 +47,6 @@ DEFAULT_LOCK = Path.home() / ".local/state/claude-harness/desktop.lock"
 OBSERVE_TOOLS = ("app", "window", "menu", "dialog", "permissions", "inspect_ui", "see", "image", "sleep", "verify_state", "space", "dock")
 DESKTOP_TOOLS = OBSERVE_TOOLS + ("click", "type", "press", "scroll", "move", "drag", "set_value", "action", "paste", "clipboard")
 WORKSPACE_TOOLS = ("Read", "Edit", "Write", "Glob", "Grep", "Bash")
-STANDARD_NATIVE_TOOLS = {"Write", "Glob", "Grep"}
 CHROME_TOOLS = (
     "browser_status", "browser_tabs", "browser_open", "browser_navigate",
     "browser_group", "browser_group_update", "browser_activate", "browser_close",
@@ -69,12 +68,14 @@ HEADLESS_TOOLS = ("headless_open", "headless_snapshot", "headless_act", "headles
 RUN_ID_PATTERN = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
 ACTIVE_STATUSES = {"starting", "running"}
 FINISHED_STATUSES = {"completed", "failed", "blocked", "invalid_output", "timeout", "interrupted", "cancelled", "interactive_closed"}
+GRAPHIFY_TOOLS = tool_capabilities.GRAPHIFY_READ_TOOLS
 PROFILES = {
     "observe": {"config": "mcp.observe.json", "native": (), "mcp": {"peekaboo": OBSERVE_TOOLS}},
     "desktop": {"config": "mcp.json", "native": (), "mcp": {"peekaboo": DESKTOP_TOOLS}},
     "workspace": {"config": "mcp.workspace.json", "native": WORKSPACE_TOOLS, "mcp": {}},
     "browser": {"config": "mcp.browser.json", "native": (), "mcp": {"chrome": CHROME_TOOLS}},
     "browsentic": {"config": "mcp.browsentic.json", "native": (), "mcp": {"browsentic": BROWSENTIC_TOOLS}},
+    "graphify": {"config": "mcp.graphify.json", "native": (), "mcp": {"graphify": GRAPHIFY_TOOLS}},
     "semantic": {"config": "mcp.semantic.json", "native": (), "mcp": {"semantic": SEMANTIC_TOOLS}},
     "reverse": {"config": "mcp.reverse.json", "native": (), "mcp": {"rea": REA_TOOLS}},
     "reverse-extended": {"config": "mcp.reverse-extended.json", "native": (), "mcp": {"rea_extended": REA_EXTENDED_TOOLS}},
@@ -288,7 +289,7 @@ def build_command(args: argparse.Namespace, instructions: str) -> list[str]:
         "--model", worker_model_argument(args),
         # This Claude release's bare mode excludes Write/Glob/Grep.
         # The launcher supplies explicit isolation guards for standard mode.
-        *([] if getattr(args, "backend", "fcc") == "claude-native" or STANDARD_NATIVE_TOOLS.intersection(selected) else ["--bare"]),
+        *([] if getattr(args, "backend", "fcc") == "claude-native" or tool_capabilities.requirements(args.profile, selected)["native_cli_mode"] == "standard" else ["--bare"]),
         "--no-chrome", "--disable-slash-commands",
         "--setting-sources", "",
         "--settings", '{"disableAllHooks":true}',
@@ -932,7 +933,7 @@ def run_task(args: argparse.Namespace) -> int:
     if args.proxy_port is None:
         args.proxy_port = (18083 if not native and model_policy.is_local_model(args.model_ref) else
                            18084 if not native and model_policy.gateway_policy.is_gateway_model(args.model_ref) else 18082)
-    cli_mode = 'standard' if native or STANDARD_NATIVE_TOOLS.intersection(selected) else 'bare'
+    cli_mode = requirements['native_cli_mode']
     proxy_state = proxy_preflight(args.proxy_port, selection) if not native and not args.dry_run else None
     if liveness_enabled and not args.dry_run:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
