@@ -31,6 +31,7 @@ class BrowserCIGateTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/tests.yml").read_text()
         gate = workflow.split("  ci-gate:\n", 1)[1]
         cls.needs = re.search(r"needs: \[([^\]]+)\]", gate).group(1).split(", ")
+        cls.job_condition = re.search(r"(?m)^    if: (.+)$", gate).group(1)
         cls.script = textwrap.dedent(gate.split("python3 - <<'PYTHON'\n", 1)[1].split("          PYTHON", 1)[0])
 
     def execute(self, results):
@@ -41,6 +42,7 @@ class BrowserCIGateTests(unittest.TestCase):
 
     def passing_results(self):
         results = {job: {"result": "success"} for job in self.needs}
+        results["scope"]["outputs"] = {"run": "true", "reason": "non-documentation-change"}
         for name in ("browser-compatibility", "workbench-browser"):
             results[name]["outputs"] = {"browser-coverage": json.dumps({
                 "schema": 1, "status": "selected-targets-passed", "hostedRunnersEnabled": False,
@@ -79,15 +81,71 @@ class BrowserCIGateTests(unittest.TestCase):
                 results[name]["outputs"]["browser-coverage"] = json.dumps(receipt | changes)
                 self.assertNotEqual(self.execute(results).returncode, 0)
 
-    def test_explicit_documentation_only_receipt_is_not_browser_acceptance(self):
+    def test_full_validation_rejects_a_documentation_only_browser_receipt(self):
         results = self.passing_results()
         receipt = {"schema": 1, "status": "documentation-only", "selectedTargetIds": [], "skippedTargets": []}
         for name in ("browser-compatibility", "workbench-browser"):
             results[name]["outputs"]["browser-coverage"] = json.dumps(receipt)
-            result = self.execute(results)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn(f"{name}: documentation-only; browser scenarios were not exercised.", result.stdout)
-            self.assertNotIn(f"{name}: 0 selected targets passed.", result.stdout)
+            self.assertNotEqual(self.execute(results).returncode, 0)
+
+    def test_documentation_only_requires_exact_skip_vector_and_real_docs_check(self):
+        results = {job: {"result": "skipped"} for job in self.needs}
+        results["scope"] = {"result": "success", "outputs": {"run": "false", "reason": "documentation-only"}}
+        results["docs-check"] = {"result": "success"}
+        passed = self.execute(results)
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+        self.assertIn("Documentation checks passed", passed.stdout)
+        for job in self.needs:
+            for state in ("failure", "cancelled"):
+                bad = json.loads(json.dumps(results))
+                bad[job]["result"] = state
+                self.assertNotEqual(self.execute(bad).returncode, 0)
+        for outputs in ({}, {"run": "false", "reason": ""}, {"run": "true"}):
+            bad = json.loads(json.dumps(results))
+            bad["scope"]["outputs"] = outputs
+            self.assertNotEqual(self.execute(bad).returncode, 0)
+
+    def test_docs_result_cannot_hide_unvalidated_docs_or_partly_executed_matrices(self):
+        results = {job: {"result": "skipped"} for job in self.needs}
+        results["scope"] = {"result": "success", "outputs": {"run": "false", "reason": "documentation-only"}}
+        results["docs-check"] = {"result": "success"}
+        for name in self.needs:
+            bad = json.loads(json.dumps(results))
+            bad[name]["result"] = "skipped" if name in {"scope", "docs-check"} else "success"
+            self.assertNotEqual(self.execute(bad).returncode, 0)
+
+    def gate_admitted(self, cancelled):
+        # Model only the two explicit GitHub status functions relevant to this
+        # regression; this is not an Actions scheduler or runner-capacity model.
+        conditions = {"${{ !cancelled() }}": not cancelled, "${{ always() }}": True}
+        return conditions[self.job_condition]
+
+    def test_docs_skipped_dependencies_still_admit_the_uncancelled_gate(self):
+        self.assertEqual(self.job_condition, "${{ !cancelled() }}")
+        self.assertTrue(self.gate_admitted(cancelled=False))
+        results = {job: {"result": "skipped"} for job in self.needs}
+        results["scope"] = {"result": "success", "outputs": {"run": "false", "reason": "documentation-only"}}
+        results["docs-check"] = {"result": "success"}
+        result = self.execute(results)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Documentation checks passed", result.stdout)
+
+    def test_cancelled_workflow_does_not_admit_an_automation_gate(self):
+        self.assertFalse(self.gate_admitted(cancelled=True))
+
+    def test_documentation_validator_stays_unconditional_and_browser_qualification_full(self):
+        workflow = (ROOT / ".github/workflows/tests.yml").read_text()
+        scope = workflow.split("  scope:\n", 1)[1].split("  native-core:\n", 1)[0]
+        self.assertIn("run: python3 scripts/docs.py check", scope)
+        self.assertNotIn("    if:", scope)
+        self.assertIn("required-paths: '[\"docs/PROJECT_ONBOARDING.md\"]'", scope)
+        self.assertEqual(workflow.count("      force-full: true"), 2)
+        self.assertIn("uses: ./.github/workflows/toolkit-change-scope-028cbd550296562c1d3ff94aba9d435d984b0849.yml", scope)
+        self.assertIn("egress-policy: audit", scope)
+        self.assertFalse((ROOT / "scripts/change_scope.py").exists())
+        for name in ("native-core", "fixtures", "browser-compatibility", "workbench-browser"):
+            section = workflow.split(f"  {name}:\n", 1)[1].split("\n\n", 1)[0]
+            self.assertIn("needs: [scope, docs-check]", section)
 
     def test_documentation_only_cannot_mix_in_browser_results_or_missing_fields(self):
         receipt = {"schema": 1, "status": "documentation-only", "selectedTargetIds": [], "skippedTargets": []}
@@ -105,7 +163,7 @@ class BrowserCIGateTests(unittest.TestCase):
         lock = json.loads((ROOT / ".github/ci-toolkit-workflows.lock.json").read_text())
         self.assertEqual(lock["schema"], 1)
         callers = lock["calls"][".github/workflows/tests.yml"]
-        self.assertEqual(set(callers), {"browser-compatibility", "workbench-browser"})
+        self.assertEqual(set(callers), {"scope", "browser-compatibility", "workbench-browser"})
         workflow = (ROOT / ".github/workflows/tests.yml").read_text()
         for source in callers.values():
             match = re.fullmatch(
