@@ -83,6 +83,61 @@ requirements; remove imported historical snapshots from those extra requirements
 when enabling live reads. This reports status-check completion, not satisfaction
 of every merge protection such as reviews, signatures or deployment approvals.
 
+For a repository whose PR workflows use path filters, an operator can opt into
+`policy.conditional_required_policy`, an exact repository-to-contract mapping.
+It cannot overlap `live_required_policy`. These are reviewed source contracts,
+not GitHub-enforced protection. No private repository names or operational
+contracts belong in the tracked example configuration.
+
+Each contract contains `reviewed_target` (the reviewed commit), `branch` (an
+exact branch), `private_only`, `workflows`, and `controls` (path-to-Git-blob pins
+for any classifier used by those workflows). Every workflow-directory entry
+must be represented by `path`, `blob`, and `disposition`. A `conditional` entry
+also contains `branches` (exact branch list or null for unrestricted), `paths`,
+and `leaves`. Each leaf contains the reviewed YAML `job_id`, exact provider job
+`context` (including each matrix expansion), and `app_id: 15368`. An `excluded`
+entry requires a reviewed `reason`, such as a manual-only or automation job.
+The operator must review triggers, conditions and exclusions; this reader does
+not evaluate arbitrary workflow expressions or infer requirements from names.
+
+At both the current target and PR head, the full workflow catalogue and control
+blobs must still match. Unrelated target commits are allowed; a workflow addition,
+removal or modification requires a new review. The PR file list must be complete,
+match the provider's count, and contain 1–300 unique canonical paths. Four bounded
+pages allow the empty terminator after exactly 300 records. Added, modified and
+removed paths are supported; renames and other ambiguous statuses are unknown.
+Matching is case-sensitive: literals, `*` within the final path component, and
+terminal `/**` for descendants. Negation and other glob syntax are unsupported.
+No matching workflow, any uncovered path, or missing provider data leaves the
+whole observation unknown and cannot start a repair, even with unrelated red CI.
+
+All applicable leaves are required. Name and App alone do not establish success:
+the reader resolves each check URL to its job, check-run ID, current run attempt,
+same-repository PR association with the current target SHA and branch, workflow
+ID/path and current head (or verified
+merge commit with ordered target/head parents). Missing, skipped, neutral or
+unbound leaves never satisfy the contract. Explicit operator extra requirements
+remain in force. Documentation-only classifier shortcuts still require every
+applicable leaf to succeed; that result is scoped contract validation, not proof
+that every functional test ran.
+
+For each applicable workflow, a bounded current-PR run catalogue selects one
+latest run and attempt before matching its leaves. A queued run with no checks
+yet prevents reuse of older success; matrix jobs cannot be combined across
+runs. Green observations recheck this run selection. Each workflow/revision
+catalogue is capped at five pages within the controller's existing request and
+time budgets; an incomplete catalogue cannot qualify the PR. Candidate additions
+and deletions must remain covered, and workers cannot edit workflow catalogue
+entries or pinned classifiers, even through a broader control-path allowance.
+
+The fingerprint includes the contract, complete changed-file identities,
+head/target and applicable leaves. It is persisted with a dispatched repair,
+checked again before publication, and freshly recomputed on the repaired head.
+Green observations repeat the scope read. API errors and exhausted read budgets
+use the existing bounded backoff, never static fallback. Reads across endpoints
+are not atomic; normal final head/target checks and publication CAS still apply.
+Empty configuration preserves the prior static and public live-policy behavior.
+
 Retain the repository, PR number, base/head commits and failed run/job/attempt
 identities with each task. Recheck the head before publication and each later
 mutation. Persist intent before writes; reconcile ambiguous acknowledgements
