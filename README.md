@@ -354,3 +354,14 @@ See [RUNNERS.md](RUNNERS.md) for GitHub-hosted / ephemeral self-hosted switching
 
 - [Recurring tasks, model fallback and Telegram delivery](docs/RECURRING_TASKS.md)
 - [Bounded source audits and independent second review](docs/SOURCE_AUDITS.md)
+
+### Documentation-only CI
+
+Pull requests and pushes use the shared complete-diff classifier before starting
+native, fixture or browser matrices. The lightweight job still runs the real
+documentation and language-entry validator. Ordinary documentation may skip
+those matrices only when classification and documentation checks both pass.
+The executable JSON examples in `docs/PROJECT_ONBOARDING.md`, source fixtures,
+hidden paths, file-mode changes and uncertain history keep full validation. Scheduled and manual runs also remain full; browser qualification
+requires actual target coverage receipts. The classifier reuses the existing locally vendored Toolkit workflow at
+`028cbd550296562c1d3ff94aba9d435d984b0849`; its source lock remains authoritative.
