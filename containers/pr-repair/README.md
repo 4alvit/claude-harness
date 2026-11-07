@@ -8,9 +8,23 @@ An archive has no Git object database: worker identity is explicitly host assert
 
 The Dockerfile is an **unqualified build template**, not a published or deployed
 image. Supply a digest-pinned Linux Python 3.14.7 base through PYTHON_BASE. It
-installs the exact FCC6.16.0 source archive and SHA256 in requirements-test.txt,
+installs the exact FCC6.16.0 source archive and SHA256 in
+`containers/pr-repair/requirements-runtime.txt`, matching the reviewed pin in
+`requirements-test.txt`,
 plus Claude Code2.1.267. Source/package hashes and FCC launcher compatibility
 must be admitted before a real deployment. Browser dependencies are unnecessary.
+
+The runtime manifest directly requires only FCC; pip still installs its declared
+platform-specific dependencies and performs normal bytecode compilation. The
+build retains `SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0` for the pinned source archive.
+It does not install the repository's document/spreadsheet/PDF test extras or the
+optional tokenizer backend. Those remain in the full test environment's
+`requirements-test.txt` and `requirements-tokenizers.txt`. This image runs the
+workspace repair profile; it does not promise the optional artifact toolchain.
+Tokenizer diagnostics retain their honest unavailable-backend result. The same
+nonroot image smoke still checks FCC source compatibility and Harness profiles;
+the dependency split alone establishes neither a working image nor a build-time
+improvement.
 
 Use separate nonroot worker and foreground FCC sidecar containers, the same Pod
 loopback, and no shared HOME/provider-secret volume. Sidecar command:
