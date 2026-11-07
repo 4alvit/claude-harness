@@ -164,7 +164,21 @@ class KubernetesClient:
         return json.loads(raw)
 
 
+def validate_image_pull_secrets(value):
+    """Validate ordered namespace-local Secret names without reading credentials."""
+    if not isinstance(value, list):
+        raise ValueError("Worker image pull secrets must be a list")
+    name_pattern = r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?:\.[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)*"
+    if any(not isinstance(name, str) or len(name) > 253
+           or not re.fullmatch(name_pattern, name) for name in value):
+        raise ValueError("Worker image pull secrets must be DNS subdomain names")
+    if len(set(value)) != len(value):
+        raise ValueError("Worker image pull secrets must be unique")
+    return list(value)
+
+
 def job_manifest(task, token, config):
+    pull_secrets = validate_image_pull_secrets(config.get("worker_image_pull_secrets", []))
     image = config["worker_image"]
     if not re.fullmatch(r"[^\s]+@sha256:[0-9a-f]{64}", image):
         raise ValueError("Worker image must have an immutable digest")
@@ -219,6 +233,7 @@ def job_manifest(task, token, config):
                 "serviceAccountName": "default", "hostNetwork": False, "hostPID": False,
                 "hostIPC": False, "shareProcessNamespace": False,
                 **({"runtimeClassName": config["worker_runtime_class"]} if config.get("worker_runtime_class") else {}),
+                **({"imagePullSecrets": [{"name": name} for name in pull_secrets]} if pull_secrets else {}),
                 "securityContext": {"runAsNonRoot": True, "runAsUser": 1000, "runAsGroup": 1000,
                                     "fsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
                 "nodeSelector": config.get("worker_node_selector", {"harness-pr-repair-enabled": "true"}),
@@ -300,6 +315,8 @@ class KubernetesDispatch:
             raise ValueError("Kubernetes task identity mismatch")
         actual_spec = current["spec"]["template"]["spec"]
         expected_spec = plan["spec"]["template"]["spec"]
+        if actual_spec.get("imagePullSecrets", []) != expected_spec.get("imagePullSecrets", []):
+            raise ValueError("Kubernetes image pull secrets changed")
         for key in ("backoffLimit", "activeDeadlineSeconds", "ttlSecondsAfterFinished"):
             if current["spec"].get(key) != plan["spec"][key]:
                 raise ValueError("Kubernetes job limits changed")

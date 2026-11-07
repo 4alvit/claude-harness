@@ -63,9 +63,12 @@ or live Linux/model acceptance is claimed by the template or unit tests.
 Model receipts embed bounded log prefixes and full retained-log hashes; truncated
 prefixes are marked. Controller must retain the returned JSON before pod deletion.
 Local /tmp receipt paths are supplementary and do not establish remote persistence.
-Checks should emit generated cache/build files outside source_root (for pytest,
-use -p no:cacheprovider and --basetemp outside source_root). The worker never masks
-arbitrary source mutations to make a check pass. Global output maximum is4MiB,
+Checks run in a disposable copy of the exact candidate, shared by that round's
+check commands. New cache/build output is permitted there, but any change to a
+pre-existing file, link or mode fails validation. The original candidate and the
+protected `HARNESS_REPAIR_MANIFEST` remain unchanged; generated output never
+becomes a published addition. The central preflight uses that manifest for
+changed-file syntax only and explicitly reports unsupported inputs. Global output maximum is4MiB,
 with bounded embedded receipts under256KiB for the maximum16-check stage.
 
 Mandatory build arguments additionally include NODE_VERSION (exact24.x.y),

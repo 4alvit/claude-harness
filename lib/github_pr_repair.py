@@ -17,14 +17,18 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import sqlite3
+import shutil
 import stat
 import time
+from urllib.parse import quote
 
 from github_maintenance import GitHubError, MaintenanceError, SHA, _repo, discover_repositories
 
 MAX_FILES = 100
 MAX_CONTENT_BYTES = 2 * 1024 * 1024
 MAX_STATE_BYTES = 4 * 1024 * 1024
+MAX_DATABASE_BYTES = 64 * 1024 * 1024
+MIN_STATE_FREE_BYTES = 16 * 1024 * 1024
 FAILED = {"failure", "timed_out", "startup_failure", "action_required", "stale"}
 ROUTINE = {"success", "neutral", "skipped"}
 CONTROL_PATHS = (".github/", ".gitmodules", ".gitattributes", "AGENTS.md", "CODEOWNERS")
@@ -226,9 +230,20 @@ class GitHubRepair:
         head, base = pull.get("head") or {}, pull.get("base") or {}
         eligible = pull.get("state") == "open" and not pull.get("draft") and not pull.get("merged") and (head.get("repo") or {}).get("full_name") == repository and (base.get("repo") or {}).get("full_name") == repository and not (base.get("repo") or {}).get("archived", False)
         eligible = eligible and bool(SHA.fullmatch(str(head.get("sha")))) and bool(SHA.fullmatch(str(base.get("sha")))) and head.get("ref") != base.get("ref")
-        branch = head.get("ref")
-        eligible = eligible and isinstance(branch, str) and bool(re.fullmatch(r"[A-Za-z0-9_./-]{1,250}", branch)) and ".." not in branch and not branch.startswith(("/", "-")) and not branch.endswith(("/", ".lock"))
+        for branch in (head.get("ref"), base.get("ref")):
+            eligible = eligible and isinstance(branch, str) and bool(re.fullmatch(r"[A-Za-z0-9_./-]{1,250}", branch)) and ".." not in branch and not branch.startswith(("/", "-")) and not branch.endswith(("/", ".lock"))
         return bool(eligible)
+
+    def _target(self, repository, branch):
+        # pull.base.sha can lag the live target ref. Bind the exact repository
+        # endpoint and response ref, never treat the cached pull SHA as current.
+        row = self.client.request(f"repos/{repository}/git/ref/heads/{quote(branch, safe='/')}")
+        _need(isinstance(row, dict) and row.get("ref") == "refs/heads/" + branch,
+              "Target branch response identity differs")
+        obj = row.get("object") or {}
+        _need(obj.get("type") == "commit" and SHA.fullmatch(str(obj.get("sha"))),
+              "Target branch commit identity differs")
+        return obj["sha"]
 
     def observe(self, repository, number):
         pull = self._pull(repository, number)
@@ -240,12 +255,14 @@ class GitHubRepair:
             state["eligible"] = False
             state["reasons"] = ["operator_hold" if hold else "closed_draft_fork_or_invalid_branch"]
             return state
+        target = self._target(repository, base["ref"])
+        state["target_sha"] = target
         prefix = "repos/" + repository
         revisions = [head["sha"]]
         merge = pull.get("merge_commit_sha")
         if isinstance(merge, str) and SHA.fullmatch(merge) and merge != head["sha"]:
             commit = self.client.request(prefix + "/commits/" + merge)
-            if [p.get("sha") for p in commit.get("parents", [])] == [base["sha"], head["sha"]]:
+            if [p.get("sha") for p in commit.get("parents", [])] == [target, head["sha"]]:
                 revisions.append(merge)
         checks = []
         for revision in revisions:
@@ -326,7 +343,11 @@ class GitHubRepair:
         # A final PR read makes a stale observation unusable without pretending
         # that multiple GitHub endpoints form an atomic snapshot.
         fresh = self._pull(repository, number)
-        if fresh.get("head", {}).get("sha") != head["sha"] or fresh.get("base", {}).get("sha") != base["sha"] or not self._identity(repository, fresh):
+        final_target = self._target(repository, base["ref"])
+        if (fresh.get("head", {}).get("sha") != head["sha"]
+                or fresh.get("head", {}).get("ref") != head["ref"]
+                or fresh.get("base", {}).get("ref") != base["ref"]
+                or final_target != target or not self._identity(repository, fresh)):
             state.update(eligible=False, ci_state="unknown")
             state["reasons"].append("pr_changed_during_observation")
         return state
@@ -357,8 +378,9 @@ class GitHubRepair:
                 _need(f["sha"] == hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest(), "Published bytes differ")
         return oid
 
-    def publish(self, repository, number, expected_head, file_changes, message):
+    def publish(self, repository, number, expected_head, file_changes, message, *, expected_target):
         _need(self.config["apply"], "Publishing disabled")
+        _need(SHA.fullmatch(str(expected_target)), "Expected live target is required")
         changes = normalize_changes(file_changes)
         self._path_policy(repository, changes)
         _need(isinstance(message, str) and 1 <= len(message) <= 2000 and "\0" not in message, "Invalid commit message")
@@ -386,6 +408,10 @@ class GitHubRepair:
         query = "mutation($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid} ref{target{oid}}}}"
         headline, _, body = message.partition("\n\n")
         payload = {"query": query, "variables": {"input": {"branch": {"repositoryNameWithOwner": repository, "refName": pull["head"]["ref"]}, "expectedHeadOid": expected_head, "message": {"headline": headline, "body": body}, "fileChanges": changes}}}
+        # This last read protects against target drift during preparation;
+        # GitHub's atomic expectedHeadOid CAS still covers only the PR branch.
+        _need(self._target(repository, pull["base"]["ref"]) == expected_target,
+              "Target branch changed before publication")
         try:
             response = self.client.request("graphql", method="POST", body=payload)
             _need(isinstance(response, dict) and not response.get("errors"), "Commit mutation rejected or uncertain")
@@ -464,9 +490,26 @@ class RepairStore:
     def save(self, episode, now, event):
         data = json.dumps(episode, sort_keys=True)
         _need(len(data.encode()) <= MAX_STATE_BYTES and isinstance(now, (int, float)) and math.isfinite(now), "Invalid state/time")
+        # Journal identities and transitions, not another multi-MiB copy of
+        # the candidate or private CI logs on every observation. The latest
+        # episode still contains the exact unresolved mutation intent, saved
+        # atomically with this record.
+        record = {k: episode[k] for k in ("status", "round", "origin_head", "current_head", "worker_open", "retirement") if k in episode}
+        record["episode_sha256"] = _digest(episode)
+        record["task_id"] = episode.get("task", {}).get("task_id")
+        if episode.get("intent"):
+            record["intent_sha256"] = _digest(episode["intent"])
+        if episode.get("publication"):
+            record["publication"] = episode["publication"]
         with self.db:
             self.db.execute("INSERT INTO episodes VALUES(?,?,?) ON CONFLICT(repository,number) DO UPDATE SET payload=excluded.payload", (episode["repository"], episode["pull_request"], data))
-            self.db.execute("INSERT INTO journal(repository,number,at,event,payload) VALUES(?,?,?,?,?)", (episode["repository"], episode["pull_request"], now, event, data))
+            self.db.execute("INSERT INTO journal(repository,number,at,event,payload) VALUES(?,?,?,?,?)", (episode["repository"], episode["pull_request"], now, event, json.dumps(record, sort_keys=True)))
+
+    def admission_available(self):
+        # Reserve space for an active episode and SQLite's rollback journal.
+        # Never prune uncertain writes or another controller's runtime files.
+        allocated = self.db.execute("PRAGMA page_count").fetchone()[0] * self.db.execute("PRAGMA page_size").fetchone()[0]
+        return allocated + 2 * MAX_STATE_BYTES <= MAX_DATABASE_BYTES and shutil.disk_usage(self.path.parent).free >= MIN_STATE_FREE_BYTES
 
     def cursor(self, key="scan"):
         row = self.db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
@@ -547,6 +590,20 @@ def _cancel(dispatch, store, episode, now):
     store.save(episode, now, "cancel_recorded")
 
 
+def _confirmed_publication(episode, oid):
+    """Only after exact signed commit/parent/file-byte verification succeeded."""
+    intent = episode["intent"]
+    episode["publication"] = {
+        "commit": oid, "expected_head": intent["expected_head"],
+        "target_sha": episode["task"]["target_sha"],
+        "candidate_sha256": candidate_digest(intent["file_changes"]),
+        "intent_sha256": _digest(intent),
+        "message_sha256": hashlib.sha256(intent["message"].encode()).hexdigest(),
+    }
+    episode.pop("intent")
+    episode.update(status="waiting_ci", current_head=oid)
+
+
 def _advance(api, store, dispatch, config, observation, episode, now, report):
     repository, number = observation["repository"], observation["pull_request"]
     policy_hash = _digest(config)
@@ -554,7 +611,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         oid = api.reconcile_publish(repository, number, episode["intent"])
         episode["next_at"] = now + config["backoff_seconds"]
         if oid:
-            episode.update(status="waiting_ci", current_head=oid)
+            _confirmed_publication(episode, oid)
             store.save(episode, now, "publication_reconciled")
             _retire(dispatch, store, episode, now)
             report.update(status="advanced", actions=[{"kind": "publication_reconciled", "commit": oid}])
@@ -608,12 +665,34 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         episode.update(status="publish_intent")
         store.save(episode, now, "publish_intent")
         try:
-            oid = api.publish(repository, number, task["base_sha"], changes, message)
+            oid = api.publish(repository, number, task["base_sha"], changes, message,
+                              expected_target=task["target_sha"])
+        except UncertainWrite:
+            episode["status"] = "publish_uncertain"
+            store.save(episode, now, "publish_uncertain")
+            raise
+        except GitHubError:
+            # publish() wraps every error after entering the mutation in
+            # UncertainWrite. A bare GitHubError is therefore a failed read
+            # before any POST; keep the completed worker for a fresh preflight.
+            episode.pop("intent")
+            episode["status"] = "running"
+            store.save(episode, now, "publication_preflight_unavailable")
+            raise
+        except RepairError:
+            # A rejected source/target/hold preflight is also before POST.
+            # Preserve its disposition, but never strand the global worker as
+            # an unknown mutation when no mutation was attempted.
+            episode.pop("intent")
+            episode.update(status="held", reason="publication_preflight_rejected")
+            store.save(episode, now, "publication_preflight_rejected")
+            _retire(dispatch, store, episode, now)
+            raise
         except Exception:
             episode["status"] = "publish_uncertain"
             store.save(episode, now, "publish_uncertain")
             raise
-        episode.update(status="waiting_ci", current_head=oid)
+        _confirmed_publication(episode, oid)
         store.save(episode, now, "published")
         _retire(dispatch, store, episode, now)
         report.update(status="advanced", actions=[{"kind": "published", "repository": repository, "pull_request": number, "commit": oid}])
@@ -646,6 +725,12 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         report["status"] = "observe_only"
         store.save(episode, now, "observed_failure")
         return False
+    if not store.admission_available():
+        store.save(episode, now, "state_budget_blocks_dispatch")
+        report.update(status="state_budget_blocked")
+        report["errors"].append({"repository": repository, "pull_request": number,
+                                 "reason": "State budget unavailable; active evidence retained"})
+        return False
     context = _failure_context(api, observation)
     episode["round"] += 1
     episode["task"] = _task(observation, config, episode, context)
@@ -664,6 +749,29 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
     return True
 
 
+def _read_due(store, key, now):
+    state = store.cursor(key) or {}
+    return now >= state.get("next_at", 0)
+
+
+def _read_failed(store, key, now, config, error, report):
+    """Read failures never change a repair phase or authorize a mutation."""
+    previous = store.cursor(key) or {}
+    failures = min(previous.get("failures", 0) + 1, 32)
+    delay = min(3600, config["backoff_seconds"] * 2**min(failures - 1, 12))
+    state = {"failures": failures, "next_at": now + delay,
+             "reason": str(error)[:300], "http_status": error.status}
+    store.set_cursor(state, key)
+    report["errors"].append(dict(state, scope=key))
+    if not report["actions"]:
+        report["status"] = "read_backoff"
+
+
+def _read_succeeded(store, key):
+    if store.cursor(key) is not None:
+        store.set_cursor(None, key)
+
+
 def reconcile(github, store, dispatch, config, now=None):
     """Advance one episode with a durable fair cursor and one global worker."""
     config = validate_config(config)
@@ -680,13 +788,32 @@ def reconcile(github, store, dispatch, config, now=None):
             # or disappeared from the open-PR listing. Never start a second job.
             queue = [(active[0]["repository"], active[0]["pull_request"])]
         else:
-            repositories = api.inventory()
+            if not _read_due(store, "read:inventory", now):
+                report["status"] = "read_backoff"
+                return report
+            try:
+                repositories = api.inventory()
+            except GitHubError as error:
+                _read_failed(store, "read:inventory", now, config, error, report)
+                return report
+            _read_succeeded(store, "read:inventory")
             cursor = store.cursor() or ["", 0]
             after = [r for r in repositories if r >= cursor[0]]
             before = [r for r in repositories if r < cursor[0]]
             queue = []
             for repository in (after + before)[:config["max_prs_per_tick"]]:
-                pulls = api.client.pages(f"repos/{repository}/pulls?state=open", max_pages=10)
+                key = "read:pulls:" + repository
+                if not _read_due(store, key, now):
+                    continue
+                try:
+                    pulls = api.client.pages(f"repos/{repository}/pulls?state=open", max_pages=10)
+                except GitHubError as error:
+                    _read_failed(store, key, now, config, error, report)
+                    # Keep a failing repository from starving later owners.
+                    index = repositories.index(repository)
+                    store.set_cursor([repositories[(index+1) % len(repositories)], 0])
+                    continue
+                _read_succeeded(store, key)
                 numbers = sorted({p["number"] for p in pulls})
                 if repository == cursor[0]:
                     numbers = [n for n in numbers if n > cursor[1]]
@@ -705,13 +832,22 @@ def reconcile(github, store, dispatch, config, now=None):
             episode = store.get(repository, number)
             if not active:
                 store.set_cursor([repository, number])
-            if episode and now < episode.get("next_at", 0):
+            key = f"read:pr:{repository}#{number}"
+            if (episode and now < episode.get("next_at", 0)) or not _read_due(store, key, now):
                 continue
             try:
                 observation = api.observe(repository, number)
                 report["observations"].append(observation)
-                if _advance(api, store, dispatch, config, observation, episode, now, report):
+                advanced = _advance(api, store, dispatch, config, observation, episode, now, report)
+                _read_succeeded(store, key)
+                if advanced:
                     return report
+            except GitHubError as error:
+                # This also covers failure-log acquisition, final preflight,
+                # and read-only uncertain-write reconciliation. Their exact
+                # episode/intent stays intact; a failed read is never a hold.
+                _read_failed(store, key, now, config, error, report)
+                return report
             except (MaintenanceError, OSError, KeyError, TypeError, ValueError) as error:
                 current = store.get(repository, number)
                 if current and current["status"] not in ACTIVE:
