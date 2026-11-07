@@ -1,0 +1,583 @@
+import base64
+import copy
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+import github_pr_repair as repair
+from github_maintenance import GitHubError
+
+REPO = 'owner/repo'
+HEAD, TARGET, MERGE, NEW = 'a'*40, 'b'*40, 'c'*40, 'd'*40
+ARCHIVE = 'e'*64
+
+
+def config(**extra):
+    extra.setdefault('required_policy_known',{'*':True})
+    return repair.validate_config(dict(owners=['owner'], checks={'*': [{'id': 'unit', 'argv': ['python3', '-m', 'unittest'], 'timeout_seconds': 60}]}, trusted_workflows={'*': ['.github/workflows/ci.yml']}, apply=True, **extra))
+
+
+def pull(head=HEAD, number=1):
+    return {'number': number, 'state': 'open', 'draft': False, 'merged': False, 'head': {'sha': head, 'ref': 'fix/test', 'repo': {'full_name': REPO}}, 'base': {'sha': TARGET, 'ref': 'main', 'repo': {'full_name': REPO}}, 'merge_commit_sha': None}
+
+
+def check(state='failure', **extra):
+    return dict({'id': 9, 'name': 'unit', 'status': 'completed', 'conclusion': state, 'head_sha': HEAD, 'app': {'id': 15368}, 'details_url': f'https://github.com/{REPO}/actions/runs/100/job/200'}, **extra)
+
+
+def changes(contents=b'fixed\n'):
+    return {'additions': [{'path': 'app.py', 'contents': base64.b64encode(contents).decode()}], 'deletions': []}
+
+
+def observation(number=1, **extra):
+    return dict({'repository': REPO, 'pull_request': number, 'head_sha': HEAD, 'head_ref': 'fix/test', 'target_sha': TARGET, 'eligible': True, 'ci_state': 'failed', 'checks': [], 'runs': [], 'reasons': [], 'failures': [{'run_id': 100, 'run_attempt': 1, 'job_id': 200, 'url': f'https://github.com/{REPO}/actions/runs/100/job/200', 'name': 'unit'}]}, **extra)
+
+
+def result(task, **extra):
+    candidate = changes()
+    digest = repair.candidate_digest(candidate)
+    return dict({'schema_version': 1, 'task_id': task['task_id'], 'repository': task['repository'], 'base_sha': task['base_sha'], 'source_archive_sha256': ARCHIVE, 'status': 'completed', 'file_changes': candidate, 'candidate_sha256': digest, 'review': {'verdict': 'approve', 'findings': [], 'candidate_sha256': digest}, 'checks': [dict(c, exit_code=0, candidate_sha256=digest) for c in task['checks']]}, **extra)
+
+
+class Client:
+    def __init__(self):
+        self.calls = []
+        self.responses = {}
+        self.page_responses = {}
+        self.logs = []
+        self.responses[f'repos/{REPO}/pulls/1'] = pull()
+        self.page_responses[f'repos/{REPO}/commits/{HEAD}/check-runs?filter=latest'] = [check()]
+        self.page_responses[f'repos/{REPO}/commits/{HEAD}/statuses'] = []
+        self.responses[f'repos/{REPO}/actions/runs?event=workflow_run&per_page=100'] = {'workflow_runs': []}
+        self.responses[f'repos/{REPO}/actions/jobs/200'] = {'id': 200, 'run_id': 100, 'run_attempt': 1, 'head_sha': HEAD, 'status': 'completed', 'conclusion': 'failure', 'name': 'unit', 'html_url': f'https://github.com/{REPO}/actions/runs/100/job/200'}
+        self.responses[f'repos/{REPO}/actions/runs/100'] = {'id': 100, 'run_attempt': 1, 'head_sha': HEAD, 'status': 'completed', 'conclusion': 'failure', 'path': '.github/workflows/ci.yml', 'event': 'pull_request'}
+
+    def request(self, endpoint, method='GET', body=None):
+        self.calls.append((endpoint, method, copy.deepcopy(body)))
+        value = self.responses[endpoint]
+        if isinstance(value, Exception):
+            raise value
+        if callable(value):
+            value = value(endpoint, method, body)
+        return copy.deepcopy(value)
+
+    def pages(self, endpoint, **kwargs):
+        self.calls.append((endpoint, 'PAGES', kwargs))
+        return copy.deepcopy(self.page_responses[endpoint])
+
+    def job_log(self, repository, job_id):
+        self.logs.append((repository, job_id))
+        return 'Traceback: unit assertion failed\n'
+
+
+class PolicyTests(unittest.TestCase):
+    def test_disabled_default_and_exact_publisher(self):
+        c = repair.validate_config({'owners': ['owner']})
+        self.assertFalse(c['apply']); self.assertEqual(c['publisher_login'], '4alvit')
+        for extra in ({'publisher_login': 'other'}, {'timeout_seconds': 3601}, {'model': 'other'}, {'apply': 1}, {'unknown': True}):
+            with self.subTest(extra=extra), self.assertRaises(repair.RepairError):
+                repair.validate_config(dict(owners=['owner'], **extra))
+
+    def test_scope_holds_and_wildcards(self):
+        c = config(holds={REPO: 'manual owner', REPO+'#2': 'active writer'})
+        self.assertEqual(repair._policy(c, 'checks', REPO)[0]['timeout_seconds'], 60)
+        self.assertEqual(repair.GitHubRepair(Client(), c).observe(REPO, 1)['reasons'], ['operator_hold'])
+        for values in ({'repositories': ['foreign/r']}, {'holds': {'foreign/r': 'x'}}, {'holds': {REPO+'#0': 'x'}}, {'trusted_workflows': {'*': ['../../evil']}}):
+            with self.subTest(values=values), self.assertRaises(repair.MaintenanceError):
+                repair.validate_config(dict(owners=['owner'], **values))
+
+    def test_held_head_patterns_apply_before_observation_and_publish(self):
+        policy=config(held_head_refs={'*':['fix/renovate-*','fix/preserve-metadata-recovery-runs'], REPO:['fix/withdrawal-base-advances']})
+        # Holds are cumulative across global and repository selectors.
+        client=Client();client.responses[f'repos/{REPO}/pulls/1']['head']['ref']='fix/withdrawal-base-advances'
+        self.assertEqual(repair.GitHubRepair(client,policy).observe(REPO,1)['reasons'],['operator_hold'])
+        client.responses[f'repos/{REPO}/pulls/1']['head']['ref']='fix/renovate-x'
+        self.assertFalse(repair.GitHubRepair(client,policy).observe(REPO,1)['eligible'])
+        client.responses['user']={'login':'4alvit'}
+        with self.assertRaisesRegex(repair.RepairError,'head ref held'):
+            repair.GitHubRepair(client,policy).publish(REPO,1,HEAD,changes(),'fix')
+        self.assertFalse(any(c[1]=='POST' for c in client.calls))
+
+
+    def test_check_contract_matches_worker_bounds(self):
+        for row in ({'id': 'x', 'argv': ['x']}, {'id': 'x', 'argv': ['x'], 'timeout_seconds': 601}, {'id': 'x', 'argv': [''], 'timeout_seconds': 1}):
+            with self.subTest(row=row), self.assertRaises(repair.RepairError):
+                repair.validate_config({'owners': ['owner'], 'checks': {'*': [row]}})
+        self.assertEqual(len(config(repositories=['owner/r'+str(i) for i in range(109)])['repositories']), 109)
+
+    def test_inventory_excludes_archived_even_when_discovering_all(self):
+        with patch.object(repair, 'discover_repositories', return_value={'owner/z': {}, REPO: {}}) as discover:
+            self.assertEqual(repair.GitHubRepair(Client(), config()).inventory(), [REPO, 'owner/z'])
+            self.assertFalse(discover.call_args.args[1]['include_archived'])
+
+
+class ObservationTests(unittest.TestCase):
+    def setUp(self):
+        self.client = Client(); self.api = repair.GitHubRepair(self.client, config())
+
+    def test_failure_is_bound_to_real_job_and_current_attempt(self):
+        seen = self.api.observe(REPO, 1)
+        self.assertEqual(seen['ci_state'], 'failed')
+        self.assertEqual(seen['failures'][0]['job_id'], 200)
+        self.assertEqual(seen['failures'][0]['run_attempt'], 1)
+        self.assertNotEqual(seen['failures'][0]['job_id'], seen['checks'][0]['id'])
+
+    def test_wrong_revision_or_stale_attempt_is_rejected(self):
+        for path, key, value in [(f'repos/{REPO}/actions/jobs/200','head_sha',NEW), (f'repos/{REPO}/actions/runs/100','run_attempt',2)]:
+            client=Client(); client.responses[path][key]=value
+            with self.subTest(key=key), self.assertRaises(repair.RepairError):
+                repair.GitHubRepair(client, config()).observe(REPO,1)
+
+    def test_fork_closed_draft_archived_never_eligible(self):
+        for kind in ['fork','closed','draft','archived']:
+            client=Client(); p=client.responses[f'repos/{REPO}/pulls/1']
+            if kind=='fork': p['head']['repo']['full_name']='foreign/repo'
+            if kind=='closed': p['state']='closed'
+            if kind=='draft': p['draft']=True
+            if kind=='archived': p['base']['repo']['archived']=True
+            with self.subTest(kind=kind): self.assertFalse(repair.GitHubRepair(client,config()).observe(REPO,1)['eligible'])
+
+    def test_optional_neutral_skipped_green_required_neutral_unknown(self):
+        endpoint=f'repos/{REPO}/commits/{HEAD}/check-runs?filter=latest'
+        self.client.page_responses[endpoint]=[check('success'),check('neutral',id=10,name='review'),check('skipped',id=11,name='optional')]
+        self.assertEqual(self.api.observe(REPO,1)['ci_state'],'green')
+        api=repair.GitHubRepair(self.client,config(required_contexts={'*':['review']}))
+        self.assertEqual(api.observe(REPO,1)['ci_state'],'unknown')
+
+    def test_actual_failed_required_context_can_dispatch(self):
+        policy=config(required_contexts={'*':['unit']})
+        api=repair.GitHubRepair(self.client,policy)
+        self.client.page_responses[f'repos/{REPO}/pulls?state=open']=[{'number':1}]
+        seen=api.observe(REPO,1)
+        self.assertEqual(seen['ci_state'],'failed');self.assertEqual(seen['reasons'],[])
+        with tempfile.TemporaryDirectory() as temp, patch.object(api,'inventory',return_value=[REPO]):
+            store=repair.RepairStore(Path(temp)/'state');dispatch=Dispatch()
+            try:
+                outcome=repair.reconcile(api,store,dispatch,policy,1000)
+                self.assertEqual(outcome['actions'][0]['kind'],'dispatched')
+                self.assertEqual(dispatch.tasks[0]['failure_context'][0]['job_id'],200)
+            finally:store.close()
+
+
+    def test_unknown_required_policy_and_all_neutral_never_green(self):
+        endpoint=f'repos/{REPO}/commits/{HEAD}/check-runs?filter=latest'
+        self.client.page_responses[endpoint]=[check('success')]
+        api=repair.GitHubRepair(self.client,config(required_policy_known={}))
+        self.assertEqual(api.observe(REPO,1)['ci_state'],'unknown')
+        self.client.page_responses[endpoint]=[check('neutral'),check('skipped',id=10)]
+        self.assertEqual(self.api.observe(REPO,1)['ci_state'],'unknown')
+
+    def test_required_app_identity_cannot_be_replaced_by_same_named_check(self):
+        endpoint=f'repos/{REPO}/commits/{HEAD}/check-runs?filter=latest'
+        self.client.page_responses[endpoint]=[check('success',app={'id':123})]
+        api=repair.GitHubRepair(self.client,config(required_checks={'*':[{'context':'unit','app_id':15368}]}))
+        self.assertEqual(api.observe(REPO,1)['ci_state'],'unknown')
+        self.client.page_responses[endpoint][0]['app']['id']=15368
+        self.assertEqual(api.observe(REPO,1)['ci_state'],'green')
+        self.client.page_responses[endpoint]=[]
+        self.client.page_responses[f'repos/{REPO}/commits/{HEAD}/statuses']=[{'context':'unit','state':'success','id':10,'target_url':'https://example.invalid'}]
+        self.assertEqual(api.observe(REPO,1)['ci_state'],'unknown')
+
+
+    def test_pending_wins_and_missing_checks_never_green(self):
+        endpoint=f'repos/{REPO}/commits/{HEAD}/check-runs?filter=latest'
+        self.client.page_responses[endpoint].append(check(None,id=10,status='in_progress'))
+        self.assertEqual(self.api.observe(REPO,1)['ci_state'],'pending')
+        self.client.page_responses[endpoint]=[]
+        self.assertEqual(self.api.observe(REPO,1)['ci_state'],'unknown')
+
+    def test_check_changed_head_and_unknown_workflow_log_block(self):
+        self.client.responses[f'repos/{REPO}/actions/runs/100']['path']='.github/workflows/untrusted.yml'
+        seen=self.api.observe(REPO,1)
+        self.assertIn('failed_workflow_not_trusted',seen['reasons']); self.assertEqual(seen['failures'],[])
+        with self.assertRaises(repair.RepairError): repair._failure_context(self.api,seen)
+        seq=iter([pull(),pull(NEW)])
+        self.client.responses[f'repos/{REPO}/pulls/1']=lambda *a:next(seq)
+        self.assertFalse(self.api.observe(REPO,1)['eligible'])
+
+    def test_synthetic_merge_requires_exact_two_parents(self):
+        self.client.responses[f'repos/{REPO}/pulls/1']['merge_commit_sha']=MERGE
+        self.client.responses[f'repos/{REPO}/commits/{MERGE}']={'parents':[{'sha':TARGET},{'sha':NEW}]}
+        self.api.observe(REPO,1)
+        self.assertFalse(any('/commits/'+MERGE+'/check-runs' in c[0] for c in self.client.calls))
+        self.client.responses[f'repos/{REPO}/commits/{MERGE}']['parents'][1]['sha']=HEAD
+        self.client.page_responses[f'repos/{REPO}/commits/{MERGE}/check-runs?filter=latest']=[check('success',head_sha=MERGE,id=20)]
+        self.client.page_responses[f'repos/{REPO}/commits/{MERGE}/statuses']=[]
+        self.assertEqual(len(self.api.observe(REPO,1)['checks']),2)
+
+    def test_trusted_downstream_requires_current_job_source_not_default_branch(self):
+        run={'id':101,'run_attempt':2,'workflow_id':7,'head_sha':TARGET,'status':'completed','conclusion':'failure','path':'.github/workflows/ci.yml','pull_requests':[{'number':1,'head':{'sha':HEAD}}]}
+        self.client.responses[f'repos/{REPO}/actions/runs?event=workflow_run&per_page=100']['workflow_runs']=[run]
+        ep=f'repos/{REPO}/actions/runs/101/attempts/2/jobs'
+        self.client.page_responses[ep]=[{'id':201,'run_id':101,'run_attempt':2,'head_sha':TARGET,'name':'trusted','status':'completed','conclusion':'success'}]
+        seen=self.api.observe(REPO,1)
+        self.assertIn('unbound_downstream_jobs',seen['reasons'])
+        self.client.page_responses[ep][0]['head_sha']=HEAD
+        seen=self.api.observe(REPO,1)
+        self.assertNotIn('unbound_downstream_jobs',seen['reasons']); self.assertEqual(len(seen['runs']),1)
+
+    def test_logs_missing_adapter_fail_closed_and_large_log_bounded(self):
+        seen=self.api.observe(REPO,1)
+        self.client.job_log=None
+        with self.assertRaisesRegex(repair.RepairError,'log_unavailable'): repair._failure_context(self.api,seen)
+        self.client.job_log=lambda *a:'x'*100000
+        rows=repair._failure_context(self.api,seen)
+        self.assertLess(len(rows[0]['log'].encode()),24000)
+        self.assertIn('earlier log omitted',rows[0]['log'])
+
+    def test_escaped_eight_logs_fit_real_worker_serialized_contract(self):
+        seen=observation(failures=[dict(observation()['failures'][0],job_id=200+i,name='job'+str(i)) for i in range(8)])
+        self.client.job_log=lambda *a:'\x01\\"'*40000
+        rows=repair._failure_context(self.api,seen)
+        self.assertLessEqual(len(json.dumps(rows,ensure_ascii=False).encode()),24*1024)
+        self.assertEqual(len(rows),8)
+
+
+
+class ResultTests(unittest.TestCase):
+    def setUp(self):
+        self.task=repair._task(observation(),config(),{'round':1,'policy_sha256':'f'*64},[dict(observation()['failures'][0],log='failure')])
+        self.task['source_archive_sha256']=ARCHIVE
+
+    def test_exact_valid_result_and_worker_digest_equivalent(self):
+        import pr_repair_worker
+        candidate=changes()
+        self.assertEqual(repair.candidate_digest(candidate),pr_repair_worker.digest(candidate))
+        self.assertEqual(repair.validate_result(self.task,result(self.task)),candidate)
+        self.assertEqual(len(self.task['task_id']),32)
+
+    def test_blocked_stale_review_or_wrong_archive_cannot_pass(self):
+        for extra in ({'status':'blocked'},{'status':'failed'},{'source_archive_sha256':'f'*64},{'base_sha':NEW},{'candidate_sha256':'0'*64}):
+            with self.subTest(extra=extra), self.assertRaises(repair.RepairError): repair.validate_result(self.task,result(self.task,**extra))
+        task=dict(self.task);task.pop('source_archive_sha256')
+        with self.assertRaises(repair.RepairError):repair.validate_result(task,result(self.task))
+
+    def test_review_and_check_bind_exact_candidate_and_command(self):
+        for section,key,value in [('review','verdict','request_changes'),('review','findings',['defect']),('checks','argv',['true']),('checks','exit_code',False),('checks','exit_code',1),('checks','candidate_sha256','0'*64)]:
+            row=result(self.task)
+            if section=='checks': row[section][0][key]=value
+            else:row[section][key]=value
+            with self.subTest(key=key),self.assertRaises(repair.RepairError):repair.validate_result(self.task,row)
+
+    def test_paths_base64_and_ancestor_collisions(self):
+        for path in ['/tmp/a','../a','a/../b','a//b','a/.git/x','a/.GIT/x','a\\b']:
+            c=changes();c['additions'][0]['path']=path
+            with self.subTest(path=path),self.assertRaises(repair.RepairError):repair.normalize_changes(c)
+        for c in [{'additions':[],'deletions':[]},{'additions':[{'path':'a','contents':'***'}],'deletions':[]},{'additions':[{'path':'a','contents':''},{'path':'a/b','contents':''}],'deletions':[]},{'additions':changes()['additions'],'deletions':[{'path':'app.py'}]}]:
+            with self.assertRaises(repair.RepairError):repair.normalize_changes(c)
+
+
+class PublicationTests(unittest.TestCase):
+    def setUp(self):
+        self.client=Client();self.api=repair.GitHubRepair(self.client,config());self.message='Fix failing checks\n\nRepair-Id: marker'
+        self.client.responses['user']={'login':'4alvit'}
+        self.client.responses[f'repos/{REPO}/commits/{HEAD}']={'sha':HEAD,'commit':{'tree':{'sha':TARGET}}}
+        self.client.responses[f'repos/{REPO}/git/trees/{TARGET}?recursive=1']={'truncated':False,'tree':[{'path':'app.py','type':'blob','mode':'100644'}]}
+        self.client.responses['graphql']={'data':{'createCommitOnBranch':{'commit':{'oid':NEW},'ref':{'target':{'oid':NEW}}}}}
+        raw=b'fixed\n'
+        self.client.responses[f'repos/{REPO}/commits/{NEW}']={'sha':NEW,'parents':[{'sha':HEAD}],'author':{'login':'4alvit'},'commit':{'message':self.message,'verification':{'verified':True}},'files':[{'filename':'app.py','status':'modified','sha':hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()}]}
+
+    def test_server_cas_and_exact_signed_file_readback(self):
+        self.assertEqual(self.api.publish(REPO,1,HEAD,changes(),self.message),NEW)
+        request=next(c for c in self.client.calls if c[0]=='graphql')
+        args=request[2]['variables']['input']
+        self.assertEqual(args['expectedHeadOid'],HEAD);self.assertEqual(args['branch']['refName'],'fix/test')
+        self.assertEqual(args['message'],{'headline':'Fix failing checks','body':'Repair-Id: marker'})
+
+    def test_no_write_wrong_actor_stale_head_hold_or_unsafe_tree(self):
+        for mode in ['actor','head','hold','symlink','submodule','truncated','control']:
+            self.setUp();candidate=changes()
+            if mode=='actor':self.client.responses['user']['login']='other'
+            if mode=='head':self.client.responses[f'repos/{REPO}/pulls/1']['head']['sha']=MERGE
+            if mode=='hold':self.api.config['holds'][REPO]='manual'
+            if mode=='symlink':self.client.responses[f'repos/{REPO}/git/trees/{TARGET}?recursive=1']['tree'][0]['mode']='120000'
+            if mode=='submodule':self.client.responses[f'repos/{REPO}/git/trees/{TARGET}?recursive=1']['tree'][0]['type']='commit'
+            if mode=='truncated':self.client.responses[f'repos/{REPO}/git/trees/{TARGET}?recursive=1']['truncated']=True
+            if mode=='control':candidate['additions'][0]['path']='.github/workflows/ci.yml'
+            with self.subTest(mode=mode),self.assertRaises(repair.RepairError):self.api.publish(REPO,1,HEAD,candidate,self.message)
+            self.assertFalse(any(c[1]=='POST' for c in self.client.calls))
+
+    def test_bad_readback_is_uncertain_not_success(self):
+        for kind in ['signature','bytes','parent','actor','message']:
+            self.setUp();row=self.client.responses[f'repos/{REPO}/commits/{NEW}']
+            if kind=='signature':row['commit']['verification']['verified']=False
+            if kind=='bytes':row['files'][0]['sha']=TARGET
+            if kind=='parent':row['parents']=[{'sha':MERGE}]
+            if kind=='actor':row['author']['login']='other'
+            if kind=='message':row['commit']['message']='other'
+            with self.subTest(kind=kind),self.assertRaises(repair.UncertainWrite):self.api.publish(REPO,1,HEAD,changes(),self.message)
+
+    def test_readonly_reconcile_verifies_exact_intent(self):
+        intent={'expected_head':HEAD,'file_changes':changes(),'message':self.message}
+        self.assertIsNone(self.api.reconcile_publish(REPO,1,intent))
+        self.client.responses[f'repos/{REPO}/pulls/1']['head']['sha']=NEW
+        self.assertEqual(self.api.reconcile_publish(REPO,1,intent),NEW)
+        self.assertTrue(all(c[1]=='GET' for c in self.client.calls))
+
+    def test_rerun_bound_to_failure_attempt_and_head(self):
+        endpoint=f'repos/{REPO}/actions/runs/100/rerun-failed-jobs'
+        self.client.responses[endpoint]={}
+        self.api.rerun(REPO,100,1,HEAD)
+        self.assertEqual(sum(c[1]=='POST' for c in self.client.calls),1)
+        with self.assertRaises(repair.RepairError):self.api.rerun(REPO,100,2,HEAD)
+        self.client.responses[endpoint]=GitHubError('lost response')
+        with self.assertRaises(repair.UncertainWrite):self.api.rerun(REPO,100,1,HEAD)
+
+
+class StubRepair(repair.GitHubRepair):
+    def __init__(self, policy=None, repositories=None):
+        self.config=config() if policy is None else policy
+        self.client=Client()
+        self.repositories=repositories or [REPO]
+        self.states={}
+        self.published=[];self.reconciliations=[];self.publish_error=False;self.reconciled=None
+        for repository in self.repositories:
+            self.client.page_responses[f'repos/{repository}/pulls?state=open']=[{'number':1}]
+            self.states[(repository,1)]=observation(repository=repository)
+
+    def inventory(self):return self.repositories
+    def observe(self,repository,number):return copy.deepcopy(self.states[(repository,number)])
+    def publish(self,repository,number,expected_head,file_changes,message):
+        self.published.append((repository,number,expected_head,file_changes,message))
+        if self.publish_error:raise repair.UncertainWrite('lost acknowledgement')
+        self.states[(repository,number)]['head_sha']=NEW
+        self.states[(repository,number)]['ci_state']='pending'
+        return NEW
+    def reconcile_publish(self,repository,number,intent):
+        self.reconciliations.append(copy.deepcopy(intent))
+        return self.reconciled
+
+
+class Dispatch:
+    def __init__(self):
+        self.tasks=[];self.replies={};self.cancelled=[];self.retired=[];self.submit_error=False;self.cancel_error=False
+    def submit(self,task):
+        self.tasks.append(copy.deepcopy(task))
+        self.replies[task['task_id']]={'status':'pending'}
+        if self.submit_error:raise OSError('lost submit response')
+        return task['task_id']
+    def status(self,task_id):return copy.deepcopy(self.replies[task_id])
+    def complete(self,task):self.replies[task['task_id']]={'status':'completed','source_archive_sha256':ARCHIVE,'result':result(task)}
+    def cancel(self,task_id):
+        self.cancelled.append(task_id)
+        if self.cancel_error:raise OSError('lost cancellation response')
+    def retire(self,task_id):self.retired.append(task_id)
+
+
+class ReconcileTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.path=Path(self.temp.name)/'state'
+        self.store=repair.RepairStore(self.path);self.addCleanup(self.store.close)
+        self.api=StubRepair();self.dispatch=Dispatch()
+    def tick(self,now=1000):return repair.reconcile(self.api,self.store,self.dispatch,self.api.config,now)
+
+    def test_durable_dispatch_then_publication_and_retirement(self):
+        self.assertEqual(self.tick()['actions'][0]['kind'],'dispatched')
+        task=self.dispatch.tasks[0]
+        self.assertEqual(task['failure_context'][0]['log'],'Traceback: unit assertion failed\n')
+        self.assertEqual(self.api.client.logs,[(REPO,200)])
+        events=[x[0] for x in self.store.db.execute('SELECT event FROM journal')]
+        self.assertLess(events.index('dispatch_intent'),events.index('dispatched'))
+        self.dispatch.complete(task)
+        outcome=self.tick(1120)
+        self.assertEqual(outcome['actions'][0]['kind'],'published')
+        self.assertEqual(self.dispatch.retired,[task['task_id']])
+        saved=self.store.get(REPO,1)
+        self.assertEqual(saved['round'],1);self.assertEqual(saved['current_head'],NEW);self.assertFalse(saved['worker_open'])
+        events=[x[0] for x in self.store.db.execute('SELECT event FROM journal')]
+        self.assertLess(events.index('publish_intent'),events.index('published'))
+
+    def test_global_one_worker_during_backoff_and_uncertain_dispatch(self):
+        self.api=StubRepair(repositories=[REPO,'owner/second'])
+        self.dispatch.submit_error=True
+        self.tick()
+        self.assertEqual(self.store.get(REPO,1)['status'],'dispatch_uncertain')
+        self.tick(1001);self.tick(1120)
+        self.assertEqual(len(self.dispatch.tasks),1)
+        self.assertEqual(self.api.client.logs,[(REPO,200)])
+
+    def test_uncertain_publish_after_restart_is_readonly_no_duplicate_write(self):
+        self.tick();task=self.dispatch.tasks[0];self.dispatch.complete(task);self.api.publish_error=True
+        self.tick(1120)
+        self.assertEqual(self.store.get(REPO,1)['status'],'publish_uncertain')
+        self.store.close();self.store=repair.RepairStore(self.path);self.addCleanup(self.store.close)
+        self.tick(1240)
+        self.assertEqual(len(self.api.published),1);self.assertEqual(len(self.api.reconciliations),1)
+        self.api.reconciled=NEW
+        self.api.states[(REPO,1)]['head_sha']=NEW
+        self.tick(1360)
+        self.assertEqual(self.store.get(REPO,1)['status'],'waiting_ci')
+        self.assertEqual(len(self.api.published),1)
+
+    def test_external_head_change_cancels_once_and_waits_terminal(self):
+        self.tick();task=self.dispatch.tasks[0]
+        self.api.states[(REPO,1)]['head_sha']=MERGE
+        self.tick(1120);self.tick(1240)
+        self.assertEqual(self.dispatch.cancelled,[task['task_id']]);self.assertEqual(len(self.dispatch.tasks),1)
+        self.assertTrue(self.store.get(REPO,1)['worker_open'])
+        self.dispatch.replies[task['task_id']]={'status':'cancelled'}
+        self.tick(1360)
+        self.assertFalse(self.store.get(REPO,1)['worker_open']);self.assertEqual(self.dispatch.retired,[task['task_id']])
+
+    def test_closed_pr_or_policy_hold_cancels_active_without_open_listing(self):
+        for kind in ['closed','policy']:
+            self.setUp();self.tick();task=self.dispatch.tasks[0]
+            if kind=='closed':self.api.states[(REPO,1)]['eligible']=False
+            else:self.api.config['holds'][REPO]='manual owner'
+            self.api.client.page_responses[f'repos/{REPO}/pulls?state=open']=[]
+            self.tick(1120)
+            self.assertEqual(self.dispatch.cancelled,[task['task_id']])
+
+    def test_cancel_lost_response_never_repeats_or_launches_another(self):
+        self.tick();self.dispatch.cancel_error=True;self.api.states[(REPO,1)]['eligible']=False
+        self.tick(1120);self.tick(1240)
+        self.assertEqual(len(self.dispatch.cancelled),1);self.assertEqual(len(self.dispatch.tasks),1)
+        self.assertEqual(self.store.get(REPO,1)['status'],'cancel_uncertain')
+
+    def test_blocked_or_bad_archive_result_held_and_retired(self):
+        for extra in [{'status':'blocked'},{'source_archive_sha256':'f'*64}]:
+            self.setUp();self.tick();task=self.dispatch.tasks[0];self.dispatch.complete(task)
+            self.dispatch.replies[task['task_id']]['result'].update(extra)
+            self.tick(1120)
+            self.assertEqual(self.api.published,[]);self.assertEqual(self.store.get(REPO,1)['status'],'held')
+            self.assertEqual(self.dispatch.retired,[task['task_id']])
+
+    def test_round_limit_survives_own_commit_head(self):
+        self.api=StubRepair(policy=config(max_rounds=1))
+        self.tick();self.dispatch.complete(self.dispatch.tasks[0]);self.tick(1120)
+        self.api.states[(REPO,1)]['ci_state']='failed';self.tick(1240);self.tick(1360)
+        self.assertEqual(len(self.dispatch.tasks),1);self.assertEqual(self.store.get(REPO,1)['status'],'exhausted')
+
+    def test_dry_run_does_not_fetch_private_logs_or_start_worker(self):
+        self.api.config['apply']=False
+        self.assertEqual(self.tick()['status'],'observe_only')
+        self.assertEqual(self.dispatch.tasks,[]);self.assertEqual(self.api.client.logs,[])
+
+    def test_observe_only_then_enable_can_adopt_unused_episode_policy(self):
+        self.api.config['apply']=False
+        self.tick()
+        self.assertEqual(self.store.get(REPO,1)['round'],0)
+        self.api.config['apply']=True
+        self.tick(1120);self.tick(1240)
+        self.assertEqual(len(self.dispatch.tasks),1)
+        self.assertEqual(self.store.get(REPO,1)['status'],'running')
+
+
+    def test_missing_log_or_check_policy_blocks_without_mutation(self):
+        for mode in ['logs','checks']:
+            self.setUp()
+            if mode=='logs':self.api.client.job_log=None
+            else:self.api.config['checks']={}
+            self.tick()
+            self.assertEqual(self.dispatch.tasks,[])
+            self.assertEqual(self.store.get(REPO,1)['status'],'held')
+
+    def test_fair_cursor_covers_later_repositories_and_pages_of_prs(self):
+        repos=['owner/r%03d'%n for n in range(23)]
+        self.api=StubRepair(policy=config(max_prs_per_tick=3),repositories=repos)
+        for state in self.api.states.values():state['ci_state']='green'
+        seen=set()
+        for i in range(12):
+            seen.update(o['repository'] for o in self.tick(1000+i*120)['observations'])
+        self.assertEqual(seen,set(repos))
+        self.api=StubRepair(policy=config(max_prs_per_tick=3))
+        self.api.client.page_responses[f'repos/{REPO}/pulls?state=open']=[{'number':n} for n in range(1,13)]
+        self.api.states={(REPO,n):observation(n,ci_state='green') for n in range(1,13)}
+        self.store.set_cursor(None)
+        seen=set()
+        for i in range(6):seen.update(o['pull_request'] for o in self.tick(4000+i*120)['observations'])
+        self.assertEqual(seen,set(range(1,13)))
+
+    def test_empty_repositories_do_not_starve_later_failure(self):
+        repos=['owner/r%03d'%n for n in range(25)]
+        self.api=StubRepair(policy=config(max_prs_per_tick=2),repositories=repos)
+        for repo in repos[:-1]:self.api.client.page_responses[f'repos/{repo}/pulls?state=open']=[]
+        for i in range(14):self.tick(1000+i*120)
+        self.assertEqual(len(self.dispatch.tasks),1)
+        self.assertEqual(self.dispatch.tasks[0]['repository'],repos[-1])
+
+    def test_store_private_paths_lock_and_snapshot(self):
+        self.tick()
+        self.assertEqual(len(self.store.list()),1)
+        with self.store.locked(), self.assertRaises(repair.RepairError):
+            with self.store.locked():pass
+        link=Path(self.temp.name)/'linked.sqlite3';link.symlink_to(self.store.path)
+        with self.assertRaises(repair.RepairError):repair.RepairStore(link)
+        self.assertEqual(self.store.path.stat().st_mode & 0o777,0o600)
+
+
+class ModuleIntegrationTests(unittest.TestCase):
+    def test_actual_core_task_broker_archive_transport_and_worker_schema(self):
+        import pr_repair_kubernetes as kube
+        import pr_repair_transport as transport
+        import pr_repair_worker as worker
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            task=repair._task(observation(),config(),{'round':1,'policy_sha256':'f'*64},[dict(observation()['failures'][0],log='test assertion')])
+            class Kube:
+                def request(self,endpoint,method='GET',body=None):
+                    if method=='POST':
+                        self.job=copy.deepcopy(body);self.job['metadata']['uid']='owned-uid';return self.job
+                    return self.job
+            def download(repository,sha,path):
+                self.assertEqual((repository,sha),(REPO,HEAD))
+                with tarfile.open(path,'w:gz') as tf:
+                    directory=tarfile.TarInfo('source-root');directory.type=tarfile.DIRTYPE;directory.mode=0o755;tf.addfile(directory)
+                    info=tarfile.TarInfo('source-root/app.py');data=b'broken\n';info.size=len(data);info.mode=0o644;tf.addfile(info,io.BytesIO(data))
+                return {'sha256':hashlib.sha256(path.read_bytes()).hexdigest()}
+            runtime={'namespace':'harness','worker_image':'example/worker@sha256:'+'f'*64,'proxy_credentials_secret':'model-proxy','broker_url':'http://broker:8080','worker_node_selector':{}}
+            dispatch=kube.KubernetesDispatch(root/'state',runtime,kube=Kube(),downloader=download)
+            self.assertEqual(dispatch.submit(task),task['task_id'])
+            directory=dispatch.directory(task['task_id'])
+            actual=json.loads((directory/'task.json').read_text())
+            destination=root/'source'
+            transport.extract_source(directory/'source.tar.gz',destination)
+            actual['source_root']=str(destination.resolve())
+            self.assertEqual(worker.validate(actual),destination.resolve())
+            self.assertEqual(actual['failure_context'][0]['job_id'],200)
+            self.assertEqual(actual['source_archive_sha256'],hashlib.sha256((directory/'source.tar.gz').read_bytes()).hexdigest())
+            self.assertNotIn('observed_checks',actual)
+            self.assertEqual(len(actual['task_id']),32)
+            # Exercise the actual worker result construction and actual trusted
+            # check subprocess; only the two external model calls are replaced.
+            actual['checks']=[{'id':'unit','argv':[sys.executable,'-c','from pathlib import Path; assert Path("app.py").read_text() == "fixed\\n"'],'timeout_seconds':5}]
+            baseline=worker.snapshot(destination)
+            def model_boundary(argv,cwd,env,deadline,receipts,name):
+                if 'check-' in name:
+                    return worker.execute(argv,cwd,env,deadline,receipts,name)
+                out=receipts/(name+'.stdout')
+                if name.endswith('implement'):
+                    self.assertIn('BEGIN UNTRUSTED FAILURE EVIDENCE',argv[argv.index('--prompt')+1])
+                    (destination/'app.py').write_text('fixed\n')
+                    out.write_text('{}')
+                else:
+                    self.assertEqual(argv[argv.index('--model')+1],'nvidia/nemotron-3.5-lightning:free')
+                    identity=worker.digest(worker.changes(baseline,worker.snapshot(destination)))
+                    report={'verdict':'approve','findings':[],'candidate_sha256':identity}
+                    artifact=receipts/'model-review';artifact.mkdir()
+                    (artifact/'result.json').write_text(json.dumps({'status':'completed','claude_result':{'result':json.dumps(report)}}))
+                    out.write_text(json.dumps({'artifacts':str(artifact)}))
+                return {'argv':argv,'exit_code':0,'reason':'exited','receipts':{'stdout':{'path':str(out)}}}
+            real_mkdtemp=tempfile.mkdtemp
+            def owned_temp(suffix=None,prefix=None,dir=None):
+                return real_mkdtemp(suffix=suffix,prefix=prefix,dir=root)
+            with patch.object(worker.tempfile,'mkdtemp',side_effect=owned_temp):
+                produced=worker.run(actual,executor=model_boundary)
+            self.assertEqual(produced['status'],'completed')
+            self.assertEqual(repair.validate_result(actual,produced),changes())
+            self.assertFalse(produced['independently_accepted'])
+
+
+
+if __name__ == '__main__':
+    unittest.main()

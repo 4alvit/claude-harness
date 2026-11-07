@@ -341,6 +341,7 @@ installation step; pushing does not update a running harness.
 - [Native installation](docs/NATIVE_CLAUDE.md) · [FCC installation](docs/INSTALLATION.md) · [troubleshooting](docs/TROUBLESHOOTING.md)
 - [Localized installation and operation](docs/INDEX.md#start-here-diagrams-and-languages) · [translation policy](docs/INTERNATIONALIZATION.md)
 - [Coordinator API](docs/COORDINATOR_API.md) · [code workflows](docs/CODE_WORKFLOWS.md) · [maintenance campaigns](docs/REPOSITORY_MAINTENANCE.md)
+- [Pull-request repair service](docs/PR_REPAIR.md): persistent CI observation, isolated repair workers, revision-bound publication and Kubernetes recovery. Deployment templates start disabled and require runtime qualification.
 - [Examples](docs/TASK_RECIPES.md) · [validation record](docs/VALIDATION.md) · [changelog](CHANGELOG.md)
 - [24 October upstream review](docs/UPSTREAM_REVIEW_2026_10_24.md): daily/weekly discovery and focused input/reporting improvements.
 
