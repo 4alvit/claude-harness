@@ -24,6 +24,7 @@ from urllib.parse import quote
 
 from github_maintenance import GitHubError, MaintenanceError, SHA, _repo, discover_repositories
 from pr_repair_requirements import live_required_checks
+from pr_repair_conditional import validate_contract, conditional_required_checks, bind_conditional_checks, candidate_within_contract
 
 MAX_FILES = 100
 MAX_CONTENT_BYTES = 2 * 1024 * 1024
@@ -63,6 +64,8 @@ def _policy_digest(config):
     values = dict(config)
     if not values.get("live_required_policy"):
         values.pop("live_required_policy", None)
+    if not values.get("conditional_required_policy"):
+        values.pop("conditional_required_policy", None)
     return _digest(values)
 
 
@@ -108,7 +111,7 @@ def _required_checks(value):
 
 def validate_config(config):
     _need(isinstance(config, dict), "Repair policy must be an object")
-    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login"}
+    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "conditional_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login"}
     _need(not set(config) - allowed, "Unknown repair policy option")
     owners = config.get("owners")
     _need(isinstance(owners, list) and 1 <= len(owners) <= 20 and all(isinstance(o, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", o) for o in owners) and len(set(owners)) == len(owners), "Supply exact owned accounts")
@@ -124,6 +127,17 @@ def validate_config(config):
         _need(_repo(repo).split("/")[0] in owners and (not repos or repo in repos),
               "Live required-policy repository outside owned scope")
     result["live_required_policy"] = list(live)
+    conditional = config.get("conditional_required_policy", {})
+    _need(isinstance(conditional, dict) and len(conditional) <= 100,
+          "Invalid conditional required policy")
+    for repo, contract in conditional.items():
+        _need(_repo(repo).split("/")[0] in owners and (not repos or repo in repos)
+              and repo not in live, "Conditional policy scope overlaps or is outside owners")
+        validate_contract(contract)
+    if conditional:
+        result["conditional_required_policy"] = conditional
+    else:
+        result.pop("conditional_required_policy", None)
     result["checks"] = _mapping(result, "checks", _checks)
     for key in ["trusted_workflows", "required_contexts", "allowed_control_paths", "held_head_refs"]:
         result[key] = _mapping(result, key, _strings)
@@ -278,6 +292,14 @@ class GitHubRepair:
             live = live_required_checks(self.client, repository, base["ref"], target)
             state["live_required_policy_fingerprint"] = live["fingerprint"]
             state["live_required_policy_not_evaluated_types"] = live["not_evaluated_types"]
+        conditional = None
+        contract = self.config.get("conditional_required_policy", {}).get(repository)
+        if contract is not None:
+            conditional = conditional_required_checks(self.client, repository, pull, target, contract)
+            state["conditional_required_policy_fingerprint"] = conditional["fingerprint"]
+            state["conditional_required_policy_scope"] = conditional["scope"]
+            if not conditional["known"]:
+                state["reasons"].append("conditional_policy_" + conditional["reason"])
         prefix = "repos/" + repository
         revisions = [head["sha"]]
         merge = pull.get("merge_commit_sha")
@@ -341,6 +363,15 @@ class GitHubRepair:
             failed_jobs[job_id] = {"run_id": run_id, "run_attempt": run["run_attempt"], "job_id": job_id, "url": job["html_url"], "name": job["name"]}
         state["failures"] = list(failed_jobs.values())
         state["checks"] = checks
+        conditional_bound = None
+        if conditional is not None and conditional["known"]:
+            conditional_bound = bind_conditional_checks(
+                self.client, repository, number, head["sha"], target, base["ref"], revisions,
+                conditional["requirements"], checks)
+            state["conditional_required_policy_missing"] = conditional_bound["missing"]
+            state["conditional_required_policy_runs"] = conditional_bound["runs"]
+            if not conditional_bound["known"]:
+                state["reasons"].append("conditional_policy_unbound_leaf")
         required = [{"context": name, "app_id": None} for name in _policy(self.config, "required_contexts", repository)] + _policy(self.config, "required_checks", repository)
         if live is not None:
             required += [rule for rule in live["checks"] if rule not in required]
@@ -350,7 +381,7 @@ class GitHubRepair:
         failed = any(c["status"] == "completed" and c["conclusion"] in FAILED for c in checks)
         pending = any(c["status"] != "completed" or c["conclusion"] not in ROUTINE | FAILED for c in checks)
         meaningful = any(c["status"] == "completed" and c["conclusion"] == "success" for c in checks)
-        known = live is not None or _policy(self.config, "required_policy_known", repository) is True
+        known = conditional is not None and conditional["known"] or live is not None or _policy(self.config, "required_policy_known", repository) is True
         state["required_policy_known"] = known
         state["ci_state"] = "pending" if pending else "failed" if failed else "unknown" if missing or not meaningful or not known or state["reasons"] else "green"
         if any(not any(matches(c, rule) for c in checks) for rule in missing):
@@ -363,6 +394,15 @@ class GitHubRepair:
             state["reasons"].append("no_current_checks")
         elif not meaningful and not failed and not pending:
             state["reasons"].append("no_meaningful_success")
+        if conditional is not None:
+            if not conditional["known"] or conditional_bound is None or not conditional_bound["known"]:
+                # Unknown conditional scope must block repair as well as green;
+                # an unrelated red check cannot turn it into dispatch authority.
+                state["ci_state"] = "unknown"
+                state["required_policy_known"] = False
+            elif not conditional_bound["successful"] and state["ci_state"] == "green":
+                state["ci_state"] = "unknown"
+                state["reasons"].append("conditional_leaf_not_successful")
         # A final PR read makes a stale observation unusable without pretending
         # that multiple GitHub endpoints form an atomic snapshot.
         fresh = self._pull(repository, number)
@@ -370,17 +410,31 @@ class GitHubRepair:
         if (fresh.get("head", {}).get("sha") != head["sha"]
                 or fresh.get("head", {}).get("ref") != head["ref"]
                 or fresh.get("base", {}).get("ref") != base["ref"]
-                or final_target != target or not self._identity(repository, fresh)):
+                or final_target != target or not self._identity(repository, fresh)
+                or conditional is not None and fresh.get("changed_files") != pull.get("changed_files")):
             state.update(eligible=False, ci_state="unknown")
             state["reasons"].append("pr_changed_during_observation")
         if live is not None and state["ci_state"] == "green":
             final_live = live_required_checks(self.client, repository, base["ref"], target)
             if final_live["fingerprint"] != live["fingerprint"]:
                 raise GitHubError("Live required policy changed during observation")
+        if conditional is not None and state["ci_state"] == "green":
+            final_conditional = conditional_required_checks(self.client, repository, fresh, target, contract)
+            if not final_conditional["known"] or final_conditional["fingerprint"] != conditional["fingerprint"]:
+                raise GitHubError("Conditional required policy changed during observation")
+            final_bound = bind_conditional_checks(
+                self.client, repository, number, head["sha"], target, base["ref"], revisions,
+                final_conditional["requirements"], checks)
+            if not final_bound["successful"] or final_bound["runs"] != conditional_bound["runs"]:
+                raise GitHubError("Conditional workflow runs changed during observation")
         return state
 
     def _path_policy(self, repository, changes):
         allowed = _policy(self.config, "allowed_control_paths", repository)
+        contract = self.config.get("conditional_required_policy", {}).get(repository)
+        if contract is not None:
+            _need(candidate_within_contract(contract, [r["path"] for r in changes["additions"] + changes["deletions"]]),
+                  "Candidate is outside the reviewed conditional contract")
         for row in changes["additions"] + changes["deletions"]:
             path = row["path"]
             sensitive = any(path == p or path.startswith(p) for p in CONTROL_PATHS) or PurePosixPath(path).name in {"AGENTS.md", "CODEOWNERS"}
@@ -662,13 +716,13 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
             _cancel(dispatch, store, episode, now)
             return True
         reply = dispatch.status(episode["task"]["task_id"])
-        if observation.get("live_required_policy_fingerprint") != episode.get("live_required_policy_fingerprint"):
+        if any(observation.get(key) != episode.get(key) for key in ("live_required_policy_fingerprint", "conditional_required_policy_fingerprint")):
             if reply.get("status") == "pending":
                 _cancel(dispatch, store, episode, now)
             else:
                 _need(reply.get("status") in {"completed", "failed"}, "Worker outcome unknown")
-                episode.update(status="held", reason="live_required_policy_changed")
-                store.save(episode, now, "live_required_policy_changed")
+                episode.update(status="held", reason="conditional_required_policy_changed" if "conditional_required_policy_fingerprint" in observation else "live_required_policy_changed")
+                store.save(episode, now, episode["reason"])
                 _retire(dispatch, store, episode, now)
             return True
         if reply.get("status") == "pending":
@@ -690,9 +744,9 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         # Recheck source and CI after the worker; publish() then checks the head
         # again and the server enforces expectedHeadOid at the mutation boundary.
         fresh = api.observe(repository, number)
-        if fresh.get("live_required_policy_fingerprint") != episode.get("live_required_policy_fingerprint"):
-            episode.update(status="held", reason="live_required_policy_changed")
-            store.save(episode, now, "live_required_policy_changed")
+        if any(fresh.get(key) != episode.get(key) for key in ("live_required_policy_fingerprint", "conditional_required_policy_fingerprint")):
+            episode.update(status="held", reason="conditional_required_policy_changed" if "conditional_required_policy_fingerprint" in observation else "live_required_policy_changed")
+            store.save(episode, now, episode["reason"])
             _retire(dispatch, store, episode, now)
             return True
         _need(fresh["eligible"] and fresh["head_sha"] == task["base_sha"] and fresh["target_sha"] == task["target_sha"], "Source changed before publication")
@@ -752,6 +806,8 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         store.save(episode, now, "new_revision")
     episode["next_at"] = now + config["backoff_seconds"]
     if observation["ci_state"] == "green":
+        if "conditional_required_policy_fingerprint" in observation:
+            episode["conditional_required_policy_fingerprint"] = observation["conditional_required_policy_fingerprint"]
         episode["status"] = "green"
         store.save(episode, now, "observed_green")
         return False
@@ -774,8 +830,9 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         return False
     context = _failure_context(api, observation)
     episode["round"] += 1
-    if "live_required_policy_fingerprint" in observation:
-        episode["live_required_policy_fingerprint"] = observation["live_required_policy_fingerprint"]
+    for key in ("live_required_policy_fingerprint", "conditional_required_policy_fingerprint"):
+        if key in observation:
+            episode[key] = observation[key]
     episode["task"] = _task(observation, config, episode, context)
     episode.update(status="dispatch_intent", worker_open=True)
     store.save(episode, now, "dispatch_intent")
