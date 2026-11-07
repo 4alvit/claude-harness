@@ -20,6 +20,7 @@ import model_policy
 import service_profiles
 import execution_backend
 import tool_capabilities
+import kronos_profile
 
 
 def browser_runtime_check(browser, expected_version, expected_tools):
@@ -99,6 +100,8 @@ def profile_readiness(checks):
         'screen_only_ready': bool(native and permissions.get('screen_recording') and valid.get('observe')),
         'desktop_ready': desktop and bool(valid.get('desktop')),
         'workspace_ready': base and bool(valid.get('workspace')),
+        'kronos_ready': base and bool(checks.get('kronos_read_available')) and bool(valid.get('kronos')),
+        'kronos-forecast_ready': base and bool(checks.get('kronos_forecast_available')) and bool(valid.get('kronos-forecast')),
         'browser_ready': browser and bool(valid.get('browser')),
         'browsentic_ready': base and bool(checks.get('browsentic_available')) and bool(valid.get('browsentic')),
         'research_ready': research and bool(valid.get('research')),
@@ -165,6 +168,23 @@ def probe_optional_backend(command, configuration, server_name):
     return subprocess.run(command, capture_output=True, text=True, timeout=30, env=environment)
 
 
+
+def kronos_checks(configuration, selected):
+    """Probe the selected SSH MCP catalog only; never request inference."""
+    command, environment = configured_backend([], configuration, 'kronos')
+    with MCPClient(command, timeout=180, env=environment) as client:
+        info = client.initialize()['serverInfo']
+        catalog = client.request('tools/list')['tools']
+    names = {tool.get('name') for tool in catalog if isinstance(tool, dict) and isinstance(tool.get('name'), str)}
+    required = {name.removeprefix('mcp__kronos__') for name in selected if name.startswith('mcp__kronos__')}
+    return {'kronos_available': bool(required) and required <= names,
+            'kronos_read_available': set(kronos_profile.READ_TOOLS) <= names,
+            'kronos_forecast_available': set(kronos_profile.FORECAST_TOOLS) <= names,
+            'kronos_mcp': info, 'kronos_tools': sorted(names),
+            'kronos_missing_tools': sorted(required - names),
+            'kronos_scope': 'MCP initialization/catalog only; saved data and inference not verified'}
+
+
 def artifact_checks(configuration):
     command = [str(ROOT / 'artifacts/artifacts-mcp')]
     proc = probe_optional_backend([*command, 'check'], configuration, 'artifacts')
@@ -190,7 +210,7 @@ def selected_readiness(checks, profile, selected):
     base['profile_configs'] = {**checks.get('profile_configs', {}), 'workspace': checks.get('profile_configs', {}).get(profile, {})}
     ready = profile_readiness(base)['workspace_ready']
     required = tool_capabilities.requirements(profile, selected)
-    available = {'peekaboo': 'mcp' in checks,
+    available = {'kronos': checks.get('kronos_available'), 'peekaboo': 'mcp' in checks,
                  'browsentic': checks.get('browsentic_available'),
                  'chrome': checks.get('chrome_connected') and checks.get('chrome_runtime', {}).get('compatible'),
                  'web': checks.get('web_available'), 'reach': checks.get('reach_available'), 'artifacts': checks.get('artifacts_available'),
@@ -312,7 +332,9 @@ def native_doctor(args, settings, parser):
                 continue
             server = config['mcpServers'][name]
             try:
-                if name == 'artifacts':
+                if name == 'kronos':
+                    checks.update(kronos_checks(config, selected))
+                elif name == 'artifacts':
                     checks.update(artifact_checks(config))
                 elif name in ('semantic', 'evidence', 'rea', 'rea_extended', 'headless', 'artemis', 'browsentic', 'reach'):
                     proc = probe_optional_backend(['--check' if name == 'headless' else 'check'], config, name)
@@ -429,6 +451,12 @@ def main():
             checks['profile_configs'][profile] = {'valid': True}
         except Exception as error:
             checks['profile_configs'][profile] = {'valid': False, 'error': str(error)}
+    if selected_config is not None and 'kronos' in requirements['mcp_servers']:
+        try:
+            checks.update(kronos_checks(selected_config, selected))
+        except Exception as error:
+            checks['kronos_available'] = False
+            checks['kronos_error'] = type(error).__name__
     checks['fcc_executable'] = os.access(report['fcc_claude'], os.X_OK)
     try:
         proc = subprocess.run([report['fcc_claude'], '--harness-check'], capture_output=True, text=True, timeout=15)

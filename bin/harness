@@ -285,7 +285,7 @@ def build_command(args: argparse.Namespace, instructions: str) -> list[str]:
     omitted = tuple(name for name in permitted_tools(args.profile) if name not in selected)
     # --tools defines the native catalog exactly. MCP server catalogs still
     # contain omitted tools, so those also need explicit CLI denials.
-    denied = tuple(name for name in omitted if name.startswith('mcp__'))
+    denied = tuple(name for name in omitted if name.startswith('mcp__')) + (('mcp__kronos__forecast',) if args.profile == 'kronos' else ())
     command = [
         resolve_executable(args.executable),
         "--model", worker_model_argument(args),
@@ -874,7 +874,7 @@ def run_task(args: argparse.Namespace) -> int:
     task = load_task(args)
     selected = () if getattr(args, "report_only", False) else selected_tools(args.profile, args.only_tools)
     omitted = tuple(name for name in permitted_tools(args.profile) if name not in selected)
-    denied = tuple(name for name in omitted if name.startswith('mcp__'))
+    denied = tuple(name for name in omitted if name.startswith('mcp__')) + (('mcp__kronos__forecast',) if args.profile == 'kronos' else ())
     instructions, instruction_metadata = worker_instructions.load(
         ROOT, args.profile, selected, continued_browser=bool(args.continue_browser))
     if args.skills_file and args.skill:
@@ -1217,6 +1217,12 @@ def run_task(args: argparse.Namespace) -> int:
             metadata["unverified_output_artifact"] = unverified_output_artifact
         if unverified_output_artifact_error is not None:
             metadata["unverified_output_artifact_error"] = unverified_output_artifact_error
+        host_observations = {}
+        if not interactive and not args.dry_run and kronos_profile.projects_saved_report(args.profile, selected):
+            saved = kronos_profile.saved_observations(directory / 'stdout.jsonl')
+            write_json(directory / 'host-saved-research.json', saved)
+            host_observations = {'host_observations': saved}
+            metadata.update(host_observations)
         metadata.update(contract_fields)
         write_json(directory / "status.json", metadata)
         write_json(directory / "result.json", {"status": status, "task_outcome": outcome,
@@ -1225,6 +1231,7 @@ def run_task(args: argparse.Namespace) -> int:
                                                "diagnostic": diagnostic,
                                                "evidence_verification": verification,
                                                "transport_observations": transport,
+                                               **host_observations,
                                                **({"unverified_output_artifact": unverified_output_artifact}
                                                   if unverified_output_artifact is not None else {}),
                                                **({"unverified_output_artifact_error": unverified_output_artifact_error}
