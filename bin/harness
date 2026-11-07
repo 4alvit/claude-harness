@@ -31,6 +31,7 @@ import model_policy
 import model_health
 import run_reports
 import service_profiles
+import kronos_profile
 import worker_instructions
 import launch_lifetime
 import tool_capabilities
@@ -70,6 +71,8 @@ RUN_ID_PATTERN = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
 ACTIVE_STATUSES = {"starting", "running"}
 FINISHED_STATUSES = {"completed", "failed", "blocked", "invalid_output", "timeout", "interrupted", "cancelled", "interactive_closed"}
 PROFILES = {
+    "kronos": {"config": "mcp.kronos.json", "native": (), "mcp": {"kronos": kronos_profile.READ_TOOLS}},
+    "kronos-forecast": {"config": "mcp.kronos-forecast.json", "native": (), "mcp": {"kronos": kronos_profile.FORECAST_TOOLS}},
     "observe": {"config": "mcp.observe.json", "native": (), "mcp": {"peekaboo": OBSERVE_TOOLS}},
     "desktop": {"config": "mcp.json", "native": (), "mcp": {"peekaboo": DESKTOP_TOOLS}},
     "workspace": {"config": "mcp.workspace.json", "native": WORKSPACE_TOOLS, "mcp": {}},
@@ -1054,6 +1057,7 @@ def run_task(args: argparse.Namespace) -> int:
                              "CLAUDE_HARNESS_CLI_MODE": cli_mode,
                              "CLAUDE_HARNESS_WORKDIR": str(workdir),
                              "CLAUDE_HARNESS_ARTIFACT_DIR": str(artifact_directory)}
+    environment_overrides.update(kronos_profile.worker_environment(args.profile))
     if requested_output_tokens is not None:
         environment_overrides["CLAUDE_HARNESS_OUTPUT_TOKEN_BUDGET"] = str(requested_output_tokens)
     if not native:
