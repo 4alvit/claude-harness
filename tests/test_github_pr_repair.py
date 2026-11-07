@@ -61,6 +61,15 @@ class Client:
         self.responses[f'repos/{REPO}/actions/runs?event=workflow_run&per_page=100'] = {'workflow_runs': []}
         self.responses[f'repos/{REPO}/actions/jobs/200'] = {'id': 200, 'run_id': 100, 'run_attempt': 1, 'head_sha': HEAD, 'status': 'completed', 'conclusion': 'failure', 'name': 'unit', 'html_url': f'https://github.com/{REPO}/actions/runs/100/job/200'}
         self.responses[f'repos/{REPO}/actions/runs/100'] = {'id': 100, 'run_attempt': 1, 'head_sha': HEAD, 'status': 'completed', 'conclusion': 'failure', 'path': '.github/workflows/ci.yml', 'event': 'pull_request'}
+        # Complete provider evidence for the live-policy Actions guard. Static
+        # policy fixtures retain their existing read path.
+        self.responses[f'repos/{REPO}/actions/runs/100'].update(
+            workflow_id=77, repository={'full_name': REPO}, head_repository={'full_name': REPO},
+            pull_requests=[{'number': 1, 'head': {'sha': HEAD}, 'base': {'sha': TARGET, 'ref': 'main'}}])
+        self.responses[f'repos/{REPO}/actions/jobs/200']['check_run_url'] = f'https://api.github.com/repos/{REPO}/check-runs/9'
+        self.responses[f'repos/{REPO}/actions/workflows/77'] = {'id': 77, 'path': '.github/workflows/ci.yml', 'state': 'active'}
+        self.page_responses[f'repos/{REPO}/actions/runs?event=pull_request&head_sha={HEAD}'] = [copy.deepcopy(self.responses[f'repos/{REPO}/actions/runs/100'])]
+        self.page_responses[f'repos/{REPO}/actions/runs?event=push&head_sha={HEAD}&branch=fix%2Ftest'] = []
 
     def request(self, endpoint, method='GET', body=None):
         self.calls.append((endpoint, method, copy.deepcopy(body)))
@@ -119,6 +128,21 @@ class PolicyTests(unittest.TestCase):
         with patch.object(repair, 'discover_repositories', return_value={'owner/z': {}, REPO: {}}) as discover:
             self.assertEqual(repair.GitHubRepair(Client(), config()).inventory(), [REPO, 'owner/z'])
             self.assertFalse(discover.call_args.args[1]['include_archived'])
+
+    def test_live_policy_is_explicit_owned_repository_opt_in(self):
+        self.assertEqual(config()['live_required_policy'], [])
+        self.assertEqual(config(live_required_policy=[REPO])['live_required_policy'], [REPO])
+        for value in ['owner/repo', ['*'], ['foreign/repo'], [REPO, REPO], ['owner/../repo']]:
+            with self.subTest(value=value), self.assertRaises(repair.MaintenanceError):
+                config(live_required_policy=value)
+        with self.assertRaises(repair.RepairError):
+            config(repositories=['owner/other'], live_required_policy=[REPO])
+
+    def test_empty_live_opt_in_preserves_legacy_policy_digest(self):
+        current = config()
+        old = {key: value for key, value in current.items() if key != 'live_required_policy'}
+        self.assertEqual(repair._policy_digest(current), repair._digest(old))
+        self.assertNotEqual(repair._policy_digest(config(live_required_policy=[REPO])), repair._digest(old))
 
 
 class ObservationTests(unittest.TestCase):
@@ -267,6 +291,192 @@ class ObservationTests(unittest.TestCase):
         self.assertLessEqual(len(json.dumps(rows,ensure_ascii=False).encode()),24*1024)
         self.assertEqual(len(rows),8)
 
+
+
+class LivePolicyIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.client = Client()
+        self.client.page_responses[f'repos/{REPO}/pulls?state=open'] = [{'number': 1}]
+        self.policy = config(live_required_policy=[REPO], required_policy_known={})
+        self.api = repair.GitHubRepair(self.client, self.policy)
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.store = repair.RepairStore(Path(self.temp.name) / 'state'); self.addCleanup(self.store.close)
+        self.dispatch = Dispatch()
+        self.initial = {'checks': [{'context': 'unit', 'app_id': 15368}],
+                        'fingerprint': '1' * 64, 'not_evaluated_types': ['pull_request']}
+        self.changed = dict(self.initial, fingerprint='2' * 64)
+        mocked = patch.object(repair, 'live_required_checks', return_value=self.initial)
+        self.live = mocked.start(); self.addCleanup(mocked.stop)
+
+    def tick(self, now=1000):
+        with patch.object(self.api, 'inventory', return_value=[REPO]):
+            return repair.reconcile(self.api, self.store, self.dispatch, self.api.config, now)
+
+    def successful_checks(self):
+        self.client.page_responses[f'repos/{REPO}/commits/{HEAD}/check-runs?filter=latest'] = [check('success')]
+        self.client.responses[f'repos/{REPO}/actions/jobs/200']['conclusion'] = 'success'
+        self.client.responses[f'repos/{REPO}/actions/runs/100']['conclusion'] = 'success'
+        self.client.page_responses[f'repos/{REPO}/actions/runs?event=pull_request&head_sha={HEAD}'][0]['conclusion'] = 'success'
+
+    def test_new_live_requirement_missing_cannot_report_green(self):
+        self.successful_checks()
+        self.live.return_value = dict(self.initial, checks=[{'context': 'new-required', 'app_id': 15368}])
+        self.api.config['required_policy_known'] = {'*': True}
+        seen = self.api.observe(REPO, 1)
+        self.assertEqual(seen['ci_state'], 'unknown')
+        self.assertIn('required_contexts_missing', seen['reasons'])
+        self.assertEqual(self.live.call_count, 1)
+
+    def test_live_success_establishes_known_policy_and_rechecks_before_green(self):
+        self.successful_checks()
+        seen = self.api.observe(REPO, 1)
+        self.assertEqual(seen['ci_state'], 'green'); self.assertTrue(seen['required_policy_known'])
+        self.assertEqual(seen['live_required_policy_fingerprint'], '1' * 64)
+        self.assertEqual(seen['live_required_policy_not_evaluated_types'], ['pull_request'])
+        self.assertEqual(self.live.call_count, 2)
+        for call in self.live.call_args_list:
+            self.assertEqual(call.args, (self.client, REPO, 'main', TARGET))
+
+    def test_live_requirements_keep_explicit_static_extras_and_app_binding(self):
+        self.successful_checks()
+        self.api.config['required_checks'] = {'*': [{'context': 'extra', 'app_id': 17}]}
+        endpoint = f'repos/{REPO}/commits/{HEAD}/check-runs?filter=latest'
+        self.client.page_responses[endpoint].append(check('success', id=11, name='extra', app={'id': 18}))
+        self.assertEqual(self.api.observe(REPO, 1)['ci_state'], 'unknown')
+        self.client.page_responses[endpoint][-1]['app']['id'] = 17
+        self.assertEqual(self.api.observe(REPO, 1)['ci_state'], 'green')
+        self.client.page_responses[endpoint][0]['app']['id'] = 18
+        self.assertEqual(self.api.observe(REPO, 1)['ci_state'], 'unknown')
+
+    def test_live_fingerprint_change_or_target_error_on_green_is_read_failure(self):
+        self.successful_checks()
+        for second in [self.changed, GitHubError('Live target changed')]:
+            self.live.side_effect = [self.initial, second]
+            with self.subTest(second=type(second).__name__), self.assertRaises(GitHubError):
+                self.api.observe(REPO, 1)
+
+    def test_nonselected_and_held_repositories_do_not_query_live_policy(self):
+        self.successful_checks()
+        seen = repair.GitHubRepair(self.client, config()).observe(REPO, 1)
+        self.assertEqual(seen['ci_state'], 'green')
+        self.assertNotIn('live_required_policy_fingerprint', seen)
+        self.api.config['holds'][REPO] = 'owner'
+        self.assertEqual(self.api.observe(REPO, 1)['reasons'], ['operator_hold'])
+        self.live.assert_not_called()
+
+    def test_failed_live_required_check_dispatches_and_binds_episode_not_worker(self):
+        self.assertEqual(self.tick()['actions'][0]['kind'], 'dispatched')
+        saved = self.store.get(REPO, 1)
+        self.assertEqual(saved['live_required_policy_fingerprint'], self.initial['fingerprint'])
+        self.assertEqual(saved['round'], 1)
+        self.assertFalse(any('live_required_policy' in key for key in self.dispatch.tasks[0]))
+        self.assertEqual(self.dispatch.tasks[0]['failure_context'][0]['job_id'], 200)
+
+    def test_completed_worker_policy_change_holds_and_retires_without_post(self):
+        self.tick(); task = self.dispatch.tasks[0]; self.dispatch.complete(task)
+        self.live.return_value = self.changed
+        self.tick(1120)
+        saved = self.store.get(REPO, 1)
+        self.assertEqual((saved['status'], saved['reason']), ('held', 'live_required_policy_changed'))
+        self.assertFalse(saved['worker_open']); self.assertNotIn('intent', saved)
+        self.assertEqual(self.dispatch.retired, [task['task_id']])
+        self.assertEqual(self.dispatch.cancelled, [])
+        self.assertFalse(any(c[1] == 'POST' for c in self.client.calls))
+
+    def test_same_live_policy_allows_existing_publication_path(self):
+        self.tick(); task = self.dispatch.tasks[0]; self.dispatch.complete(task)
+        with patch.object(self.api, 'publish', return_value=NEW) as publish:
+            self.assertEqual(self.tick(1120)['actions'][0]['kind'], 'published')
+        publish.assert_called_once()
+        saved = self.store.get(REPO, 1)
+        self.assertEqual(saved['status'], 'waiting_ci')
+        self.assertEqual(saved['live_required_policy_fingerprint'], self.initial['fingerprint'])
+        self.assertEqual(self.dispatch.retired, [task['task_id']])
+
+    def test_policy_change_only_at_final_publication_observation_also_retires(self):
+        self.tick(); task = self.dispatch.tasks[0]; self.dispatch.complete(task)
+        self.live.side_effect = [self.initial, self.changed]
+        self.tick(1120)
+        saved = self.store.get(REPO, 1)
+        self.assertEqual(saved['status'], 'held'); self.assertNotIn('intent', saved)
+        self.assertEqual(self.dispatch.retired, [task['task_id']])
+        self.assertFalse(any(c[1] == 'POST' for c in self.client.calls))
+
+    def test_pending_worker_policy_change_cancels_once_until_terminal(self):
+        self.tick(); task = self.dispatch.tasks[0]
+        self.live.return_value = self.changed
+        self.tick(1120); self.tick(1240)
+        self.assertEqual(self.dispatch.cancelled, [task['task_id']])
+        self.assertEqual(len(self.dispatch.tasks), 1)
+        self.assertTrue(self.store.get(REPO, 1)['worker_open'])
+        self.dispatch.replies[task['task_id']] = {'status': 'cancelled'}
+        self.tick(1360)
+        self.assertEqual(self.dispatch.retired, [task['task_id']])
+
+    def test_live_api_error_backoff_never_falls_back_or_spends_round(self):
+        self.api.config['apply'] = False
+        self.tick(); before = self.store.get(REPO, 1)
+        self.api.config['apply'] = True
+        self.api.config['required_policy_known'] = {'*': True}
+        self.live.side_effect = GitHubError('Live policy query unavailable', status=403)
+        self.store.set_cursor(None)
+        report = self.tick(1120)
+        self.assertEqual(report['status'], 'read_backoff')
+        self.assertEqual(self.store.get(REPO, 1), before)
+        self.assertEqual(before['round'], 0); self.assertEqual(self.dispatch.tasks, [])
+        calls = self.live.call_count
+        self.store.set_cursor(None)
+        self.tick(1121); self.assertEqual(self.live.call_count, calls)
+        self.live.side_effect = None
+        self.store.set_cursor(None)
+        self.assertEqual(self.tick(1240)['actions'][0]['kind'], 'dispatched')
+        self.assertEqual(self.store.get(REPO, 1)['round'], 1)
+
+    def test_final_live_query_error_keeps_completed_worker_for_read_backoff(self):
+        self.tick(); task = self.dispatch.tasks[0]; self.dispatch.complete(task)
+        self.live.side_effect = [self.initial, GitHubError('GraphQL policy unavailable')]
+        self.assertEqual(self.tick(1120)['status'], 'read_backoff')
+        saved = self.store.get(REPO, 1)
+        self.assertEqual(saved['status'], 'running'); self.assertEqual(saved['round'], 1)
+        self.assertTrue(saved['worker_open']); self.assertNotIn('intent', saved)
+        self.assertEqual(self.dispatch.retired, []); self.assertEqual(self.dispatch.cancelled, [])
+        self.assertEqual(len(self.dispatch.tasks), 1)
+        self.assertFalse(any(c[1] == 'POST' for c in self.client.calls))
+
+    def test_actual_helper_rules_and_graphql_form_current_green_policy(self):
+        from pr_repair_requirements import live_required_checks
+        self.successful_checks()
+        self.client.page_responses[f'repos/{REPO}/rules/branches/main'] = [
+            {'type': 'required_status_checks', 'parameters': {
+                'required_status_checks': [{'context': 'unit', 'integration_id': 15368}],
+                'strict_required_status_checks_policy': True}}]
+        self.client.responses['graphql'] = {'data': {'viewer': {'login': '4alvit'}, 'repository': {
+            'nameWithOwner': REPO, 'isPrivate': False, 'viewerPermission': 'ADMIN',
+            'ref': {'name': 'main', 'prefix': 'refs/heads/',
+                    'target': {'__typename': 'Commit', 'oid': TARGET}, 'branchProtectionRule': None}}}}
+        with patch.object(repair, 'live_required_checks', live_required_checks):
+            seen = self.api.observe(REPO, 1)
+        self.assertEqual(seen['ci_state'], 'green')
+        self.assertRegex(seen['live_required_policy_fingerprint'], r'^[a-f0-9]{64}$')
+        queries = [c for c in self.client.calls if c[0] == 'graphql']
+        self.assertEqual(len(queries), 2)
+        self.assertTrue(all(c[2]['query'].startswith('query(') for c in queries))
+        self.assertEqual(self.dispatch.tasks, [])
+
+    def test_actual_helper_graphql_partial_error_has_no_static_fallback(self):
+        from pr_repair_requirements import live_required_checks
+        self.api.config['required_policy_known'] = {'*': True}
+        self.client.page_responses[f'repos/{REPO}/rules/branches/main'] = []
+        self.client.responses['graphql'] = {'errors': [{'message': 'not accessible'}],
+                                             'data': {'repository': None}}
+        with patch.object(repair, 'live_required_checks', live_required_checks):
+            report = self.tick()
+        self.assertEqual(report['status'], 'read_backoff')
+        self.assertIsNone(self.store.get(REPO, 1)); self.assertEqual(self.dispatch.tasks, [])
+        self.assertEqual(self.store.cursor('read:pr:' + REPO + '#1')['next_at'], 1120)
+        queries = [c for c in self.client.calls if c[0] == 'graphql']
+        self.assertEqual(len(queries), 1)
+        self.assertTrue(queries[0][2]['query'].startswith('query('))
 
 
 class ResultTests(unittest.TestCase):
@@ -509,6 +719,16 @@ class ReconcileTests(unittest.TestCase):
         self.tick(1120);self.tick(1240)
         self.assertEqual(len(self.dispatch.tasks),1)
         self.assertEqual(self.store.get(REPO,1)['status'],'running')
+
+    def test_legacy_static_worker_keeps_digest_and_is_not_migrated(self):
+        self.tick(); task = self.dispatch.tasks[0]
+        saved = self.store.get(REPO, 1)
+        old_policy = {k: v for k, v in self.api.config.items() if k != 'live_required_policy'}
+        self.assertEqual(saved['policy_sha256'], repair._digest(old_policy))
+        self.tick(1120)
+        self.assertEqual(self.dispatch.cancelled, [])
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'running')
+        self.assertEqual(self.dispatch.tasks, [task])
 
 
     def test_missing_log_or_check_policy_blocks_without_mutation(self):

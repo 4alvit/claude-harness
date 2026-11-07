@@ -329,7 +329,14 @@ def run(job, *, harness_root=ROOT, executor=execute):
             except (ValueError, KeyError, OSError):
                 review = {}
             if not isinstance(review, dict) or set(review) != {'verdict', 'findings', 'candidate_sha256'} or review.get('candidate_sha256') != identity or review.get('verdict') not in ('approve', 'request_changes') or not isinstance(review.get('findings'), list) or len(json.dumps(review).encode()) > 16384:
-                result['diagnostic'] = 'model_review_unverified'; break
+                result['diagnostic'] = 'model_review_unverified'
+                # A malformed response is not approval. A later bounded round
+                # may obtain a fresh valid review, but a conflicting explicit
+                # identity is a hard stop. The original deadline is unchanged.
+                if isinstance(review, dict) and review.get('candidate_sha256') not in (None, identity):
+                    break
+                feedback = 'The prior reviewer did not produce a valid bound JSON verdict. Preserve the justified repair and obtain a fresh review after the trusted checks. No earlier approval is valid for this round.'
+                continue
             result['review'] = dict(review, kind='model_advisory', receipt=receipt)
             if review['verdict'] == 'approve' and not review['findings'] and all(c['exit_code'] == 0 for c in result['checks']):
                 result.update(status='completed', diagnostic='candidate_ready_for_controller_adjudication'); break

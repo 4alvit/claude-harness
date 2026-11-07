@@ -71,6 +71,108 @@ Missing, stale, unknown or pending checks are not success. Optional neutral and
 skipped results alone do not start repair. A repository without a PR CI contract
 stays held until its owner defines one.
 
+List repositories with readable GitHub protection APIs in
+`policy.live_required_policy`. Every observation then reads effective rulesets
+and the matching classic branch rule, binding the authenticated administrator,
+repository, ref and current target. Before reporting green, it reads the policy
+again and requires the same fingerprint. A policy change during a repair stops
+publication of that candidate. Missing fields, partial responses, inaccessible
+policy or unsupported required-workflow rules cause read backoff, never fallback
+to an old snapshot. Explicit operator check requirements are added to the live
+requirements; remove imported historical snapshots from those extra requirements
+when enabling live reads. This reports status-check completion, not satisfaction
+of every merge protection such as reviews, signatures or deployment approvals.
+
+Live-policy observations also distinguish the source of successful Actions
+checks. Complete bounded catalogues cover trusted `pull_request` runs at the
+current head or verified merge revision, and `push` runs at the exact current
+head branch. A newer queued run can block green before it has produced checks.
+One current run/attempt per workflow supplies its jobs; a retry of an older run
+ID also blocks while active. PR runs take precedence over push runs from the
+same workflow. Their PR association must bind the current head, target SHA and
+target branch, and the job/check/run must use the same revision. A job URL,
+check-run ID, provider workflow ID/path and current attempt are verified before
+using a GitHub Actions check as positive evidence.
+
+A trusted push result can establish `push_head_only` coverage when the complete
+current catalogue has no PR-run obligation for that workflow. This absence is
+an observed run state, not proof of a workflow's trigger configuration; push
+does not establish target integration. Third-party checks and commit statuses
+retain their exact revision/context/App association as `provider_head_only`;
+the reader does not invent Actions metadata for them. Manual or untrusted
+Actions success cannot replace a required check. Explicit operator extra
+requirements, unrelated failures/pending checks, and the existing trusted
+`workflow_run` job route remain enforced. Before green, live requirements and
+Actions evidence are read again; a new run or attempt invalidates the result.
+
+A narrower diagnostic exception applies to a historical failed PR job involving
+the current PR head on an older base of the same target branch. Its check, job
+and run must all identify the exact current head, newest selected run and current
+attempt; no newer/pending work or unresolved binding error may exist. Such a
+failure can inform a reviewed repair proposal against the **current** live
+target. The old base and `historical_pr_failure_only` scope are retained in the
+observation, episode fingerprint and task explanation. Head metadata does not
+prove which checkout the workflow tested or establish a head-only defect. Old
+target successes never satisfy green. The task and publication still bind the
+current target; a published head must pass fresh current-source CI. There is no
+automatic rebase, stale rerun or positive acceptance from this exception.
+
+For a repository whose PR workflows use path filters, an operator can opt into
+`policy.conditional_required_policy`, an exact repository-to-contract mapping.
+It cannot overlap `live_required_policy`. These are reviewed source contracts,
+not GitHub-enforced protection. No private repository names or operational
+contracts belong in the tracked example configuration.
+
+Each contract contains `reviewed_target` (the reviewed commit), `branch` (an
+exact branch), `private_only`, `workflows`, and `controls` (path-to-Git-blob pins
+for any classifier used by those workflows). Every workflow-directory entry
+must be represented by `path`, `blob`, and `disposition`. A `conditional` entry
+also contains `branches` (exact branch list or null for unrestricted), `paths`,
+and `leaves`. Each leaf contains the reviewed YAML `job_id`, exact provider job
+`context` (including each matrix expansion), and `app_id: 15368`. An `excluded`
+entry requires a reviewed `reason`, such as a manual-only or automation job.
+The operator must review triggers, conditions and exclusions; this reader does
+not evaluate arbitrary workflow expressions or infer requirements from names.
+
+At both the current target and PR head, the full workflow catalogue and control
+blobs must still match. Unrelated target commits are allowed; a workflow addition,
+removal or modification requires a new review. The PR file list must be complete,
+match the provider's count, and contain 1–300 unique canonical paths. Four bounded
+pages allow the empty terminator after exactly 300 records. Added, modified and
+removed paths are supported; renames and other ambiguous statuses are unknown.
+Matching is case-sensitive: literals, `*` within the final path component, and
+terminal `/**` for descendants. Negation and other glob syntax are unsupported.
+No matching workflow, any uncovered path, or missing provider data leaves the
+whole observation unknown and cannot start a repair, even with unrelated red CI.
+
+All applicable leaves are required. Name and App alone do not establish success:
+the reader resolves each check URL to its job, check-run ID, current run attempt,
+same-repository PR association with the current target SHA and branch, workflow
+ID/path and current head (or verified
+merge commit with ordered target/head parents). Missing, skipped, neutral or
+unbound leaves never satisfy the contract. Explicit operator extra requirements
+remain in force. Documentation-only classifier shortcuts still require every
+applicable leaf to succeed; that result is scoped contract validation, not proof
+that every functional test ran.
+
+For each applicable workflow, a bounded current-PR run catalogue selects one
+latest run and attempt before matching its leaves. A queued run with no checks
+yet prevents reuse of older success; matrix jobs cannot be combined across
+runs. Green observations recheck this run selection. Each workflow/revision
+catalogue is capped at five pages within the controller's existing request and
+time budgets; an incomplete catalogue cannot qualify the PR. Candidate additions
+and deletions must remain covered, and workers cannot edit workflow catalogue
+entries or pinned classifiers, even through a broader control-path allowance.
+
+The fingerprint includes the contract, complete changed-file identities,
+head/target and applicable leaves. It is persisted with a dispatched repair,
+checked again before publication, and freshly recomputed on the repaired head.
+Green observations repeat the scope read. API errors use bounded backoff, never
+static fallback. Shared tick budget exhaustion stops before the next request and
+retains the unprocessed cursor for a fresh-budget tick. Reads across endpoints
+are not atomic; normal final head/target checks and publication CAS still apply.
+Empty configuration preserves the prior static and public live-policy behavior.
+
 Retain the repository, PR number, base/head commits and failed run/job/attempt
 identities with each task. Recheck the head before publication and each later
 mutation. Persist intent before writes; reconcile ambiguous acknowledgements
@@ -88,6 +190,12 @@ atomic two-branch transaction. A changed head/target stops that candidate.
 Read failures use persisted exponential backoff without spending repair rounds.
 An uncertain write is reconciled rather than replayed. Known pre-publication
 rejections retire the completed worker instead of locking the global queue.
+Shared request/deadline exhaustion before admission is reported separately as
+`budget_exhausted`: it stops the tick without advancing past an unprocessed PR
+or adding per-repository backoff. It neither replenishes nor increases a budget.
+A configured tick must still have enough capacity to complete an observation.
+Durable active worker and mutation intents are preserved; a lost acknowledgement
+or exhausted readback after a write remains an uncertain write to reconcile.
 
 The implementation route is `north`; the explicit reviewer route in the example
 is `nvidia/nemotron-3.5-lightning:free`. Keep the reviewed route binding rather
@@ -95,6 +203,9 @@ than relying on a mutable alias. A worker has at most three rounds within one
 30–3600-second budget; up to sixteen trusted checks each have a 1–600-second
 limit, clipped to that remaining budget. Per-repository and wildcard
 `held_head_refs` patterns supplement explicit repository/PR `holds`.
+A malformed reviewer response may use a later bounded round to obtain a fresh
+verdict, under the original deadline. It cannot reuse an earlier approval;
+an explicit conflicting candidate identity stops the task immediately.
 
 Archive admission checks each declared size before advancing past that TAR
 header, then validates the complete internal symlink graph before writing
