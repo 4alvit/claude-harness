@@ -218,6 +218,39 @@ class WorkerTests(unittest.TestCase):
             self.assertIn('round-2-review',result['review_receipt']['receipts']['stdout']['path'])
             self.assertTrue(result['review_receipt']['model_result']['sha256'])
 
+    def test_malformed_review_can_recover_only_in_a_later_bounded_round(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/'code').write_text('old');delegate=self.fake_executor(root);seen=[]
+            def execute(argv,cwd,env,deadline,receipts,name):
+                seen.append((name,deadline))
+                receipt=delegate(argv,cwd,env,deadline,receipts,name)
+                if name=='round-1-review':
+                    meta=json.loads(Path(receipt['receipts']['stdout']['path']).read_text())
+                    (Path(meta['artifacts'])/'result.json').write_text('invalid JSON')
+                return receipt
+            result=worker.run(self.job(root),executor=execute)
+            self.assertEqual(result['status'],'completed')
+            self.assertEqual(result['rounds'],2)
+            self.assertEqual([name for name,_ in seen if name.endswith('review')],['round-1-review','round-2-review'])
+            deadlines=[deadline for name,deadline in seen if not 'check-' in name]
+            self.assertEqual(len(set(deadlines)),1)
+            self.assertIn('round-2-review',result['review_receipt']['receipts']['stdout']['path'])
+
+    def test_explicit_wrong_review_identity_is_not_retried(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/'code').write_text('old');delegate=self.fake_executor(root)
+            def execute(argv,cwd,env,deadline,receipts,name):
+                receipt=delegate(argv,cwd,env,deadline,receipts,name)
+                if name.endswith('review'):
+                    meta=json.loads(Path(receipt['receipts']['stdout']['path']).read_text())
+                    report={'verdict':'approve','findings':[],'candidate_sha256':'0'*64}
+                    (Path(meta['artifacts'])/'result.json').write_text(json.dumps({'status':'completed','claude_result':{'result':json.dumps(report)}}))
+                return receipt
+            result=worker.run(self.job(root),executor=execute)
+            self.assertEqual(result['status'],'blocked')
+            self.assertEqual(result['rounds'],1)
+            self.assertEqual(result['diagnostic'],'model_review_unverified')
+
     def test_changed_large_baseline_not_loaded_as_candidate(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);(root/'large').write_bytes(b'x'*(worker.MAX_BYTES+1));before=worker.snapshot(root)
