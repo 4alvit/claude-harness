@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 from github_maintenance import GitHubClient, GitHubError
 from github_pr_repair import GitHubRepair, RepairStore, reconcile, validate_config
-from pr_repair_kubernetes import BrokerServer, KubernetesDispatch, atomic_json
+from pr_repair_kubernetes import BrokerServer, KubernetesDispatch, atomic_json, validate_image_pull_secrets
 
 
 def redact_log(text):
@@ -94,8 +94,9 @@ def configuration(path):
     policy = validate_config(config["policy"])
     runtime = config["runtime"]
     required = {"namespace", "worker_image", "proxy_credentials_secret", "broker_url"}
-    if not isinstance(runtime, dict) or not required <= set(runtime) or set(runtime) - required - {"worker_node_selector", "worker_runtime_class"}:
+    if not isinstance(runtime, dict) or not required <= set(runtime) or set(runtime) - required - {"worker_node_selector", "worker_runtime_class", "worker_image_pull_secrets"}:
         raise ValueError("Invalid runtime configuration")
+    validate_image_pull_secrets(runtime.get("worker_image_pull_secrets", []))
     runtime_class = runtime.get("worker_runtime_class")
     if runtime_class is not None and (not isinstance(runtime_class, str) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,62}", runtime_class)):
         raise ValueError("Invalid worker runtime class")

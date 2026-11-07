@@ -109,6 +109,81 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(base64.b64decode(result['file_changes']['additions'][0]['contents']),b'fixed')
             self.assertTrue(result['review']['receipt']['model_result']['sha256'])
 
+    def test_actual_check_bundle_shares_generated_output_without_promoting_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();(root/'code').write_text('old');job=self.job(root)
+            setup = "from pathlib import Path; Path('build').mkdir(); Path('build/generated').write_text('prepared')"
+            verify = "from pathlib import Path; assert Path('build/generated').read_text()=='prepared'; Path('build/generated').write_text('consumed')"
+            job['checks']=[{'id':'setup','argv':[sys.executable,'-c',setup],'timeout_seconds':2},{'id':'verify','argv':[sys.executable,'-c',verify],'timeout_seconds':2}]
+            fake=self.fake_executor(root);observed=[]
+            def executor(argv,cwd,env,deadline,receipts,name):
+                if 'check-' not in name:
+                    self.assertNotIn('HARNESS_REPAIR_MANIFEST',env)
+                    return fake(argv,cwd,env,deadline,receipts,name)
+                manifest_path=Path(env['HARNESS_REPAIR_MANIFEST'])
+                self.assertFalse(manifest_path.is_relative_to(root))
+                self.assertFalse(manifest_path.is_relative_to(cwd))
+                manifest=json.loads(manifest_path.read_text())
+                self.assertEqual(set(manifest),{'schema_version','candidate_sha256','source_root','file_changes'})
+                self.assertEqual(manifest['schema_version'],1)
+                self.assertEqual(manifest['source_root'],str(cwd.resolve()))
+                self.assertEqual(manifest['candidate_sha256'],worker.digest(manifest['file_changes']))
+                self.assertNotEqual(cwd,root)
+                self.assertEqual((cwd/'code').read_text(),'fixed')
+                observed.append((cwd,manifest_path))
+                return worker.execute(argv,cwd,env,deadline,receipts,name)
+            result=worker.run(job,executor=executor)
+            self.assertEqual(result['status'],'completed')
+            self.assertEqual(observed[0],observed[1])
+            self.assertFalse((root/'build').exists())
+            self.assertEqual([entry['path'] for entry in result['file_changes']['additions']],['code'])
+            self.assertEqual([check['exit_code'] for check in result['checks']],[0,0])
+
+    def test_actual_failed_checks_cannot_change_existing_copy_entries(self):
+        commands = [
+            "from pathlib import Path; Path('code').write_text('tampered'); raise SystemExit(1)",
+            "from pathlib import Path; Path('code').unlink(); raise SystemExit(1)",
+            "from pathlib import Path; Path('link').unlink(); Path('link').symlink_to('other'); raise SystemExit(1)",
+            "from pathlib import Path; Path('code').chmod(0o755); raise SystemExit(1)",
+            "from pathlib import Path; Path('existing').chmod(0o700); raise SystemExit(1)",
+        ]
+        for command in commands:
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp).resolve();(root/'code').write_text('old');(root/'link').symlink_to('code');(root/'existing').mkdir();(root/'existing').chmod(0o755)
+                job=self.job(root);job['checks'][0]['argv']=[sys.executable,'-c',command];fake=self.fake_executor(root)
+                def executor(argv,cwd,env,deadline,receipts,name):
+                    return worker.execute(argv,cwd,env,deadline,receipts,name) if 'check-' in name else fake(argv,cwd,env,deadline,receipts,name)
+                with self.assertRaisesRegex(ValueError,'preexisting candidate entry'):
+                    worker.run(job,executor=executor)
+                self.assertEqual((root/'code').read_text(),'fixed')
+                self.assertEqual(os.readlink(root/'link'),'code')
+                self.assertEqual((root/'existing').stat().st_mode & 0o777,0o755)
+
+    def test_actual_checks_cannot_overwrite_or_replace_host_manifest(self):
+        commands = [
+            "import os; from pathlib import Path; Path(os.environ['HARNESS_REPAIR_MANIFEST']).write_text('{}')",
+            "import os; from pathlib import Path; p=Path(os.environ['HARNESS_REPAIR_MANIFEST']); p.unlink(); p.symlink_to(Path.cwd()/'code')",
+            "import os; from pathlib import Path; Path(os.environ['HARNESS_REPAIR_MANIFEST']).chmod(0o644)",
+        ]
+        for command in commands:
+            with self.subTest(command=command),tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp).resolve();(root/'code').write_text('old');job=self.job(root);job['checks'][0]['argv']=[sys.executable,'-c',command];fake=self.fake_executor(root)
+                def executor(argv,cwd,env,deadline,receipts,name):
+                    return worker.execute(argv,cwd,env,deadline,receipts,name) if 'check-' in name else fake(argv,cwd,env,deadline,receipts,name)
+                with self.assertRaisesRegex(ValueError,'Check manifest changed'):
+                    worker.run(job,executor=executor)
+                self.assertEqual((root/'code').read_text(),'fixed')
+
+    def test_original_candidate_cannot_gain_even_an_empty_generated_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();(root/'code').write_text('old');fake=self.fake_executor(root)
+            def executor(argv,cwd,env,deadline,receipts,name):
+                result=fake(argv,cwd,env,deadline,receipts,name)
+                if 'check-' in name:(root/'forbidden-generated').mkdir()
+                return result
+            with self.assertRaisesRegex(ValueError,'Check changed the candidate'):
+                worker.run(self.job(root),executor=executor)
+
     def test_check_candidate_mutation_blocks(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);(root/'code').write_text('old')

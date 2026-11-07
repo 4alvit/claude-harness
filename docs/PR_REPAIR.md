@@ -55,6 +55,22 @@ prose. Archived repositories are excluded. Preserve explicit no-write scopes
 and active-owner holds in private operator configuration before activation.
 Removing a hold requires a new owner handoff.
 
+The central `pr_repair_preflight.py` command can check the changed candidate's
+Python, JSON, XML, shell and JavaScript syntax. It reports unsupported languages
+explicitly; it does not run functional tests or establish full project acceptance.
+Use separately admitted repository commands where available. A protected manifest
+binds each check to the exact patch and a disposable candidate copy. Generated
+build output may exist in that copy; changing any pre-existing file, link or mode
+fails validation. Generated output never becomes part of the published patch.
+The implementation and reviewer do not receive the manifest environment variable.
+
+Final green requires the current head's actual GitHub checks and known required
+contexts. A private plan may not expose protection APIs; a separately verified
+source workflow contract can be configured, but is not GitHub-enforced protection.
+Missing, stale, unknown or pending checks are not success. Optional neutral and
+skipped results alone do not start repair. A repository without a PR CI contract
+stays held until its owner defines one.
+
 Retain the repository, PR number, base/head commits and failed run/job/attempt
 identities with each task. Recheck the head before publication and each later
 mutation. Persist intent before writes; reconcile ambiguous acknowledgements
@@ -62,6 +78,16 @@ instead of repeating them. The same failure/head must not trigger an unbounded
 loop. Attempt count, elapsed budget, backoff and terminal ownership/permission
 failures remain explicit. A source change or independent review is evidence;
 a model's success claim alone is not acceptance.
+
+A repaired commit starts new CI through the existing push/PR triggers. Rerunning
+an old workflow checks its old SHA, so that is not used to validate a new patch.
+The publisher creates a signed commit through GitHub using the authenticated
+`4alvit` account and an atomic expected-head guard. The live target branch is
+read separately immediately before publication; that target read is not an
+atomic two-branch transaction. A changed head/target stops that candidate.
+Read failures use persisted exponential backoff without spending repair rounds.
+An uncertain write is reconciled rather than replayed. Known pre-publication
+rejections retire the completed worker instead of locking the global queue.
 
 The implementation route is `north`; the explicit reviewer route in the example
 is `nvidia/nemotron-3.5-lightning:free`. Keep the reviewed route binding rather
@@ -91,6 +117,10 @@ contains scope, trusted checks/workflows, publisher identity and attempt policy;
 the second binds the namespace, broker URL, digest-pinned worker image,
 provider Secret name and worker node selector. Publishing is restricted to the
 verified `4alvit` account; validate that authenticated identity before activation.
+For a private image, `runtime.worker_image_pull_secrets` accepts an ordered list
+of existing Secret names. Configure the controller Deployment's `imagePullSecrets`
+separately. Registry credentials are used by kubelet, not mounted in the worker;
+unexpected pull-secret injection or changed Job identity blocks reconciliation.
 
 The namespace enforces Kubernetes Restricted Pod Security. Controller and
 workers use nonroot UID 1000, read-only image filesystems, no privilege
@@ -117,6 +147,11 @@ sufficient free space for the bounded source/result payload and explicit
 retention of completed evidence; ambiguous or active tasks must not be deleted
 to make space. Disk pressure must hold admission rather than renew a failed
 episode or erase its mutation journal.
+Completed archive payloads are retired after preserving results. Journal rows
+retain compact identities, while the current episode retains any unresolved
+write payload. A 64 MiB database admission ceiling reserves space for active
+evidence; reaching it stops new workers and requires operator review. Do not
+erase uncertain intent or active evidence to recover capacity.
 The worker renderer must declare both worker and sidecar requests/limits and
 retain global concurrency one. Do not admit another worker by increasing ARC
 capacity, evicting unrelated workloads or sharing the controller PVC.
