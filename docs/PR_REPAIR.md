@@ -83,6 +83,40 @@ requirements; remove imported historical snapshots from those extra requirements
 when enabling live reads. This reports status-check completion, not satisfaction
 of every merge protection such as reviews, signatures or deployment approvals.
 
+Live-policy observations also distinguish the source of successful Actions
+checks. Complete bounded catalogues cover trusted `pull_request` runs at the
+current head or verified merge revision, and `push` runs at the exact current
+head branch. A newer queued run can block green before it has produced checks.
+One current run/attempt per workflow supplies its jobs; a retry of an older run
+ID also blocks while active. PR runs take precedence over push runs from the
+same workflow. Their PR association must bind the current head, target SHA and
+target branch, and the job/check/run must use the same revision. A job URL,
+check-run ID, provider workflow ID/path and current attempt are verified before
+using a GitHub Actions check as positive evidence.
+
+A trusted push result can establish `push_head_only` coverage when the complete
+current catalogue has no PR-run obligation for that workflow. This absence is
+an observed run state, not proof of a workflow's trigger configuration; push
+does not establish target integration. Third-party checks and commit statuses
+retain their exact revision/context/App association as `provider_head_only`;
+the reader does not invent Actions metadata for them. Manual or untrusted
+Actions success cannot replace a required check. Explicit operator extra
+requirements, unrelated failures/pending checks, and the existing trusted
+`workflow_run` job route remain enforced. Before green, live requirements and
+Actions evidence are read again; a new run or attempt invalidates the result.
+
+A narrower diagnostic exception applies to a historical failed PR job involving
+the current PR head on an older base of the same target branch. Its check, job
+and run must all identify the exact current head, newest selected run and current
+attempt; no newer/pending work or unresolved binding error may exist. Such a
+failure can inform a reviewed repair proposal against the **current** live
+target. The old base and `historical_pr_failure_only` scope are retained in the
+observation, episode fingerprint and task explanation. Head metadata does not
+prove which checkout the workflow tested or establish a head-only defect. Old
+target successes never satisfy green. The task and publication still bind the
+current target; a published head must pass fresh current-source CI. There is no
+automatic rebase, stale rerun or positive acceptance from this exception.
+
 For a repository whose PR workflows use path filters, an operator can opt into
 `policy.conditional_required_policy`, an exact repository-to-contract mapping.
 It cannot overlap `live_required_policy`. These are reviewed source contracts,
@@ -133,8 +167,9 @@ entries or pinned classifiers, even through a broader control-path allowance.
 The fingerprint includes the contract, complete changed-file identities,
 head/target and applicable leaves. It is persisted with a dispatched repair,
 checked again before publication, and freshly recomputed on the repaired head.
-Green observations repeat the scope read. API errors and exhausted read budgets
-use the existing bounded backoff, never static fallback. Reads across endpoints
+Green observations repeat the scope read. API errors use bounded backoff, never
+static fallback. Shared tick budget exhaustion stops before the next request and
+retains the unprocessed cursor for a fresh-budget tick. Reads across endpoints
 are not atomic; normal final head/target checks and publication CAS still apply.
 Empty configuration preserves the prior static and public live-policy behavior.
 
@@ -155,6 +190,12 @@ atomic two-branch transaction. A changed head/target stops that candidate.
 Read failures use persisted exponential backoff without spending repair rounds.
 An uncertain write is reconciled rather than replayed. Known pre-publication
 rejections retire the completed worker instead of locking the global queue.
+Shared request/deadline exhaustion before admission is reported separately as
+`budget_exhausted`: it stops the tick without advancing past an unprocessed PR
+or adding per-repository backoff. It neither replenishes nor increases a budget.
+A configured tick must still have enough capacity to complete an observation.
+Durable active worker and mutation intents are preserved; a lost acknowledgement
+or exhausted readback after a write remains an uncertain write to reconcile.
 
 The implementation route is `north`; the explicit reviewer route in the example
 is `nvidia/nemotron-3.5-lightning:free`. Keep the reviewed route binding rather
