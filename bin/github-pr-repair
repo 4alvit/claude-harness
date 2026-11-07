@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Observe GitHub PR checks and drive isolated, revision-bound repair episodes."""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import selectors
+import signal
+import stat
+import subprocess
+import sys
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+from github_maintenance import GitHubClient, GitHubError
+from github_pr_repair import GitHubRepair, RepairStore, reconcile, validate_config
+from pr_repair_kubernetes import BrokerServer, KubernetesDispatch, atomic_json
+
+
+def redact_log(text):
+    """Best-effort secondary redaction; source CI must still mask its secrets."""
+    text = re.sub(r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b", "[REDACTED_GITHUB_TOKEN]", text)
+    text = re.sub(r"(?im)(\bauthorization\s*[:=]\s*)(?:bearer|basic|token)\s+[^\s,;]+", r"\1[REDACTED]", text)
+    text = re.sub(r"(?i)(https?://)[^\s/@:]+:[^\s/@]+@", r"\1[REDACTED]@", text)
+    return text
+
+
+class RepairGitHubClient(GitHubClient):
+    def job_log(self, repository, job_id):
+        """Read actual job output as untrusted evidence, within fixed byte/time caps."""
+        from github_maintenance import _repo
+        _repo(repository)
+        if type(job_id) is not int or job_id <= 0:
+            raise GitHubError("Invalid failed job identity")
+        if self.requests >= self.max_requests or time.time() >= self.deadline:
+            raise GitHubError("GitHub request budget exhausted")
+        self.requests += 1
+        end = time.monotonic() + min(30, self.deadline - time.time())
+        child = subprocess.Popen(["gh", "api", "--hostname", "github.com",
+            f"repos/{repository}/actions/jobs/{job_id}/logs"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+        selector = selectors.DefaultSelector()
+        raw = bytearray()
+        try:
+            os.set_blocking(child.stdout.fileno(), False)
+            selector.register(child.stdout, selectors.EVENT_READ)
+            while selector.get_map():
+                if time.monotonic() >= end:
+                    raise GitHubError("Job log read deadline")
+                for key, _ in selector.select(min(.2, max(0, end - time.monotonic()))):
+                    chunk = os.read(key.fd, 65536)
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                        break
+                    raw.extend(chunk)
+                    if len(raw) > 8 * 1024 * 1024:
+                        raise GitHubError("Job log exceeds evidence limit")
+            if child.wait(timeout=max(.01, end - time.monotonic())) != 0:
+                raise GitHubError("Job log unavailable")
+        finally:
+            if child.returncode is None:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                child.wait(timeout=4)
+            selector.close()
+            child.stdout.close()
+        # Keep a bounded diagnostic tail; it is not an exhaustive log assertion.
+        text = redact_log(bytes(raw[-96000:]).decode("utf-8", errors="replace"))
+        return ("[Earlier log bytes omitted]\n" if len(raw) > 96000 else "") + text
+
+
+def configuration(path):
+    # Kubernetes ConfigMap projection uses symlinks. Validate the opened file,
+    # not a separate path stat, and cap the read even if it grows concurrently.
+    with path.open("rb") as source:
+        metadata = os.fstat(source.fileno())
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > 2 * 1024 * 1024:
+            raise ValueError("Configuration must be a bounded regular file")
+        raw = source.read(2 * 1024 * 1024 + 1)
+    if len(raw) > 2 * 1024 * 1024:
+        raise ValueError("Configuration exceeds limit")
+    config = json.loads(raw)
+    if set(config) != {"policy", "runtime"}:
+        raise ValueError("Configuration needs exactly policy and runtime")
+    policy = validate_config(config["policy"])
+    runtime = config["runtime"]
+    required = {"namespace", "worker_image", "proxy_credentials_secret", "broker_url"}
+    if not isinstance(runtime, dict) or not required <= set(runtime) or set(runtime) - required - {"worker_node_selector", "worker_runtime_class"}:
+        raise ValueError("Invalid runtime configuration")
+    runtime_class = runtime.get("worker_runtime_class")
+    if runtime_class is not None and (not isinstance(runtime_class, str) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,62}", runtime_class)):
+        raise ValueError("Invalid worker runtime class")
+    for key in required:
+        if not isinstance(runtime[key], str) or not runtime[key]:
+            raise ValueError("Missing runtime value")
+    return policy, runtime
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--state-dir", type=Path, required=True)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("check-config")
+    commands.add_parser("once")
+    serve = commands.add_parser("serve")
+    serve.add_argument("--port", type=int, default=8080)
+    serve.add_argument("--interval", type=int, default=120)
+    args = parser.parse_args(argv)
+    os.umask(0o077)
+    policy, runtime = configuration(args.config)
+    if args.command == "check-config":
+        print(json.dumps({"valid": True, "apply": policy["apply"], "owners": policy["owners"]}))
+        return 0
+    if args.state_dir.is_symlink():
+        raise ValueError("State directory must not be a symlink")
+    args.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    token_file = os.environ.pop("GH_TOKEN_FILE", None)
+    if token_file:
+        path = Path(token_file)
+        if not path.is_file() or path.stat().st_size > 4096:
+            raise ValueError("Invalid GitHub credential file")
+        os.environ["GH_TOKEN"] = path.read_text().strip()
+    os.environ.pop("GH_DEBUG", None)
+    lock = os.open(args.state_dir / "controller.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    store = RepairStore(args.state_dir / "repair.sqlite3")
+    dispatch = KubernetesDispatch(args.state_dir, runtime)
+    stopped = threading.Event()
+    server = None
+    if args.command == "serve":
+        if not 60 <= args.interval <= 3600 or not 1024 <= args.port <= 65535:
+            raise ValueError("Invalid server limits")
+        server = BrokerServer(("0.0.0.0", args.port), dispatch.handler())
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        signal.signal(signal.SIGTERM, lambda *_: stopped.set())
+        signal.signal(signal.SIGINT, lambda *_: stopped.set())
+    try:
+        while not stopped.is_set():
+            try:
+                client = RepairGitHubClient(deadline=time.time() + 900, max_requests=policy["max_requests"])
+                result = reconcile(GitHubRepair(client, policy), store, dispatch, policy, now=time.time())
+                atomic_json(args.state_dir / "latest.json", result)
+                # The detailed private report remains on the controller volume.
+                print(json.dumps({"event": "reconciled", "at": time.time(), "apply": policy["apply"]}), flush=True)
+            except Exception as error:
+                atomic_json(args.state_dir / "latest-error.json", {"at": time.time(), "type": type(error).__name__})
+                print(json.dumps({"event": "reconciliation_failed", "type": type(error).__name__}), flush=True)
+                if args.command == "once":
+                    raise
+            if args.command == "once":
+                return 0
+            stopped.wait(args.interval)
+    finally:
+        if server:
+            server.shutdown()
+            server.server_close()
+            thread.join(35)
+        store.close()
+        os.close(lock)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
