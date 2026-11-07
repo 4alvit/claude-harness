@@ -18,7 +18,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
-from github_maintenance import GitHubClient, GitHubError
+from github_maintenance import GitHubClient, GitHubError, GitHubBudgetError
 from github_pr_repair import GitHubRepair, RepairStore, reconcile, validate_config
 from pr_repair_kubernetes import BrokerServer, KubernetesDispatch, atomic_json, validate_image_pull_secrets
 
@@ -39,7 +39,7 @@ class RepairGitHubClient(GitHubClient):
         if type(job_id) is not int or job_id <= 0:
             raise GitHubError("Invalid failed job identity")
         if self.requests >= self.max_requests or time.time() >= self.deadline:
-            raise GitHubError("GitHub request budget exhausted")
+            raise GitHubBudgetError("GitHub request budget exhausted")
         self.requests += 1
         end = time.monotonic() + min(30, self.deadline - time.time())
         child = subprocess.Popen(["gh", "api", "--hostname", "github.com",
