@@ -61,6 +61,15 @@ class Client:
         self.responses[f'repos/{REPO}/actions/runs?event=workflow_run&per_page=100'] = {'workflow_runs': []}
         self.responses[f'repos/{REPO}/actions/jobs/200'] = {'id': 200, 'run_id': 100, 'run_attempt': 1, 'head_sha': HEAD, 'status': 'completed', 'conclusion': 'failure', 'name': 'unit', 'html_url': f'https://github.com/{REPO}/actions/runs/100/job/200'}
         self.responses[f'repos/{REPO}/actions/runs/100'] = {'id': 100, 'run_attempt': 1, 'head_sha': HEAD, 'status': 'completed', 'conclusion': 'failure', 'path': '.github/workflows/ci.yml', 'event': 'pull_request'}
+        # Complete provider evidence for the live-policy Actions guard. Static
+        # policy fixtures retain their existing read path.
+        self.responses[f'repos/{REPO}/actions/runs/100'].update(
+            workflow_id=77, repository={'full_name': REPO}, head_repository={'full_name': REPO},
+            pull_requests=[{'number': 1, 'head': {'sha': HEAD}, 'base': {'sha': TARGET, 'ref': 'main'}}])
+        self.responses[f'repos/{REPO}/actions/jobs/200']['check_run_url'] = f'https://api.github.com/repos/{REPO}/check-runs/9'
+        self.responses[f'repos/{REPO}/actions/workflows/77'] = {'id': 77, 'path': '.github/workflows/ci.yml', 'state': 'active'}
+        self.page_responses[f'repos/{REPO}/actions/runs?event=pull_request&head_sha={HEAD}'] = [copy.deepcopy(self.responses[f'repos/{REPO}/actions/runs/100'])]
+        self.page_responses[f'repos/{REPO}/actions/runs?event=push&head_sha={HEAD}&branch=fix%2Ftest'] = []
 
     def request(self, endpoint, method='GET', body=None):
         self.calls.append((endpoint, method, copy.deepcopy(body)))
@@ -305,6 +314,9 @@ class LivePolicyIntegrationTests(unittest.TestCase):
 
     def successful_checks(self):
         self.client.page_responses[f'repos/{REPO}/commits/{HEAD}/check-runs?filter=latest'] = [check('success')]
+        self.client.responses[f'repos/{REPO}/actions/jobs/200']['conclusion'] = 'success'
+        self.client.responses[f'repos/{REPO}/actions/runs/100']['conclusion'] = 'success'
+        self.client.page_responses[f'repos/{REPO}/actions/runs?event=pull_request&head_sha={HEAD}'][0]['conclusion'] = 'success'
 
     def test_new_live_requirement_missing_cannot_report_green(self):
         self.successful_checks()
