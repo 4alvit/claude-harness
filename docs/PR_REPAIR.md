@@ -1,0 +1,168 @@
+# Bounded pull-request repair
+
+The repair service separates trusted GitHub observation/publication from code
+execution. One deterministic controller keeps the queue and mutation journal;
+at most one worker Job runs at a time. A worker can propose a patch and report
+checks, but cannot publish, approve, merge, or grant itself another attempt.
+
+This is a separate service from ARC CI runners and the shared FCC provider
+gateway. Installing a manifest does not qualify the Linux worker or activate
+automatic repair. The checked-in deployment has zero replicas and `apply:false`.
+
+## Trust and state
+
+The controller runs as UID/GID 1000 and holds the GitHub token at
+`/var/run/credentials/github-token`, selected by `GH_TOKEN_FILE`. Its private
+`/var/lib/harness-pr-repair` PVC contains SQLite state and publication intent.
+Only the controller mounts this PVC and the GitHub Secret. Do not put tokens in
+ConfigMaps, images, repository remotes, prompts, patches, logs, or task inputs.
+The nonroot init container creates private UID-owned `controller/` and `home/`
+children inside the fsGroup-writable volume. The controller mounts only that
+child through `subPath`; it does not try to chmod a root-owned volume mount.
+Existing links, files and differently owned state directories fail preparation.
+
+Each worker receives an ephemeral token for its exact task. The broker provides
+that task's immutable source/input and accepts its bounded result. Workers have
+no GitHub credentials, signing keys, controller state, host directories, or
+Kubernetes service-account token. Untrusted repository hooks and commands never
+run in the controller. Workers use an isolated extracted source tree from the
+exact trusted archive. They do not modify a user's primary checkout or create
+linked worktrees.
+
+The FCC proxy runs in a separate native sidecar in the worker Pod. Only this
+sidecar receives the provider Secret. The regular worker uses the reviewed
+loopback Harness launcher and admission protocol. Pointing inherited
+`ANTHROPIC_BASE_URL` at a shared FCC service is not a substitute: the launcher
+scrubs inherited provider configuration and checks the Harness routing contract.
+The Pod shares network reachability, but not process namespaces or secret mounts.
+A task token permits its job exchange; it is not a GitHub publication credential.
+
+The controller Service exposes port 8080 internally. `GET /healthz` reports
+process health; it does not certify model availability, successful repair or
+GitHub acceptance. The controller command is:
+
+```text
+python3 /opt/harness/bin/github-pr-repair --config /etc/harness-pr-repair/config.json --state-dir /var/lib/harness-pr-repair serve --port 8080
+```
+
+## Scope and admission
+
+Keep the live owner/repository allowlist in operator configuration. The example
+uses public placeholder names and is not the fleet inventory. A repository
+needs explicit trusted workflow paths and check commands before dispatch.
+Do not derive executable commands from failure logs, PR descriptions or model
+prose. Archived repositories are excluded. Preserve explicit no-write scopes
+and active-owner holds in private operator configuration before activation.
+Removing a hold requires a new owner handoff.
+
+Retain the repository, PR number, base/head commits and failed run/job/attempt
+identities with each task. Recheck the head before publication and each later
+mutation. Persist intent before writes; reconcile ambiguous acknowledgements
+instead of repeating them. The same failure/head must not trigger an unbounded
+loop. Attempt count, elapsed budget, backoff and terminal ownership/permission
+failures remain explicit. A source change or independent review is evidence;
+a model's success claim alone is not acceptance.
+
+The implementation route is `north`; the explicit reviewer route in the example
+is `nvidia/nemotron-3.5-lightning:free`. Keep the reviewed route binding rather
+than relying on a mutable alias. A worker has at most three rounds within one
+30–3600-second budget; up to sixteen trusted checks each have a 1–600-second
+limit, clipped to that remaining budget. Per-repository and wildcard
+`held_head_refs` patterns supplement explicit repository/PR `holds`.
+
+Archive admission checks each declared size before advancing past that TAR
+header, then validates the complete internal symlink graph before writing
+payloads. Escaping or cyclic links are rejected. Broker transfers reject
+redirects and unexpected framing; after connection, an absolute watchdog closes
+the actual socket even if a response keeps trickling bytes. DNS remains an OS
+operation bounded externally by the Job, not a claim of preemptible resolution.
+
+## Deployment template
+
+`deployments/pr-repair/` is a namespaced Kustomize bundle. Its `.yaml` files use
+JSON-compatible YAML so the offline security tests need only the standard
+library. It creates the namespace, controller ServiceAccount/Role/RoleBinding,
+private RWO PVC, internal Service, disabled Deployment and network policies.
+It does not create GitHub/provider Secrets or a worker Job. The controller's
+reviewed renderer creates worker Jobs only after admission.
+
+The configuration has separate `policy` and `runtime` objects. The first
+contains scope, trusted checks/workflows, publisher identity and attempt policy;
+the second binds the namespace, broker URL, digest-pinned worker image,
+provider Secret name and worker node selector. Publishing is restricted to the
+verified `4alvit` account; validate that authenticated identity before activation.
+
+The namespace enforces Kubernetes Restricted Pod Security. Controller and
+workers use nonroot UID 1000, read-only image filesystems, no privilege
+escalation, RuntimeDefault seccomp and dropped capabilities. The controller is
+the only Pod with an API token. Its Role permits only namespaced Job
+get/list/create/delete; it cannot read Pods, logs or Secrets, or write
+ConfigMaps, Roles or Deployments. Keep the namespace dedicated to this service.
+
+NetworkPolicy denies all traffic by default. Workers can reach the controller
+broker, cluster DNS and public IPv4 HTTPS for explicitly admitted inference and
+dependency traffic. Private, loopback, link-local and reserved IPv4 ranges are
+excluded from this general HTTPS rule. IPv6 is not enabled by the example.
+These policies constrain Pods, not individual containers, and do not provide
+domain-level filtering. The controller also requires the exact Kubernetes API
+endpoint. `192.0.2.1/32` in its policy is a non-operational documentation
+sentinel: replace it with the verified endpoint in the deployment overlay.
+Validate the CNI's actual Service/DNAT policy behavior before activation.
+
+The template's controller requests 100m CPU/128Mi and limits 500m/512Mi, with
+bounded temporary storage and a 1Gi state PVC. These are initial proposals,
+not measured spare capacity or a promise that arbitrary repository checks fit.
+The PVC is a pilot ceiling, not an unlimited archive store. Admission needs
+sufficient free space for the bounded source/result payload and explicit
+retention of completed evidence; ambiguous or active tasks must not be deleted
+to make space. Disk pressure must hold admission rather than renew a failed
+episode or erase its mutation journal.
+The worker renderer must declare both worker and sidecar requests/limits and
+retain global concurrency one. Do not admit another worker by increasing ARC
+capacity, evicting unrelated workloads or sharing the controller PVC.
+
+Placement requires the operator-selected `harness-pr-repair-enabled=true` node
+label. Review current node capacity and exclusions before applying that label;
+the template makes no assumption that any existing node is available. Keep
+automatic worker retries disabled at the Kubernetes Job layer: application
+state owns retry decisions and uncertain execution must remain visible.
+An optional `runtime.worker_runtime_class` pins a separately qualified sandbox
+runtime by its exact RuntimeClass name. Omitting it uses the cluster default;
+the template does not infer sandbox isolation from a runtime's name.
+
+## Review and activation
+
+Before deployment review, replace placeholder image digests with built,
+qualified immutable images, configure exact owner/repository/check/workflow
+scope and `holds`, choose storage and admitted placement, and set the API
+endpoint policy. Use separate least-privilege GitHub and provider Secrets; only
+the provider sidecar references the latter. Never copy the host's HOME or
+credential store into either image.
+
+The full FCC installation is currently reviewed on Apple Silicon macOS. Linux
+synthetic fixtures do not establish a working Linux FCC worker. Its image must
+verify the pinned Python 3.14.7, FCC source fingerprint, Claude CLI and loopback
+launch contract, then run a bounded real qualification before live repair is
+enabled. See the image's own build instructions and
+[installation](INSTALLATION.md#supported-and-reviewed-fcc-environment).
+
+Run the offline checks and inspect the rendered manifest without contacting a
+cluster:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_pr_repair_deployment.py -v
+python3 bin/github-pr-repair --config deployments/pr-repair/config.example.json --state-dir /var/lib/harness-pr-repair check-config
+kubectl kustomize deployments/pr-repair
+```
+
+`check-config` exits before creating state, reading credentials or contacting
+GitHub/Kubernetes. The default example remains disabled after this check.
+
+After review, activate a single controller with `apply:false` first and inspect
+its observation/hold decisions. Enabling publication and one worker is a
+separate, reviewed configuration change after the runtime and exact repository
+scope pass. A rollout uses `Recreate`, avoiding concurrent old/new consumers.
+Do not delete the state PVC to clear a stuck task: stop admission, preserve
+intent/evidence and reconcile the owned Job and remote head first. Scaling to
+zero pauses the controller but does not itself prove an already-running worker
+has stopped. Shutdown and cleanup must preserve that distinction.

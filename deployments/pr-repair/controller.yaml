@@ -1,0 +1,218 @@
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "harness-pr-repair",
+    "namespace": "harness-pr-repair"
+  },
+  "spec": {
+    "replicas": 0,
+    "strategy": {
+      "type": "Recreate"
+    },
+    "revisionHistoryLimit": 2,
+    "selector": {
+      "matchLabels": {
+        "app.kubernetes.io/name": "harness-pr-repair"
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app.kubernetes.io/name": "harness-pr-repair"
+        }
+      },
+      "spec": {
+        "serviceAccountName": "harness-pr-repair",
+        "automountServiceAccountToken": true,
+        "enableServiceLinks": false,
+        "terminationGracePeriodSeconds": 60,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "runAsUser": 1000,
+          "runAsGroup": 1000,
+          "fsGroup": 1000,
+          "fsGroupChangePolicy": "OnRootMismatch",
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "containers": [
+          {
+            "name": "controller",
+            "image": "ghcr.io/example/harness-pr-repair@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "imagePullPolicy": "IfNotPresent",
+            "command": [
+              "python3",
+              "/opt/harness/bin/github-pr-repair"
+            ],
+            "args": [
+              "--config",
+              "/etc/harness-pr-repair/config.json",
+              "--state-dir",
+              "/var/lib/harness-pr-repair",
+              "serve",
+              "--port",
+              "8080"
+            ],
+            "env": [
+              {
+                "name": "GH_TOKEN_FILE",
+                "value": "/var/run/credentials/github-token"
+              },
+              {
+                "name": "HOME",
+                "value": "/var/lib/harness-pr-repair/home"
+              },
+              {
+                "name": "PYTHONDONTWRITEBYTECODE",
+                "value": "1"
+              }
+            ],
+            "ports": [
+              {
+                "name": "broker",
+                "containerPort": 8080
+              }
+            ],
+            "readinessProbe": {
+              "httpGet": {
+                "path": "/healthz",
+                "port": "broker"
+              },
+              "periodSeconds": 10,
+              "timeoutSeconds": 2
+            },
+            "livenessProbe": {
+              "httpGet": {
+                "path": "/healthz",
+                "port": "broker"
+              },
+              "initialDelaySeconds": 30,
+              "periodSeconds": 30,
+              "timeoutSeconds": 2,
+              "failureThreshold": 3
+            },
+            "resources": {
+              "requests": {
+                "cpu": "100m",
+                "memory": "128Mi",
+                "ephemeral-storage": "128Mi"
+              },
+              "limits": {
+                "cpu": "500m",
+                "memory": "512Mi",
+                "ephemeral-storage": "512Mi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "readOnlyRootFilesystem": true,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "config",
+                "mountPath": "/etc/harness-pr-repair",
+                "readOnly": true
+              },
+              {
+                "name": "state",
+                "mountPath": "/var/lib/harness-pr-repair",
+                "subPath": "controller"
+              },
+              {
+                "name": "github-token",
+                "mountPath": "/var/run/credentials",
+                "readOnly": true
+              },
+              {
+                "name": "tmp",
+                "mountPath": "/tmp"
+              }
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "config",
+            "configMap": {
+              "name": "harness-pr-repair-config",
+              "defaultMode": 292
+            }
+          },
+          {
+            "name": "state",
+            "persistentVolumeClaim": {
+              "claimName": "harness-pr-repair-state"
+            }
+          },
+          {
+            "name": "github-token",
+            "secret": {
+              "secretName": "harness-pr-repair-github",
+              "defaultMode": 288,
+              "items": [
+                {
+                  "key": "token",
+                  "path": "github-token"
+                }
+              ]
+            }
+          },
+          {
+            "name": "tmp",
+            "emptyDir": {
+              "sizeLimit": "128Mi"
+            }
+          }
+        ],
+        "nodeSelector": {
+          "harness-pr-repair-enabled": "true"
+        },
+        "initContainers": [
+          {
+            "name": "prepare-state",
+            "image": "ghcr.io/example/harness-pr-repair@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "imagePullPolicy": "IfNotPresent",
+            "command": [
+              "python3",
+              "/opt/harness/deployments/pr-repair/prepare-state.py",
+              "--root",
+              "/state-volume"
+            ],
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "readOnlyRootFilesystem": true,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            },
+            "resources": {
+              "requests": {
+                "cpu": "10m",
+                "memory": "16Mi"
+              },
+              "limits": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "state",
+                "mountPath": "/state-volume"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

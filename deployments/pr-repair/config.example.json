@@ -1,0 +1,58 @@
+{
+  "policy": {
+    "owners": [
+      "example"
+    ],
+    "repositories": [
+      "example/project"
+    ],
+    "checks": {
+      "example/project": [
+        {
+          "id": "unit",
+          "argv": [
+            "python3",
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "tests"
+          ],
+          "timeout_seconds": 300
+        }
+      ]
+    },
+    "trusted_workflows": {
+      "example/project": [
+        ".github/workflows/tests.yml"
+      ]
+    },
+    "model": "north",
+    "max_rounds": 3,
+    "timeout_seconds": 1800,
+    "backoff_seconds": 120,
+    "max_requests": 1000,
+    "max_prs_per_tick": 10,
+    "apply": false,
+    "publisher_login": "4alvit",
+    "holds": {
+      "example/manually-owned": "Active owner holds publication until explicit handoff"
+    },
+    "review_model": "nvidia/nemotron-3.5-lightning:free",
+    "held_head_refs": {
+      "*": [
+        "hold/*",
+        "wip/*"
+      ]
+    }
+  },
+  "runtime": {
+    "namespace": "harness-pr-repair",
+    "broker_url": "http://harness-pr-repair:8080",
+    "worker_image": "ghcr.io/example/harness-pr-repair@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "proxy_credentials_secret": "harness-pr-repair-provider",
+    "worker_node_selector": {
+      "harness-pr-repair-enabled": "true"
+    }
+  }
+}
