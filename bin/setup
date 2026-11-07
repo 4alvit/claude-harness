@@ -141,7 +141,7 @@ def main():
     parser.add_argument('--backend', choices=('fcc', 'claude-native'), help='default: saved installation, otherwise fcc')
     parser.add_argument('--auth', choices=('subscription', 'api'), help='native authentication mode; default subscription')
     parser.add_argument('--profile', action='append', choices=tuple(PROFILE_CONFIGS),
-                        help='configure an optional profile; repeatable (native default: workspace; FCC default excludes mobile, browsentic, acestream-study and research-public)')
+                        help='configure an optional profile; repeatable (native default: workspace; FCC default excludes mobile, browsentic, acestream-study, research-public and kronos profiles)')
     args = parser.parse_args()
     settings = execution_backend.resolve_settings(ROOT, backend=args.backend, auth=args.auth)
     native = settings['backend'] == 'claude-native'

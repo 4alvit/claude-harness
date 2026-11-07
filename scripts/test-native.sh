@@ -7,7 +7,7 @@ export PYTHONPATH="$task_root/tests/offline_network:$task_root/tests:$task_root/
 cd "$task_root"
 exec "$task_python" -m unittest "$@" \
   test_native_install test_native_runner test_native_coordinator test_native_coordinator_runtime \
-  test_native_catalog test_native_recovery test_worker_config test_artifact_runtime \
+  test_native_catalog test_native_recovery test_worker_config test_kronos_profile test_artifact_runtime \
   test_coordinator_maintenance test_coordinator_legacy_result test_runtime_identity test_mcp_client \
   test_github_pr_repair test_pr_repair_requirements test_pr_repair_conditional test_pr_repair_actions test_pr_repair_worker test_pr_repair_preflight test_pr_repair_integration test_pr_repair_transport test_pr_repair_kubernetes test_pr_repair_cli test_pr_repair_deployment \
   test_repository_research test_learning_review test_skills test_coordinator_campaigns \
