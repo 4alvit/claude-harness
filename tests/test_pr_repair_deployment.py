@@ -216,6 +216,40 @@ class DeploymentTests(unittest.TestCase):
         for allowed in ("!deployments/", "!deployments/pr-repair/", "!" + relative):
             self.assertIn(allowed, ignored)
 
+    def test_runtime_requirements_are_only_the_reviewed_fcc_archive(self):
+        trusted = [line.strip() for line in (ROOT / "requirements-test.txt").read_text().splitlines()
+                   if line.startswith("free-claude-code @ ")]
+        self.assertEqual(len(trusted), 1)
+        self.assertRegex(trusted[0],
+            r"^free-claude-code @ https://github\.com/Alishahryar1/free-claude-code/archive/"
+            r"[0-9a-f]{40}\.zip#sha256=[0-9a-f]{64}$")
+        runtime = [line.strip() for line in
+                   (ROOT / "containers/pr-repair/requirements-runtime.txt").read_text().splitlines()
+                   if line.strip() and not line.lstrip().startswith("#")]
+        # Exact equality also rejects test extras, nested requirement files,
+        # unpinned replacements and install flags that bypass dependency checks.
+        self.assertEqual(runtime, trusted)
+
+    def test_image_installs_runtime_manifest_with_dependencies_and_bytecode(self):
+        dockerfile = (ROOT / "containers/pr-repair/Dockerfile").read_text().splitlines()
+        self.assertIn("COPY containers/pr-repair/requirements-runtime.txt /opt/harness/requirements-runtime.txt",
+                      dockerfile)
+        installs = [line for line in dockerfile if "/opt/runtime/bin/pip install" in line]
+        self.assertEqual(installs, ["RUN python3 -m venv /opt/runtime && "
+            "SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0 /opt/runtime/bin/pip install "
+            "--no-cache-dir -r requirements-runtime.txt"])
+        self.assertFalse(any(name in line for line in dockerfile
+                             for name in ("requirements-test.txt", "requirements-tokenizers.txt", "--no-deps", "--no-compile")))
+        smoke = "RUN /opt/runtime/bin/python /opt/harness/containers/pr-repair/runtime-check.py"
+        self.assertLess(dockerfile.index("USER 1000:1000"), dockerfile.index(smoke))
+
+    def test_image_context_admits_runtime_manifest_but_not_test_requirements(self):
+        ignored = (ROOT / "containers/pr-repair/Dockerfile.dockerignore").read_text().splitlines()
+        self.assertEqual(ignored[0], "**")
+        self.assertIn("!containers/pr-repair/requirements-runtime.txt", ignored)
+        self.assertNotIn("!requirements-test.txt", ignored)
+        self.assertNotIn("!requirements-tokenizers.txt", ignored)
+
 
 if __name__ == "__main__":
     unittest.main()
