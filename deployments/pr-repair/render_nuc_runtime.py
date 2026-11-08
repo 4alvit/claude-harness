@@ -121,7 +121,7 @@ def rule_cel(rule):
     if op == "pattern":
         return f"{present} && {p}.matches({canonical(value)})"
     if op == "task":
-        return f"{present} && {p} == object.metadata.labels['task-id']"
+        return f"has(object.metadata.labels) && 'task-id' in object.metadata.labels && {present} && {p} == object.metadata.labels['task-id']"
     if op == "tolerations":
         return (f"!{present} || (size({p}) == 2 && {p}.all(t, t.key in ['node.kubernetes.io/not-ready','node.kubernetes.io/unreachable'] && "
                 "t.operator == 'Exists' && (!has(t.value) || t.value == '') && t.effect == 'NoExecute' && t.tolerationSeconds == 300) && "
@@ -290,10 +290,11 @@ def render(image, source=SOURCE, qualification=None, contract_sha256=None):
     validate_inputs(image, source, qualification, contract_sha256)
     all_profiles = profiles(image, qualification)
     expr = " || ".join("(" + " && ".join("(" + rule_cel(r) + ")" for r in rules) + ")" for rules in all_profiles)
+    expr = "has(object.metadata.labels) && (" + expr + ")"
     match = f"({identity_expr('object')}) || (oldObject != null && ({identity_expr('oldObject')}))"
     validations = [
-        ("Only the exact Harness namespace and worker identity are admitted", f"request.namespace == '{NAMESPACE}' && object.metadata.namespace == '{NAMESPACE}' && has(object.metadata.labels) && object.metadata.labels['app.kubernetes.io/name'] == '{APP}' && object.metadata.labels['task-id'].matches('^[0-9a-f]{{32}}$')"),
-        ("Runtime overrides and foreign network identities are forbidden", "(!has(object.metadata.annotations) || size(object.metadata.annotations) == 0) && object.metadata.labels['private-runners.github.io/serial-domain'] == 'nuc-kvm' && object.metadata.labels.all(k, k in ['app.kubernetes.io/name','task-id','harness-qualification','private-runners.github.io/serial-domain','batch.kubernetes.io/controller-uid','batch.kubernetes.io/job-name','controller-uid','job-name'])"),
+        ("Only the exact Harness namespace and worker identity are admitted", f"request.namespace == '{NAMESPACE}' && object.metadata.namespace == '{NAMESPACE}' && has(object.metadata.labels) && 'app.kubernetes.io/name' in object.metadata.labels && 'task-id' in object.metadata.labels && object.metadata.labels['app.kubernetes.io/name'] == '{APP}' && object.metadata.labels['task-id'].matches('^[0-9a-f]{{32}}$')"),
+        ("Runtime overrides and foreign network identities are forbidden", "(!has(object.metadata.annotations) || size(object.metadata.annotations) == 0) && has(object.metadata.labels) && 'private-runners.github.io/serial-domain' in object.metadata.labels && object.metadata.labels['private-runners.github.io/serial-domain'] == 'nuc-kvm' && object.metadata.labels.all(k, k in ['app.kubernetes.io/name','task-id','harness-qualification','private-runners.github.io/serial-domain','batch.kubernetes.io/controller-uid','batch.kubernetes.io/job-name','controller-uid','job-name'])"),
         ("Scheduling may not be bypassed", "request.operation != 'CREATE' || !has(object.spec.nodeName) || object.spec.nodeName == ''"),
         ("Only exact reviewed worker, initializer, proxy and qualification shapes are admitted", expr),
     ]
@@ -306,7 +307,7 @@ def render(image, source=SOURCE, qualification=None, contract_sha256=None):
         fixture = base64.b64decode(qualification["binaryData"]["fixture.tar.gz"], validate=True)
         # Admission CEL receives binaryData through the unstructured JSON representation.
         literal = canonical(base64.b64encode(fixture).decode("ascii"))
-        cm_expr = f"object.metadata.namespace == '{NAMESPACE}' && object.metadata.name == '{name}' && has(object.immutable) && object.immutable && has(object.data) && object.data == {canonical(qualification['data'])} && has(object.binaryData) && size(object.binaryData) == 1 && dyn(object.binaryData)['fixture.tar.gz'] == {literal}"
+        cm_expr = f"object.metadata.namespace == '{NAMESPACE}' && object.metadata.name == '{name}' && has(object.immutable) && object.immutable && has(object.data) && object.data == {canonical(qualification['data'])} && has(object.binaryData) && size(object.binaryData) == 1 && 'fixture.tar.gz' in dyn(object.binaryData) && dyn(object.binaryData)['fixture.tar.gz'] == {literal}"
         objects += [policy(RUNTIME + "-qualification", ["configmaps"], [("Only the reviewed immutable qualification bytes are allowed", cm_expr)], cm_match), binding(RUNTIME + "-qualification")]
     objects.append({"apiVersion": "node.k8s.io/v1", "kind": "RuntimeClass", "metadata": {"name": RUNTIME}, "handler": HANDLER,
                     "scheduling": {"nodeSelector": {"kubernetes.io/hostname": "nuc", "kubernetes.io/arch": "amd64"}},

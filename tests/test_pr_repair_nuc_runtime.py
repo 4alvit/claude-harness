@@ -174,6 +174,25 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(guard["spec"]["failurePolicy"], "Fail")
         self.assertEqual(r.render(IMAGE)["items"][1]["spec"]["validationActions"], ["Deny"])
 
+    def test_missing_empty_or_wrong_identity_labels_are_rejected(self):
+        self.reject(lambda p: p["metadata"].pop("labels"))
+        self.reject(lambda p: p["metadata"].update(labels={}))
+        for key in ("app.kubernetes.io/name", "task-id", r.SERIAL_LABEL):
+            with self.subTest(key=key):
+                self.reject(lambda p, key=key: p["metadata"]["labels"].pop(key))
+                self.reject(lambda p, key=key: p["metadata"]["labels"].update({key: ""}))
+                self.reject(lambda p, key=key: p["metadata"]["labels"].update({key: "foreign"}))
+
+    def test_independent_cel_validations_guard_metadata_maps_and_keys(self):
+        validations = r.render(IMAGE)["items"][0]["spec"]["validations"]
+        identity, overrides, _, shape = [v["expression"] for v in validations]
+        self.assertIn("has(object.metadata.labels) && 'app.kubernetes.io/name' in object.metadata.labels && 'task-id' in object.metadata.labels && object.metadata.labels['app.kubernetes.io/name']", identity)
+        self.assertIn("has(object.metadata.labels) && 'private-runners.github.io/serial-domain' in object.metadata.labels && object.metadata.labels['private-runners.github.io/serial-domain']", overrides)
+        self.assertTrue(shape.startswith("has(object.metadata.labels) && ("))
+        task_rule = r.rule_cel((("spec", "containers", 0, "args", 3), "task", None))
+        self.assertTrue(task_rule.startswith("has(object.metadata.labels) && 'task-id' in object.metadata.labels && "))
+        self.assertTrue(task_rule.endswith("object.spec.containers[0].args[3] == object.metadata.labels['task-id']"))
+
     def test_extra_container_init_or_ephemeral_is_rejected(self):
         self.reject(lambda p: p["spec"]["containers"].append(copy.deepcopy(p["spec"]["containers"][0])))
         self.reject(lambda p: p["spec"]["initContainers"].append(copy.deepcopy(p["spec"]["initContainers"][0])))
@@ -342,7 +361,7 @@ class QualificationTests(unittest.TestCase):
         expression = r.render(IMAGE, qualification=self.cm, contract_sha256=r.CONTRACT_SHA)["items"][2]["spec"]["validations"][0]["expression"]
         expected = (f"object.metadata.namespace == '{r.NAMESPACE}' && object.metadata.name == '{self.cm['metadata']['name']}'"
                     f" && has(object.immutable) && object.immutable && has(object.data) && object.data == {r.canonical(self.cm['data'])}"
-                    f" && has(object.binaryData) && size(object.binaryData) == 1 && dyn(object.binaryData)['fixture.tar.gz'] == {r.canonical(self.cm['binaryData']['fixture.tar.gz'])}")
+                    f" && has(object.binaryData) && size(object.binaryData) == 1 && 'fixture.tar.gz' in dyn(object.binaryData) && dyn(object.binaryData)['fixture.tar.gz'] == {r.canonical(self.cm['binaryData']['fixture.tar.gz'])}")
         self.assertEqual(expression, expected)
         self.assertNotIn(" == b'", expression)
 
@@ -362,6 +381,18 @@ class QualificationTests(unittest.TestCase):
             changed["binaryData"] = value
             with self.subTest(value=value), self.assertRaises(ValueError):
                 r.render(IMAGE, qualification=changed, contract_sha256=r.CONTRACT_SHA)
+
+    def test_qualification_key_membership_and_synthetic_labels_are_required(self):
+        expression = r.render(IMAGE, qualification=self.cm, contract_sha256=r.CONTRACT_SHA)["items"][2]["spec"]["validations"][0]["expression"]
+        self.assertIn("has(object.binaryData) && size(object.binaryData) == 1 && 'fixture.tar.gz' in dyn(object.binaryData) && dyn(object.binaryData)['fixture.tar.gz']", expression)
+        for key in (None, "task-id", "harness-qualification", r.SERIAL_LABEL):
+            pod = r.templates(IMAGE, self.cm)[1]
+            if key is None:
+                pod["metadata"].pop("labels")
+            else:
+                pod["metadata"]["labels"].pop(key)
+            with self.subTest(key=key):
+                self.assertFalse(r.accepts(pod, IMAGE, self.cm))
 
     def test_synthetic_empty_args_can_be_omitted_after_api_defaulting(self):
         pod = r.templates(IMAGE, self.cm)[1]
