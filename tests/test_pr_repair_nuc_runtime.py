@@ -335,8 +335,33 @@ class QualificationTests(unittest.TestCase):
         self.assertFalse(r.accepts(pod, IMAGE))
         self.assertEqual(len(objects), 5)
         self.assertEqual(objects[2]["spec"]["failurePolicy"], "Fail")
-        self.assertIn("object.binaryData['fixture.tar.gz'] == b'", objects[2]["spec"]["validations"][0]["expression"])
+        self.assertIn("dyn(object.binaryData)['fixture.tar.gz'] == " + r.canonical(self.cm["binaryData"]["fixture.tar.gz"]), objects[2]["spec"]["validations"][0]["expression"])
         self.assertNotIn("HARNESS_TASK_TOKEN", json.dumps(pod))
+
+    def test_binary_data_cel_binds_exact_dynamic_base64_and_other_checks(self):
+        expression = r.render(IMAGE, qualification=self.cm, contract_sha256=r.CONTRACT_SHA)["items"][2]["spec"]["validations"][0]["expression"]
+        expected = (f"object.metadata.namespace == '{r.NAMESPACE}' && object.metadata.name == '{self.cm['metadata']['name']}'"
+                    f" && has(object.immutable) && object.immutable && has(object.data) && object.data == {r.canonical(self.cm['data'])}"
+                    f" && has(object.binaryData) && size(object.binaryData) == 1 && dyn(object.binaryData)['fixture.tar.gz'] == {r.canonical(self.cm['binaryData']['fixture.tar.gz'])}")
+        self.assertEqual(expression, expected)
+        self.assertNotIn(" == b'", expression)
+
+    def test_binary_data_literal_uses_canonical_encoding_of_validated_bytes(self):
+        # Different base64 padding bits decode to the same byte; the API's
+        # JSON representation always re-encodes it canonically.
+        self.cm["binaryData"]["fixture.tar.gz"] = "/x=="
+        with mock.patch.object(r, "FIXTURE_SHA", hashlib.sha256(b"\xff").hexdigest()):
+            expression = r.render(IMAGE, qualification=self.cm, contract_sha256=r.CONTRACT_SHA)["items"][2]["spec"]["validations"][0]["expression"]
+        self.assertTrue(expression.endswith('dyn(object.binaryData)[\'fixture.tar.gz\'] == "/w=="'))
+        self.assertNotIn('/x==', expression)
+
+    def test_missing_extra_wrong_or_invalid_binary_fixture_is_rejected(self):
+        for value in ({}, {"other": self.cm["binaryData"]["fixture.tar.gz"]},
+                      {**self.cm["binaryData"], "extra": ""}, {"fixture.tar.gz": "not base64!"}):
+            changed = copy.deepcopy(self.cm)
+            changed["binaryData"] = value
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                r.render(IMAGE, qualification=changed, contract_sha256=r.CONTRACT_SHA)
 
     def test_synthetic_empty_args_can_be_omitted_after_api_defaulting(self):
         pod = r.templates(IMAGE, self.cm)[1]

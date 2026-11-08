@@ -304,8 +304,9 @@ def render(image, source=SOURCE, qualification=None, contract_sha256=None):
         cm_match = f"(object.metadata.namespace == '{NAMESPACE}' && object.metadata.name == '{name}') || (oldObject != null && oldObject.metadata.namespace == '{NAMESPACE}' && oldObject.metadata.name == '{name}')"
         import base64
         fixture = base64.b64decode(qualification["binaryData"]["fixture.tar.gz"], validate=True)
-        literal = "b'" + "".join("\\x%02x" % b for b in fixture) + "'"
-        cm_expr = f"object.metadata.namespace == '{NAMESPACE}' && object.metadata.name == '{name}' && has(object.immutable) && object.immutable && has(object.data) && object.data == {canonical(qualification['data'])} && has(object.binaryData) && size(object.binaryData) == 1 && object.binaryData['fixture.tar.gz'] == {literal}"
+        # Admission CEL receives binaryData through the unstructured JSON representation.
+        literal = canonical(base64.b64encode(fixture).decode("ascii"))
+        cm_expr = f"object.metadata.namespace == '{NAMESPACE}' && object.metadata.name == '{name}' && has(object.immutable) && object.immutable && has(object.data) && object.data == {canonical(qualification['data'])} && has(object.binaryData) && size(object.binaryData) == 1 && dyn(object.binaryData)['fixture.tar.gz'] == {literal}"
         objects += [policy(RUNTIME + "-qualification", ["configmaps"], [("Only the reviewed immutable qualification bytes are allowed", cm_expr)], cm_match), binding(RUNTIME + "-qualification")]
     objects.append({"apiVersion": "node.k8s.io/v1", "kind": "RuntimeClass", "metadata": {"name": RUNTIME}, "handler": HANDLER,
                     "scheduling": {"nodeSelector": {"kubernetes.io/hostname": "nuc", "kubernetes.io/arch": "amd64"}},
