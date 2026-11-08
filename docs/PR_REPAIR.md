@@ -205,7 +205,11 @@ limit, clipped to that remaining budget. Per-repository and wildcard
 `held_head_refs` patterns supplement explicit repository/PR `holds`.
 The read-only reviewer uses `--review-candidate-sha256` to bind the CLI's
 structured output to the immutable candidate. Its fixed JSON Schema requires
-exactly `verdict`, `findings`, and `candidate_sha256`. The worker consumes the
+exactly `verdict`, `findings`, and `candidate_sha256`. An `approve` verdict requires
+`findings: []`; `request_changes` requires at least one concrete defect or reason
+the review is incomplete or blocked. Positive observations and verification
+summaries are not findings. Both the schema and worker parser enforce this
+relationship; inconsistent output cannot become approval. The worker consumes the
 terminal `structured_output`, never an approval extracted from prose or a
 Markdown block. A missing or invalid output, malformed worker report, or
 conflicting report blocks acceptance. Schema validation establishes the format

@@ -67,6 +67,10 @@ class StructuredReviewTests(unittest.TestCase):
         findings = schema['properties']['findings']
         self.assertEqual(findings['maxItems'], 32)
         self.assertEqual(findings['items'], {'type': 'string', 'minLength': 1, 'maxLength': 2048})
+        condition, = schema['allOf']
+        self.assertEqual(condition['if']['properties']['verdict'], {'const': 'approve'})
+        self.assertEqual(condition['then']['properties']['findings'], {'maxItems': 0})
+        self.assertEqual(condition['else']['properties']['findings'], {'minItems': 1})
 
     def test_invalid_digest_never_becomes_schema(self):
         for value in (None, False, 7, '', 'a' * 63, 'A' * 64, 'a' * 64 + '\n', 'x' * 64):
@@ -113,6 +117,25 @@ class StructuredReviewTests(unittest.TestCase):
             self.assertEqual(receipt['review_parse'], {'source': 'claude_result.structured_output',
                                                      'format': 'structured_output', 'stage': 'parsed'})
 
+    def test_verdict_and_findings_must_agree_in_direct_and_legacy_fenced_json(self):
+        invalid = [self.verdict(findings=['The requested change is correct.']),
+                   self.verdict(verdict='request_changes', findings=[])]
+        for verdict in invalid:
+            text = json.dumps(verdict)
+            for payload in (text, '```json\n' + text + '\n```'):
+                with self.subTest(verdict=verdict['verdict'], fenced=payload.startswith('```')):
+                    with self.assertRaisesRegex(ValueError, 'verdict and findings disagree'):
+                        worker.review_verdict(payload, allow_fence=True)
+
+    def test_inconsistent_typed_verdict_cannot_fall_back_to_valid_report_or_prose(self):
+        for verdict in (self.verdict(findings=['All checks passed.']),
+                        self.verdict(verdict='request_changes', findings=[])):
+            record = self.envelope(worker_report=self.report())
+            record['claude_result'].update(structured_output=verdict,
+                                           result=json.dumps(self.verdict()))
+            with self.subTest(verdict=verdict['verdict']), self.assertRaises(ValueError):
+                self.parse(record)
+
     def test_missing_null_or_nonobject_typed_output_has_no_legacy_fallback(self):
         for payload in ('missing', None, False, [], json.dumps(self.verdict())):
             record = self.envelope(worker_report=self.report())
@@ -153,7 +176,7 @@ class StructuredReviewTests(unittest.TestCase):
             with self.subTest(payload_type=type(payload['findings']).__name__), self.assertRaises(ValueError):
                 self.parse(record)
         record = self.envelope()
-        record['claude_result']['structured_output'] = self.verdict(findings=['é' * 1024])
+        record['claude_result']['structured_output'] = self.verdict(verdict='request_changes', findings=['é' * 1024])
         self.assertEqual(self.parse(record)[0]['findings'], ['é' * 1024])
 
     def test_full_report_schema_is_a_veto_even_with_valid_structured_output(self):
@@ -231,7 +254,44 @@ class StructuredReviewTests(unittest.TestCase):
         self.assertLessEqual(check[2], implement[2])
         self.assertEqual(implement[1][implement[1].index('--deadline') + 1],
                          review[1][review[1].index('--deadline') + 1])
+        prompt = review[1][review[1].index('--prompt') + 1]
+        self.assertIn('For approve, findings must be exactly []', prompt)
+        self.assertIn('For request_changes, findings must contain at least one nonempty string', prompt)
+        self.assertIn('do not include praise, verification summaries or other positive observations', prompt)
         self.assertFalse(result['independently_accepted'])
+
+    def test_production_approval_with_positive_findings_never_becomes_accepted(self):
+        def positive_findings(record, receipt):
+            record['claude_result']['structured_output']['findings'] = [
+                'Candidate identity verified.', 'Requested arithmetic change verified.',
+                'Unrelated source preserved.']
+        with tempfile.TemporaryDirectory() as tmp:
+            result, calls = self.run_candidate(Path(tmp), positive_findings)
+        self.assertEqual(result['status'], 'blocked')
+        self.assertEqual(result['diagnostic'], 'model_review_unverified')
+        self.assertEqual(result['rounds'], 2)
+        self.assertTrue(all(check['exit_code'] == 0 for check in result['checks']))
+        self.assertEqual(result['review_receipt']['exit_code'], 0)
+        self.assertEqual(result['review_receipt']['review_parse']['stage'], 'structured_output')
+        self.assertEqual(result['review_receipt']['review_parse']['error'], 'review_output_unverified')
+        self.assertEqual(len({c[2] for c in calls if 'check-' not in c[0]}), 1)
+        self.assertFalse(result['independently_accepted'])
+
+    def test_production_request_changes_requires_a_reason_and_never_approves(self):
+        for findings, diagnostic in (([], 'model_review_unverified'),
+                                     (['The boundary case remains incorrect.'], 'bounded_rounds_exhausted')):
+            def rejected(record, receipt):
+                record['claude_result']['structured_output'].update(verdict='request_changes', findings=findings)
+            with self.subTest(findings=findings), tempfile.TemporaryDirectory() as tmp:
+                result, calls = self.run_candidate(Path(tmp), rejected)
+            self.assertEqual(result['status'], 'blocked')
+            self.assertEqual(result['diagnostic'], diagnostic)
+            self.assertEqual(result['rounds'], 2)
+            self.assertEqual(len({c[2] for c in calls if 'check-' not in c[0]}), 1)
+            if findings:
+                self.assertEqual(result['review']['findings'], findings)
+                self.assertEqual(result['review_receipt']['review_parse']['stage'], 'parsed')
+            self.assertFalse(result['independently_accepted'])
 
     def test_production_no_typed_output_cannot_promote_valid_legacy_channels(self):
         def missing(record, receipt):
