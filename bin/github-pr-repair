@@ -31,6 +31,47 @@ def redact_log(text):
     return text
 
 
+def strip_terminal_controls(text):
+    """Discard terminal commands and their payloads in one bounded linear scan."""
+    output = []
+    state = "text"
+    osc = False
+    for char in text:
+        code = ord(char)
+        # surrogateescape retains raw 8-bit C1 introducers without confusing
+        # bytes inside valid UTF-8. Other invalid bytes become visible U+FFFD.
+        if 0xDC80 <= code <= 0xDCFF:
+            char = chr(code - 0xDC00) if code <= 0xDC9F else "\ufffd"
+            code = ord(char)
+        if state in {"string", "string_escape"}:
+            if code == 0x9C or (osc and char == "\a") or (state == "string_escape" and char == "\\"):
+                state = "text"
+            else:
+                state = "string_escape" if char == "\x1b" else "string"
+        elif char == "\x1b":
+            state = "escape"
+        elif code == 0x9B:
+            state = "csi"
+        elif code in {0x90, 0x98, 0x9D, 0x9E, 0x9F}:
+            osc = code == 0x9D
+            state = "string"
+        elif state == "csi":
+            if 0x40 <= code <= 0x7E:
+                state = "text"
+        elif state == "escape":
+            if char == "[":
+                state = "csi"
+            elif char in "]PX^_":
+                osc = char == "]"
+                state = "string"
+            elif 0x30 <= code <= 0x7E:
+                state = "text"
+        elif char in "\n\r\t" or (code >= 0x20 and not 0x7F <= code <= 0x9F):
+            output.append(char)
+    # CR must not allow a later fragment to overwrite an earlier diagnostic.
+    return "".join(output).replace("\r\n", "\n").replace("\r", "\n")
+
+
 class RepairGitHubClient(GitHubClient):
     def job_log(self, repository, job_id):
         """Read actual job output as untrusted evidence, within fixed byte/time caps."""
@@ -42,7 +83,7 @@ class RepairGitHubClient(GitHubClient):
             raise GitHubBudgetError("GitHub request budget exhausted")
         self.requests += 1
         end = time.monotonic() + min(30, self.deadline - time.time())
-        child = subprocess.Popen(["gh", "api", "--hostname", "github.com",
+        child = subprocess.Popen(["gh", "api", "--hostname", "github.com", "--allow-escape-sequences",
             f"repos/{repository}/actions/jobs/{job_id}/logs"],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             start_new_session=True)
@@ -73,9 +114,16 @@ class RepairGitHubClient(GitHubClient):
                 child.wait(timeout=4)
             selector.close()
             child.stdout.close()
+        # Sanitize the full bounded capture: truncating inside OSC/DCS would
+        # expose its payload. Strip before redaction so colored tokens rejoin.
+        if time.monotonic() >= end:
+            raise GitHubError("Job log read deadline")
+        safe = redact_log(strip_terminal_controls(raw.decode("utf-8", errors="surrogateescape"))).encode("utf-8")
+        if time.monotonic() >= end:
+            raise GitHubError("Job log read deadline")
         # Keep a bounded diagnostic tail; it is not an exhaustive log assertion.
-        text = redact_log(bytes(raw[-96000:]).decode("utf-8", errors="replace"))
-        return ("[Earlier log bytes omitted]\n" if len(raw) > 96000 else "") + text
+        text = safe[-96000:].decode("utf-8", errors="ignore")
+        return ("[Earlier log bytes omitted]\n" if max(len(raw), len(safe)) > 96000 else "") + text
 
 
 def configuration(path):
