@@ -257,3 +257,151 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(worker.changes(before,worker.snapshot(root)),{'additions':[],'deletions':[]})
             (root/'large').write_bytes(b'y'*(worker.MAX_BYTES+1))
             with self.assertRaises(ValueError):worker.changes(before,worker.snapshot(root))
+
+    def review_receipt(self, root, text, **fields):
+        artifact=root/'model-result';artifact.mkdir(exist_ok=True)
+        raw=json.dumps(dict({'status':'completed','worker_report':None,
+                             'claude_result':{'result':text,'is_error':False}},**fields)).encode()
+        (artifact/'result.json').write_bytes(raw)
+        output=root/'stdout';output.write_text(json.dumps({'artifacts':str(artifact)}))
+        return {'receipts':{'stdout':{'path':str(output)}}}, raw
+
+    def verdict(self, **changes):
+        return dict({'verdict':'approve','findings':[],'candidate_sha256':'a'*64},**changes)
+
+    def test_review_direct_and_single_whole_fence_have_one_typed_verdict(self):
+        expected=self.verdict(findings=['Inspect `code`'],verdict='request_changes')
+        for text,form in [(json.dumps(expected),'json'),(' \n```json\n'+json.dumps(expected)+'\n```\n','json_fence')]:
+            with self.subTest(form=form),tempfile.TemporaryDirectory() as tmp:
+                receipt,_=self.review_receipt(Path(tmp),text)
+                self.assertEqual(worker.reviewer_text(receipt),expected)
+                self.assertEqual(receipt['review_parse'],{'source':'claude_result.result','format':form,'stage':'parsed'})
+
+    def test_review_rejects_prose_multiple_fences_and_competing_objects(self):
+        body=json.dumps(self.verdict());fence='```json\n'+body+'\n```'
+        for text in ['Reviewed candidate.\n'+fence,fence+'\nNot safe to merge.',fence+'\n'+fence,
+                     body+'\n'+body,'```\n'+body+'\n```','```JSON\n'+body+'\n```',
+                     '```json\n'+body+'\n``` trailing',fence[:-1]]:
+            with self.subTest(text=text[:20]),tempfile.TemporaryDirectory() as tmp:
+                receipt,_=self.review_receipt(Path(tmp),text)
+                with self.assertRaises(ValueError):worker.reviewer_text(receipt)
+                self.assertEqual(receipt['review_parse']['stage'],'verdict')
+                self.assertEqual(receipt['review_parse']['error'],'review_output_unverified')
+
+    def test_review_rejects_duplicate_keys_nonfinite_and_malformed_schema(self):
+        body=json.dumps(self.verdict())
+        values=[body.replace('"approve"','"request_changes", "verdict": "approve"'),
+                body.replace('[]','[NaN]'),body.replace('[]','[Infinity]'),body+' trailing',
+                json.dumps(self.verdict(findings=[False])),json.dumps(self.verdict(findings=[{}])),
+                json.dumps(self.verdict(findings=[''])),json.dumps(self.verdict(findings=['\x00'])),
+                json.dumps(self.verdict(candidate_sha256='wrong')),
+                json.dumps(self.verdict(verdict='approved')),json.dumps(dict(self.verdict(),extra=True)),
+                'null','[]',json.dumps(self.verdict())+' '*16385]
+        for text in values:
+            with self.subTest(text=text[:30]),self.assertRaises(ValueError):worker.review_verdict(text,allow_fence=True)
+
+    def test_present_worker_report_is_authoritative_and_never_bypassed(self):
+        good={'outcome':'succeeded','summary':json.dumps(self.verdict()),'blockers':[]}
+        bad=[False,[],{},dict(good,outcome='blocked'),dict(good,blockers=['incomplete']),
+             dict(good,blockers=None),dict(good,blockers=False),dict(good,summary=self.verdict()),
+             dict(good,summary='not JSON'),dict(good,summary='```json\n'+good['summary']+'\n```')]
+        for report in bad:
+            with self.subTest(report_type=type(report).__name__),tempfile.TemporaryDirectory() as tmp:
+                receipt,_=self.review_receipt(Path(tmp),json.dumps(self.verdict()),worker_report=report)
+                with self.assertRaises(ValueError):worker.reviewer_text(receipt)
+                self.assertEqual(receipt['review_parse']['source'],'worker_report.summary')
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt,_=self.review_receipt(Path(tmp),'Brief final response.',worker_report=good,report_source='report_result')
+            self.assertEqual(worker.reviewer_text(receipt),self.verdict())
+            self.assertEqual(receipt['review_parse']['source'],'worker_report.summary')
+
+    def test_terminal_errors_and_malformed_envelopes_cannot_approve(self):
+        variants=[{'status':'failed'},{'report_error':'INVALID_REPORT'},
+                  {'claude_result':None},{'claude_result':[]},
+                  {'claude_result':{'is_error':True,'result':json.dumps(self.verdict())}},
+                  {'claude_result':{'is_error':0,'result':json.dumps(self.verdict())}}]
+        for fields in variants:
+            with self.subTest(fields=tuple(fields)),tempfile.TemporaryDirectory() as tmp:
+                receipt,_=self.review_receipt(Path(tmp),json.dumps(self.verdict()),**fields)
+                with self.assertRaises(ValueError):worker.reviewer_text(receipt)
+                self.assertEqual(receipt['review_parse']['stage'],'terminal_status')
+
+    def test_complete_bounded_review_artifact_is_retained_before_parse_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            receipt,raw=self.review_receipt(root,'not JSON',padding='x'*27000)
+            with self.assertRaises(ValueError):worker.reviewer_text(receipt)
+            record=receipt['model_result']
+            self.assertGreater(record['bytes'],16384)
+            self.assertEqual(base64.b64decode(record['retained_base64']),raw)
+            self.assertEqual(record['sha256'],hashlib.sha256(raw).hexdigest())
+            self.assertEqual(record['retained_bytes'],len(raw));self.assertFalse(record['truncated'])
+
+    def test_review_artifact_bound_applies_to_actual_read_without_stat_trust(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);receipt,_=self.review_receipt(root,json.dumps(self.verdict()))
+            path=root/'model-result/result.json';path.write_bytes(b' '*worker.MAX_LOG+b'X')
+            with patch.object(Path,'stat',side_effect=AssertionError('stat not a byte bound')):
+                with self.assertRaises(ValueError):worker.reviewer_text(receipt)
+            self.assertEqual(receipt['review_parse']['stage'],'artifact')
+            self.assertNotIn('model_result',receipt)
+            (root/'stdout').write_bytes(b' '*worker.MAX_LOG+b'X')
+            with self.assertRaises(ValueError):worker.reviewer_text(receipt)
+            self.assertEqual(receipt['review_parse']['stage'],'stdout')
+
+    def test_reporting_prompt_is_required_and_readonly_tools_stay_separate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/'code').write_text('old');delegate=self.fake_executor(root)
+            def executor(argv,cwd,env,deadline,receipts,name):
+                receipt=delegate(argv,cwd,env,deadline,receipts,name)
+                if name.endswith('review'):
+                    prompt=argv[argv.index('--prompt')+1]
+                    self.assertIn('summary MUST be a STRING',prompt)
+                    self.assertIn('Complete it exactly once',prompt)
+                    self.assertIn('including when the verdict is request_changes',prompt)
+                    self.assertEqual(argv[argv.index('--only-tools')+1],'Read,Glob,Grep')
+                    metadata=json.loads(Path(receipt['receipts']['stdout']['path']).read_text())
+                    path=Path(metadata['artifacts'])/'result.json';retained=json.loads(path.read_text())
+                    retained['worker_report']={'outcome':'succeeded','summary':retained['claude_result']['result'],
+                                               'evidence':['Compared exact candidate and baseline.'],'changes':[],'blockers':[]}
+                    retained['report_source']='report_result';retained['claude_result']['result']='Review reported.'
+                    path.write_text(json.dumps(retained))
+                return receipt
+            result=worker.run(self.job(root),executor=executor)
+            self.assertEqual(result['status'],'completed');self.assertFalse(result['independently_accepted'])
+            self.assertEqual(result['review_receipt']['review_parse']['source'],'worker_report.summary')
+
+    def test_fenced_wrong_identity_stops_without_another_round(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/'code').write_text('old');delegate=self.fake_executor(root)
+            def executor(argv,cwd,env,deadline,receipts,name):
+                receipt=delegate(argv,cwd,env,deadline,receipts,name)
+                if name.endswith('review'):
+                    metadata=json.loads(Path(receipt['receipts']['stdout']['path']).read_text())
+                    (Path(metadata['artifacts'])/'result.json').write_text(json.dumps({'status':'completed',
+                        'worker_report':None,'claude_result':{'result':'```json\n'+json.dumps(self.verdict())+'\n```'}}))
+                return receipt
+            result=worker.run(self.job(root),executor=executor)
+            self.assertEqual(result['status'],'blocked');self.assertEqual(result['rounds'],1)
+            self.assertEqual(result['review_receipt']['review_parse']['stage'],'candidate_identity')
+
+    def test_maximum_review_retention_fits_existing_result_wire_cap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/'code').write_text('old');job=self.job(root)
+            job['checks']=[{'id':str(n),'argv':['check'],'timeout_seconds':2} for n in range(16)]
+            delegate=self.fake_executor(root)
+            def executor(argv,cwd,env,deadline,receipts,name):
+                receipt=delegate(argv,cwd,env,deadline,receipts,name)
+                if name.endswith('review'):
+                    meta=json.loads(Path(receipt['receipts']['stdout']['path']).read_text())
+                    path=Path(meta['artifacts'])/'result.json';record=json.loads(path.read_text());record['padding']=''
+                    record['padding']='x'*(worker.MAX_LOG-len(json.dumps(record).encode()))
+                    path.write_text(json.dumps(record));self.assertEqual(path.stat().st_size,worker.MAX_LOG)
+                for label in ('stdout','stderr'):
+                    receipt['receipts'].setdefault(label,{}).update(retained_base64=base64.b64encode(b'x'*4096).decode(),bytes=worker.MAX_LOG)
+                return receipt
+            result=worker.run(job,executor=executor)
+            result['file_changes']={'additions':[{'path':'large','contents':base64.b64encode(b'x'*worker.MAX_BYTES).decode()}],'deletions':[]}
+            wire=json.dumps(result,sort_keys=True).encode()
+            self.assertLess(len(wire),4*1024*1024)
+            self.assertFalse(result['review_receipt']['model_result']['truncated'])
