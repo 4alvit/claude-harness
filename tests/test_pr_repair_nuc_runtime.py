@@ -221,6 +221,54 @@ class GuardTests(unittest.TestCase):
         pod = copy.deepcopy(self.pod); pod["spec"]["nodeName"] = "nuc"
         self.assertTrue(r.accepts(pod, IMAGE, operation="UPDATE"))
 
+    def test_required_empty_namespace_selector_is_not_optional(self):
+        path = ("spec", "affinity", "podAntiAffinity", "requiredDuringSchedulingIgnoredDuringExecution", 0)
+        self.assertEqual(r.lookup(self.pod, path)["namespaceSelector"], {})
+        self.assertTrue(r.accepts(self.pod, IMAGE))
+        self.reject(lambda p: r.lookup(p, path).pop("namespaceSelector"))
+        for value in (None, [], False, ""):
+            with self.subTest(value=value):
+                self.reject(lambda p, value=value: r.lookup(p, path).update(namespaceSelector=value))
+
+    def test_required_typed_parent_presence_precedes_child_rules(self):
+        rules = r.shape_rules(r.SERIAL_AFFINITY, ("spec", "affinity"), "affinity")
+        for path in (("spec", "affinity"), ("spec", "affinity", "podAntiAffinity"),
+                     ("spec", "affinity", "podAntiAffinity", "requiredDuringSchedulingIgnoredDuringExecution", 0, "labelSelector"),
+                     ("spec", "affinity", "podAntiAffinity", "requiredDuringSchedulingIgnoredDuringExecution", 0, "namespaceSelector")):
+            with self.subTest(path=path):
+                rule = (path, "object", None)
+                self.assertIn(rule, rules)
+                self.assertEqual(r.rule_cel(rule), "has(" + r.cel_path(path) + ")")
+                self.assertLess(rules.index(rule), min(i for i, (p, _, _) in enumerate(rules)
+                                                      if len(p) > len(path) and p[:len(path)] == path))
+        expression = r.render(IMAGE)["items"][0]["spec"]["validations"][-1]["expression"]
+        self.assertIn("(has(object.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].namespaceSelector))", expression)
+
+    def test_all_required_typed_objects_reject_missing_or_nonobject(self):
+        rules = r.profiles(IMAGE, None)[0]
+        # The API rejects an invalid root spec before policy evaluation; the
+        # offline admission wrapper assumes that API-level shape already holds.
+        self.assertFalse(r.rule_passes((("spec",), "object", None), {"spec": None}))
+        objects = [path for path, op, _ in rules if op == "object" and len(path) > 1]
+        self.assertGreater(len(objects), 10)
+        for path in objects:
+            pod = copy.deepcopy(self.pod)
+            parent = r.lookup(pod, path[:-1])
+            with self.subTest(path=path):
+                parent[path[-1]] = None
+                self.assertFalse(r.accepts(pod, IMAGE))
+                if isinstance(path[-1], str):
+                    del parent[path[-1]]
+                    self.assertFalse(r.accepts(pod, IMAGE))
+
+    def test_list_element_object_presence_uses_no_invalid_has_index(self):
+        path = ("spec", "containers", 0)
+        self.assertIn((path, "object", None), r.profiles(IMAGE, None)[0])
+        self.assertEqual(r.rule_cel((path, "object", None)), "true")
+        self.assertTrue(r.rule_passes((path, "object", None), self.pod))
+        pod = copy.deepcopy(self.pod); pod["spec"]["containers"][0] = None
+        self.assertFalse(r.rule_passes((path, "object", None), pod))
+
     def test_api_defaults_allowed_but_expanded_tolerations_rejected(self):
         pod = copy.deepcopy(self.pod)
         pod["spec"].update(r.DEFAULTS["pod"]); pod["spec"].pop("nodeName")

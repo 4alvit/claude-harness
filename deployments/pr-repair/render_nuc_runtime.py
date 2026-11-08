@@ -112,6 +112,8 @@ def rule_cel(rule):
     path, op, value = rule
     p = cel_path(path)
     present = "true" if isinstance(path[-1], int) else f"{canonical(path[-1])} in {cel_path(path[:-1])}" if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", path[-1]) else f"has({p})"
+    if op == "object":
+        return present
     if op == "absent":
         return "!(" + present + ")"
     if op == "size":
@@ -137,6 +139,8 @@ def rule_passes(rule, obj):
         return True
     if actual is MISSING:
         return False
+    if op == "object":
+        return isinstance(actual, dict)
     if op == "size":
         return isinstance(actual, list) and len(actual) == expected
     if op == "pattern":
@@ -156,6 +160,9 @@ def shape_rules(value, path=("spec",), kind="pod"):
         for i, item in enumerate(value):
             rules += shape_rules(item, path + (i,), kind)
     elif isinstance(value, dict) and kind in FIELDS:
+        # A required typed object must exist, including an empty selector.
+        # Its child absence checks alone do not require the parent object.
+        rules.append((path, "object", None))
         for key in FIELDS[kind]:
             child = path + (key,)
             if key in value:
