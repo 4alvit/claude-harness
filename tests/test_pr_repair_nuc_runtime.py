@@ -338,6 +338,45 @@ class QualificationTests(unittest.TestCase):
         self.assertIn("object.binaryData['fixture.tar.gz'] == b'", objects[2]["spec"]["validations"][0]["expression"])
         self.assertNotIn("HARNESS_TASK_TOKEN", json.dumps(pod))
 
+    def test_synthetic_empty_args_can_be_omitted_after_api_defaulting(self):
+        pod = r.templates(IMAGE, self.cm)[1]
+        self.assertEqual(pod["spec"]["containers"][0]["args"], [])
+        self.assertTrue(r.accepts(pod, IMAGE, self.cm))
+        del pod["spec"]["containers"][0]["args"]
+        self.assertTrue(r.accepts(pod, IMAGE, self.cm))
+        rule = (("spec", "containers", 0, "args"), "default", [])
+        self.assertIn(rule, r.profiles(IMAGE, self.cm)[1])
+        self.assertEqual(r.rule_cel(rule), "(!has(object.spec.containers[0].args) || (object.spec.containers[0].args == []))")
+
+    def test_synthetic_nonempty_or_wrong_type_args_are_rejected(self):
+        for value in (["--unexpected"], [""], {}, None, False, ""):
+            pod = r.templates(IMAGE, self.cm)[1]
+            pod["spec"]["containers"][0]["args"] = value
+            with self.subTest(value=value):
+                self.assertFalse(r.accepts(pod, IMAGE, self.cm))
+
+    def test_empty_args_exception_keeps_production_lists_and_selectors_required(self):
+        production, synthetic = r.templates(IMAGE, self.cm)
+        del production["spec"]["containers"][0]["args"]
+        self.assertFalse(r.accepts(production, IMAGE, self.cm))
+        for path in (("spec", "affinity", "podAntiAffinity", "requiredDuringSchedulingIgnoredDuringExecution", 0, "namespaceSelector"),
+                     ("spec", "containers", 0, "env")):
+            pod = copy.deepcopy(synthetic)
+            del r.lookup(pod, path[:-1])[path[-1]]
+            with self.subTest(path=path):
+                self.assertFalse(r.accepts(pod, IMAGE, self.cm))
+        synthetic["spec"]["initContainers"][0]["args"] = []
+        self.assertFalse(r.accepts(synthetic, IMAGE, self.cm))
+
+    def test_only_one_synthetic_rule_changes_and_production_profile_is_equal(self):
+        production, synthetic = r.profiles(IMAGE, self.cm)
+        self.assertEqual(production, r.profiles(IMAGE, None)[0])
+        original = r.shape_rules(r.templates(IMAGE, self.cm)[1]["spec"])
+        changed = [(before, after) for before, after in zip(original, synthetic) if before != after]
+        self.assertEqual(changed, [((("spec", "containers", 0, "args"), "size", 0),
+                                    (("spec", "containers", 0, "args"), "default", []))])
+        self.assertEqual(len(synthetic), len(original) + 2)  # Exact task/qualification labels.
+
     def test_changed_entry_verify_contract_or_fixture_rejected(self):
         for key in ("entry.py", "verify.py", "contract.json"):
             changed = copy.deepcopy(self.cm); changed["data"][key] += " "

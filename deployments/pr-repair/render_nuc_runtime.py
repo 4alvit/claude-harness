@@ -255,6 +255,10 @@ def profiles(image, qualification):
                      for p, op, v in rules]
             rules.append((("metadata", "labels", "harness-qualification"), "absent", None))
         else:
+            # Kubernetes omits an empty Container.args slice on API round-trip.
+            # Only this reviewed synthetic command accepts absent or empty args.
+            rules = [(p, "default", []) if p == ("spec", "containers", 0, "args") and op == "size" and v == 0
+                     else (p, op, v) for p, op, v in rules]
             # Job controller adds ownership labels: constrain task separately.
             rules.append((("metadata", "labels", "task-id"), "equal", pod["metadata"]["labels"]["task-id"]))
             rules.append((("metadata", "labels", "harness-qualification"), "equal", "synthetic-model"))
