@@ -177,7 +177,20 @@ def validate_image_pull_secrets(value):
     return list(value)
 
 
+def validate_worker_serial_domain(config):
+    """The opt-in NUC profile shares ARC's existing one-heavy-job domain."""
+    domain = config.get("worker_serial_domain")
+    nuc = config.get("worker_runtime_class") == "harness-pr-repair-nuc"
+    if not nuc and "worker_serial_domain" not in config:
+        return None
+    if (not nuc or domain != "nuc-kvm" or config.get("namespace") != "harness-pr-repair"
+            or config.get("worker_node_selector") != {"kubernetes.io/hostname": "nuc", "kubernetes.io/arch": "amd64"}):
+        raise ValueError("Invalid NUC worker serial domain or placement")
+    return domain
+
+
 def job_manifest(task, token, config):
+    serial_domain = validate_worker_serial_domain(config)
     pull_secrets = validate_image_pull_secrets(config.get("worker_image_pull_secrets", []))
     image = config["worker_image"]
     if not re.fullmatch(r"[^\s]+@sha256:[0-9a-f]{64}", image):
@@ -186,6 +199,8 @@ def job_manifest(task, token, config):
     if not TASK_ID.fullmatch(task_id):
         raise ValueError("Invalid task identity")
     labels = {"app.kubernetes.io/name": "harness-pr-repair-worker", "task-id": task_id}
+    if serial_domain:
+        labels["private-runners.github.io/serial-domain"] = serial_domain
     security = {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
                 "capabilities": {"drop": ["ALL"]}}
     shared = [{"name": "workspace", "subPath": name, "mountPath": path} for name, path in (
@@ -237,6 +252,9 @@ def job_manifest(task, token, config):
                 "securityContext": {"runAsNonRoot": True, "runAsUser": 1000, "runAsGroup": 1000,
                                     "fsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
                 "nodeSelector": config.get("worker_node_selector", {"harness-pr-repair-enabled": "true"}),
+                **({"affinity": {"podAntiAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": [
+                    {"labelSelector": {"matchLabels": {"private-runners.github.io/serial-domain": serial_domain}},
+                     "namespaceSelector": {}, "topologyKey": "kubernetes.io/hostname"}]}}} if serial_domain else {}),
                 "initContainers": [initialize, proxy], "containers": [worker], "volumes": volumes}}}}
 
 
@@ -315,6 +333,12 @@ class KubernetesDispatch:
             raise ValueError("Kubernetes task identity mismatch")
         actual_spec = current["spec"]["template"]["spec"]
         expected_spec = plan["spec"]["template"]["spec"]
+        serial_key = "private-runners.github.io/serial-domain"
+        if (meta.get("labels", {}).get(serial_key) != expected.get("labels", {}).get(serial_key)
+                or current["spec"]["template"]["metadata"].get("labels", {}).get(serial_key)
+                != plan["spec"]["template"]["metadata"].get("labels", {}).get(serial_key)
+                or actual_spec.get("affinity") != expected_spec.get("affinity")):
+            raise ValueError("Kubernetes worker serialization changed")
         if actual_spec.get("imagePullSecrets", []) != expected_spec.get("imagePullSecrets", []):
             raise ValueError("Kubernetes image pull secrets changed")
         for key in ("backoffLimit", "activeDeadlineSeconds", "ttlSecondsAfterFinished"):
