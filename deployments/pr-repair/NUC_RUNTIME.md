@@ -28,8 +28,10 @@ Both real workers and the synthetic qualification join the existing
 `private-runners.github.io/serial-domain=nuc-kvm` domain. Required anti-affinity
 uses an empty namespace selector and hostname topology, serializing them with
 ARC heavy KVM jobs across namespaces. Do not cancel an ARC job to create a slot.
-Wait for a usable slot before qualification; normal jobs retain their existing
-deadline while queued. This is scheduling isolation, not a RAM-peak guarantee.
+Review current capacity and queue occupancy before qualification. A worker may
+wait in the ordinary queue only within its admitted total Job deadline; neither
+anti-affinity nor extra time guarantees fairness or eventual execution. This is
+scheduling isolation, not a RAM-peak guarantee.
 
 ## Runtime configuration and image provenance
 
@@ -39,6 +41,7 @@ The explicit opt-in configuration is:
 {
   "worker_runtime_class": "harness-pr-repair-nuc",
   "worker_serial_domain": "nuc-kvm",
+  "worker_queue_timeout_seconds": 1800,
   "worker_node_selector": {
     "kubernetes.io/hostname": "nuc",
     "kubernetes.io/arch": "amd64"
@@ -49,8 +52,27 @@ The explicit opt-in configuration is:
 It is valid only in `harness-pr-repair`. The shared validator is called by both
 the CLI and actual Job generator. Create/readback, status, cancellation and
 retirement bind both Job/template serial labels and exact affinity. Absent
-configuration preserves the previous MP Job bytes; no runtime mutation or
-operator monkeypatch is used.
+placement configuration keeps the previous placement choice. The optional queue
+setting defaults to 0, preserving the previous Job duration and authorization
+lifetime. Pod templates now include a deadline even at that default; old Job
+bytes are not interchangeable. Reconcile and retire existing workers before
+upgrading the controller and admission policy. Mismatched Jobs remain rejected;
+no runtime mutation or operator monkeypatch is used.
+
+Set `worker_queue_timeout_seconds: 1800` in the reviewed production runtime
+configuration to allow 30 additional minutes in the total Job budget. The value
+must be an integer in 0–3600, excluding booleans. For task budget `T` and queue
+allowance `Q`, Pod `activeDeadlineSeconds` is `T + 120`, while the Job deadline
+is `Q + T + 120`. Broker authorization is persisted once with expiry
+`creation_time + Q + T + 300`; reconnecting, rereading status or resubmitting
+the same task never renews it. The worker's `T`, transport's `T + 30`, round
+count, resources and backoff zero remain unchanged.
+
+The Pod clock begins at kubelet acknowledgement, before image pulls and init
+containers, rather than at model start. Queue wait consumes the Job clock;
+a late-scheduled Pod may have less than its full allowance left. Expiry retains
+the existing failed/held outcome and does not grant another same-head attempt.
+See [queue and execution budgets](../../docs/PR_REPAIR.md#queue-and-execution-budgets).
 
 This feature changes `bin/github-pr-repair` and
 `lib/pr_repair_kubernetes.py`, both image COPY inputs. A reviewed successor
@@ -108,9 +130,11 @@ confirm no same-name object already exists with different bytes. No generic
    runtime/identity/serial label, extra container/ephemeral container, foreign
    env/Secret/mount, changed command/probe/resources, host access and runtime
    override annotations. These are admission checks, not runtime tests.
-4. Freshly verify a free scheduling slot, NUC capacity, immutable image and
-   required secrets/network policy before one bounded synthetic model Job.
+4. Freshly verify NUC capacity, queue occupancy, immutable image and required
+   secrets/network policy before one explicitly admitted synthetic model Job.
    Preserve its existing model, check, deadline and closure acceptance gates.
+   A production queue allowance does not enlarge a separately pinned synthetic
+   qualification deadline or authorize another attempt.
    No real fleet worker is authorized merely because admission passed.
 
 The Pod guard matches the dedicated RuntimeClass globally and the Harness worker
@@ -120,11 +144,15 @@ an update does not evade validation. Controller Pods are a distinct trusted
 administrative boundary; this policy does not grant namespace users permission
 to create arbitrary Pods. RBAC remains essential.
 
-The admission policy validates Pods, not Job backoff, active deadlines or owner
-references. Those remain bound by the trusted Job generator and `_check_job`;
-the normal task timeout plus 120 seconds and backoff zero are unchanged. The
-threat boundary is untrusted PR code inside a worker without a Kubernetes
-credential, not a claim to constrain a malicious namespace administrator.
+The admission policy validates Pod deadlines: production requires an integer
+from 150 through 3720 seconds (`T + 120` for `T` in 30–3600), and the reviewed
+synthetic profile requires exactly 420 seconds. Missing or invalid deadlines
+are rejected. The queue setting affects the Job and broker, so the Pod-policy
+renderer needs no queue flag. Exact task-specific Pod and Job deadlines, Job
+backoff and owner references remain bound by the trusted Job generator and
+`_check_job`. The threat boundary is untrusted PR code inside a worker without
+a Kubernetes credential, not a claim to constrain a malicious namespace
+administrator.
 
 All runtime override annotations are denied. The only accepted API defaults
 are explicitly enumerated, including the two standard 300-second NoExecute

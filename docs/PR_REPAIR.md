@@ -276,6 +276,49 @@ An optional `runtime.worker_runtime_class` pins a separately qualified sandbox
 runtime by its exact RuntimeClass name. Omitting it uses the cluster default;
 the template does not infer sandbox isolation from a runtime's name.
 
+## Queue and execution budgets
+
+`runtime.worker_queue_timeout_seconds` adds a finite allowance to the Job's
+total lifetime. It accepts an integer from 0 through 3600; booleans, fractions
+and strings are rejected. Omission defaults to 0. The tracked example sets
+1800 seconds for a bounded 30-minute queue allowance; use that explicit value
+for the reviewed production configuration. This does not change a live service
+or reserve a scheduling slot.
+
+For task timeout `T = policy.timeout_seconds` and queue allowance `Q`:
+
+- The worker keeps its original `T` budget and bounded round count; its
+  transport process limit remains `T + 30` seconds.
+- Pod `activeDeadlineSeconds` is `T + 120`.
+- Job `activeDeadlineSeconds` is `Q + T + 120`, including scheduling wait.
+- Broker authorization expires at its first persisted creation time plus
+  `Q + T + 300`. Status reads, resubmission and controller restart do not
+  renew that timestamp.
+
+The Pod clock starts when kubelet acknowledges the Pod, before image pulls,
+so pulls and initialization consume its allowance. It does not start at the
+first model request. The Job's separate clock includes unscheduled time;
+remaining Job time can still cut short a late-starting Pod. These are distinct
+[Pod](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/) and
+[Job](https://kubernetes.io/docs/reference/kubernetes-api/batch/job-v1/)
+deadlines, not a guarantee of a full execution window after queueing.
+
+Queue capacity has no fairness guarantee. Serial anti-affinity, resources,
+concurrency one, Job backoff zero and existing ownership checks remain intact.
+If capacity remains unavailable until the Job expires, the existing failed/held
+outcome remains. Expiry does not automatically retry the same head, restart a
+Job, reset a budget, or publish an unaccepted result.
+
+With `Q = 0`, the prior Job duration and broker authorization lifetime are
+preserved. The generated Pod now always carries its own deadline, so its
+template bytes change even when the new setting is omitted. Upgrade only after
+previous workers have been reconciled and retired: an old or mismatched Job
+template fails identity validation. Use a qualified successor image and matching
+admission policy; do not adopt or rewrite an existing worker to make it match.
+Prepared task authorization also binds its original queue allowance. Changing
+that setting cannot resume the same prepared task; legacy authorization without
+the field is compatible only with `Q = 0`.
+
 ## Review and activation
 
 Before deployment review, replace placeholder image digests with built,

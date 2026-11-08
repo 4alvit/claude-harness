@@ -19,7 +19,7 @@ RUNTIME = "harness-pr-repair-nuc"
 HANDLER = "victron-private-nuc-kvm"  # Existing live handler, not a runsc alias.
 APP = "harness-pr-repair-worker"
 SOURCE = "bc68c9872faf42e3fc4ac9e9ae3135ff1bb9fc52"
-RENDERER_SHA = "97e74699736c1f50884253483bbc11c5fbc2da094facc8b505592f22565e0e5d"
+RENDERER_SHA = "efcc182828a5fb986d9a4696494df5776750970f286c29496f80c8c2e16dfa04"
 ENTRY_SHA = "292837f032cc58f7e953faa54f202825a6abafc617f0de0fa413a6fdf3b6554a"
 VERIFY_SHA = "429d327f3231361e13a22527075338007bdc70462212c9271c4c893ff5c431ab"
 CONTRACT_SHA = "39be995650cb1399bbfddcd1d3f3ae5635d6a97b118a4311f4b2539dc5e4ce83"
@@ -120,6 +120,8 @@ def rule_cel(rule):
         return f"{present} && size({p}) == {value}"
     if op == "pattern":
         return f"{present} && {p}.matches({canonical(value)})"
+    if op == "integer_range":
+        return f"{present} && {p} >= {value[0]} && {p} <= {value[1]}"
     if op == "task":
         return f"has(object.metadata.labels) && 'task-id' in object.metadata.labels && {present} && {p} == object.metadata.labels['task-id']"
     if op == "tolerations":
@@ -145,6 +147,8 @@ def rule_passes(rule, obj):
         return isinstance(actual, list) and len(actual) == expected
     if op == "pattern":
         return isinstance(actual, str) and re.fullmatch(expected, actual) is not None
+    if op == "integer_range":
+        return type(actual) is int and expected[0] <= actual <= expected[1]
     if op == "task":
         return actual == obj.get("metadata", {}).get("labels", {}).get("task-id")
     if op == "tolerations":
@@ -249,6 +253,12 @@ def profiles(image, qualification):
     result = []
     for i, pod in enumerate(templates(image, qualification)):
         rules = shape_rules(pod["spec"])
+        # Controller policy permits T=30..3600 seconds; the node-active Pod
+        # budget is T+120, independent of the separate Job queue allowance.
+        # The reviewed synthetic task retains its exact T=300 budget.
+        deadline = (150, 3720) if i == 0 else (420, 420)
+        rules = [(p, "integer_range", deadline) if p == ("spec", "activeDeadlineSeconds")
+                 else (p, op, v) for p, op, v in rules]
         if i == 0:
             rules = [(p, "task", None) if p == ("spec", "containers", 0, "args", 3) else
                      (p, "pattern", "^[A-Za-z0-9_-]{32,256}$") if p == ("spec", "containers", 0, "env", 3, "value") else (p, op, v)

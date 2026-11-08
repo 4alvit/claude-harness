@@ -247,8 +247,10 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(job["metadata"]["namespace"], read("kustomization.yaml")["namespace"])
         spec = job["spec"]
         self.assertEqual(spec["backoffLimit"], 0)
-        self.assertEqual(spec["activeDeadlineSeconds"], 1920)
+        self.assertEqual(runtime["worker_queue_timeout_seconds"], 1800)
+        self.assertEqual(spec["activeDeadlineSeconds"], 3720)
         pod = spec["template"]["spec"]
+        self.assertEqual(pod["activeDeadlineSeconds"], 1920)
         self.assertIs(pod["automountServiceAccountToken"], False)
         self.assertEqual(pod["nodeSelector"], self.pod["nodeSelector"])
         self.assertFalse(pod.get("shareProcessNamespace", False))

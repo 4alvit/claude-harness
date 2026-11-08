@@ -43,8 +43,10 @@ def job(conf=None):
 
 
 class SerialDomainTests(unittest.TestCase):
-    def test_default_mp_manifest_matches_exact_bc68_baseline(self):
-        self.assertEqual(hashlib.sha256(k.canonical(job(config(False)))).hexdigest(), "cf702457b27ba53ac9af24ee9dd8bd256628106b67c5d33e77db4d3661d70bd3")
+    def test_default_mp_manifest_only_adds_node_active_deadline_to_bc68_baseline(self):
+        plan = job(config(False))
+        self.assertEqual(plan["spec"]["template"]["spec"].pop("activeDeadlineSeconds"), 420)
+        self.assertEqual(hashlib.sha256(k.canonical(plan)).hexdigest(), "cf702457b27ba53ac9af24ee9dd8bd256628106b67c5d33e77db4d3661d70bd3")
 
     def test_nuc_has_same_cross_namespace_domain_as_arc(self):
         plan = job()
@@ -150,6 +152,40 @@ class GuardTests(unittest.TestCase):
     def test_actual_source_derived_production_positive(self):
         self.assertTrue(r.accepts(self.pod, IMAGE))
         r.render(IMAGE)
+
+    def test_production_deadline_admits_policy_bounds_pilot_and_fleet_without_queue_time(self):
+        for timeout in (30, 300, 600, 1800, 3600):
+            for queue in (0, 3600):
+                conf = config(); conf["worker_queue_timeout_seconds"] = queue
+                plan = k.job_manifest({"task_id": r.TASK, "timeout_seconds": timeout}, r.TOKEN, conf)
+                pod = {"apiVersion": "v1", "kind": "Pod", "metadata": {
+                    "namespace": r.NAMESPACE, **plan["spec"]["template"]["metadata"]},
+                    "spec": plan["spec"]["template"]["spec"]}
+                with self.subTest(timeout=timeout, queue=queue):
+                    self.assertEqual(pod["spec"]["activeDeadlineSeconds"], timeout + 120)
+                    self.assertEqual(plan["spec"]["activeDeadlineSeconds"], queue + timeout + 120)
+                    self.assertTrue(r.accepts(pod, IMAGE))
+
+    def test_production_deadline_rejects_missing_invalid_and_oversized_values(self):
+        self.reject(lambda p: p["spec"].pop("activeDeadlineSeconds"))
+        for value in (None, False, True, "720", 720.0, -1, 0, 149, 3721, 7320):
+            with self.subTest(value=value):
+                self.reject(lambda p, value=value: p["spec"].update(activeDeadlineSeconds=value))
+
+    def test_production_cel_requires_bounded_deadline_with_unchanged_shape_constraints(self):
+        path = ("spec", "activeDeadlineSeconds")
+        rules = r.profiles(IMAGE, None)[0]
+        self.assertEqual([rule for rule in rules if rule[0] == path], [(path, "integer_range", (150, 3720))])
+        expression = r.rule_cel((path, "integer_range", (150, 3720)))
+        self.assertEqual(expression, "has(object.spec.activeDeadlineSeconds) && object.spec.activeDeadlineSeconds >= 150 && object.spec.activeDeadlineSeconds <= 3720")
+        self.assertIn("(" + expression + ")", r.render(IMAGE)["items"][0]["spec"]["validations"][-1]["expression"])
+        without_deadline = [rule for rule in rules if rule[0] != path]
+        expected = r.shape_rules(self.pod["spec"])
+        expected = [(p, "task", None) if p == ("spec", "containers", 0, "args", 3) else
+                    (p, "pattern", "^[A-Za-z0-9_-]{32,256}$") if p == ("spec", "containers", 0, "env", 3, "value") else (p, op, v)
+                    for p, op, v in expected if p != path]
+        expected.append((("metadata", "labels", "harness-qualification"), "absent", None))
+        self.assertEqual(without_deadline, expected)
 
     def test_dynamic_task_token_are_coupled_and_bounded(self):
         pod = copy.deepcopy(self.pod); pod["metadata"]["labels"]["task-id"] = "b" * 32
@@ -357,6 +393,20 @@ class QualificationTests(unittest.TestCase):
         self.assertIn("dyn(object.binaryData)['fixture.tar.gz'] == " + r.canonical(self.cm["binaryData"]["fixture.tar.gz"]), objects[2]["spec"]["validations"][0]["expression"])
         self.assertNotIn("HARNESS_TASK_TOKEN", json.dumps(pod))
 
+    def test_synthetic_deadline_remains_exact_and_cannot_inherit_production_range(self):
+        pod = r.templates(IMAGE, self.cm)[1]
+        self.assertEqual(pod["spec"]["activeDeadlineSeconds"], 420)
+        self.assertTrue(r.accepts(pod, IMAGE, self.cm))
+        del pod["spec"]["activeDeadlineSeconds"]
+        self.assertFalse(r.accepts(pod, IMAGE, self.cm))
+        for value in (None, False, "420", 420.0, 150, 419, 421, 720, 1920, 3720, 7320):
+            pod = r.templates(IMAGE, self.cm)[1]
+            pod["spec"]["activeDeadlineSeconds"] = value
+            with self.subTest(value=value):
+                self.assertFalse(r.accepts(pod, IMAGE, self.cm))
+        expression = r.render(IMAGE, qualification=self.cm, contract_sha256=r.CONTRACT_SHA)["items"][0]["spec"]["validations"][-1]["expression"]
+        self.assertIn("has(object.spec.activeDeadlineSeconds) && object.spec.activeDeadlineSeconds >= 420 && object.spec.activeDeadlineSeconds <= 420", expression)
+
     def test_binary_data_cel_binds_exact_dynamic_base64_and_other_checks(self):
         expression = r.render(IMAGE, qualification=self.cm, contract_sha256=r.CONTRACT_SHA)["items"][2]["spec"]["validations"][0]["expression"]
         expected = (f"object.metadata.namespace == '{r.NAMESPACE}' && object.metadata.name == '{self.cm['metadata']['name']}'"
@@ -424,13 +474,15 @@ class QualificationTests(unittest.TestCase):
         synthetic["spec"]["initContainers"][0]["args"] = []
         self.assertFalse(r.accepts(synthetic, IMAGE, self.cm))
 
-    def test_only_one_synthetic_rule_changes_and_production_profile_is_equal(self):
+    def test_only_synthetic_args_and_typed_deadline_rules_change_and_production_profile_is_equal(self):
         production, synthetic = r.profiles(IMAGE, self.cm)
         self.assertEqual(production, r.profiles(IMAGE, None)[0])
         original = r.shape_rules(r.templates(IMAGE, self.cm)[1]["spec"])
         changed = [(before, after) for before, after in zip(original, synthetic) if before != after]
         self.assertEqual(changed, [((("spec", "containers", 0, "args"), "size", 0),
-                                    (("spec", "containers", 0, "args"), "default", []))])
+                                    (("spec", "containers", 0, "args"), "default", [])),
+                                  ((("spec", "activeDeadlineSeconds"), "equal", 420),
+                                    (("spec", "activeDeadlineSeconds"), "integer_range", (420, 420)))])
         self.assertEqual(len(synthetic), len(original) + 2)  # Exact task/qualification labels.
 
     def test_changed_entry_verify_contract_or_fixture_rejected(self):

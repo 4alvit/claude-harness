@@ -189,7 +189,16 @@ def validate_worker_serial_domain(config):
     return domain
 
 
+def validate_worker_queue_timeout(config):
+    """Additional finite Job wall time; the Pod execution limit stays fixed."""
+    value = config.get("worker_queue_timeout_seconds", 0)
+    if type(value) is not int or not 0 <= value <= 3600:
+        raise ValueError("Invalid worker queue timeout")
+    return value
+
+
 def job_manifest(task, token, config):
+    queue_timeout = validate_worker_queue_timeout(config)
     serial_domain = validate_worker_serial_domain(config)
     pull_secrets = validate_image_pull_secrets(config.get("worker_image_pull_secrets", []))
     image = config["worker_image"]
@@ -241,10 +250,11 @@ def job_manifest(task, token, config):
     return {"apiVersion": "batch/v1", "kind": "Job",
         "metadata": {"name": "pr-repair-" + task_id, "namespace": config["namespace"], "labels": labels,
                      "annotations": {"harness/task-sha256": hashlib.sha256(canonical(task)).hexdigest()}},
-        "spec": {"backoffLimit": 0, "activeDeadlineSeconds": task["timeout_seconds"] + 120,
+        "spec": {"backoffLimit": 0, "activeDeadlineSeconds": queue_timeout + task["timeout_seconds"] + 120,
             "ttlSecondsAfterFinished": 86400,
             "template": {"metadata": {"labels": labels}, "spec": {
                 "automountServiceAccountToken": False, "restartPolicy": "Never",
+                "activeDeadlineSeconds": task["timeout_seconds"] + 120,
                 "serviceAccountName": "default", "hostNetwork": False, "hostPID": False,
                 "hostIPC": False, "shareProcessNamespace": False,
                 **({"runtimeClassName": config["worker_runtime_class"]} if config.get("worker_runtime_class") else {}),
@@ -260,6 +270,7 @@ def job_manifest(task, token, config):
 
 class KubernetesDispatch:
     def __init__(self, state_dir, config, *, kube=None, downloader=download_source):
+        validate_worker_queue_timeout(config)
         self.root = Path(state_dir) / "tasks"
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.config, self.kube, self.downloader = config, kube or KubernetesClient(), downloader
@@ -278,6 +289,7 @@ class KubernetesDispatch:
         return base + ("/pr-repair-" + task_id if task_id else "")
 
     def submit(self, task):
+        queue_timeout = validate_worker_queue_timeout(self.config)
         task_id = task["task_id"]
         path = self.directory(task_id)
         with self.lock:
@@ -301,8 +313,14 @@ class KubernetesDispatch:
                 saved = dict(task, source_archive_sha256=source["sha256"])
                 atomic_json(spec_path, saved)
                 atomic_json(path / "authorization.json", {"token": secrets.token_hex(32),
-                    "expires_at": time.time() + task["timeout_seconds"] + 300})
+                    "worker_queue_timeout_seconds": queue_timeout,
+                    "expires_at": time.time() + queue_timeout + task["timeout_seconds"] + 300})
             authorization = read_json(path / "authorization.json")
+            # A restart between preparation and POST must not adopt new limits.
+            # Records created before this option existed had no queue allowance.
+            saved_queue = authorization.get("worker_queue_timeout_seconds", 0)
+            if type(saved_queue) is not int or saved_queue != queue_timeout:
+                raise ValueError("Prepared worker queue timeout changed")
             plan = job_manifest(saved, authorization["token"], self.config)
             marker = path / "submission.json"
             if marker.exists():
@@ -345,7 +363,7 @@ class KubernetesDispatch:
             if current["spec"].get(key) != plan["spec"][key]:
                 raise ValueError("Kubernetes job limits changed")
         for key in ("automountServiceAccountToken", "securityContext", "volumes", "nodeSelector",
-                    "restartPolicy", "serviceAccountName", "hostNetwork", "hostPID", "hostIPC", "shareProcessNamespace", "runtimeClassName"):
+                    "restartPolicy", "serviceAccountName", "hostNetwork", "hostPID", "hostIPC", "shareProcessNamespace", "runtimeClassName", "activeDeadlineSeconds"):
             default = False if key in {"hostNetwork", "hostPID", "hostIPC"} else None
             if actual_spec.get(key, default) != expected_spec.get(key):
                 raise ValueError("Kubernetes worker boundary changed")
