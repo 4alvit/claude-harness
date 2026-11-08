@@ -95,7 +95,7 @@ class WorkerTests(unittest.TestCase):
                 prompt=argv[argv.index('--prompt')+1]; identity=prompt.split('candidate_sha256 equal to ')[1].split('.')[0]
                 artifact=receipts/'model-result';artifact.mkdir(exist_ok=True)
                 report={'verdict':'approve' if approve else 'request_changes','findings':[] if approve else ['defect'], 'candidate_sha256':identity}
-                (artifact/'result.json').write_text(json.dumps({'status':'completed','claude_result':{'result':json.dumps(report)}}));out.write_text(json.dumps({'artifacts':str(artifact)}))
+                (artifact/'result.json').write_text(json.dumps({'status':'completed','claude_result':{'type':'result','subtype':'success','is_error':False,'structured_output':report,'result':json.dumps(report)}}));out.write_text(json.dumps({'artifacts':str(artifact)}))
             return r
         return run
 
@@ -244,7 +244,7 @@ class WorkerTests(unittest.TestCase):
                 if name.endswith('review'):
                     meta=json.loads(Path(receipt['receipts']['stdout']['path']).read_text())
                     report={'verdict':'approve','findings':[],'candidate_sha256':'0'*64}
-                    (Path(meta['artifacts'])/'result.json').write_text(json.dumps({'status':'completed','claude_result':{'result':json.dumps(report)}}))
+                    (Path(meta['artifacts'])/'result.json').write_text(json.dumps({'status':'completed','claude_result':{'type':'result','subtype':'success','is_error':False,'structured_output':report,'result':json.dumps(report)}}))
                 return receipt
             result=worker.run(self.job(root),executor=execute)
             self.assertEqual(result['status'],'blocked')
@@ -349,16 +349,16 @@ class WorkerTests(unittest.TestCase):
             with self.assertRaises(ValueError):worker.reviewer_text(receipt)
             self.assertEqual(receipt['review_parse']['stage'],'stdout')
 
-    def test_reporting_prompt_is_required_and_readonly_tools_stay_separate(self):
+    def test_structured_prompt_and_readonly_tools_allow_consistent_optional_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);(root/'code').write_text('old');delegate=self.fake_executor(root)
             def executor(argv,cwd,env,deadline,receipts,name):
                 receipt=delegate(argv,cwd,env,deadline,receipts,name)
                 if name.endswith('review'):
                     prompt=argv[argv.index('--prompt')+1]
-                    self.assertIn('summary MUST be a STRING',prompt)
-                    self.assertIn('Complete it exactly once',prompt)
-                    self.assertIn('including when the verdict is request_changes',prompt)
+                    self.assertIn('Complete StructuredOutput',prompt)
+                    self.assertIn('Do not substitute prose, Markdown, or a report wrapper',prompt)
+                    self.assertNotIn('Complete it exactly once',prompt)
                     self.assertEqual(argv[argv.index('--only-tools')+1],'Read,Glob,Grep')
                     metadata=json.loads(Path(receipt['receipts']['stdout']['path']).read_text())
                     path=Path(metadata['artifacts'])/'result.json';retained=json.loads(path.read_text())
@@ -369,9 +369,9 @@ class WorkerTests(unittest.TestCase):
                 return receipt
             result=worker.run(self.job(root),executor=executor)
             self.assertEqual(result['status'],'completed');self.assertFalse(result['independently_accepted'])
-            self.assertEqual(result['review_receipt']['review_parse']['source'],'worker_report.summary')
+            self.assertEqual(result['review_receipt']['review_parse']['source'],'claude_result.structured_output')
 
-    def test_fenced_wrong_identity_stops_without_another_round(self):
+    def test_structured_wrong_identity_stops_without_another_round(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);(root/'code').write_text('old');delegate=self.fake_executor(root)
             def executor(argv,cwd,env,deadline,receipts,name):
@@ -379,7 +379,8 @@ class WorkerTests(unittest.TestCase):
                 if name.endswith('review'):
                     metadata=json.loads(Path(receipt['receipts']['stdout']['path']).read_text())
                     (Path(metadata['artifacts'])/'result.json').write_text(json.dumps({'status':'completed',
-                        'worker_report':None,'claude_result':{'result':'```json\n'+json.dumps(self.verdict())+'\n```'}}))
+                        'worker_report':None,'claude_result':{'type':'result','subtype':'success','is_error':False,
+                        'structured_output':self.verdict(),'result':'```json\n'+json.dumps(self.verdict())+'\n```'}}))
                 return receipt
             result=worker.run(self.job(root),executor=executor)
             self.assertEqual(result['status'],'blocked');self.assertEqual(result['rounds'],1)

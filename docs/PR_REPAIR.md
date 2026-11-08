@@ -203,6 +203,15 @@ than relying on a mutable alias. A worker has at most three rounds within one
 30–3600-second budget; up to sixteen trusted checks each have a 1–600-second
 limit, clipped to that remaining budget. Per-repository and wildcard
 `held_head_refs` patterns supplement explicit repository/PR `holds`.
+The read-only reviewer uses `--review-candidate-sha256` to bind the CLI's
+structured output to the immutable candidate. Its fixed JSON Schema requires
+exactly `verdict`, `findings`, and `candidate_sha256`. The worker consumes the
+terminal `structured_output`, never an approval extracted from prose or a
+Markdown block. A missing or invalid output, malformed worker report, or
+conflicting report blocks acceptance. Schema validation establishes the format
+and candidate binding; it does not establish review quality or replace trusted
+checks and fresh-head CI. The reviewer keeps its read-only tools and shares
+the original worker deadline; reporting does not create another task or budget.
 A malformed reviewer response may use a later bounded round to obtain a fresh
 verdict, under the original deadline. It cannot reuse an earlier approval;
 an explicit conflicting candidate identity stops the task immediately.
