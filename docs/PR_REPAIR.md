@@ -1,0 +1,370 @@
+# Bounded pull-request repair
+
+The repair service separates trusted GitHub observation/publication from code
+execution. One deterministic controller keeps the queue and mutation journal;
+at most one worker Job runs at a time. A worker can propose a patch and report
+checks, but cannot publish, approve, merge, or grant itself another attempt.
+
+This is a separate service from ARC CI runners and the shared FCC provider
+gateway. Installing a manifest does not qualify the Linux worker or activate
+automatic repair. The checked-in deployment has zero replicas and `apply:false`.
+
+## Trust and state
+
+The controller runs as UID/GID 1000 and holds the GitHub token at
+`/var/run/credentials/github-token`, selected by `GH_TOKEN_FILE`. Its private
+`/var/lib/harness-pr-repair` PVC contains SQLite state and publication intent.
+Only the controller mounts this PVC and the GitHub Secret. Do not put tokens in
+ConfigMaps, images, repository remotes, prompts, patches, logs, or task inputs.
+The nonroot init container creates private UID-owned `controller/` and `home/`
+children inside the fsGroup-writable volume. The controller mounts only that
+child through `subPath`; it does not try to chmod a root-owned volume mount.
+Existing links, files and differently owned state directories fail preparation.
+
+Each worker receives an ephemeral token for its exact task. The broker provides
+that task's immutable source/input and accepts its bounded result. Workers have
+no GitHub credentials, signing keys, controller state, host directories, or
+Kubernetes service-account token. Untrusted repository hooks and commands never
+run in the controller. Workers use an isolated extracted source tree from the
+exact trusted archive. They do not modify a user's primary checkout or create
+linked worktrees.
+
+The FCC proxy runs in a separate native sidecar in the worker Pod. Only this
+sidecar receives the provider Secret. The regular worker uses the reviewed
+loopback Harness launcher and admission protocol. Pointing inherited
+`ANTHROPIC_BASE_URL` at a shared FCC service is not a substitute: the launcher
+scrubs inherited provider configuration and checks the Harness routing contract.
+The Pod shares network reachability, but not process namespaces or secret mounts.
+A task token permits its job exchange; it is not a GitHub publication credential.
+
+The controller Service exposes port 8080 internally. `GET /healthz` reports
+process health; it does not certify model availability, successful repair or
+GitHub acceptance. The controller command is:
+
+```text
+python3 /opt/harness/bin/github-pr-repair --config /etc/harness-pr-repair/config.json --state-dir /var/lib/harness-pr-repair serve --port 8080
+```
+
+## Scope and admission
+
+Keep the live owner/repository allowlist in operator configuration. The example
+uses public placeholder names and is not the fleet inventory. A repository
+needs explicit trusted workflow paths and check commands before dispatch.
+Do not derive executable commands from failure logs, PR descriptions or model
+prose. Archived repositories are excluded. Preserve explicit no-write scopes
+and active-owner holds in private operator configuration before activation.
+Removing a hold requires a new owner handoff.
+
+The central `pr_repair_preflight.py` command can check the changed candidate's
+Python, JSON, XML, shell and JavaScript syntax. It reports unsupported languages
+explicitly; it does not run functional tests or establish full project acceptance.
+Use separately admitted repository commands where available. A protected manifest
+binds each check to the exact patch and a disposable candidate copy. Generated
+build output may exist in that copy; changing any pre-existing file, link or mode
+fails validation. Generated output never becomes part of the published patch.
+The implementation and reviewer do not receive the manifest environment variable.
+
+Final green requires the current head's actual GitHub checks and known required
+contexts. A private plan may not expose protection APIs; a separately verified
+source workflow contract can be configured, but is not GitHub-enforced protection.
+Missing, stale, unknown or pending checks are not success. Optional neutral and
+skipped results alone do not start repair. A repository without a PR CI contract
+stays held until its owner defines one.
+
+List repositories with readable GitHub protection APIs in
+`policy.live_required_policy`. Every observation then reads effective rulesets
+and the matching classic branch rule, binding the authenticated administrator,
+repository, ref and current target. Before reporting green, it reads the policy
+again and requires the same fingerprint. A policy change during a repair stops
+publication of that candidate. Missing fields, partial responses, inaccessible
+policy or unsupported required-workflow rules cause read backoff, never fallback
+to an old snapshot. Explicit operator check requirements are added to the live
+requirements; remove imported historical snapshots from those extra requirements
+when enabling live reads. This reports status-check completion, not satisfaction
+of every merge protection such as reviews, signatures or deployment approvals.
+
+Live-policy observations also distinguish the source of successful Actions
+checks. Complete bounded catalogues cover trusted `pull_request` runs at the
+current head or verified merge revision, and `push` runs at the exact current
+head branch. A newer queued run can block green before it has produced checks.
+One current run/attempt per workflow supplies its jobs; a retry of an older run
+ID also blocks while active. PR runs take precedence over push runs from the
+same workflow. Their PR association must bind the current head, target SHA and
+target branch, and the job/check/run must use the same revision. A job URL,
+check-run ID, provider workflow ID/path and current attempt are verified before
+using a GitHub Actions check as positive evidence.
+
+A trusted push result can establish `push_head_only` coverage when the complete
+current catalogue has no PR-run obligation for that workflow. This absence is
+an observed run state, not proof of a workflow's trigger configuration; push
+does not establish target integration. Third-party checks and commit statuses
+retain their exact revision/context/App association as `provider_head_only`;
+the reader does not invent Actions metadata for them. Manual or untrusted
+Actions success cannot replace a required check. Explicit operator extra
+requirements, unrelated failures/pending checks, and the existing trusted
+`workflow_run` job route remain enforced. Before green, live requirements and
+Actions evidence are read again; a new run or attempt invalidates the result.
+
+A narrower diagnostic exception applies to a historical failed PR job involving
+the current PR head on an older base of the same target branch. Its check, job
+and run must all identify the exact current head, newest selected run and current
+attempt; no newer/pending work or unresolved binding error may exist. Such a
+failure can inform a reviewed repair proposal against the **current** live
+target. The old base and `historical_pr_failure_only` scope are retained in the
+observation, episode fingerprint and task explanation. Head metadata does not
+prove which checkout the workflow tested or establish a head-only defect. Old
+target successes never satisfy green. The task and publication still bind the
+current target; a published head must pass fresh current-source CI. There is no
+automatic rebase, stale rerun or positive acceptance from this exception.
+
+For a repository whose PR workflows use path filters, an operator can opt into
+`policy.conditional_required_policy`, an exact repository-to-contract mapping.
+It cannot overlap `live_required_policy`. These are reviewed source contracts,
+not GitHub-enforced protection. No private repository names or operational
+contracts belong in the tracked example configuration.
+
+Each contract contains `reviewed_target` (the reviewed commit), `branch` (an
+exact branch), `private_only`, `workflows`, and `controls` (path-to-Git-blob pins
+for any classifier used by those workflows). Every workflow-directory entry
+must be represented by `path`, `blob`, and `disposition`. A `conditional` entry
+also contains `branches` (exact branch list or null for unrestricted), `paths`,
+and `leaves`. Each leaf contains the reviewed YAML `job_id`, exact provider job
+`context` (including each matrix expansion), and `app_id: 15368`. An `excluded`
+entry requires a reviewed `reason`, such as a manual-only or automation job.
+The operator must review triggers, conditions and exclusions; this reader does
+not evaluate arbitrary workflow expressions or infer requirements from names.
+
+At both the current target and PR head, the full workflow catalogue and control
+blobs must still match. Unrelated target commits are allowed; a workflow addition,
+removal or modification requires a new review. The PR file list must be complete,
+match the provider's count, and contain 1–300 unique canonical paths. Four bounded
+pages allow the empty terminator after exactly 300 records. Added, modified and
+removed paths are supported; renames and other ambiguous statuses are unknown.
+Matching is case-sensitive: literals, `*` within the final path component, and
+terminal `/**` for descendants. Negation and other glob syntax are unsupported.
+No matching workflow, any uncovered path, or missing provider data leaves the
+whole observation unknown and cannot start a repair, even with unrelated red CI.
+
+All applicable leaves are required. Name and App alone do not establish success:
+the reader resolves each check URL to its job, check-run ID, current run attempt,
+same-repository PR association with the current target SHA and branch, workflow
+ID/path and current head (or verified
+merge commit with ordered target/head parents). Missing, skipped, neutral or
+unbound leaves never satisfy the contract. Explicit operator extra requirements
+remain in force. Documentation-only classifier shortcuts still require every
+applicable leaf to succeed; that result is scoped contract validation, not proof
+that every functional test ran.
+
+For each applicable workflow, a bounded current-PR run catalogue selects one
+latest run and attempt before matching its leaves. A queued run with no checks
+yet prevents reuse of older success; matrix jobs cannot be combined across
+runs. Green observations recheck this run selection. Each workflow/revision
+catalogue is capped at five pages within the controller's existing request and
+time budgets; an incomplete catalogue cannot qualify the PR. Candidate additions
+and deletions must remain covered, and workers cannot edit workflow catalogue
+entries or pinned classifiers, even through a broader control-path allowance.
+
+The fingerprint includes the contract, complete changed-file identities,
+head/target and applicable leaves. It is persisted with a dispatched repair,
+checked again before publication, and freshly recomputed on the repaired head.
+Green observations repeat the scope read. API errors use bounded backoff, never
+static fallback. Shared tick budget exhaustion stops before the next request and
+retains the unprocessed cursor for a fresh-budget tick. Reads across endpoints
+are not atomic; normal final head/target checks and publication CAS still apply.
+Empty configuration preserves the prior static and public live-policy behavior.
+
+Retain the repository, PR number, base/head commits and failed run/job/attempt
+identities with each task. Recheck the head before publication and each later
+mutation. Persist intent before writes; reconcile ambiguous acknowledgements
+instead of repeating them. The same failure/head must not trigger an unbounded
+loop. Attempt count, elapsed budget, backoff and terminal ownership/permission
+failures remain explicit. A source change or independent review is evidence;
+a model's success claim alone is not acceptance.
+
+A repaired commit starts new CI through the existing push/PR triggers. Rerunning
+an old workflow checks its old SHA, so that is not used to validate a new patch.
+The publisher creates a signed commit through GitHub using the authenticated
+`4alvit` account and an atomic expected-head guard. The live target branch is
+read separately immediately before publication; that target read is not an
+atomic two-branch transaction. A changed head/target stops that candidate.
+Read failures use persisted exponential backoff without spending repair rounds.
+An uncertain write is reconciled rather than replayed. Known pre-publication
+rejections retire the completed worker instead of locking the global queue.
+Shared request/deadline exhaustion before admission is reported separately as
+`budget_exhausted`: it stops the tick without advancing past an unprocessed PR
+or adding per-repository backoff. It neither replenishes nor increases a budget.
+A configured tick must still have enough capacity to complete an observation.
+Durable active worker and mutation intents are preserved; a lost acknowledgement
+or exhausted readback after a write remains an uncertain write to reconcile.
+
+The implementation route is `north`; the explicit reviewer route in the example
+is `nvidia/nemotron-3.5-lightning:free`. Keep the reviewed route binding rather
+than relying on a mutable alias. A worker has at most three rounds within one
+30–3600-second budget; up to sixteen trusted checks each have a 1–600-second
+limit, clipped to that remaining budget. Per-repository and wildcard
+`held_head_refs` patterns supplement explicit repository/PR `holds`.
+The read-only reviewer uses `--review-candidate-sha256` to bind the CLI's
+structured output to the immutable candidate. Its fixed JSON Schema requires
+exactly `verdict`, `findings`, and `candidate_sha256`. An `approve` verdict requires
+`findings: []`; `request_changes` requires at least one concrete defect or reason
+the review is incomplete or blocked. Positive observations and verification
+summaries are not findings. Both the schema and worker parser enforce this
+relationship; inconsistent output cannot become approval. The worker consumes the
+terminal `structured_output`, never an approval extracted from prose or a
+Markdown block. A missing or invalid output, malformed worker report, or
+conflicting report blocks acceptance. Schema validation establishes the format
+and candidate binding; it does not establish review quality or replace trusted
+checks and fresh-head CI. The reviewer keeps its read-only tools and shares
+the original worker deadline; reporting does not create another task or budget.
+A malformed reviewer response may use a later bounded round to obtain a fresh
+verdict, under the original deadline. It cannot reuse an earlier approval;
+an explicit conflicting candidate identity stops the task immediately.
+
+Archive admission checks each declared size before advancing past that TAR
+header, then validates the complete internal symlink graph before writing
+payloads. Escaping or cyclic links are rejected. Broker transfers reject
+redirects and unexpected framing; after connection, an absolute watchdog closes
+the actual socket even if a response keeps trickling bytes. DNS remains an OS
+operation bounded externally by the Job, not a claim of preemptible resolution.
+
+## Deployment template
+
+`deployments/pr-repair/` is a namespaced Kustomize bundle. Its `.yaml` files use
+JSON-compatible YAML so the offline security tests need only the standard
+library. It creates the namespace, controller ServiceAccount/Role/RoleBinding,
+private RWO PVC, internal Service, disabled Deployment and network policies.
+It does not create GitHub/provider Secrets or a worker Job. The controller's
+reviewed renderer creates worker Jobs only after admission.
+
+The configuration has separate `policy` and `runtime` objects. The first
+contains scope, trusted checks/workflows, publisher identity and attempt policy;
+the second binds the namespace, broker URL, digest-pinned worker image,
+provider Secret name and worker node selector. Publishing is restricted to the
+verified `4alvit` account; validate that authenticated identity before activation.
+For a private image, `runtime.worker_image_pull_secrets` accepts an ordered list
+of existing Secret names. Configure the controller Deployment's `imagePullSecrets`
+separately. Registry credentials are used by kubelet, not mounted in the worker;
+unexpected pull-secret injection or changed Job identity blocks reconciliation.
+
+The namespace enforces Kubernetes Restricted Pod Security. Controller and
+workers use nonroot UID 1000, read-only image filesystems, no privilege
+escalation, RuntimeDefault seccomp and dropped capabilities. The controller is
+the only Pod with an API token. Its Role permits only namespaced Job
+get/list/create/delete; it cannot read Pods, logs or Secrets, or write
+ConfigMaps, Roles or Deployments. Keep the namespace dedicated to this service.
+
+NetworkPolicy denies all traffic by default. Workers can reach the controller
+broker, cluster DNS and public IPv4 HTTPS for explicitly admitted inference and
+dependency traffic. Private, loopback, link-local and reserved IPv4 ranges are
+excluded from this general HTTPS rule. IPv6 is not enabled by the example.
+These policies constrain Pods, not individual containers, and do not provide
+domain-level filtering. The controller also requires the exact Kubernetes API
+endpoint. `192.0.2.1/32` in its policy is a non-operational documentation
+sentinel: replace it with the verified endpoint in the deployment overlay.
+Validate the CNI's actual Service/DNAT policy behavior before activation.
+
+The template's controller requests 100m CPU/128Mi and limits 500m/512Mi, with
+bounded temporary storage and a 1Gi state PVC. These are initial proposals,
+not measured spare capacity or a promise that arbitrary repository checks fit.
+The PVC is a pilot ceiling, not an unlimited archive store. Admission needs
+sufficient free space for the bounded source/result payload and explicit
+retention of completed evidence; ambiguous or active tasks must not be deleted
+to make space. Disk pressure must hold admission rather than renew a failed
+episode or erase its mutation journal.
+Completed archive payloads are retired after preserving results. Journal rows
+retain compact identities, while the current episode retains any unresolved
+write payload. A 64 MiB database admission ceiling reserves space for active
+evidence; reaching it stops new workers and requires operator review. Do not
+erase uncertain intent or active evidence to recover capacity.
+The worker renderer must declare both worker and sidecar requests/limits and
+retain global concurrency one. Do not admit another worker by increasing ARC
+capacity, evicting unrelated workloads or sharing the controller PVC.
+
+Placement requires the operator-selected `harness-pr-repair-enabled=true` node
+label. Review current node capacity and exclusions before applying that label;
+the template makes no assumption that any existing node is available. Keep
+automatic worker retries disabled at the Kubernetes Job layer: application
+state owns retry decisions and uncertain execution must remain visible.
+An optional `runtime.worker_runtime_class` pins a separately qualified sandbox
+runtime by its exact RuntimeClass name. Omitting it uses the cluster default;
+the template does not infer sandbox isolation from a runtime's name.
+
+## Queue and execution budgets
+
+`runtime.worker_queue_timeout_seconds` adds a finite allowance to the Job's
+total lifetime. It accepts an integer from 0 through 3600; booleans, fractions
+and strings are rejected. Omission defaults to 0. The tracked example sets
+1800 seconds for a bounded 30-minute queue allowance; use that explicit value
+for the reviewed production configuration. This does not change a live service
+or reserve a scheduling slot.
+
+For task timeout `T = policy.timeout_seconds` and queue allowance `Q`:
+
+- The worker keeps its original `T` budget and bounded round count; its
+  transport process limit remains `T + 30` seconds.
+- Pod `activeDeadlineSeconds` is `T + 120`.
+- Job `activeDeadlineSeconds` is `Q + T + 120`, including scheduling wait.
+- Broker authorization expires at its first persisted creation time plus
+  `Q + T + 300`. Status reads, resubmission and controller restart do not
+  renew that timestamp.
+
+The Pod clock starts when kubelet acknowledges the Pod, before image pulls,
+so pulls and initialization consume its allowance. It does not start at the
+first model request. The Job's separate clock includes unscheduled time;
+remaining Job time can still cut short a late-starting Pod. These are distinct
+[Pod](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/) and
+[Job](https://kubernetes.io/docs/reference/kubernetes-api/batch/job-v1/)
+deadlines, not a guarantee of a full execution window after queueing.
+
+Queue capacity has no fairness guarantee. Serial anti-affinity, resources,
+concurrency one, Job backoff zero and existing ownership checks remain intact.
+If capacity remains unavailable until the Job expires, the existing failed/held
+outcome remains. Expiry does not automatically retry the same head, restart a
+Job, reset a budget, or publish an unaccepted result.
+
+With `Q = 0`, the prior Job duration and broker authorization lifetime are
+preserved. The generated Pod now always carries its own deadline, so its
+template bytes change even when the new setting is omitted. Upgrade only after
+previous workers have been reconciled and retired: an old or mismatched Job
+template fails identity validation. Use a qualified successor image and matching
+admission policy; do not adopt or rewrite an existing worker to make it match.
+Prepared task authorization also binds its original queue allowance. Changing
+that setting cannot resume the same prepared task; legacy authorization without
+the field is compatible only with `Q = 0`.
+
+## Review and activation
+
+Before deployment review, replace placeholder image digests with built,
+qualified immutable images, configure exact owner/repository/check/workflow
+scope and `holds`, choose storage and admitted placement, and set the API
+endpoint policy. Use separate least-privilege GitHub and provider Secrets; only
+the provider sidecar references the latter. Never copy the host's HOME or
+credential store into either image.
+
+The full FCC installation is currently reviewed on Apple Silicon macOS. Linux
+synthetic fixtures do not establish a working Linux FCC worker. Its image must
+verify the pinned Python 3.14.7, FCC source fingerprint, Claude CLI and loopback
+launch contract, then run a bounded real qualification before live repair is
+enabled. See the image's own build instructions and
+[installation](INSTALLATION.md#supported-and-reviewed-fcc-environment).
+
+Run the offline checks and inspect the rendered manifest without contacting a
+cluster:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_pr_repair_deployment.py -v
+python3 bin/github-pr-repair --config deployments/pr-repair/config.example.json --state-dir /var/lib/harness-pr-repair check-config
+kubectl kustomize deployments/pr-repair
+```
+
+`check-config` exits before creating state, reading credentials or contacting
+GitHub/Kubernetes. The default example remains disabled after this check.
+
+After review, activate a single controller with `apply:false` first and inspect
+its observation/hold decisions. Enabling publication and one worker is a
+separate, reviewed configuration change after the runtime and exact repository
+scope pass. A rollout uses `Recreate`, avoiding concurrent old/new consumers.
+Do not delete the state PVC to clear a stuck task: stop admission, preserve
+intent/evidence and reconcile the owned Job and remote head first. Scaling to
+zero pauses the controller but does not itself prove an already-running worker
+has stopped. Shutdown and cleanup must preserve that distinction.
