@@ -210,7 +210,7 @@ and the pinned headless Chromium binary, then builds/tests the UI. npm uses
 the official registry directly, with inherited proxy settings cleared.
 The native job gives Python setup and the native test step separate
 10-minute limits. Its 25-minute overall limit also covers checkout,
-environment creation and cleanup. The fixture job keeps a 25-minute limit
+environment creation and cleanup. The fixture job has a 30-minute limit
 including setup. Toolchain downloads still need network access even though
 the tests use synthetic providers.
 

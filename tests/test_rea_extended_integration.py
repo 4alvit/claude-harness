@@ -41,7 +41,7 @@ class ExtendedCapabilityTests(unittest.TestCase):
         self.assertEqual(package["version"], "6.8.0")
         self.assertEqual(package["optionalDependencies"]["frida"], "17.23.2")
         self.assertEqual(lock["packages"]["node_modules/frida"]["version"], "17.23.2")
-        for name, version in (("glob", "14.0.2"), ("minimatch", "11.0.1")):
+        for name, version in (("glob", "14.0.4"), ("minimatch", "11.0.5")):
             with self.subTest(package=name):
                 self.assertEqual(manifest["overrides"][name], version)
                 installed = lock["packages"][f"node_modules/{name}"]["version"]
