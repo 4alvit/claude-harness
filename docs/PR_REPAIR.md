@@ -29,6 +29,24 @@ run in the controller. Workers use an isolated extracted source tree from the
 exact trusted archive. They do not modify a user's primary checkout or create
 linked worktrees.
 
+The implementation receives the path and digest of a host-written manifest
+containing the exact trusted check commands, their time limits and working
+directory. This manifest lives outside the candidate source tree. Its bytes
+are verified before and after implementation, including a failed process exit.
+The worker executes the original operator-supplied commands from memory;
+editing the model-readable manifest cannot replace the trusted check policy.
+Commands that consume `HARNESS_REPAIR_MANIFEST` need the frozen candidate
+manifest produced by the host after implementation. The implementation must
+not invent that context or claim these checks passed during its own preview.
+
+Implementation is limited to 40 turns and independent review to 20 turns.
+Both share the original task deadline: more implementation turns do not extend
+the execution time or renew it when the controller polls. A failed implementation
+still blocks publication and requires diagnosis before another admitted task.
+Truncated command receipts retain a bounded head and a separately identified
+tail with its original byte offset. They are partial evidence, not a complete
+transcript or a reconstructed JSON document.
+
 The FCC proxy runs in a separate native sidecar in the worker Pod. Only this
 sidecar receives the provider Secret. The regular worker uses the reviewed
 loopback Harness launcher and admission protocol. Pointing inherited
