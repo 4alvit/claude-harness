@@ -26,7 +26,7 @@ node headless/headless-mcp.mjs --check
 bin/setup
 ```
 
-`headless/package-lock.json` pins Playwright **1.62.1** and its package integrity.
+`headless/package-lock.json` pins Playwright **1.65.0** and its package integrity.
 The matching Chromium headless shell is installed under the ignored `.vendor`
 directory. On Linux, provision Playwright's documented OS libraries separately;
 see [browser installation](https://playwright.dev/docs/browsers). `bin/setup`
@@ -38,7 +38,7 @@ coordinator. A desktop client does not necessarily inherit the terminal's
 exports; configure its MCP server environment explicitly and reconnect it.
 
 - `PLAYWRIGHT_BROWSERS_PATH`: the absolute directory used during browser install.
-- `HEADLESS_PLAYWRIGHT_ROOT`: optional absolute path to an existing **1.62.1**
+- `HEADLESS_PLAYWRIGHT_ROOT`: optional absolute path to an existing **1.65.0**
   `playwright` package; default is this checkout's `headless/node_modules/playwright`.
 - `HEADLESS_PYTHON`: optional Python executable for the private scoped-file helper;
   default is `python3` from the host's `PATH`.
