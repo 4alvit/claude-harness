@@ -983,7 +983,9 @@ class ModuleIntegrationTests(unittest.TestCase):
                     identity=worker.digest(worker.changes(baseline,worker.snapshot(destination)))
                     report={'verdict':'approve','findings':[],'candidate_sha256':identity}
                     artifact=receipts/'model-review';artifact.mkdir()
-                    (artifact/'result.json').write_text(json.dumps({'status':'completed','claude_result':{'result':json.dumps(report)}}))
+                    (artifact/'result.json').write_text(json.dumps({'status':'completed','claude_result':{
+                        'type':'result','subtype':'success','is_error':False,
+                        'structured_output':report,'result':json.dumps(report)}}))
                     out.write_text(json.dumps({'artifacts':str(artifact)}))
                 return {'argv':argv,'exit_code':0,'reason':'exited','receipts':{'stdout':{'path':str(out)}}}
             real_mkdtemp=tempfile.mkdtemp

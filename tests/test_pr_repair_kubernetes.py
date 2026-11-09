@@ -1,14 +1,17 @@
 """Bind private image pull credentials to the admitted worker Job boundary."""
 import copy
+import json
 from pathlib import Path
+import runpy
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from pr_repair_kubernetes import (
     KubernetesDispatch, atomic_json, job_manifest, validate_image_pull_secrets,
+    validate_worker_queue_timeout,
 )
 
 
@@ -115,6 +118,95 @@ class ImagePullSecretsTests(unittest.TestCase):
                     operation(self.task["task_id"])
                 kube.request.assert_called_once_with(dispatch.endpoint(self.task["task_id"]))
             self.assertFalse((path / "cancel-intent.json").exists())
+
+
+class QueueBudgetTests(unittest.TestCase):
+    def setUp(self):
+        self.task = {"task_id": "a" * 32, "timeout_seconds": 600}
+        self.config = {"namespace": "pr-repair", "broker_url": "http://broker:8080",
+                       "worker_image": "registry/worker@sha256:" + "c" * 64,
+                       "proxy_credentials_secret": "provider-only"}
+
+    def test_queue_time_extends_only_outer_deadline_not_pod_or_worker_inputs(self):
+        original = copy.deepcopy(self.task)
+        default = job_manifest(self.task, "token", self.config)
+        explicit_zero = job_manifest(self.task, "token", dict(self.config, worker_queue_timeout_seconds=0))
+        queued = job_manifest(self.task, "token", dict(self.config, worker_queue_timeout_seconds=1800))
+        self.assertEqual(default, explicit_zero)
+        self.assertEqual(default["spec"]["activeDeadlineSeconds"], 720)
+        self.assertEqual(queued["spec"]["activeDeadlineSeconds"], 2520)
+        self.assertEqual(queued["spec"]["template"]["spec"]["activeDeadlineSeconds"], 720)
+        self.assertEqual(queued["spec"]["backoffLimit"], 0)
+        queued["spec"]["activeDeadlineSeconds"] = 720
+        self.assertEqual(queued, default)
+        self.assertEqual(self.task, original)
+
+    def test_invalid_queue_values_rejected_before_state_or_client_creation(self):
+        invalid = [None, True, False, -1, 3601, 1.0, "600", [], {}]
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary) / "unused-state"
+            for value in invalid:
+                config = dict(self.config, worker_queue_timeout_seconds=value)
+                with self.subTest(value=value), patch("pr_repair_kubernetes.KubernetesClient") as client:
+                    for operation in (lambda: validate_worker_queue_timeout(config),
+                                      lambda: job_manifest(self.task, "token", config),
+                                      lambda: KubernetesDispatch(state, config)):
+                        with self.assertRaisesRegex(ValueError, "queue timeout"):
+                            operation()
+                    client.assert_not_called()
+                    self.assertFalse(state.exists())
+        self.assertEqual(validate_worker_queue_timeout({}), 0)
+        for value in (0, 1, 1800, 3600):
+            self.assertEqual(validate_worker_queue_timeout({"worker_queue_timeout_seconds": value}), value)
+
+    def test_cli_accepts_finite_queue_budget_and_rejects_bad_values(self):
+        root = Path(__file__).resolve().parents[1]
+        configuration = runpy.run_path(str(root / "bin/github-pr-repair"))["configuration"]
+        config = json.loads((root / "deployments/pr-repair/config.example.json").read_text())
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "config.json"
+            config["runtime"].pop("worker_queue_timeout_seconds", None)
+            path.write_text(json.dumps(config))
+            configuration(path)
+            for value in (0, 1800, 3600, -1, 3601, True, None, "1800", 1.5):
+                config["runtime"]["worker_queue_timeout_seconds"] = value
+                path.write_text(json.dumps(config))
+                with self.subTest(value=value):
+                    if type(value) is int and 0 <= value <= 3600:
+                        self.assertEqual(configuration(path)[1]["worker_queue_timeout_seconds"], value)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "queue timeout"):
+                            configuration(path)
+
+    def test_status_cancel_and_submission_reconcile_reject_missing_or_changed_pod_limit(self):
+        config = dict(self.config, worker_queue_timeout_seconds=1800)
+        plan = job_manifest(self.task, "token", config)
+        with tempfile.TemporaryDirectory() as temporary:
+            kube = Mock()
+            dispatch = KubernetesDispatch(temporary, config, kube=kube)
+            path = dispatch.directory(self.task["task_id"])
+            path.mkdir()
+            atomic_json(path / "task.json", self.task)
+            atomic_json(path / "authorization.json", {"token": "token", "expires_at": 9000,
+                                                       "worker_queue_timeout_seconds": 1800})
+            atomic_json(path / "submission.json", {"uid": "owned", "state": "submitted"})
+            for limit in (None, 721, 2520):
+                current = copy.deepcopy(plan)
+                current["metadata"]["uid"] = "owned"
+                pod = current["spec"]["template"]["spec"]
+                if limit is None:
+                    pod.pop("activeDeadlineSeconds")
+                else:
+                    pod["activeDeadlineSeconds"] = limit
+                kube.request.return_value = current
+                for operation in (lambda: dispatch.status(self.task["task_id"]),
+                                  lambda: dispatch.cancel(self.task["task_id"]),
+                                  lambda: dispatch.submit(self.task)):
+                    with self.subTest(limit=limit, operation=operation), self.assertRaisesRegex(ValueError, "boundary"):
+                        kube.reset_mock()
+                        operation()
+                    kube.request.assert_called_once_with(dispatch.endpoint(self.task["task_id"]))
+                self.assertFalse((path / "cancel-intent.json").exists())
 
 
 if __name__ == "__main__":

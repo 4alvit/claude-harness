@@ -1003,6 +1003,31 @@ class RunnerTests(unittest.TestCase):
                 _, result = self.run_task("report:" + json.dumps(report))
                 self.assertEqual(result["task_outcome"], "unverified")
 
+    def test_native_readonly_dry_run_records_actual_standard_mode(self):
+        process = subprocess.run([sys.executable, str(self.runner), 'run', '--prompt', 'native read fixture',
+                                  '--executable', str(self.fixture), '--profile', 'workspace',
+                                  '--only-tools', 'Read', '--backend', 'claude-native',
+                                  '--model', 'sonnet', '--dry-run'], capture_output=True, text=True, timeout=15)
+        result = json.loads(process.stdout)
+        self.assertEqual(process.returncode, 0, result)
+        self.assertEqual(result['cli_mode'], 'standard')
+        argv = json.loads((Path(result['artifacts']) / 'command.json').read_text())['argv']
+        self.assertNotIn('--bare', argv)
+
+    def test_graphify_fcc_dry_run_exercises_complete_launch_policy(self):
+        (self.root / 'mcp.graphify.json').write_text(json.dumps({'mcpServers': {
+            'graphify': {'type': 'http', 'url': 'https://api.graphify.com/mcp'}}}))
+        process, result = self.run_task('graph discovery fixture', '--profile', 'graphify', '--backend', 'fcc', '--dry-run')
+        self.assertEqual(process.returncode, 0, result)
+        self.assertEqual(result['status'], 'dry_run')
+        self.assertEqual(result['cli_mode'], 'standard')
+        argv = json.loads((Path(result['artifacts']) / 'command.json').read_text())['argv']
+        self.assertNotIn('--bare', argv)
+        self.assertIn('--strict-mcp-config', argv)
+        self.assertIn('mcp__graphify__graphify_find', argv[argv.index('--allowedTools') + 1])
+        self.assertFalse((self.root / 'received.json').exists())
+        self.assertFalse(self.lock.exists())
+
     def test_dry_run_never_launches_fixture_or_acquires_lock(self):
         process, result = self.run_task("success", "--dry-run")
         self.assertEqual(process.returncode, 0)

@@ -65,7 +65,7 @@ REGISTRY = {
     "free": {"id": "openrouter/free", "image": True, "role": "Explicit nondeterministic free router"},
 }
 IMAGE_PROFILES = {"observe", "desktop", "artifacts", "full", "mobile", "mobile-observe"}
-PROFILES = IMAGE_PROFILES | {"kronos", "kronos-forecast", "workspace", "browser", "browsentic", "research", "research-public", "services", "services-write", "semantic", "headless", "evidence", "reverse", "reverse-extended", "acestream-study"}
+PROFILES = IMAGE_PROFILES | {"kronos", "kronos-forecast", "workspace", "browser", "browsentic", "research", "research-public", "services", "services-write", "graphify", "semantic", "headless", "evidence", "reverse", "reverse-extended", "acestream-study"}
 
 
 class ModelPolicyError(ValueError):

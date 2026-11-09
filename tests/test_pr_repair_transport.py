@@ -388,5 +388,141 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(self.dispatch.status(self.task["task_id"]), {"status": "pending"})
 
 
+class QueueSubmissionTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.task = {"schema_version": 1, "task_id": "a" * 32, "repository": "owner/repo",
+                     "base_sha": "b" * 40, "timeout_seconds": 600}
+        self.config = {"namespace": "pr-repair", "broker_url": "http://broker:8080",
+                       "worker_image": "registry/worker@sha256:" + "c" * 64,
+                       "proxy_credentials_secret": "provider-only", "worker_queue_timeout_seconds": 1800}
+        self.posts = 0
+        self.current = None
+        self.lose_response = False
+        def request(endpoint, **kwargs):
+            if kwargs.get("method") == "POST":
+                self.posts += 1
+                self.current = copy.deepcopy(kwargs["body"])
+                self.current["metadata"]["uid"] = "owned-uid"
+                self.current["status"] = {"startTime": "2026-01-01T00:00:00Z"}
+                if self.lose_response:
+                    raise TimeoutError("response lost after create")
+            self.assertIsNotNone(self.current)
+            return copy.deepcopy(self.current)
+        self.kube = Mock()
+        self.kube.request.side_effect = request
+        def download(repository, sha, path):
+            path.write_bytes(b"fixture-archive")
+            return {"sha256": hashlib.sha256(b"fixture-archive").hexdigest()}
+        self.downloader = Mock(side_effect=download)
+        self.dispatch = self.restart()
+
+    def restart(self, **config_changes):
+        return KubernetesDispatch(self.root, dict(self.config, **config_changes),
+                                  kube=self.kube, downloader=self.downloader)
+
+    def test_pending_resubmit_and_restart_keep_one_job_and_original_absolute_expiry(self):
+        with mock.patch("pr_repair_kubernetes.time.time", return_value=1000):
+            self.dispatch.submit(self.task)
+        path = self.dispatch.directory(self.task["task_id"])
+        original_auth = (path / "authorization.json").read_bytes()
+        original_job = copy.deepcopy(self.current)
+        self.assertEqual(json.loads(original_auth)["expires_at"], 3700)
+        self.assertEqual(original_job["spec"]["activeDeadlineSeconds"], 2520)
+        self.assertEqual(original_job["spec"]["template"]["spec"]["activeDeadlineSeconds"], 720)
+        for now in (1500, 2800, 3700):
+            with mock.patch("pr_repair_kubernetes.time.time", return_value=now):
+                dispatch = self.restart()
+                self.assertEqual(dispatch.status(self.task["task_id"]), {"status": "pending"})
+                dispatch.submit(self.task)
+            self.assertEqual((path / "authorization.json").read_bytes(), original_auth)
+            self.assertEqual(self.current, original_job)
+        self.assertEqual(self.posts, 1)
+        self.downloader.assert_called_once()
+        handler = object.__new__(dispatch.handler())
+        handler.path = "/tasks/" + self.task["task_id"] + "/input"
+        handler.headers = {"Authorization": "Bearer " + json.loads(original_auth)["token"]}
+        with mock.patch("pr_repair_kubernetes.time.time", return_value=3699):
+            self.assertEqual(handler.authorize()[1], self.task["task_id"])
+        with mock.patch("pr_repair_kubernetes.time.time", return_value=3700):
+            with self.assertRaisesRegex(ValueError, "Expired"):
+                handler.authorize()
+
+    def test_lost_create_acknowledgement_does_not_renew_queue_or_authorization(self):
+        self.lose_response = True
+        with mock.patch("pr_repair_kubernetes.time.time", return_value=1000):
+            with self.assertRaises(TimeoutError):
+                self.dispatch.submit(self.task)
+        path = self.dispatch.directory(self.task["task_id"])
+        original_auth = (path / "authorization.json").read_bytes()
+        original_job = copy.deepcopy(self.current)
+        self.assertEqual(json.loads((path / "submission.json").read_text())["state"], "uncertain")
+        with mock.patch("pr_repair_kubernetes.time.time", return_value=2800):
+            self.restart().submit(self.task)
+        self.assertEqual(self.posts, 1)
+        self.assertEqual(self.current, original_job)
+        self.assertEqual((path / "authorization.json").read_bytes(), original_auth)
+        self.assertEqual(json.loads((path / "submission.json").read_text())["uid"], "owned-uid")
+
+    def test_runtime_queue_change_cannot_extend_an_existing_job(self):
+        with mock.patch("pr_repair_kubernetes.time.time", return_value=1000):
+            self.dispatch.submit(self.task)
+        path = self.dispatch.directory(self.task["task_id"])
+        original_auth = (path / "authorization.json").read_bytes()
+        original_job = copy.deepcopy(self.current)
+        for queue in (0, 3600):
+            with self.subTest(queue=queue), mock.patch("pr_repair_kubernetes.time.time", return_value=2800):
+                dispatch = self.restart(worker_queue_timeout_seconds=queue)
+                with self.assertRaisesRegex(ValueError, "queue timeout changed"):
+                    dispatch.submit(self.task)
+                with self.assertRaisesRegex(ValueError, "job limits"):
+                    dispatch.status(self.task["task_id"])
+        self.assertEqual(self.posts, 1)
+        self.assertEqual(self.current, original_job)
+        self.assertEqual((path / "authorization.json").read_bytes(), original_auth)
+
+    def test_crash_before_submission_marker_cannot_adopt_new_queue_or_reset_expiry(self):
+        def stop_before_intent(path, value):
+            if path.name == "submission.json":
+                raise OSError("fixture crash before POST intent")
+            atomic_json(path, value)
+        with mock.patch("pr_repair_kubernetes.atomic_json", side_effect=stop_before_intent), \
+                mock.patch("pr_repair_kubernetes.time.time", return_value=1000):
+            with self.assertRaises(OSError):
+                self.dispatch.submit(self.task)
+        path = self.dispatch.directory(self.task["task_id"])
+        original_auth = (path / "authorization.json").read_bytes()
+        self.assertFalse((path / "submission.json").exists())
+        self.assertEqual(json.loads(original_auth)["worker_queue_timeout_seconds"], 1800)
+        self.assertEqual(self.posts, 0)
+        with mock.patch("pr_repair_kubernetes.time.time", return_value=1500):
+            for queue in (0, 3600):
+                with self.assertRaisesRegex(ValueError, "queue timeout changed"):
+                    self.restart(worker_queue_timeout_seconds=queue).submit(self.task)
+            self.assertEqual(self.posts, 0)
+            self.restart().submit(self.task)
+        self.assertEqual(self.posts, 1)
+        self.assertEqual((path / "authorization.json").read_bytes(), original_auth)
+        self.downloader.assert_called_once()
+
+    def test_legacy_authorization_admits_only_zero_queue_without_rewriting_expiry(self):
+        path = self.dispatch.directory(self.task["task_id"])
+        path.mkdir()
+        atomic_json(path / "task.json", self.task)
+        atomic_json(path / "authorization.json", {"token": "legacy-token", "expires_at": 1900})
+        original_auth = (path / "authorization.json").read_bytes()
+        with mock.patch("pr_repair_kubernetes.time.time", return_value=1500):
+            with self.assertRaisesRegex(ValueError, "queue timeout changed"):
+                self.dispatch.submit(self.task)
+            self.assertEqual(self.posts, 0)
+            self.restart(worker_queue_timeout_seconds=0).submit(self.task)
+        self.assertEqual(self.posts, 1)
+        self.assertEqual(self.current["spec"]["activeDeadlineSeconds"], 720)
+        self.assertEqual((path / "authorization.json").read_bytes(), original_auth)
+        self.downloader.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

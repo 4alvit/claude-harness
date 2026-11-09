@@ -1,6 +1,8 @@
 """Offline deployment trust boundaries; no Kubernetes or provider calls."""
 import ipaddress
 import importlib.util
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -23,6 +25,116 @@ _spec.loader.exec_module(prepare_state)
 
 def read(name):
     return json.loads((BUNDLE / name).read_text())
+
+
+class RuntimeCheckTests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location(
+            "pr_repair_runtime_check", ROOT / "containers/pr-repair/runtime-check.py")
+        self.runtime = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.runtime)
+        self.now = 0.0
+        self.calls = []
+        self.durations = [1] * 8
+        self.outputs = ["2.1.267 (Claude Code)\n", "v24.22.2\n", "11.0.0\n",
+                        "gh version 2.103.3 (fixture)\n", "git version 2.50.0\n",
+                        "123\n", '{"compatible":true}\n', '{}\n']
+        self.error_stage = None
+
+    def run_smoke(self):
+        def probe(argv, **kwargs):
+            index = len(self.calls)
+            self.calls.append((argv, kwargs))
+            self.now += self.durations[index]
+            if index == self.error_stage:
+                raise self.runtime.subprocess.TimeoutExpired(argv, kwargs["timeout"])
+            return self.outputs[index]
+        self.stdout, self.stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(self.runtime.platform, "system", return_value="Linux"), \
+             mock.patch.object(self.runtime.platform, "python_version", return_value="3.14.7"), \
+             mock.patch.object(self.runtime.os, "getuid", return_value=1000), \
+             mock.patch.object(self.runtime.os, "getgid", return_value=1000), \
+             mock.patch.dict(self.runtime.os.environ, {"PR_REPAIR_NODE_VERSION": "24.22.2",
+                                                       "PR_REPAIR_GH_VERSION": "2.103.3"}), \
+             mock.patch.object(self.runtime.time, "monotonic", side_effect=lambda: self.now), \
+             mock.patch.object(self.runtime.subprocess, "check_output", side_effect=probe), \
+             contextlib.redirect_stdout(self.stdout), contextlib.redirect_stderr(self.stderr):
+            self.runtime.main()
+
+    def test_cold_fcc_import_can_exceed30_with_same_quiet_success_contract(self):
+        self.durations[6] = 45
+        self.run_smoke()
+        self.assertEqual(json.loads(self.stdout.getvalue()),
+                         {"runtime": "qualified_local_smoke", "live_model_verified": False,
+                          "fcc_compatible": True})
+        self.assertEqual(self.stderr.getvalue(), "")
+        self.assertEqual(len(self.stdout.getvalue().splitlines()), 1)
+        self.assertEqual(len(self.calls), 8)
+        self.assertEqual([kwargs["timeout"] for _, kwargs in self.calls], [30] * 6 + [120, 30])
+        self.assertEqual(self.calls[6][0], [self.runtime.sys.executable,
+                         "/opt/harness/lib/fcc_vision_server.py", "check"])
+        self.assertEqual(self.calls[7][0], [self.runtime.sys.executable,
+                         "/opt/harness/bin/harness", "profiles", "--backend", "fcc"])
+        self.assertTrue(all(kwargs["text"] is True and kwargs["stderr"] == self.runtime.subprocess.STDOUT
+                            for _, kwargs in self.calls))
+
+    def test_incompatible_fcc_cannot_emit_success_or_run_profiles(self):
+        self.outputs[6] = '{"compatible":false}'
+        with self.assertRaises(AssertionError):
+            self.run_smoke()
+        self.assertEqual(len(self.calls), 7)
+        self.assertEqual(self.stdout.getvalue(), "")
+
+    def test_malformed_compatibility_cannot_emit_success(self):
+        self.outputs[6] = 'not-json'
+        with self.assertRaises(json.JSONDecodeError):
+            self.run_smoke()
+        self.assertEqual(len(self.calls), 7)
+        self.assertEqual(self.stdout.getvalue(), "")
+
+    def test_fcc_timeout_has_fixed_stage_and_no_retry(self):
+        self.error_stage = 6
+        self.durations[6] = 120
+        with self.assertRaisesRegex(TimeoutError, r"fcc_compatibility: timed out after 120\.000s"):
+            self.run_smoke()
+        self.assertEqual(len(self.calls), 7)
+        self.assertEqual(self.stdout.getvalue(), "")
+
+    def test_late_return_at_fcc_deadline_is_rejected(self):
+        self.durations[6] = 120
+        with self.assertRaisesRegex(TimeoutError, "fcc_compatibility: late result"):
+            self.run_smoke()
+        self.assertEqual(len(self.calls), 7)
+        self.assertEqual(self.stdout.getvalue(), "")
+
+    def test_other_probe_keeps30_second_limit(self):
+        self.durations[0] = 30
+        with self.assertRaisesRegex(TimeoutError, "claude: late result"):
+            self.run_smoke()
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0][1]["timeout"], 30)
+
+    def test_one180_second_deadline_clips_later_probes_without_renewal(self):
+        self.durations = [20] * 6 + [50, 9]
+        self.run_smoke()
+        self.assertEqual(self.calls[6][1]["timeout"], 60)
+        self.assertEqual(self.calls[7][1]["timeout"], 10)
+        self.assertEqual(self.now, 179)
+
+    def test_shared_deadline_exhaustion_prevents_remaining_probes(self):
+        self.durations = [29] * 6 + [6, 0]
+        with self.assertRaisesRegex(TimeoutError, "fcc_compatibility: late result"):
+            self.run_smoke()
+        self.assertEqual(self.calls[6][1]["timeout"], 6)
+        self.assertEqual(len(self.calls), 7)
+        self.assertEqual(self.stdout.getvalue(), "")
+
+    def test_version_mismatch_still_fails_before_fcc(self):
+        self.outputs[1] = 'v24.0.0'
+        with self.assertRaises(AssertionError):
+            self.run_smoke()
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.stdout.getvalue(), "")
 
 
 class DeploymentTests(unittest.TestCase):
@@ -135,8 +247,10 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(job["metadata"]["namespace"], read("kustomization.yaml")["namespace"])
         spec = job["spec"]
         self.assertEqual(spec["backoffLimit"], 0)
-        self.assertEqual(spec["activeDeadlineSeconds"], 1920)
+        self.assertEqual(runtime["worker_queue_timeout_seconds"], 1800)
+        self.assertEqual(spec["activeDeadlineSeconds"], 3720)
         pod = spec["template"]["spec"]
+        self.assertEqual(pod["activeDeadlineSeconds"], 1920)
         self.assertIs(pod["automountServiceAccountToken"], False)
         self.assertEqual(pod["nodeSelector"], self.pod["nodeSelector"])
         self.assertFalse(pod.get("shareProcessNamespace", False))
