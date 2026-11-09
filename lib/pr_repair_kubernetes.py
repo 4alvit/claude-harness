@@ -177,7 +177,29 @@ def validate_image_pull_secrets(value):
     return list(value)
 
 
+def validate_worker_serial_domain(config):
+    """The opt-in NUC profile shares ARC's existing one-heavy-job domain."""
+    domain = config.get("worker_serial_domain")
+    nuc = config.get("worker_runtime_class") == "harness-pr-repair-nuc"
+    if not nuc and "worker_serial_domain" not in config:
+        return None
+    if (not nuc or domain != "nuc-kvm" or config.get("namespace") != "harness-pr-repair"
+            or config.get("worker_node_selector") != {"kubernetes.io/hostname": "nuc", "kubernetes.io/arch": "amd64"}):
+        raise ValueError("Invalid NUC worker serial domain or placement")
+    return domain
+
+
+def validate_worker_queue_timeout(config):
+    """Additional finite Job wall time; the Pod execution limit stays fixed."""
+    value = config.get("worker_queue_timeout_seconds", 0)
+    if type(value) is not int or not 0 <= value <= 3600:
+        raise ValueError("Invalid worker queue timeout")
+    return value
+
+
 def job_manifest(task, token, config):
+    queue_timeout = validate_worker_queue_timeout(config)
+    serial_domain = validate_worker_serial_domain(config)
     pull_secrets = validate_image_pull_secrets(config.get("worker_image_pull_secrets", []))
     image = config["worker_image"]
     if not re.fullmatch(r"[^\s]+@sha256:[0-9a-f]{64}", image):
@@ -186,6 +208,8 @@ def job_manifest(task, token, config):
     if not TASK_ID.fullmatch(task_id):
         raise ValueError("Invalid task identity")
     labels = {"app.kubernetes.io/name": "harness-pr-repair-worker", "task-id": task_id}
+    if serial_domain:
+        labels["private-runners.github.io/serial-domain"] = serial_domain
     security = {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
                 "capabilities": {"drop": ["ALL"]}}
     shared = [{"name": "workspace", "subPath": name, "mountPath": path} for name, path in (
@@ -226,10 +250,11 @@ def job_manifest(task, token, config):
     return {"apiVersion": "batch/v1", "kind": "Job",
         "metadata": {"name": "pr-repair-" + task_id, "namespace": config["namespace"], "labels": labels,
                      "annotations": {"harness/task-sha256": hashlib.sha256(canonical(task)).hexdigest()}},
-        "spec": {"backoffLimit": 0, "activeDeadlineSeconds": task["timeout_seconds"] + 120,
+        "spec": {"backoffLimit": 0, "activeDeadlineSeconds": queue_timeout + task["timeout_seconds"] + 120,
             "ttlSecondsAfterFinished": 86400,
             "template": {"metadata": {"labels": labels}, "spec": {
                 "automountServiceAccountToken": False, "restartPolicy": "Never",
+                "activeDeadlineSeconds": task["timeout_seconds"] + 120,
                 "serviceAccountName": "default", "hostNetwork": False, "hostPID": False,
                 "hostIPC": False, "shareProcessNamespace": False,
                 **({"runtimeClassName": config["worker_runtime_class"]} if config.get("worker_runtime_class") else {}),
@@ -237,11 +262,15 @@ def job_manifest(task, token, config):
                 "securityContext": {"runAsNonRoot": True, "runAsUser": 1000, "runAsGroup": 1000,
                                     "fsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
                 "nodeSelector": config.get("worker_node_selector", {"harness-pr-repair-enabled": "true"}),
+                **({"affinity": {"podAntiAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": [
+                    {"labelSelector": {"matchLabels": {"private-runners.github.io/serial-domain": serial_domain}},
+                     "namespaceSelector": {}, "topologyKey": "kubernetes.io/hostname"}]}}} if serial_domain else {}),
                 "initContainers": [initialize, proxy], "containers": [worker], "volumes": volumes}}}}
 
 
 class KubernetesDispatch:
     def __init__(self, state_dir, config, *, kube=None, downloader=download_source):
+        validate_worker_queue_timeout(config)
         self.root = Path(state_dir) / "tasks"
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.config, self.kube, self.downloader = config, kube or KubernetesClient(), downloader
@@ -260,6 +289,7 @@ class KubernetesDispatch:
         return base + ("/pr-repair-" + task_id if task_id else "")
 
     def submit(self, task):
+        queue_timeout = validate_worker_queue_timeout(self.config)
         task_id = task["task_id"]
         path = self.directory(task_id)
         with self.lock:
@@ -283,8 +313,14 @@ class KubernetesDispatch:
                 saved = dict(task, source_archive_sha256=source["sha256"])
                 atomic_json(spec_path, saved)
                 atomic_json(path / "authorization.json", {"token": secrets.token_hex(32),
-                    "expires_at": time.time() + task["timeout_seconds"] + 300})
+                    "worker_queue_timeout_seconds": queue_timeout,
+                    "expires_at": time.time() + queue_timeout + task["timeout_seconds"] + 300})
             authorization = read_json(path / "authorization.json")
+            # A restart between preparation and POST must not adopt new limits.
+            # Records created before this option existed had no queue allowance.
+            saved_queue = authorization.get("worker_queue_timeout_seconds", 0)
+            if type(saved_queue) is not int or saved_queue != queue_timeout:
+                raise ValueError("Prepared worker queue timeout changed")
             plan = job_manifest(saved, authorization["token"], self.config)
             marker = path / "submission.json"
             if marker.exists():
@@ -315,13 +351,19 @@ class KubernetesDispatch:
             raise ValueError("Kubernetes task identity mismatch")
         actual_spec = current["spec"]["template"]["spec"]
         expected_spec = plan["spec"]["template"]["spec"]
+        serial_key = "private-runners.github.io/serial-domain"
+        if (meta.get("labels", {}).get(serial_key) != expected.get("labels", {}).get(serial_key)
+                or current["spec"]["template"]["metadata"].get("labels", {}).get(serial_key)
+                != plan["spec"]["template"]["metadata"].get("labels", {}).get(serial_key)
+                or actual_spec.get("affinity") != expected_spec.get("affinity")):
+            raise ValueError("Kubernetes worker serialization changed")
         if actual_spec.get("imagePullSecrets", []) != expected_spec.get("imagePullSecrets", []):
             raise ValueError("Kubernetes image pull secrets changed")
         for key in ("backoffLimit", "activeDeadlineSeconds", "ttlSecondsAfterFinished"):
             if current["spec"].get(key) != plan["spec"][key]:
                 raise ValueError("Kubernetes job limits changed")
         for key in ("automountServiceAccountToken", "securityContext", "volumes", "nodeSelector",
-                    "restartPolicy", "serviceAccountName", "hostNetwork", "hostPID", "hostIPC", "shareProcessNamespace", "runtimeClassName"):
+                    "restartPolicy", "serviceAccountName", "hostNetwork", "hostPID", "hostIPC", "shareProcessNamespace", "runtimeClassName", "activeDeadlineSeconds"):
             default = False if key in {"hostNetwork", "hostPID", "hostIPC"} else None
             if actual_spec.get(key, default) != expected_spec.get(key):
                 raise ValueError("Kubernetes worker boundary changed")

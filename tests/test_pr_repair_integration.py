@@ -46,7 +46,7 @@ class PreflightIntegrationTests(unittest.TestCase):
                         identity = argv[argv.index("--prompt") + 1].split("candidate_sha256 equal to ")[1].split(".")[0]
                         artifact = directory / "review"
                         artifact.mkdir()
-                        (artifact / "result.json").write_text(json.dumps({"status": "completed", "claude_result": {"result": json.dumps({"verdict": "approve", "findings": [], "candidate_sha256": identity})}}))
+                        (artifact / "result.json").write_text(json.dumps({"status": "completed", "claude_result": {"type": "result", "subtype": "success", "is_error": False, "structured_output": {"verdict": "approve", "findings": [], "candidate_sha256": identity}}}))
                         output.write_text(json.dumps({"artifacts": str(artifact)}))
                     return {"argv": argv, "exit_code": 0, "reason": "exited", "receipts": {"stdout": {"path": str(output)}}}
 
