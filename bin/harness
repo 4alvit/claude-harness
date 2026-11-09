@@ -48,7 +48,6 @@ DEFAULT_LOCK = Path.home() / ".local/state/claude-harness/desktop.lock"
 OBSERVE_TOOLS = ("app", "window", "menu", "dialog", "permissions", "inspect_ui", "see", "image", "sleep", "verify_state", "space", "dock")
 DESKTOP_TOOLS = OBSERVE_TOOLS + ("click", "type", "press", "scroll", "move", "drag", "set_value", "action", "paste", "clipboard")
 WORKSPACE_TOOLS = ("Read", "Edit", "Write", "Glob", "Grep", "Bash")
-STANDARD_NATIVE_TOOLS = {"Write", "Glob", "Grep"}
 CHROME_TOOLS = (
     "browser_status", "browser_tabs", "browser_open", "browser_navigate",
     "browser_group", "browser_group_update", "browser_activate", "browser_close",
@@ -70,6 +69,7 @@ HEADLESS_TOOLS = ("headless_open", "headless_snapshot", "headless_act", "headles
 RUN_ID_PATTERN = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
 ACTIVE_STATUSES = {"starting", "running"}
 FINISHED_STATUSES = {"completed", "failed", "blocked", "invalid_output", "timeout", "interrupted", "cancelled", "interactive_closed"}
+GRAPHIFY_TOOLS = tool_capabilities.GRAPHIFY_READ_TOOLS
 PROFILES = {
     "kronos": {"config": "mcp.kronos.json", "native": (), "mcp": {"kronos": kronos_profile.READ_TOOLS}},
     "kronos-forecast": {"config": "mcp.kronos-forecast.json", "native": (), "mcp": {"kronos": kronos_profile.FORECAST_TOOLS}},
@@ -78,6 +78,7 @@ PROFILES = {
     "workspace": {"config": "mcp.workspace.json", "native": WORKSPACE_TOOLS, "mcp": {}},
     "browser": {"config": "mcp.browser.json", "native": (), "mcp": {"chrome": CHROME_TOOLS}},
     "browsentic": {"config": "mcp.browsentic.json", "native": (), "mcp": {"browsentic": BROWSENTIC_TOOLS}},
+    "graphify": {"config": "mcp.graphify.json", "native": (), "mcp": {"graphify": GRAPHIFY_TOOLS}},
     "semantic": {"config": "mcp.semantic.json", "native": (), "mcp": {"semantic": SEMANTIC_TOOLS}},
     "reverse": {"config": "mcp.reverse.json", "native": (), "mcp": {"rea": REA_TOOLS}},
     "reverse-extended": {"config": "mcp.reverse-extended.json", "native": (), "mcp": {"rea_extended": REA_EXTENDED_TOOLS}},
@@ -201,6 +202,7 @@ def parser() -> argparse.ArgumentParser:
         run = commands.add_parser(mode, help=help_text)
         if mode == "run":
             run.add_argument("--report-only", action="store_true", help="report recovery with zero task tools; workspace/evidence, at most 3 turns, no skill/history/browser context")
+            run.add_argument("--review-candidate-sha256", metavar="SHA256", help="fixed structured PR review; requires workspace and only Read,Glob,Grep")
             run.add_argument("--evidence-contract", type=Path, help="host-authored JSON requirements pinned before launch; requires the selected evidence tools")
             run.add_argument("--run-id", help="preassigned coordinator run ID; existing evidence is never reused")
             run.add_argument("--deadline", type=absolute_deadline,
@@ -280,7 +282,22 @@ def worker_model_argument(args: argparse.Namespace) -> str:
     return model
 
 
+def review_output_schema(args: argparse.Namespace) -> dict | None:
+    candidate = getattr(args, "review_candidate_sha256", None)
+    if candidate is None:
+        return None
+    if (args.command != "run" or args.profile != "workspace"
+            or set(selected_tools(args.profile, args.only_tools)) != {"Read", "Glob", "Grep"}
+            or getattr(args, "report_only", False) or getattr(args, "skill", None)
+            or getattr(args, "skills_file", None) or getattr(args, "context_from", None)
+            or getattr(args, "continue_browser", False) or getattr(args, "evidence_contract", None)):
+        raise ValueError("structured review requires an isolated read-only workspace run")
+    from pr_repair_worker import review_schema
+    return review_schema(candidate)
+
+
 def build_command(args: argparse.Namespace, instructions: str) -> list[str]:
+    review_schema = review_output_schema(args)
     selected = () if getattr(args, "report_only", False) else selected_tools(args.profile, args.only_tools)
     omitted = tuple(name for name in permitted_tools(args.profile) if name not in selected)
     # --tools defines the native catalog exactly. MCP server catalogs still
@@ -291,7 +308,7 @@ def build_command(args: argparse.Namespace, instructions: str) -> list[str]:
         "--model", worker_model_argument(args),
         # This Claude release's bare mode excludes Write/Glob/Grep.
         # The launcher supplies explicit isolation guards for standard mode.
-        *([] if getattr(args, "backend", "fcc") == "claude-native" or STANDARD_NATIVE_TOOLS.intersection(selected) else ["--bare"]),
+        *([] if getattr(args, "backend", "fcc") == "claude-native" or tool_capabilities.requirements(args.profile, selected)["native_cli_mode"] == "standard" else ["--bare"]),
         "--no-chrome", "--disable-slash-commands",
         "--setting-sources", "",
         "--settings", '{"disableAllHooks":true}',
@@ -306,6 +323,8 @@ def build_command(args: argparse.Namespace, instructions: str) -> list[str]:
         command[1:1] = ["--print", "--output-format", "stream-json", "--verbose",
                         "--max-turns", str(args.max_turns), "--no-session-persistence",
                         "--permission-prompts", "none"]
+    if review_schema is not None:
+        command += ["--json-schema", json.dumps(review_schema, separators=(",", ":"))]
     return command
 
 
@@ -872,6 +891,7 @@ def run_task(args: argparse.Namespace) -> int:
             or getattr(args, "evidence_contract", None)):
         raise ValueError("report-only requires workspace/evidence, at most 3 turns and no tools, skills or prior context")
     task = load_task(args)
+    review_schema = review_output_schema(args)
     selected = () if getattr(args, "report_only", False) else selected_tools(args.profile, args.only_tools)
     omitted = tuple(name for name in permitted_tools(args.profile) if name not in selected)
     denied = tuple(name for name in omitted if name.startswith('mcp__')) + (('mcp__kronos__forecast',) if args.profile == 'kronos' else ())
@@ -935,7 +955,7 @@ def run_task(args: argparse.Namespace) -> int:
     if args.proxy_port is None:
         args.proxy_port = (18083 if not native and model_policy.is_local_model(args.model_ref) else
                            18084 if not native and model_policy.gateway_policy.is_gateway_model(args.model_ref) else 18082)
-    cli_mode = 'standard' if native or STANDARD_NATIVE_TOOLS.intersection(selected) else 'bare'
+    cli_mode = requirements['native_cli_mode']
     proxy_state = proxy_preflight(args.proxy_port, selection) if not native and not args.dry_run else None
     if liveness_enabled and not args.dry_run:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
@@ -1032,6 +1052,13 @@ def run_task(args: argparse.Namespace) -> int:
             "correct only the report arguments, with at most two corrections; never repeat task "
             "actions to fix reporting. Omit optional next_action when there is no next action; "
             "do not send an empty string or null. After a successful report call, finish with a brief final response."
+        ) if review_schema is None else (
+            " Independently inspect the candidate using the permitted read-only tools. Complete the review through "
+            "StructuredOutput with exactly verdict, findings and candidate_sha256 as defined by its schema. "
+            "If the review is incomplete, use request_changes and describe the unresolved findings; never invent approval. "
+            "The reporting control tool remains available but is optional for this advisory review. If you use it, "
+            "its fully typed report must describe observed evidence, no changes, and serialize the identical verdict "
+            "in summary; a malformed or conflicting report blocks the review. Do not substitute final prose for StructuredOutput."
         )
     native_input = execution_backend.validate_native_input(instructions, input_text) if native else None
     write_json(args.mcp_config_path, configuration)
