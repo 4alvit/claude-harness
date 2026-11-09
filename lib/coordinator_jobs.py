@@ -29,6 +29,7 @@ import uuid
 
 import code_candidates
 import execution_backend
+import kronos_profile
 import evidence_task_contracts
 import launch_lifetime
 import model_policy
@@ -1114,9 +1115,14 @@ class Store:
                           if (directory / name).exists()}
             if unverified_output is not None:
                 references[run_reports.UNVERIFIED_OUTPUT_FILE] = unverified_output["artifact_path"]
+            host_observations = {}
+            if kronos_profile.projects_saved_report(request['profile'], status.get('permitted_tools', [])):
+                # Derive again from linked tool responses, never a model-supplied blob.
+                host_observations = {'host_observations': kronos_profile.saved_observations(directory / 'stdout.jsonl')}
             return {"finished": True, "process_status": status["status"], "exit_code": status.get("exit_code"),
                     "runner_model": status["model"], "resolved_upstream_model": None,
                     "task_outcome": outcome, "worker_report": compact,
+                    **host_observations,
                     "unverified_output": unverified_output,
                     "evidence_verification": verification,
                     "task_verification": task_verification,

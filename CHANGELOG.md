@@ -6,6 +6,29 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — optional saved research scenarios
+
+- Add explicit `kronos` and `kronos-forecast` profiles for the existing SSH
+  research service, with coordinator capability metadata and native/FCC routing.
+  Default setup and `full` do not inherit them. Saved-result reads explicitly
+  deny `forecast`; new inference requires a separate direct request and capacity.
+- Add conditional reporting instructions for joint-valid OHLCVA populations,
+  timestamp precision, unmeasured outcome quality and compact numeric summaries.
+  A model's successful self-report is not independent acceptance.
+- Derive a separate bounded host observation report from linked saved MCP
+  responses, preserving percent units and timestamp offsets without rewriting
+  the model report or granting independent acceptance.
+- Document setup, SSH prerequisites, deadlines, existing HA access and the
+  separation between saved reads, new inference and shared-parent installation.
+
+## Unreleased — deterministic cancellation evidence
+
+- Strengthen the public-research subprocess fixture with an identified,
+  release-gated descendant and a positive control. Observe socket EOF after
+  cancellation instead of attributing a pre-request timed marker to a surviving
+  process. Preserve the original cancellation responses, cleanup checks and
+  timeout allowances; no production cancellation behavior changes.
+
 ## Unreleased — workflow resume briefs and stalled-review stop
 
 - Add a host-only, read-only `coordinator-workflow brief` command that renders
