@@ -10,7 +10,11 @@ import copy
 
 NATIVE = frozenset({"Read", "Edit", "Write", "Glob", "Grep", "Bash"})
 READ_NATIVE = frozenset({"Read", "Glob", "Grep"})
+GRAPHIFY_READ_TOOLS = ("list_workspaces", "list_repositories", "graph_stats", "graphify_find", "graphify_node",
+                       "graphify_callers", "graphify_callees", "graphify_references", "graphify_trace",
+                       "graphify_file_neighbors", "graphify_impact", "graphify_tests_for", "review_status")
 READ_NAMES = {
+    "graphify": set(GRAPHIFY_READ_TOOLS),
     "chrome": {"browser_status", "browser_tabs", "browser_snapshot"},
     "browsentic": {"browsentic_status", "page_getPageInfo", "page_extractText"},
     "artifacts": {"artifact_inspect", "artifact_sheet_read"},
@@ -25,7 +29,7 @@ READ_NAMES = {
 }
 IMAGE_NAMES = {"peekaboo": {"see", "image"}, "artifacts": {"artifact_render_pdf"},
                "headless": {"headless_screenshot"}, "artemis": {"take_screenshot"}}
-SERVERS = frozenset({"peekaboo", "chrome", "browsentic", "artifacts", "web", "reach", "services", "semantic", "headless", "evidence", "rea", "rea_extended", "reporting", "artemis"})
+SERVERS = frozenset({"graphify", "peekaboo", "chrome", "browsentic", "artifacts", "web", "reach", "services", "semantic", "headless", "evidence", "rea", "rea_extended", "reporting", "artemis"})
 
 
 def describe(name: str, profile: str) -> dict:
@@ -68,7 +72,7 @@ def requirements(profile: str, selected) -> dict:
                or "mcp__rea_extended__rea_execute" in selected)
     return {"requires_image": any(item["requires_image"] for item in details),
             "mcp_servers": servers, "desktop_lock": desktop,
-            "native_cli_mode": "standard" if {"Write", "Glob", "Grep"}.intersection(selected) else "bare"}
+            "native_cli_mode": "standard" if "graphify" in servers or {"Write", "Glob", "Grep"}.intersection(selected) else "bare"}
 
 
 def allowed_modes(profile: str, selected) -> list[str]:

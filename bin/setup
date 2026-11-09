@@ -16,6 +16,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'lib'))
 sys.path.insert(0, str(ROOT / 'reverse'))
+import worker_config
 import service_profiles
 import execution_backend
 from acestream_profile import ALLOWED_TOOLS as ACESTREAM_REA_TOOLS
@@ -100,6 +101,7 @@ def configurations(backend):
         'mcp.workspace.json': {},
         'mcp.browser.json': {'chrome': chrome},
         'mcp.browsentic.json': {'browsentic': browsentic},
+        'mcp.graphify.json': {'graphify': dict(worker_config.GRAPHIFY_SERVER)},
         'mcp.semantic.json': {'semantic': semantic},
         'mcp.evidence.json': {'evidence': evidence},
         'mcp.reverse.json': {'rea': rea},
@@ -119,11 +121,11 @@ def configurations(backend):
 
 PROFILE_CONFIGS = {
     'observe': 'mcp.observe.json', 'desktop': 'mcp.json', 'workspace': 'mcp.workspace.json',
-    **{name: f'mcp.{name}.json' for name in ('browser', 'browsentic', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'acestream-study',
+    **{name: f'mcp.{name}.json' for name in ('browser', 'browsentic', 'graphify', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'acestream-study',
         'headless', 'research', 'research-public', 'artifacts', 'services', 'services-write', 'full', 'mobile', 'mobile-observe')},
 }
 DEFAULT_PROFILES = tuple(name for name in PROFILE_CONFIGS if name not in {
-    'mobile', 'mobile-observe', 'browsentic', 'acestream-study', 'research-public'})
+    'graphify', 'mobile', 'mobile-observe', 'browsentic', 'acestream-study', 'research-public'})
 
 
 def write_private_json(path, data):

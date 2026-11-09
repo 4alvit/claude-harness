@@ -18,7 +18,7 @@ import subprocess
 import sys
 import threading
 
-BACKEND_VERSION = "0.22.2"
+BACKEND_VERSION = "0.23.3"
 METHOD = "pinned_model_tokenizer_json_diagnostic_v1"
 MAX_ASSET_BYTES = 32 * 1024 * 1024
 MAX_TEXT_BYTES = 256 * 1024
