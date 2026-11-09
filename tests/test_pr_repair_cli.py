@@ -3,8 +3,11 @@ import importlib.machinery
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 loader = importlib.machinery.SourceFileLoader("pr_repair_cli", str(ROOT / "bin/github-pr-repair"))
@@ -54,6 +57,122 @@ class ConfigurationTests(unittest.TestCase):
         self.assertNotIn(fake, safe)
         self.assertNotIn("password", safe)
         self.assertIn("[REDACTED]", safe)
+
+
+class TerminalLogTests(unittest.TestCase):
+    def test_csi_single_escape_and_character_set_controls(self):
+        self.assertEqual(cli.strip_terminal_controls("\x1b[31mFAIL\x1b[0m\x1b7\x1b(B"), "FAIL")
+
+    def test_osc_hyperlink_clipboard_and_all_string_families(self):
+        text = "\x1b]8;;https://hidden.invalid\aVisible\x1b]8;;\x1b\\"
+        for introducer in "]PX^_":
+            text += "\x1b" + introducer + "hidden\n\x1b[31m\x1b\\"
+        self.assertEqual(cli.strip_terminal_controls(text), "Visible")
+
+    def test_c1_controls_and_unicode_remain_distinct(self):
+        text = "\x9b31mОшибка λ 😀\x9b0m"
+        for introducer in "\x90\x98\x9d\x9e\x9f":
+            text += introducer + "hidden" + "\x9c"
+        self.assertEqual(cli.strip_terminal_controls(text), "Ошибка λ 😀")
+
+    def test_unterminated_control_payloads_are_discarded(self):
+        for suffix in ("\x1b", "\x1b[31;", "\x1b]52;c;hidden", "\x1bPhidden\x1b", "\x9fhidden"):
+            with self.subTest(suffix=repr(suffix)):
+                self.assertEqual(cli.strip_terminal_controls("before" + suffix), "before")
+
+    def test_new_string_introducer_interrupts_malformed_csi(self):
+        for introducer in ("\x1b]", "\x9d"):
+            with self.subTest(introducer=repr(introducer)):
+                self.assertEqual(cli.strip_terminal_controls("before\x1b[31;" + introducer + "hidden\aafter"), "beforeafter")
+
+    def test_control_bytes_removed_line_structure_retained(self):
+        self.assertEqual(cli.strip_terminal_controls("a\0\a\b\x0b\x0c\x7f\x85b\r\nc\rd\n\te"), "ab\nc\nd\n\te")
+
+    def capture(self, expression, *, exit_code=0, clock=None):
+        original_popen = subprocess.Popen
+        children = []
+        def fixture(argv, **kwargs):
+            self.assertEqual(argv, ["gh", "api", "--hostname", "github.com", "--allow-escape-sequences",
+                                    "repos/owner/repo/actions/jobs/123/logs"])
+            self.assertEqual(kwargs, {"stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE,
+                                     "stderr": subprocess.DEVNULL, "start_new_session": True})
+            child = original_popen([sys.executable, "-c", "import sys; sys.stdout.buffer.write(" + expression +
+                                    "); sys.stdout.flush(); sys.exit(" + str(exit_code) + ")"], **kwargs)
+            children.append(child)
+            return child
+        client = cli.RepairGitHubClient(max_requests=1)
+        try:
+            with mock.patch.object(cli.subprocess, "Popen", side_effect=fixture) as launch:
+                if clock is None:
+                    result = client.job_log("owner/repo", 123)
+                else:
+                    with mock.patch.object(cli.time, "monotonic", side_effect=clock):
+                        result = client.job_log("owner/repo", 123)
+                self.assertEqual(launch.call_count, 1)
+                return result
+        finally:
+            self.assertEqual(client.requests, 1)
+            self.assertEqual(len(children), 1)
+            self.assertIsNotNone(children[0].returncode)
+            self.assertTrue(children[0].stdout.closed)
+
+    def test_actual_capture_strips_before_secret_redaction(self):
+        token = "ghp_" + "X" * 36
+        text = "FAIL\n" + token[:12] + "\x1b[31m" + token[12:] + "\x1b[0m\n"
+        text += "Authori\x1b[0mzation: Bearer example-secret\nhttps://user:pass\x1b[31mword@example.invalid"
+        result = self.capture(repr(text.encode()))
+        self.assertIn("FAIL\n[REDACTED_GITHUB_TOKEN]", result)
+        self.assertNotIn(token, result)
+        self.assertNotIn("example-secret", result)
+        self.assertNotIn("password", result)
+        self.assertNotIn("\x1b", result)
+
+    def test_control_string_begins_before_raw_tail_boundary(self):
+        result = self.capture("b'prefix\\x1b]52;c;' + b'HIDDEN' * 20000 + b'\\x1b\\\\visible failure'")
+        self.assertEqual(result, "[Earlier log bytes omitted]\nprefixvisible failure")
+
+    def test_raw_c1_payload_is_removed_without_corrupting_utf8(self):
+        result = self.capture("b'\\x9dhidden\\x9c\\x90also hidden\\x9c\\xff' + 'Ошибка 😀'.encode()")
+        self.assertEqual(result, "\ufffdОшибка 😀")
+
+    def test_redaction_precedes_tail_even_for_cross_boundary_token(self):
+        result = self.capture("b'ghp_' + b'X' * 100000 + b'\\nlast failure'")
+        self.assertEqual(result, "[Earlier log bytes omitted]\n[REDACTED_GITHUB_TOKEN]\nlast failure")
+
+    def test_visible_tail_is_bounded_and_unicode_valid(self):
+        result = self.capture("('😀' * 30000).encode()")
+        marker = "[Earlier log bytes omitted]\n"
+        self.assertTrue(result.startswith(marker))
+        self.assertEqual(len(result[len(marker):].encode()), 96000)
+        self.assertNotIn("\ufffd", result)
+
+    def test_capture_accepts_exact_eight_mib(self):
+        result = self.capture("b'x' * (8 * 1024 * 1024)")
+        self.assertEqual(result, "[Earlier log bytes omitted]\n" + "x" * 96000)
+
+    def test_capture_rejects_over_eight_mib_without_retry(self):
+        with self.assertRaisesRegex(cli.GitHubError, "evidence limit"):
+            self.capture("b'x' * (8 * 1024 * 1024 + 1)")
+
+    def test_nonzero_cli_exit_never_becomes_log_evidence(self):
+        with self.assertRaisesRegex(cli.GitHubError, "unavailable"):
+            self.capture("b'\\x1b[31mpartial output'", exit_code=1)
+
+    def test_original_deadline_stops_capture_without_retry(self):
+        ticks = iter([0, 31])
+        with self.assertRaisesRegex(cli.GitHubError, "deadline"):
+            self.capture("b''", clock=lambda: next(ticks, 31))
+
+    def test_sanitizing_cannot_accept_after_original_deadline(self):
+        original = cli.strip_terminal_controls
+        elapsed = [0]
+        def late(text):
+            result = original(text)
+            elapsed[0] = 31
+            return result
+        with mock.patch.object(cli, "strip_terminal_controls", side_effect=late):
+            with self.assertRaisesRegex(cli.GitHubError, "deadline"):
+                self.capture("b'finished'", clock=lambda: elapsed[0])
 
 
 if __name__ == "__main__":

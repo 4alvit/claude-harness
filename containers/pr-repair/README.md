@@ -91,6 +91,12 @@ and GH_SHA256. URLs are fixed to official Node/GitHub releases; no unverified
 versions or checksum defaults are provided. runtime-check.py runs as UID1000
 during build, checks exact Python/Claude/Node/gh versions and npm, Git and ps,
 verifies reviewed FCC fingerprint compatibility and actual Harness profile import.
+The complete smoke has one 180-second monotonic deadline. The FCC compatibility
+probe may use up to 120 seconds for cold module imports; other probes retain
+their 30-second caps, and every probe is clipped to the remaining overall budget.
+Timeouts identify the failed stage, do not retry, and cannot produce a success
+receipt. These build-check limits do not change model timeouts or the Kubernetes
+sidecar startup probe; those still require separate live qualification.
 No Linux image was built in this component task; the build remains unqualified
 until the integration owner supplies verified platform-specific pins and runs it.
 
