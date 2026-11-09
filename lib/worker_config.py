@@ -1,4 +1,4 @@
-"""Bounded, local-only worker MCP configuration loading without dependencies.
+"""Bounded worker MCP configuration loading with explicit transport policy.
 
 Validation describes transport and process inputs, not trust in an executable.
 Callers must preserve the returned snapshot through filtering and launch.
@@ -10,6 +10,9 @@ import os
 from pathlib import Path
 import re
 import stat
+
+GRAPHIFY_ENDPOINT = "https://api.graphify.com/mcp"
+GRAPHIFY_SERVER = {"type": "http", "url": GRAPHIFY_ENDPOINT}
 
 MAX_CONFIG_BYTES = 64 * 1024
 _SERVER_FIELDS = {"command", "args", "env", "type"}
@@ -65,7 +68,11 @@ def load(path: Path, expected_servers) -> dict:
         raise ValueError("Worker MCP configuration mcpServers must be an object")
     if set(servers) != set(expected_servers):
         raise ValueError("Worker MCP configuration must contain exactly the reviewed servers")
-    for server in servers.values():
+    for name, server in servers.items():
+        if name == "graphify":
+            if server != GRAPHIFY_SERVER:
+                raise ValueError("Graphify must use the reviewed HTTPS MCP endpoint without inline credentials or transport overrides")
+            continue
         if not isinstance(server, dict) or set(server) - _SERVER_FIELDS:
             raise ValueError("Worker MCP server accepts only command, args, env and type fields")
         if server.get("type", "stdio") != "stdio":
