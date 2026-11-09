@@ -7,6 +7,7 @@ image tasks must select an image-capable route explicitly or an image tool.
 from __future__ import annotations
 
 import copy
+import kronos_profile
 
 NATIVE = frozenset({"Read", "Edit", "Write", "Glob", "Grep", "Bash"})
 READ_NATIVE = frozenset({"Read", "Glob", "Grep"})
@@ -14,6 +15,7 @@ GRAPHIFY_READ_TOOLS = ("list_workspaces", "list_repositories", "graph_stats", "g
                        "graphify_callers", "graphify_callees", "graphify_references", "graphify_trace",
                        "graphify_file_neighbors", "graphify_impact", "graphify_tests_for", "review_status")
 READ_NAMES = {
+    "kronos": set(kronos_profile.READ_TOOLS),
     "graphify": set(GRAPHIFY_READ_TOOLS),
     "chrome": {"browser_status", "browser_tabs", "browser_snapshot"},
     "browsentic": {"browsentic_status", "page_getPageInfo", "page_extractText"},
@@ -29,7 +31,7 @@ READ_NAMES = {
 }
 IMAGE_NAMES = {"peekaboo": {"see", "image"}, "artifacts": {"artifact_render_pdf"},
                "headless": {"headless_screenshot"}, "artemis": {"take_screenshot"}}
-SERVERS = frozenset({"graphify", "peekaboo", "chrome", "browsentic", "artifacts", "web", "reach", "services", "semantic", "headless", "evidence", "rea", "rea_extended", "reporting", "artemis"})
+SERVERS = frozenset({"kronos", "graphify", "peekaboo", "chrome", "browsentic", "artifacts", "web", "reach", "services", "semantic", "headless", "evidence", "rea", "rea_extended", "reporting", "artemis"})
 
 
 def describe(name: str, profile: str) -> dict:
