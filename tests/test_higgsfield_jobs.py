@@ -1,17 +1,21 @@
 """Offline executable fixtures for one-attempt media dispatch and recovery."""
 import copy
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from higgsfield_jobs import JobStore, parse, pointer, request_spec, run_cli
+import higgsfield_jobs as media_jobs
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUEST = {"model": "z_image", "prompt": "Synthetic illustration — тест", "parameters": {"aspect_ratio": "1:1"}}
@@ -348,6 +352,103 @@ class MediaJobsTests(unittest.TestCase):
         pid = int(pidfile.read_text())
         result = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
         self.assertTrue(not result.stdout.strip() or result.stdout.strip().startswith("Z"), result.stdout)
+
+    def test_normal_exit_keeps_leader_owned_until_verified_group_cleanup(self):
+        pidfile = self.root / "closed-pipes-child.pid"
+        self.cli.write_text("#!" + sys.executable + "\nimport subprocess,sys,pathlib\n"
+                            "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)'],"
+                            "stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\n"
+                            f"pathlib.Path({str(pidfile)!r}).write_text(str(child.pid))\nprint('done')\n")
+        terminate = runpy.run_path(str(ROOT / "bin/harness"), run_name="media_test_cleanup")["terminate_group"]
+        observed = []
+
+        def verified_cleanup(process, *, verify):
+            self.assertTrue(verify)
+            self.assertIsNone(process.returncode)
+            self.assertIsNotNone(os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT))
+            receipt = terminate(process, verify=verify)
+            observed.append((process, receipt))
+            return receipt
+
+        with mock.patch.object(media_jobs, "_process_cleanup", return_value=verified_cleanup, create=True):
+            self.assertEqual(run_cli(str(self.cli), [], 3), b"done\n")
+        self.assertEqual(len(observed), 1)
+        process, receipt = observed[0]
+        self.assertTrue(all(receipt[k] for k in ("cleanup_complete", "owned_group_stopped", "leader_reaped")))
+        self.assertEqual(process.returncode, 0)
+        self.assertTrue(process.stdout.closed and process.stderr.closed)
+        pid = int(pidfile.read_text())
+        result = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=2)
+        self.assertTrue(not result.stdout.strip() or result.stdout.strip().startswith("Z"), result.stdout)
+
+    def test_unverified_cleanup_blocks_success_and_closes_both_pipes(self):
+        self.cli.write_text("#!" + sys.executable + "\nprint('must not be accepted')\n")
+        terminate = runpy.run_path(str(ROOT / "bin/harness"), run_name="media_test_cleanup_failure")["terminate_group"]
+        observed = []
+
+        def unverified_cleanup(process, *, verify):
+            observed.append(process)
+            receipt = terminate(process, verify=verify)
+            return dict(receipt, cleanup_complete=False, owned_group_stopped=False)
+
+        with mock.patch.object(media_jobs, "_process_cleanup", return_value=unverified_cleanup, create=True):
+            with self.assertRaisesRegex(ValueError, "cleanup could not be verified"):
+                run_cli(str(self.cli), [], 3)
+        self.assertEqual(len(observed), 1)
+        self.assertTrue(observed[0].stdout.closed and observed[0].stderr.closed)
+        self.assertIsNotNone(observed[0].returncode)
+
+    def test_missing_waitid_is_rejected_before_cli_is_spawned(self):
+        with mock.patch.object(media_jobs.os, "waitid", None, create=True), mock.patch.object(media_jobs.subprocess, "Popen") as spawn:
+            with self.assertRaisesRegex(ValueError, "waitid/WNOWAIT"):
+                run_cli(str(self.cli), [], 1)
+        spawn.assert_not_called()
+
+    def test_cleanup_loader_failure_is_rejected_before_cli_is_spawned(self):
+        with mock.patch.object(media_jobs, "_process_cleanup", side_effect=OSError("unavailable"), create=True):
+            with mock.patch.object(media_jobs.subprocess, "Popen") as spawn:
+                with self.assertRaises(OSError):
+                    run_cli(str(self.cli), [], 1)
+        spawn.assert_not_called()
+
+    def test_nonzero_cli_exit_is_preserved_after_verified_cleanup(self):
+        self.cli.write_text("#!" + sys.executable + "\nimport sys; sys.exit(7)\n")
+        with self.assertRaisesRegex(ValueError, "exit status 7"):
+            run_cli(str(self.cli), [], 3)
+
+    def test_shared_cleanup_waits_for_group_stop_and_bounds_failure(self):
+        # Model delayed SIGKILL delivery deterministically; no real PID is
+        # signalled and no test sleep hides the old immediate-return race.
+        for stops in (True, False):
+            with self.subTest(stops=stops):
+                terminate = runpy.run_path(str(ROOT / "bin/harness"), run_name="media_test_group_stop")["terminate_group"]
+                clock, signals, inspections = [0.0], [], []
+                process = SimpleNamespace(pid=31337, returncode=None)
+
+                def wait(timeout):
+                    self.assertIn(9, signals)
+                    process.returncode = 0
+                    return 0
+
+                def inspect(argv, *, timeout):
+                    inspections.append(clock[0])
+                    state = "Z" if stops and len(inspections) > 1 else "S"
+                    return f"31337 31337 Z\n31338 31337 {state}\n"
+
+                process.wait = wait
+                fake_os = SimpleNamespace(P_PID=os.P_PID, WEXITED=os.WEXITED, WNOHANG=os.WNOHANG,
+                    WNOWAIT=os.WNOWAIT, waitid=lambda *args: object(), killpg=lambda pid, sig: signals.append(sig))
+                fake_time = SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda delay: clock.__setitem__(0, clock[0] + delay))
+                with mock.patch.dict(terminate.__globals__, {"os": fake_os, "time": fake_time,
+                        "inspect_processes": inspect, "cleanup_signals": nullcontext}):
+                    receipt = terminate(process, verify=True)
+                self.assertEqual(receipt["cleanup_complete"], stops)
+                self.assertEqual(receipt["owned_group_stopped"], stops)
+                self.assertTrue(receipt["leader_reaped"])
+                self.assertGreater(len(inspections), 1)
+                self.assertLessEqual(clock[0], 8)
+                if not stops:
+                    self.assertEqual(receipt["reason"], "worker_cleanup_deadline")
 
     def test_wait_failure_and_pending_have_nonzero_exit(self):
         self.approved()
