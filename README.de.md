@@ -317,3 +317,9 @@ Siehe [RUNNERS.md](RUNNERS.md) für den Wechsel zwischen GitHub-hosted und kurzl
 
 - [Wiederkehrende Aufgaben, Modellwechsel und Telegram-Zustellung](docs/RECURRING_TASKS.md)
 - [Ausgewählte Quelldateien prüfen und unabhängig gegenprüfen](docs/SOURCE_AUDITS.md) — englische Anleitung.
+
+## Lizenz
+
+Projekteigene Inhalte stehen unter der [MIT-Lizenz](LICENSE).
+[Hinweise zu Drittanbieter-Lizenzen](THIRD_PARTY_LICENSES.md) beschreiben
+mitgelieferte Inhalte mit eigenen Bedingungen und beizubehaltenden Hinweisen.
