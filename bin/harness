@@ -31,6 +31,7 @@ import model_policy
 import model_health
 import run_reports
 import service_profiles
+import kronos_profile
 import worker_instructions
 import launch_lifetime
 import tool_capabilities
@@ -70,6 +71,8 @@ ACTIVE_STATUSES = {"starting", "running"}
 FINISHED_STATUSES = {"completed", "failed", "blocked", "invalid_output", "timeout", "interrupted", "cancelled", "interactive_closed"}
 GRAPHIFY_TOOLS = tool_capabilities.GRAPHIFY_READ_TOOLS
 PROFILES = {
+    "kronos": {"config": "mcp.kronos.json", "native": (), "mcp": {"kronos": kronos_profile.READ_TOOLS}},
+    "kronos-forecast": {"config": "mcp.kronos-forecast.json", "native": (), "mcp": {"kronos": kronos_profile.FORECAST_TOOLS}},
     "observe": {"config": "mcp.observe.json", "native": (), "mcp": {"peekaboo": OBSERVE_TOOLS}},
     "desktop": {"config": "mcp.json", "native": (), "mcp": {"peekaboo": DESKTOP_TOOLS}},
     "workspace": {"config": "mcp.workspace.json", "native": WORKSPACE_TOOLS, "mcp": {}},
@@ -299,7 +302,7 @@ def build_command(args: argparse.Namespace, instructions: str) -> list[str]:
     omitted = tuple(name for name in permitted_tools(args.profile) if name not in selected)
     # --tools defines the native catalog exactly. MCP server catalogs still
     # contain omitted tools, so those also need explicit CLI denials.
-    denied = tuple(name for name in omitted if name.startswith('mcp__'))
+    denied = tuple(name for name in omitted if name.startswith('mcp__')) + (('mcp__kronos__forecast',) if args.profile == 'kronos' else ())
     command = [
         resolve_executable(args.executable),
         "--model", worker_model_argument(args),
@@ -891,7 +894,7 @@ def run_task(args: argparse.Namespace) -> int:
     review_schema = review_output_schema(args)
     selected = () if getattr(args, "report_only", False) else selected_tools(args.profile, args.only_tools)
     omitted = tuple(name for name in permitted_tools(args.profile) if name not in selected)
-    denied = tuple(name for name in omitted if name.startswith('mcp__'))
+    denied = tuple(name for name in omitted if name.startswith('mcp__')) + (('mcp__kronos__forecast',) if args.profile == 'kronos' else ())
     instructions, instruction_metadata = worker_instructions.load(
         ROOT, args.profile, selected, continued_browser=bool(args.continue_browser))
     if args.skills_file and args.skill:
@@ -1081,6 +1084,7 @@ def run_task(args: argparse.Namespace) -> int:
                              "CLAUDE_HARNESS_CLI_MODE": cli_mode,
                              "CLAUDE_HARNESS_WORKDIR": str(workdir),
                              "CLAUDE_HARNESS_ARTIFACT_DIR": str(artifact_directory)}
+    environment_overrides.update(kronos_profile.worker_environment(args.profile))
     if requested_output_tokens is not None:
         environment_overrides["CLAUDE_HARNESS_OUTPUT_TOKEN_BUDGET"] = str(requested_output_tokens)
     if not native:
@@ -1240,6 +1244,12 @@ def run_task(args: argparse.Namespace) -> int:
             metadata["unverified_output_artifact"] = unverified_output_artifact
         if unverified_output_artifact_error is not None:
             metadata["unverified_output_artifact_error"] = unverified_output_artifact_error
+        host_observations = {}
+        if not interactive and not args.dry_run and kronos_profile.projects_saved_report(args.profile, selected):
+            saved = kronos_profile.saved_observations(directory / 'stdout.jsonl')
+            write_json(directory / 'host-saved-research.json', saved)
+            host_observations = {'host_observations': saved}
+            metadata.update(host_observations)
         metadata.update(contract_fields)
         write_json(directory / "status.json", metadata)
         write_json(directory / "result.json", {"status": status, "task_outcome": outcome,
@@ -1248,6 +1258,7 @@ def run_task(args: argparse.Namespace) -> int:
                                                "diagnostic": diagnostic,
                                                "evidence_verification": verification,
                                                "transport_observations": transport,
+                                               **host_observations,
                                                **({"unverified_output_artifact": unverified_output_artifact}
                                                   if unverified_output_artifact is not None else {}),
                                                **({"unverified_output_artifact_error": unverified_output_artifact_error}
