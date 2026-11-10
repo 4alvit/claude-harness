@@ -316,3 +316,9 @@ Consulta [RUNNERS.md](RUNNERS.md) para cambiar entre GitHub-hosted y runners sel
 
 - [Tareas periódicas, cambio de modelo y entrega por Telegram](docs/RECURRING_TASKS.md)
 - [Auditoría de archivos seleccionados y segunda revisión independiente](docs/SOURCE_AUDITS.md) — guía en inglés.
+
+## Licencia
+
+El material original del proyecto se distribuye bajo la [licencia MIT](LICENSE).
+Las [licencias de terceros](THIRD_PARTY_LICENSES.md) describen el material
+incluido con condiciones propias y los avisos que deben conservarse.

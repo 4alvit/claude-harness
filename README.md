@@ -368,3 +368,9 @@ The executable JSON examples in `docs/PROJECT_ONBOARDING.md`, source fixtures,
 hidden paths, file-mode changes and uncertain history keep full validation. Scheduled and manual runs also remain full; browser qualification
 requires actual target coverage receipts. The classifier reuses the existing locally vendored Toolkit workflow at
 `028cbd550296562c1d3ff94aba9d435d984b0849`; its source lock remains authoritative.
+
+## License
+
+Project-authored material is licensed under the [MIT License](LICENSE).
+See [third-party licenses](THIRD_PARTY_LICENSES.md) for separately licensed
+bundled material and notices that must be preserved.
