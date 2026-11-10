@@ -47,6 +47,12 @@ Truncated command receipts retain a bounded head and a separately identified
 tail with its original byte offset. They are partial evidence, not a complete
 transcript or a reconstructed JSON document.
 
+Qualification verifiers must use the same role limits: implementation 40 and
+reviewer 20. Update the mounted verifier hash in the admission renderer when
+that verifier changes, and keep the independent typed host verifier aligned.
+Operational helpers outside the worker image require fresh admission and model
+qualification; their edits do not change the worker task deadline.
+
 The FCC proxy runs in a separate native sidecar in the worker Pod. Only this
 sidecar receives the provider Secret. The regular worker uses the reviewed
 loopback Harness launcher and admission protocol. Pointing inherited
