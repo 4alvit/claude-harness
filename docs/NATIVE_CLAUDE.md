@@ -551,6 +551,14 @@ Use [research-public](PUBLIC_RESEARCH.md) for bounded web/GitHub/YouTube researc
 without the FCC web runtime; it requires the separately installed reviewed
 Agent Reach release and does not grant browser or account-management tools.
 
+The optional [Kronos profiles](KRONOS.md) connect native Claude workers to the
+existing SSH MCP research service. `kronos` reads saved scenarios; the separate
+`kronos-forecast` profile additionally permits explicitly requested inference
+when capacity is available. Neither requires FCC, OpenCode, agy or a new scheduler.
+Use the separate host observations for exact source figures; model reports remain
+unverified interpretations until checked. Native and FCC use the same read/action
+boundary, conditional instructions and retained-source projection.
+
 For `artifacts`, [select the qualified Python command](INSTALLATION.md#artifacts-research-and-services)
 in `mcp.artifacts.json`; the FCC wrapper's `HARNESS_ARTIFACT_PYTHON` setting does
 not change a generated native profile's direct interpreter.

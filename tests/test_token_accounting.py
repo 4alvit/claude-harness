@@ -66,7 +66,7 @@ class TokenAccountingTests(unittest.TestCase):
         try:
             return accounting._backend()
         except accounting.TokenizerUnavailable:
-            self.skipTest("optional tokenizers==0.22.2 backend unavailable")
+            self.skipTest("optional tokenizers==0.23.3 backend unavailable")
 
     def test_real_backend_merges_and_unicode_are_counted_offline(self):
         backend = self.require_backend()
