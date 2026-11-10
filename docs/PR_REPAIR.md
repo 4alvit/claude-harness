@@ -52,6 +52,9 @@ reviewer 20. Update the mounted verifier hash in the admission renderer when
 that verifier changes, and keep the independent typed host verifier aligned.
 Operational helpers outside the worker image require fresh admission and model
 qualification; their edits do not change the worker task deadline.
+The qualification entry program retains a blocked worker report and rejects it
+before reading success-only metadata. Missing implementation or review receipts
+cannot turn a failed qualification into an accepted result.
 
 The FCC proxy runs in a separate native sidecar in the worker Pod. Only this
 sidecar receives the provider Secret. The regular worker uses the reviewed
