@@ -23,9 +23,9 @@ import time
 from urllib.parse import quote
 
 from github_maintenance import GitHubError, GitHubBudgetError, MaintenanceError, SHA, _repo, discover_repositories
-from pr_repair_requirements import live_required_checks
-from pr_repair_actions import live_actions_evidence, validate_optional_metadata_contract, bind_optional_cancelled_checks
-from pr_repair_conditional import validate_contract, conditional_required_checks, bind_conditional_checks, candidate_within_contract
+from pr_repair_requirements import RequiredPolicyEvidenceError, live_required_checks
+from pr_repair_actions import ActionsEvidenceError, live_actions_evidence, validate_optional_metadata_contract, bind_optional_cancelled_checks
+from pr_repair_conditional import ConditionalEvidenceError, validate_contract, conditional_required_checks, bind_conditional_checks, candidate_within_contract
 
 MAX_FILES = 100
 MAX_CONTENT_BYTES = 2 * 1024 * 1024
@@ -42,6 +42,11 @@ CONTROL_PATHS = (".github/", ".gitmodules", ".gitattributes", "AGENTS.md", "CODE
 
 class RepairError(MaintenanceError):
     pass
+
+
+
+class ObservationChanged(GitHubError):
+    """A read completed but its current source/policy evidence changed."""
 
 
 class UncertainWrite(RepairError):
@@ -504,26 +509,26 @@ class GitHubRepair:
                 base["ref"], head["ref"], revisions, optional_entries, trusted, veto_required, required_known, checks,
                 {key: state.get(key) for key in ("live_required_policy_fingerprint", "conditional_required_policy_fingerprint")})
             if not final_optional["known"] or final_optional["pending"] or final_optional["fingerprint"] != optional_evidence["fingerprint"]:
-                raise GitHubError("Optional metadata evidence changed during observation")
+                raise ObservationChanged("Optional metadata evidence changed during observation")
         if live is not None and state["ci_state"] == "green":
             final_live = live_required_checks(self.client, repository, base["ref"], target)
             if final_live["fingerprint"] != live["fingerprint"]:
-                raise GitHubError("Live required policy changed during observation")
+                raise ObservationChanged("Live required policy changed during observation")
             final_actions = live_actions_evidence(
                 self.client, repository, number, head["sha"], target, base["ref"],
                 head["ref"], revisions, trusted, action_checks, state["runs"])
             if (not final_actions["known"] or final_actions["pending"]
                     or final_actions["fingerprint"] != live_actions["fingerprint"]):
-                raise GitHubError("Live Actions evidence changed during observation")
+                raise ObservationChanged("Live Actions evidence changed during observation")
         if conditional is not None and state["ci_state"] == "green":
             final_conditional = conditional_required_checks(self.client, repository, fresh, target, contract)
             if not final_conditional["known"] or final_conditional["fingerprint"] != conditional["fingerprint"]:
-                raise GitHubError("Conditional required policy changed during observation")
+                raise ObservationChanged("Conditional required policy changed during observation")
             final_bound = bind_conditional_checks(
                 self.client, repository, number, head["sha"], target, base["ref"], revisions,
                 final_conditional["requirements"], checks)
             if not final_bound["successful"] or final_bound["runs"] != conditional_bound["runs"]:
-                raise GitHubError("Conditional workflow runs changed during observation")
+                raise ObservationChanged("Conditional workflow runs changed during observation")
         return state
 
     def _path_policy(self, repository, changes):
@@ -915,8 +920,19 @@ def _reconcile_retry(api, store, episode, config, now, report):
               "Durable retry cap differs")
         _need(type(intent.get("created_at")) in (int, float) and type(intent.get("deadline_at")) in (int, float)
               and math.isfinite(intent["created_at"]) and intent["deadline_at"] == intent["created_at"] + RERUN_SECONDS
-              and now < intent["deadline_at"] and config["apply"] and _policy_digest(config) == intent["authority"]["policy_sha256"],
+              and config["apply"] and _policy_digest(config) == intent["authority"]["policy_sha256"],
               "Retry deadline or policy changed")
+        if now >= intent["deadline_at"] and episode["status"] == "rerun_waiting":
+            # Only an acknowledged write can acquire late-read eligibility.
+            _need(type(episode["round"]) is int and episode["round"] == 0 and not episode.get("worker_open")
+                  and not any(episode.get(k) for k in ("task", "intent", "publication"))
+                  and episode["origin_head"] == episode["current_head"] == intent["authority"]["head_sha"],
+                  "Expired retry episode differs")
+            episode.update(status="held", reason="failed_workflow_retry_observation_expired",
+                           rerun_expired_intent_sha256=_digest(intent), next_at=now + config["backoff_seconds"])
+            store.save(episode, now, "rerun_observation_expired")
+            return True
+        _need(now < intent["deadline_at"], "Retry deadline or policy changed")
         state = api.failed_workflow_retry_status(intent)
     except GitHubError:
         raise  # Existing bounded read backoff; never replenish the intent deadline.
@@ -933,6 +949,66 @@ def _reconcile_retry(api, store, episode, config, now, report):
         _need(state == "waiting", "Unknown retry reconciliation state")
         store.save(episode, now, "rerun_waiting")
     return True
+
+
+
+def _reconcile_expired_retry(api, store, episode, config, observation, now, report):
+    """Passive, read-only recovery of one acknowledged wait; never renew its cap."""
+    intent = episode["rerun"]
+    _need(isinstance(intent, dict) and set(intent) == {"schema_version", "authority", "created_at", "deadline_at"}
+          and intent["schema_version"] == 1 and isinstance(intent["authority"], dict), "Malformed expired retry intent")
+    authority = intent["authority"]
+    _need(episode["rerun_expired_intent_sha256"] == _digest(intent)
+          and store.retry_intent(episode["repository"], episode["pull_request"], authority["head_sha"]) == intent,
+          "Expired retry cap differs")
+    _need(type(intent["created_at"]) in (int, float) and math.isfinite(intent["created_at"])
+          and type(intent["deadline_at"]) in (int, float) and intent["deadline_at"] == intent["created_at"] + RERUN_SECONDS
+          and now >= intent["deadline_at"] and config["apply"]
+          and episode["policy_sha256"] == authority["policy_sha256"] == _policy_digest(config), "Expired retry policy or deadline differs")
+    _need(type(episode["round"]) is int and episode["round"] == 0 and not episode.get("worker_open")
+          and not any(episode.get(k) for k in ("task", "intent", "publication"))
+          and episode["origin_head"] == episode["current_head"] == authority["head_sha"], "Expired retry episode differs")
+    # A conditional leaf has no current job while its exact rerun is queued.
+    # Preserve only this passive gap, never use it as failed/green authority.
+    missing = observation.get("conditional_required_policy_missing", [])
+    conditional_pending = (observation["ci_state"] == "unknown"
+        and authority.get("conditional_required_policy_fingerprint") is not None
+        and observation.get("conditional_required_policy_scope") == "operator_reviewed_path_contract"
+        and "conditional_policy_unbound_leaf" in observation["reasons"]
+        and set(observation["reasons"]) <= {"conditional_policy_unbound_leaf", "no_current_checks"}
+        and bool(missing) and all(r.get("workflow_path") == authority["workflow_path"] for r in missing)
+        and [r for r in observation.get("conditional_required_policy_runs", []) if r.get("workflow_path") == authority["workflow_path"]]
+            == [{"workflow_path": authority["workflow_path"], "id": authority["run_id"], "run_attempt": authority["prior_attempt"] + 1}])
+    _need(observation["eligible"] is True and (observation.get("required_policy_known") is True or conditional_pending)
+          and all(observation.get(k) == authority[k] for k in ("repository", "pull_request", "head_sha", "head_ref", "target_sha"))
+          and all(observation.get(k) == authority.get(k) for k in ("live_required_policy_fingerprint",
+                  "conditional_required_policy_fingerprint", "optional_cancelled_metadata_fingerprint")),
+          "Expired retry current authority differs")
+    if observation["ci_state"] != "failed":
+        _need(observation["ci_state"] == "pending" or conditional_pending, "Expired retry current checks unknown")
+        run = api._retry_current(authority)
+        _need(type(run.get("run_attempt")) is int and run["run_attempt"] == authority["prior_attempt"] + 1
+              and (run.get("status") in {"queued", "in_progress"}
+                   or conditional_pending and run.get("status") == "completed" and run.get("conclusion") in RERUN_FAILED),
+              "Expired retry pending attempt differs")
+        store.save(episode, now, "expired_rerun_still_held")
+        return False  # Not ACTIVE: other repositories may progress while CI waits.
+    current = api.retry_candidate(observation)
+    # Attempt/action evidence must change, while every authority binding remains.
+    _need(isinstance(current, dict) and set(current) == set(authority)
+          and current["prior_attempt"] == authority["prior_attempt"] + 1
+          and all(current[k] == authority[k] for k in authority if k not in {"prior_attempt", "actions_fingerprint"}),
+          "Expired retry terminal authority differs")
+    run = api._retry_current(authority)
+    _need(type(run.get("run_attempt")) is int and run["run_attempt"] == authority["prior_attempt"] + 1
+          and run.get("status") == "completed" and run.get("conclusion") in RERUN_FAILED,
+          "Expired retry has no exact failed next attempt")
+    episode.update(status="waiting_ci", rerun_observed="next_attempt_terminal")
+    episode.pop("reason", None)
+    episode.pop("rerun_expired_intent_sha256")
+    store.save(episode, now, "expired_rerun_failed_terminal")
+    report.update(status="advanced", actions=[{"kind": "rerun_attempt_terminal", "run_id": authority["run_id"]}])
+    return True  # Ordinary fresh observation, round cap and dispatch run next tick.
 
 
 def _try_retry(api, store, episode, config, observation, now, report):
@@ -1115,6 +1191,10 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         _retire(dispatch, store, episode, now)
         report.update(status="advanced", actions=[{"kind": "published", "repository": repository, "pull_request": number, "commit": oid}])
         return True
+    if (episode and episode["status"] == "held" and episode.get("reason") == "failed_workflow_retry_observation_expired"
+            and episode.get("rerun_expired_intent_sha256") and observation["ci_state"] != "green"):
+        episode["next_at"] = now + config["backoff_seconds"]
+        return _reconcile_expired_retry(api, store, episode, config, observation, now, report)
     if not observation["eligible"]:
         return False
     if episode and episode["policy_sha256"] != policy_hash and episode["round"] == 0 and not episode.get("worker_open") and not episode.get("intent") and not episode.get("task") and not episode.get("rerun") and not (episode["status"] in {"held", "exhausted"} and config.get("failed_workflow_reruns")):
@@ -1133,6 +1213,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
             if key in observation:
                 episode[key] = observation[key]
         episode["status"] = "green"
+        episode.pop("rerun_expired_intent_sha256", None)
         store.save(episode, now, "observed_green")
         return False
     if observation["ci_state"] != "failed" or episode["status"] in {"held", "exhausted"}:
@@ -1299,13 +1380,22 @@ def reconcile(github, store, dispatch, config, now=None):
             except GitHubError as error:
                 # This also covers failure-log acquisition, final preflight,
                 # and read-only uncertain-write reconciliation. Their exact
-                # episode/intent stays intact; a failed read is never a hold.
+                # episode/intent stays intact for unavailable reads. Only typed
+                # evidence drift invalidates an expired wait's recovery marker;
+                # ordinary transport errors retain passive bounded read-backoff.
+                current = store.get(repository, number)
+                if (isinstance(error, (ActionsEvidenceError, RequiredPolicyEvidenceError, ConditionalEvidenceError, ObservationChanged)) and current
+                        and current["status"] == "held" and current.get("rerun_expired_intent_sha256")):
+                    current.pop("rerun_expired_intent_sha256")
+                    current["reason"] = "failed_workflow_retry_requires_review"
+                    store.save(current, now, "expired_rerun_read_requires_review")
                 _read_failed(store, key, now, config, error, report)
                 return report
             except (MaintenanceError, OSError, KeyError, TypeError, ValueError) as error:
                 current = store.get(repository, number)
                 if current and current["status"] not in ACTIVE:
                     current.update(status="held", reason=str(error)[:300], next_at=now + config["backoff_seconds"])
+                    current.pop("rerun_expired_intent_sha256", None)
                     store.save(current, now, "held_after_failure")
                 elif current:
                     current["next_at"] = now + config["backoff_seconds"]

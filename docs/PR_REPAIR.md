@@ -241,6 +241,22 @@ request budgets cannot renew it. Unknown identity, source drift or expiry holds
 the episode without cancelling a workflow. Observing a later attempt does not
 prove who requested it.
 
+A confirmed retry that is still waiting at expiry enters a passive hold with an
+intent-digest marker. It does not block other repositories. Only that marked,
+round-zero episode may later reconcile a fresh, exact next-attempt failure under
+the unchanged head, target, workflow and current policy. It then returns to the
+ordinary repair path on a subsequent tick. The consumed cap, original deadline
+and round remain unchanged: there is no second rerun request or worker retry.
+Generic holds, uncertain acknowledgements, changed authority and worker failures
+remain held. Deterministic evidence drift removes the recovery marker; unavailable
+HTTP/transport reads keep the passive hold and existing read backoff, so a later
+complete proof can still be checked. A later whole-PR green result retains the
+existing green behavior. An unchanged conditional contract may temporarily lack
+new leaf jobs while the exact expected rerun is queued, running, or has just
+failed before its new checks become visible. That
+specific gap preserves only the passive hold; it cannot authorize a worker or
+count as green, and fresh known failed-job evidence is still required to resume.
+
 Once the exact next attempt completes, fresh whole-PR required-check evaluation
 still decides green. A failed retry can proceed to the existing bounded repair
 path; the worker round cap, checks, reviewer, execution/queue limits and signed

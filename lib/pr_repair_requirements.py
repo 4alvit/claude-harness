@@ -31,9 +31,13 @@ CLASSIC_QUERY = """query($owner:String!,$name:String!,$ref:String!){
 }"""
 
 
+class RequiredPolicyEvidenceError(GitHubError):
+    """Deterministic evidence validation, not a failed transport read."""
+
+
 def _need(condition, message):
     if not condition:
-        raise GitHubError("Live required policy: " + message)
+        raise RequiredPolicyEvidenceError("Live required policy: " + message)
 
 
 def _text(value, maximum=256):
