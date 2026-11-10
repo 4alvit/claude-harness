@@ -318,3 +318,9 @@ Voir [RUNNERS.md](RUNNERS.md) pour basculer entre GitHub-hosted et les runners s
 
 - [Tâches périodiques, changement de modèle et envoi Telegram](docs/RECURRING_TASKS.md)
 - [Audit de fichiers sélectionnés et seconde vérification indépendante](docs/SOURCE_AUDITS.md) — guide en anglais.
+
+## Licence
+
+Les contenus propres au projet sont distribués sous [licence MIT](LICENSE).
+Les [licences tierces](THIRD_PARTY_LICENSES.md) décrivent les éléments inclus
+soumis à leurs propres conditions et les mentions à conserver.
