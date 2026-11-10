@@ -481,5 +481,357 @@ class FailedWorkflowRetry(unittest.TestCase):
         self.assertEqual(self.store.get(REPO,1)['status'],'exhausted')
 
 
+    def expired_wait(self):
+        self.tick(1000)
+        self.advance_run(2, 'queued', None)
+        self.tick(1600)
+        original = copy.deepcopy(self.intent())
+        self.tick(4601)
+        episode = self.store.get(REPO, 1)
+        self.assertEqual(episode['status'], 'held')
+        self.assertEqual(episode['rerun_expired_intent_sha256'], repair._digest(original))
+        self.assertEqual(episode['reason'], 'failed_workflow_retry_observation_expired')
+        self.assertEqual(episode['round'], 0)
+        self.assertEqual(self.intent(), original)
+        return original
+
+    def test_late_failed_after_three_hours_rebinds_new_job_then_dispatches_once(self):
+        original = self.expired_wait()
+        self.store.close()
+        self.store = repair.RepairStore(self.path)
+        self.advance_run()
+        job = self.client.responses.pop(f'repos/{REPO}/actions/jobs/200')
+        job.update(id=201, check_run_url=f'https://api.github.com/repos/{REPO}/check-runs/10',
+                   html_url=f'https://github.com/{REPO}/actions/runs/100/job/201')
+        self.client.responses[f'repos/{REPO}/actions/jobs/201'] = job
+        check = self.client.page_responses[f'repos/{REPO}/commits/{HEAD}/check-runs?filter=latest'][0]
+        check.update(id=10, details_url=job['html_url'])
+        current = self.api.retry_candidate(self.api.observe(REPO, 1))
+        self.assertNotEqual(current['actions_fingerprint'], original['authority']['actions_fingerprint'])
+        out = self.tick(11800)
+        self.assertEqual(out['actions'][0]['kind'], 'rerun_attempt_terminal')
+        e = self.store.get(REPO, 1)
+        self.assertEqual((e['status'], e['round'], e['worker_open']), ('waiting_ci', 0, False))
+        self.assertNotIn('rerun_expired_intent_sha256', e)
+        self.assertFalse(self.dispatch.tasks)
+        self.tick(12400)
+        self.assertEqual(len(self.dispatch.tasks), 1)
+        self.assertEqual(self.dispatch.tasks[0]['failure_context'][0]['job_id'], 201)
+        self.assertEqual(self.dispatch.tasks[0]['failure_context'][0]['run_attempt'], 2)
+        self.assertEqual(self.store.get(REPO, 1)['round'], 1)
+        self.tick(13000)
+        self.assertEqual(len(self.dispatch.tasks), 1)
+        self.assertEqual(len(self.posts()), 1)
+        self.assertEqual(self.intent(), original)
+
+    def test_late_pending_remains_passive_with_original_cap_and_deadline(self):
+        original = self.expired_wait()
+        for now in (11800, 12400):
+            self.tick(now)
+            e = self.store.get(REPO, 1)
+            self.assertEqual(e['status'], 'held')
+            self.assertNotIn(e['status'], repair.ACTIVE)
+            self.assertEqual(e['rerun_expired_intent_sha256'], repair._digest(original))
+        self.assertEqual(self.intent(), original)
+        self.assertFalse(self.dispatch.tasks)
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_late_whole_pr_green_keeps_existing_green_path(self):
+        original = self.expired_wait()
+        self.advance_run(2, 'completed', 'success')
+        self.tick(11800)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'green')
+        self.assertNotIn('rerun_expired_intent_sha256', self.store.get(REPO, 1))
+        self.assertFalse(self.dispatch.tasks)
+        self.assertEqual(len(self.posts()), 1)
+        self.assertEqual(self.intent(), original)
+
+    def test_uncertain_ack_expiry_never_acquires_late_marker(self):
+        self.client.responses[POST] = repair.GitHubError('lost acknowledgement')
+        self.tick()
+        self.advance_run(2, 'queued', None)
+        self.tick(1600)  # This journals rerun_waiting but phase stays uncertain.
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'rerun_uncertain')
+        self.tick(4601)
+        self.assertNotIn('rerun_expired_intent_sha256', self.store.get(REPO, 1))
+        self.advance_run()
+        self.tick(11800)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'held')
+        self.assertFalse(self.dispatch.tasks)
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_generic_held_exhausted_worker_hold_and_missing_marker_never_resume(self):
+        self.expired_wait()
+        baseline = self.store.get(REPO, 1)
+        self.advance_run()
+        for changes in ({'reason': 'operator_review'}, {'status': 'exhausted'},
+                        {'reason': 'worker_result_not_accepted', 'round': 1},
+                        {'rerun_expired_intent_sha256': None}):
+            with self.subTest(changes=changes):
+                e = dict(baseline, **changes, next_at=11800)
+                self.store.save(e, 11800, 'fixture_nonresumable')
+                self.tick(11800)
+                self.assertFalse(self.dispatch.tasks)
+                self.assertEqual(len(self.posts()), 1)
+                self.assertIn(self.store.get(REPO, 1)['status'], {'held', 'exhausted'})
+
+    def test_late_authority_drift_then_restore_does_not_self_revive(self):
+        self.expired_wait()
+        self.advance_run()
+        original_observe = self.api.observe
+        for key, value in (('head_sha', 'f'*40), ('target_sha', 'f'*40),
+                           ('required_policy_known', False), ('eligible', False),
+                           ('live_required_policy_fingerprint', 'f'*64),
+                           ('conditional_required_policy_fingerprint', 'f'*64),
+                           ('optional_cancelled_metadata_fingerprint', 'f'*64)):
+            with self.subTest(key=key):
+                # Recreate only the exact marked state to test each independent drift.
+                e = self.store.get(REPO, 1)
+                e.update(status='held', reason='failed_workflow_retry_observation_expired',
+                         rerun_expired_intent_sha256=repair._digest(self.intent()), next_at=11800)
+                self.store.save(e, 11800, 'fixture_independent_marked_state')
+                def changed(*a, **kw):
+                    row = original_observe(*a, **kw); row[key] = value; return row
+                with patch.object(self.api, 'observe', side_effect=changed):
+                    self.tick(11800)
+                self.assertNotIn('rerun_expired_intent_sha256', self.store.get(REPO, 1))
+                self.tick(12400)
+                self.assertEqual(self.store.get(REPO, 1)['status'], 'held')
+                self.assertFalse(self.dispatch.tasks)
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_late_pending_attempt_drift_then_restore_cannot_resume(self):
+        self.expired_wait()
+        self.advance_run(3, 'queued', None)
+        self.tick(11800)
+        self.assertNotIn('rerun_expired_intent_sha256', self.store.get(REPO, 1))
+        self.advance_run(2, 'completed', 'failure')
+        self.tick(12400)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'held')
+        self.assertFalse(self.dispatch.tasks)
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_late_workflow_identity_change_invalidates_marker(self):
+        self.expired_wait()
+        self.advance_run()
+        workflow = self.client.responses[f'repos/{REPO}/actions/workflows/77']
+        workflow['path'] = '.github/workflows/foreign.yml'
+        self.tick(11800)
+        self.assertNotIn('rerun_expired_intent_sha256', self.store.get(REPO, 1))
+        workflow['path'] = WORKFLOW
+        self.tick(12400)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'held')
+        self.assertFalse(self.dispatch.tasks)
+
+    def test_late_static_policy_and_user_hold_drift_cannot_restore_marker(self):
+        self.expired_wait()
+        self.advance_run()
+        old = copy.deepcopy(self.api.config)
+        self.api.config = policy(holds={REPO+'#1': 'explicit owner hold'})
+        self.tick(11800)
+        self.assertNotIn('rerun_expired_intent_sha256', self.store.get(REPO, 1))
+        self.api.config = old
+        self.tick(12400)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'held')
+        self.assertFalse(self.dispatch.tasks)
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_late_cap_mismatch_invalidates_marker_without_new_write(self):
+        self.expired_wait()
+        self.advance_run()
+        self.store.db.execute('DELETE FROM metadata WHERE key=?', (self.store.retry_key(REPO, 1, HEAD),))
+        self.store.db.commit()
+        self.tick(11800)
+        self.assertNotIn('rerun_expired_intent_sha256', self.store.get(REPO, 1))
+        self.assertFalse(self.dispatch.tasks)
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_late_new_attempt_or_workflow_identity_cannot_resume(self):
+        self.expired_wait()
+        self.advance_run(3)
+        self.tick(11800)
+        self.assertNotIn('rerun_expired_intent_sha256', self.store.get(REPO, 1))
+        self.assertFalse(self.dispatch.tasks)
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_late_success_with_unrelated_red_is_not_failure_recovery(self):
+        self.expired_wait()
+        self.advance_run()
+        observed = self.api.observe(REPO, 1)
+        current = self.api.retry_candidate(observed)
+        self.advance_run(2, 'completed', 'success')
+        # Even a stale failed observation/candidate cannot bypass the final run read.
+        with patch.object(self.api, 'observe', return_value=observed), patch.object(self.api, 'retry_candidate', return_value=current):
+            self.tick(11800)
+        self.assertNotIn('rerun_expired_intent_sha256', self.store.get(REPO, 1))
+        self.assertFalse(self.dispatch.tasks)
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_late_recovery_retains_worker_round_limit_on_next_tick(self):
+        original = self.expired_wait()
+        self.advance_run()
+        self.tick(11800)
+        episode = self.store.get(REPO, 1)
+        episode['round'] = self.api.config['max_rounds']
+        self.store.save(episode, 11800, 'fixture_already_spent_worker_rounds')
+        self.tick(12400)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'exhausted')
+        self.assertFalse(self.dispatch.tasks)
+        self.assertEqual(len(self.posts()), 1)
+        self.assertEqual(self.intent(), original)
+
+    def test_late_transport_failures_stay_passive_then_exact_failure_resumes(self):
+        original = self.expired_wait()
+        self.advance_run()
+        endpoint = f'repos/{REPO}/actions/workflows/77'
+        workflow = self.client.responses[endpoint]
+        for now, status in ((11800, 500), (12400, 429), (13600, None)):
+            self.client.responses[endpoint] = repair.GitHubError('synthetic read unavailable', status=status)
+            self.tick(now)
+            e = self.store.get(REPO, 1)
+            self.assertEqual(e['status'], 'held')
+            self.assertEqual(e['rerun_expired_intent_sha256'], repair._digest(original))
+            self.assertFalse(self.dispatch.tasks)
+            self.assertEqual(len(self.posts()), 1)
+        self.client.responses[endpoint] = workflow
+        self.tick(14800)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'waiting_ci')
+        self.tick(15400)
+        self.assertEqual(len(self.dispatch.tasks), 1)
+        self.assertEqual(len(self.posts()), 1)
+        self.assertEqual(self.intent(), original)
+
+    def test_late_permission_read_failure_never_dispatches_or_reposts(self):
+        self.expired_wait()
+        self.advance_run()
+        self.client.responses[f'repos/{REPO}/actions/workflows/77'] = repair.GitHubError('forbidden', status=403)
+        self.tick(11800)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'held')
+        self.assertFalse(self.dispatch.tasks)
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_typed_evidence_errors_keep_existing_github_error_compatibility(self):
+        import pr_repair_actions as actions
+        with self.assertRaises(actions.ActionsEvidenceError) as caught:
+            actions._need(False, 'fixture identity differs')
+        self.assertIsInstance(caught.exception, repair.GitHubError)
+        self.assertIsInstance(repair.ObservationChanged('fixture drift'), repair.GitHubError)
+
+
+
+    def conditional_retry(self):
+        import test_pr_repair_conditional as conditional_fixture
+        self.client = conditional_fixture.fixture('failure')
+        self.client.responses['user'] = {'login': '4alvit'}
+        self.client.responses[POST] = {}
+        self.api = conditional_fixture.api(self.client, failed_workflow_reruns={REPO: [WORKFLOW]})
+        self.api.inventory = lambda: [REPO]
+        ordinary = self.advance_run
+        def advance(attempt=2, status='completed', conclusion='failure'):
+            ordinary(attempt, status, conclusion)
+            self.client.page_responses[f'repos/{REPO}/actions/workflows/77/runs?event=pull_request&head_sha={HEAD}'] = [copy.deepcopy(self.client.responses[RUN])]
+        self.advance_run = advance
+        return conditional_fixture
+
+    def test_actual_conditional_queued_missing_new_leaf_then_late_failure_resumes(self):
+        self.conditional_retry()
+        original = self.expired_wait()
+        observed = self.api.observe(REPO, 1)
+        self.assertEqual(observed['ci_state'], 'unknown')
+        self.assertFalse(observed['required_policy_known'])
+        self.assertEqual(observed['reasons'], ['conditional_policy_unbound_leaf'])
+        self.tick(11800)
+        self.assertEqual(self.store.get(REPO, 1)['rerun_expired_intent_sha256'], repair._digest(original))
+        self.advance_run(2, 'in_progress', None)
+        endpoint = f'repos/{REPO}/commits/{HEAD}/check-runs?filter=latest'
+        checks = self.client.page_responses[endpoint]
+        self.client.page_responses[endpoint] = []
+        self.tick(12400)
+        self.assertEqual(self.store.get(REPO, 1)['rerun_expired_intent_sha256'], repair._digest(original))
+        self.assertFalse(self.dispatch.tasks)
+        self.client.page_responses[endpoint] = checks
+        self.advance_run(2, 'completed', 'failure')
+        self.client.page_responses[endpoint] = []
+        self.tick(13000)  # Run completed before the new leaf/check became visible.
+        self.assertEqual(self.store.get(REPO, 1)['rerun_expired_intent_sha256'], repair._digest(original))
+        self.assertFalse(self.dispatch.tasks)
+        self.client.page_responses[endpoint] = checks
+        job = self.client.responses.pop(f'repos/{REPO}/actions/jobs/200')
+        job.update(id=201, check_run_url=f'https://api.github.com/repos/{REPO}/check-runs/10',
+                   html_url=f'https://github.com/{REPO}/actions/runs/100/job/201')
+        self.client.responses[f'repos/{REPO}/actions/jobs/201'] = job
+        checks[0].update(id=10, details_url=job['html_url'])
+        self.tick(13600)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'waiting_ci')
+        self.tick(14200)
+        self.assertEqual(len(self.dispatch.tasks), 1)
+        self.assertEqual(self.dispatch.tasks[0]['failure_context'][0]['job_id'], 201)
+        self.assertEqual(self.intent(), original)
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_actual_conditional_unknown_scope_then_restore_remains_held(self):
+        self.conditional_retry()
+        self.expired_wait()
+        endpoint = f'repos/{REPO}/contents/.github/workflows?ref={HEAD}'
+        original = copy.deepcopy(self.client.responses[endpoint])
+        self.client.responses[endpoint][0]['sha'] = 'f'*40
+        self.tick(11800)
+        self.assertNotIn('rerun_expired_intent_sha256', self.store.get(REPO, 1))
+        self.client.responses[endpoint] = original
+        self.advance_run()
+        self.tick(12400)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'held')
+        self.assertFalse(self.dispatch.tasks)
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_actual_conditional_new_queued_run_cannot_preserve_expiry_marker(self):
+        self.conditional_retry()
+        self.expired_wait()
+        endpoint = f'repos/{REPO}/actions/workflows/77/runs?event=pull_request&head_sha={HEAD}'
+        newer = copy.deepcopy(self.client.responses[RUN]); newer.update(id=101, run_attempt=1)
+        self.client.page_responses[endpoint].append(newer)
+        self.tick(11800)
+        self.assertNotIn('rerun_expired_intent_sha256', self.store.get(REPO, 1))
+        self.advance_run()
+        self.tick(12400)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'held')
+        self.assertFalse(self.dispatch.tasks)
+
+    def test_typed_conditional_malformed_inventory_invalidates_then_restore_holds(self):
+        self.conditional_retry()
+        self.expired_wait()
+        endpoint = f'repos/{REPO}/contents/.github/workflows?ref={HEAD}'
+        original = copy.deepcopy(self.client.responses[endpoint])
+        self.client.responses[endpoint] = []
+        self.tick(11800)
+        self.assertNotIn('rerun_expired_intent_sha256', self.store.get(REPO, 1))
+        self.client.responses[endpoint] = original
+        self.advance_run();self.tick(12400)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'held')
+        self.assertFalse(self.dispatch.tasks)
+
+    def test_conditional_transport_failure_preserves_passive_marker(self):
+        self.conditional_retry()
+        original = self.expired_wait()
+        endpoint = f'repos/{REPO}/contents/.github/workflows?ref={HEAD}'
+        catalogue = self.client.responses[endpoint]
+        self.client.responses[endpoint] = repair.GitHubError('synthetic TLS read failure')
+        self.tick(11800)
+        self.assertEqual(self.store.get(REPO, 1)['rerun_expired_intent_sha256'], repair._digest(original))
+        self.client.responses[endpoint] = catalogue
+        self.advance_run();self.tick(12400);self.tick(13000)
+        self.assertEqual(len(self.dispatch.tasks), 1)
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_requirements_and_conditional_evidence_subtypes_preserve_base_catch(self):
+        import pr_repair_requirements as required
+        import pr_repair_conditional as conditional
+        for module, kind in ((required, required.RequiredPolicyEvidenceError),
+                             (conditional, conditional.ConditionalEvidenceError)):
+            with self.subTest(kind=kind.__name__), self.assertRaises(kind) as caught:
+                module._need(False, 'fixture validation differs')
+            self.assertIsInstance(caught.exception, repair.GitHubError)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
