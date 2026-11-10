@@ -33,6 +33,9 @@ MAX_STATE_BYTES = 4 * 1024 * 1024
 MAX_DATABASE_BYTES = 64 * 1024 * 1024
 MIN_STATE_FREE_BYTES = 16 * 1024 * 1024
 FAILED = {"failure", "timed_out", "startup_failure", "action_required", "stale"}
+RERUN_FAILED = {"failure", "timed_out"}
+RERUN_SECONDS = 3600
+RERUN_ACTIVE = {"rerun_intent", "rerun_uncertain", "rerun_waiting"}
 ROUTINE = {"success", "neutral", "skipped"}
 CONTROL_PATHS = (".github/", ".gitmodules", ".gitattributes", "AGENTS.md", "CODEOWNERS")
 
@@ -67,6 +70,8 @@ def _policy_digest(config):
         values.pop("live_required_policy", None)
     if not values.get("conditional_required_policy"):
         values.pop("conditional_required_policy", None)
+    if not values.get("failed_workflow_reruns"):
+        values.pop("failed_workflow_reruns", None)
     return _digest(values)
 
 
@@ -112,7 +117,7 @@ def _required_checks(value):
 
 def validate_config(config):
     _need(isinstance(config, dict), "Repair policy must be an object")
-    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "conditional_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login", "optional_cancelled_metadata"}
+    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "conditional_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login", "optional_cancelled_metadata", "failed_workflow_reruns"}
     _need(not set(config) - allowed, "Unknown repair policy option")
     owners = config.get("owners")
     _need(isinstance(owners, list) and 1 <= len(owners) <= 20 and all(isinstance(o, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", o) for o in owners) and len(set(owners)) == len(owners), "Supply exact owned accounts")
@@ -146,6 +151,18 @@ def validate_config(config):
     result["required_policy_known"] = _mapping(result, "required_policy_known", lambda value: _need(type(value) is bool, "Required policy knowledge must be boolean"))
     for entries in result["trusted_workflows"].values():
         _need(all(re.fullmatch(r"\.github/workflows/[A-Za-z0-9_.*-]+\.ya?ml", x) for x in entries), "Invalid trusted workflow path")
+    reruns = config.get("failed_workflow_reruns", {})
+    _need(isinstance(reruns, dict) and len(reruns) <= 100, "Invalid failed workflow retry policy")
+    for repo, paths in reruns.items():
+        _need(_repo(repo).split("/")[0] in owners and (not repos or repo in repos), "Retry repository outside owned scope")
+        _strings(paths)
+        trusted = result["trusted_workflows"].get(repo, result["trusted_workflows"].get("*", []))
+        _need(1 <= len(paths) <= 16 and all(re.fullmatch(r"\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml", p)
+              and any(fnmatch.fnmatchcase(p, t) for t in trusted) for p in paths), "Retry paths must be exact and trusted")
+    if reruns:
+        result["failed_workflow_reruns"] = {repo: list(paths) for repo, paths in reruns.items()}
+    else:
+        result.pop("failed_workflow_reruns", None)
     for entries in result["held_head_refs"].values():
         _need(all(re.fullmatch(r"[A-Za-z0-9_./*?-]{1,250}", x) and ".." not in x and not x.startswith("/") for x in entries), "Invalid held branch pattern")
     optional = config.get("optional_cancelled_metadata", {})
@@ -288,7 +305,7 @@ class GitHubRepair:
               "Target branch commit identity differs")
         return obj["sha"]
 
-    def observe(self, repository, number):
+    def observe(self, repository, number, *, _optional_authority_only=False):
         pull = self._pull(repository, number)
         head, base = pull.get("head") or {}, pull.get("base") or {}
         state = {"repository": repository, "pull_request": number, "head_sha": head.get("sha"), "head_ref": head.get("ref"), "target_sha": base.get("sha"), "eligible": self._identity(repository, pull), "ci_state": "unknown", "checks": [], "runs": [], "failures": [], "reasons": []}
@@ -354,6 +371,23 @@ class GitHubRepair:
                     continue
                 state["runs"].append({k: run[k] for k in ["id", "run_attempt", "head_sha", "status", "conclusion", "path"]})
                 checks.extend({"name": j["name"], "status": j["status"], "conclusion": j.get("conclusion"), "id": j["id"], "head_sha": j["head_sha"], "kind": "workflow_job", "app_id": None, "url": j.get("html_url", ""), "run_id": run["id"], "run_attempt": run["run_attempt"]} for j in jobs)
+        if _optional_authority_only:
+            # Reconcile the independently bound optional metadata while product
+            # run/check snapshots can legitimately disagree during a rerun.
+            # This branch never qualifies CI or supplies a publication verdict.
+            required = [{"context": name, "app_id": None} for name in _policy(self.config, "required_contexts", repository)] + _policy(self.config, "required_checks", repository)
+            if live is not None:
+                required += [rule for rule in live["checks"] if rule not in required]
+            if conditional is not None and conditional["known"]:
+                required += [{"context": r["context"], "app_id": r["app_id"]} for r in conditional["requirements"]]
+            entries = self.config.get("optional_cancelled_metadata", {}).get(repository, [])
+            if entries:
+                known = (conditional["known"] if conditional is not None else live is not None or _policy(self.config, "required_policy_known", repository) is True)
+                evidence = bind_optional_cancelled_checks(self.client, repository, number, head["sha"], target,
+                    base["ref"], head["ref"], revisions, entries, trusted, required, known, checks,
+                    {key: state.get(key) for key in ("live_required_policy_fingerprint", "conditional_required_policy_fingerprint")})
+                state["optional_cancelled_metadata_fingerprint"] = evidence["fingerprint"]
+            return state
         # A check-run ID is not a workflow-job ID. Resolve the provider job URL
         # and verify both API identities before offering private logs to a worker.
         failed_jobs = {}
@@ -596,6 +630,130 @@ class GitHubRepair:
             raise UncertainWrite("Rerun outcome uncertain; do not repeat") from error
         return {"status": "requested", "run_id": run_id, "prior_attempt": attempt, "head_sha": expected_head}
 
+    def retry_candidate(self, observation):
+        """Read-only selection; workflow policy, never prose, grants one retry."""
+        repo, number = observation["repository"], observation["pull_request"]
+        paths = self.config.get("failed_workflow_reruns", {}).get(repo, [])
+        if not paths or observation.get("eligible") is not True or observation.get("ci_state") != "failed" or observation.get("required_policy_known") is not True:
+            return None
+        pull = self._pull(repo, number)
+        head, target = observation["head_sha"], observation["target_sha"]
+        _need(self._identity(repo, pull) and pull["head"]["sha"] == head and pull["head"]["ref"] == observation["head_ref"]
+              and self._target(repo, pull["base"]["ref"]) == target, "Retry source changed during selection")
+        revisions = [head]
+        merge = pull.get("merge_commit_sha")
+        if isinstance(merge, str) and SHA.fullmatch(merge) and merge != head:
+            commit = self.client.request(f"repos/{repo}/commits/{merge}")
+            if [p.get("sha") for p in commit.get("parents", [])] == [target, head]:
+                revisions.append(merge)
+        optional_keys = {(c["kind"], c["id"], c["head_sha"]) for c in observation.get("optional_cancelled_metadata", [])}
+        action_checks = [c for c in observation["checks"] if (c["kind"], c["id"], c["head_sha"]) not in optional_keys]
+        evidence = live_actions_evidence(self.client, repo, number, head, target, pull["base"]["ref"],
+            observation["head_ref"], revisions, _policy(self.config, "trusted_workflows", repo), action_checks, observation["runs"])
+        if not evidence["known"] or evidence["pending"] or evidence["diagnostic_failure_admissible"]:
+            return None
+        failed = {(f["run_id"], f["run_attempt"]) for f in observation["failures"]}
+        candidates = [r for r in evidence["runs"] if r["path"] in paths and r["status"] == "completed"
+            and r["conclusion"] in RERUN_FAILED and (r["id"], r["run_attempt"]) in failed
+            and (r["event"] == "push" and r["head_sha"] == head
+                 or r["event"] == "pull_request" and r["current_target"])]
+        if not candidates:
+            return None
+        run = min(candidates, key=lambda r: (r["path"], r["id"], r["run_attempt"]))
+        return dict(repository=repo, pull_request=number, head_sha=head, head_ref=observation["head_ref"],
+            target_sha=target, target_ref=pull["base"]["ref"], workflow_id=run["workflow_id"], workflow_path=run["path"],
+            run_id=run["id"], prior_attempt=run["run_attempt"], run_head_sha=run["head_sha"], event=run["event"],
+            policy_sha256=_policy_digest(self.config), actions_fingerprint=evidence["fingerprint"],
+            live_required_policy_fingerprint=observation.get("live_required_policy_fingerprint"),
+            conditional_required_policy_fingerprint=observation.get("conditional_required_policy_fingerprint"),
+            **({"optional_cancelled_metadata_fingerprint": observation["optional_cancelled_metadata_fingerprint"]}
+               if "optional_cancelled_metadata_fingerprint" in observation else {}))
+
+    def _retry_bound_run(self, authority):
+        repo, number = authority["repository"], authority["pull_request"]
+        run = self.client.request(f"repos/{repo}/actions/runs/{authority['run_id']}")
+        _need(isinstance(run, dict) and isinstance(run.get("repository"), dict) and isinstance(run.get("head_repository"), dict), "Malformed retry run")
+        _need(all(run.get(k) == authority[v] for k, v in (("id", "run_id"), ("workflow_id", "workflow_id"),
+              ("path", "workflow_path"), ("event", "event"), ("head_sha", "run_head_sha")))
+              and run.get("repository", {}).get("full_name") == repo and run.get("head_repository", {}).get("full_name") == repo,
+              "Retry run identity changed")
+        if authority["event"] == "pull_request":
+            rows = run.get("pull_requests")
+            _need(isinstance(rows, list) and len(rows) <= 1000 and all(isinstance(r, dict)
+                  and isinstance(r.get("head"), dict) and isinstance(r.get("base"), dict) for r in rows), "Retry PR association missing")
+            rows = [r for r in rows if r.get("number") == number and r.get("head", {}).get("sha") == authority["head_sha"]]
+            _need(len(rows) == 1 and rows[0].get("base", {}).get("sha") == authority["target_sha"]
+                  and rows[0]["base"].get("ref") == authority["target_ref"], "Retry run target changed")
+        else:
+            _need(authority["event"] == "push" and run.get("head_branch") == authority["head_ref"], "Retry push branch changed")
+        return run
+
+    def _retry_current(self, authority):
+        repo, number = authority["repository"], authority["pull_request"]
+        _need(self.config["apply"] and _policy_digest(self.config) == authority["policy_sha256"]
+              and authority["workflow_path"] in self.config.get("failed_workflow_reruns", {}).get(repo, []), "Retry policy changed")
+        self._retry_bound_run(authority)
+        workflow = self.client.request(f"repos/{repo}/actions/workflows/{authority['workflow_id']}")
+        _need(isinstance(workflow, dict) and workflow.get("id") == authority["workflow_id"] and workflow.get("path") == authority["workflow_path"]
+              and workflow.get("state") == "active", "Retry workflow identity changed")
+        pull = self._pull(repo, number)
+        _need(self._identity(repo, pull) and pull["head"]["sha"] == authority["head_sha"]
+              and pull["head"]["ref"] == authority["head_ref"] and pull["base"]["ref"] == authority["target_ref"]
+              and self._target(repo, authority["target_ref"]) == authority["target_sha"], "Retry PR source changed")
+        _need(not self.config["holds"].get(repo) and not self.config["holds"].get(f"{repo}#{number}")
+              and not any(fnmatch.fnmatchcase(authority["head_ref"], p) for p in _policy(self.config, "held_head_refs", repo)), "Retry PR held")
+        if ("optional_cancelled_metadata_fingerprint" in authority
+                or self.config.get("optional_cancelled_metadata", {}).get(repo)):
+            # A rerun may legitimately be queued or have a new conclusion. Only
+            # independently scoped optional metadata authority must stay fixed;
+            # its drift never grants another write or a whole-PR green verdict.
+            observed = self.observe(repo, number, _optional_authority_only=True)
+            _need(observed.get("head_sha") == authority["head_sha"]
+                  and observed.get("target_sha") == authority["target_sha"]
+                  and observed.get("optional_cancelled_metadata_fingerprint")
+                      == authority.get("optional_cancelled_metadata_fingerprint"),
+                  "Retry optional metadata authority changed")
+            final = self._pull(repo, number)
+            _need(self._identity(repo, final) and final["head"]["sha"] == authority["head_sha"]
+                  and final["head"]["ref"] == authority["head_ref"] and final["base"]["ref"] == authority["target_ref"]
+                  and self._target(repo, authority["target_ref"]) == authority["target_sha"],
+                  "Retry PR source changed during optional proof")
+        # Reads above can span a new attempt. Return a fresh identity-bound run
+        # so the caller's final attempt/deadline gate never relies on the first
+        # snapshot. REST still supplies no atomic compare-and-swap for the POST.
+        return self._retry_bound_run(authority)
+
+    def request_failed_workflow_retry(self, intent):
+        """Called only after the durable head cap and intent have committed."""
+        authority = intent["authority"]
+        _need(self.client.request("user").get("login") == self.config["publisher_login"], "Authenticated retry actor differs")
+        fresh = self.observe(authority["repository"], authority["pull_request"])
+        _need(self.retry_candidate(fresh) == authority, "Retry authority changed before write")
+        run = self._retry_current(authority)
+        _need(type(run.get("run_attempt")) is int and run["run_attempt"] == authority["prior_attempt"] and run.get("status") == "completed"
+              and run.get("conclusion") in RERUN_FAILED and time.time() < intent["deadline_at"], "Retry attempt or deadline changed")
+        # REST supplies no atomic PR-head/target/attempt CAS. Never replay this POST.
+        try:
+            self.client.request(f"repos/{authority['repository']}/actions/runs/{authority['run_id']}/rerun-failed-jobs",
+                                method="POST", body={"enable_debug_logging": False})
+        except Exception as error:
+            raise UncertainWrite("Failed-workflow retry outcome uncertain; read-only reconciliation required") from error
+
+    def failed_workflow_retry_status(self, intent):
+        authority = intent["authority"]
+        run = self._retry_current(authority)
+        _need(time.time() < intent["deadline_at"], "Retry reconciliation deadline expired")
+        attempt = run.get("run_attempt")
+        _need(type(attempt) is int and attempt in (authority["prior_attempt"], authority["prior_attempt"] + 1), "Unexpected retry attempt")
+        if attempt == authority["prior_attempt"]:
+            _need(run.get("status") == "completed" and run.get("conclusion") in RERUN_FAILED, "Prior retry attempt changed")
+            return "waiting"
+        _need(run.get("status") in {"queued", "in_progress", "completed"}, "Unknown retry run status")
+        if run["status"] != "completed":
+            return "waiting"
+        _need(run.get("conclusion") in {"success", "failure", "timed_out"}, "Retry completed without an admissible outcome")
+        return "attempt_terminal"  # Does not prove who requested it, or whole-PR green.
+
 
 class RepairStore:
     """Private SQLite intentions survive crashes; one controller per state path."""
@@ -638,6 +796,32 @@ class RepairStore:
         row = self.db.execute("SELECT payload FROM episodes WHERE repository=? AND number=?", (repository, number)).fetchone()
         return json.loads(row[0]) if row else None
 
+    @staticmethod
+    def retry_key(repository, number, head):
+        return "failed-workflow-retry:" + _digest([repository, number, head])
+
+    def retry_intent(self, repository, number, head):
+        row = self.db.execute("SELECT value FROM metadata WHERE key=?", (self.retry_key(repository, number, head),)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def reserve_retry(self, episode, intent, now):
+        """INSERT-only head cap, episode and journal commit before any POST."""
+        _need(self.admission_available(), "State budget unavailable for retry intent")
+        authority = intent["authority"]
+        data, payload = json.dumps(episode, sort_keys=True), json.dumps(intent, sort_keys=True)
+        _need(len(data.encode()) <= MAX_STATE_BYTES and len(payload.encode()) <= 16384, "Retry state exceeds bound")
+        key = self.retry_key(authority["repository"], authority["pull_request"], authority["head_sha"])
+        record = {"status": episode["status"], "round": episode["round"], "episode_sha256": _digest(episode), "rerun_intent_sha256": _digest(intent)}
+        with self.db:
+            cursor = self.db.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES(?,?)", (key, payload))
+            if cursor.rowcount != 1:
+                return False
+            self.db.execute("INSERT INTO episodes VALUES(?,?,?) ON CONFLICT(repository,number) DO UPDATE SET payload=excluded.payload",
+                            (episode["repository"], episode["pull_request"], data))
+            self.db.execute("INSERT INTO journal(repository,number,at,event,payload) VALUES(?,?,?,?,?)",
+                            (episode["repository"], episode["pull_request"], now, "rerun_intent", json.dumps(record, sort_keys=True)))
+        return True
+
     def save(self, episode, now, event):
         data = json.dumps(episode, sort_keys=True)
         _need(len(data.encode()) <= MAX_STATE_BYTES and isinstance(now, (int, float)) and math.isfinite(now), "Invalid state/time")
@@ -652,6 +836,8 @@ class RepairStore:
             record["intent_sha256"] = _digest(episode["intent"])
         if episode.get("publication"):
             record["publication"] = episode["publication"]
+        if episode.get("rerun"):
+            record["rerun_intent_sha256"] = _digest(episode["rerun"])
         with self.db:
             self.db.execute("INSERT INTO episodes VALUES(?,?,?) ON CONFLICT(repository,number) DO UPDATE SET payload=excluded.payload", (episode["repository"], episode["pull_request"], data))
             self.db.execute("INSERT INTO journal(repository,number,at,event,payload) VALUES(?,?,?,?,?)", (episode["repository"], episode["pull_request"], now, event, json.dumps(record, sort_keys=True)))
@@ -716,7 +902,68 @@ def _failure_context(api, observation):
     return rows
 
 
-ACTIVE = {"running", "dispatch_intent", "dispatch_uncertain", "publish_intent", "publish_uncertain", "cancel_intent", "cancel_pending", "cancel_uncertain"}
+ACTIVE = {"running", "dispatch_intent", "dispatch_uncertain", "publish_intent", "publish_uncertain", "cancel_intent", "cancel_pending", "cancel_uncertain"} | RERUN_ACTIVE
+
+
+def _reconcile_retry(api, store, episode, config, now, report):
+    """No POST here, including recovery of a pre-write crash or lost ACK."""
+    try:
+        intent = episode["rerun"]
+        _need(isinstance(intent, dict) and set(intent) == {"schema_version", "authority", "created_at", "deadline_at"}
+              and intent["schema_version"] == 1 and isinstance(intent["authority"], dict), "Malformed retry intent")
+        _need(store.retry_intent(episode["repository"], episode["pull_request"], intent["authority"]["head_sha"]) == intent,
+              "Durable retry cap differs")
+        _need(type(intent.get("created_at")) in (int, float) and type(intent.get("deadline_at")) in (int, float)
+              and math.isfinite(intent["created_at"]) and intent["deadline_at"] == intent["created_at"] + RERUN_SECONDS
+              and now < intent["deadline_at"] and config["apply"] and _policy_digest(config) == intent["authority"]["policy_sha256"],
+              "Retry deadline or policy changed")
+        state = api.failed_workflow_retry_status(intent)
+    except GitHubError:
+        raise  # Existing bounded read backoff; never replenish the intent deadline.
+    except (MaintenanceError, KeyError, TypeError, ValueError):
+        episode.update(status="held", reason="failed_workflow_retry_requires_review", next_at=now + config["backoff_seconds"])
+        store.save(episode, now, "rerun_held")
+        raise
+    episode["next_at"] = min(now + config["backoff_seconds"], intent["deadline_at"])
+    if state == "attempt_terminal":
+        episode.update(status="waiting_ci", rerun_observed="next_attempt_terminal")
+        store.save(episode, now, "rerun_attempt_terminal")
+        report.update(status="advanced", actions=[{"kind": "rerun_attempt_terminal", "run_id": intent["authority"]["run_id"]}])
+    else:
+        _need(state == "waiting", "Unknown retry reconciliation state")
+        store.save(episode, now, "rerun_waiting")
+    return True
+
+
+def _try_retry(api, store, episode, config, observation, now, report):
+    if not config["apply"] or not config.get("failed_workflow_reruns", {}).get(episode["repository"]):
+        return False
+    if store.retry_intent(episode["repository"], episode["pull_request"], episode["current_head"]) is not None:
+        return False
+    _need(store.admission_available(), "State budget unavailable for retry admission")
+    authority = api.retry_candidate(observation)
+    if authority is None:
+        return False
+    intent = {"schema_version": 1, "authority": authority, "created_at": now, "deadline_at": now + RERUN_SECONDS}
+    proposed = dict(episode, status="rerun_intent", rerun=intent, next_at=min(now + config["backoff_seconds"], intent["deadline_at"]))
+    if not store.reserve_retry(proposed, intent, now):
+        return False
+    try:
+        api.request_failed_workflow_retry(intent)
+    except UncertainWrite:
+        proposed["status"] = "rerun_uncertain"
+        store.save(proposed, now, "rerun_uncertain")
+        raise
+    except Exception:
+        # A failed final preflight consumes the reserved head allowance too.
+        proposed.update(status="held", reason="retry_preflight_rejected")
+        store.save(proposed, now, "rerun_preflight_rejected")
+        raise
+    proposed["status"] = "rerun_waiting"
+    store.save(proposed, now, "rerun_requested")
+    report.update(status="advanced", actions=[{"kind": "failed_workflow_retry_requested", "repository": episode["repository"],
+        "pull_request": episode["pull_request"], "run_id": authority["run_id"], "prior_attempt": authority["prior_attempt"]}])
+    return True
 
 
 def _retire(dispatch, store, episode, now):
@@ -870,7 +1117,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         return True
     if not observation["eligible"]:
         return False
-    if episode and episode["policy_sha256"] != policy_hash and episode["round"] == 0 and not episode.get("worker_open") and not episode.get("intent") and not episode.get("task"):
+    if episode and episode["policy_sha256"] != policy_hash and episode["round"] == 0 and not episode.get("worker_open") and not episode.get("intent") and not episode.get("task") and not episode.get("rerun") and not (episode["status"] in {"held", "exhausted"} and config.get("failed_workflow_reruns")):
         episode.update(policy_sha256=policy_hash, status="observed", next_at=now)
         episode.pop("reason", None)
         store.save(episode, now, "unused_episode_policy_adopted")
@@ -891,6 +1138,8 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
     if observation["ci_state"] != "failed" or episode["status"] in {"held", "exhausted"}:
         store.save(episode, now, "observed_pending_or_held")
         return False
+    if _try_retry(api, store, episode, config, observation, now, report):
+        return True
     if episode["round"] >= config["max_rounds"]:
         episode["status"] = "exhausted"
         store.save(episode, now, "round_limit")
@@ -1021,9 +1270,17 @@ def reconcile(github, store, dispatch, config, now=None):
             if not active:
                 store.set_cursor([repository, number])
             key = f"read:pr:{repository}#{number}"
-            if (episode and now < episode.get("next_at", 0)) or not _read_due(store, key, now):
+            retry = episode.get("rerun") if episode else None
+            retry_deadline = retry.get("deadline_at") if isinstance(retry, dict) else None
+            retry_expired = bool(episode and episode["status"] in RERUN_ACTIVE and
+                (type(retry_deadline) not in (int, float) or not math.isfinite(retry_deadline) or now >= retry_deadline))
+            if not retry_expired and ((episode and now < episode.get("next_at", 0)) or not _read_due(store, key, now)):
                 continue
             try:
+                if episode and episode["status"] in RERUN_ACTIVE:
+                    _reconcile_retry(api, store, episode, config, now, report)
+                    _read_succeeded(store, key)
+                    return report
                 observation = api.observe(repository, number)
                 report["observations"].append(observation)
                 advanced = _advance(api, store, dispatch, config, observation, episode, now, report)
