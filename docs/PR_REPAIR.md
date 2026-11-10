@@ -386,3 +386,31 @@ Do not delete the state PVC to clear a stuck task: stop admission, preserve
 intent/evidence and reconcile the owned Job and remote head first. Scaling to
 zero pauses the controller but does not itself prove an already-running worker
 has stopped. Shutdown and cleanup must preserve that distinction.
+
+## Failure diagnostics
+
+A caught worker failure remains `blocked`, even if implementation, checks or an
+advisory review succeeded earlier. The worker retains their bounded private
+receipts instead of replacing them with a generic failure. An exception during
+final snapshot or integrity validation cannot publish an earlier candidate.
+
+`failure_diagnostic` records a fixed host phase, role, round and exception
+classification. `failure_history` retains at most eight such observations,
+including command and subsequent integrity failures when both occur. These
+fields contain no exception message, traceback, prompt or environment values.
+The role describes the host stage; it does not prove that a provider accepted
+a model request. Read the retained command receipt to establish what executed.
+
+Command `cleanup` flags distinguish attempted cleanup, confirmed cleanup and
+leader reaping from `owned_group_stopped` and `remote_completion_verified`.
+A reaped leader does not prove arbitrary descendants or remote work stopped.
+False or unknown closure evidence must remain explicit. Existing private
+command receipts may contain arguments and bounded output; do not publish
+those receipts as public diagnostics or Telegram status text.
+
+If serialization exceeds the existing 4 MiB result limit, the worker emits a
+small blocked omission envelope with the original byte count and SHA-256,
+rather than an oversized or apparently successful partial report. Omitted
+evidence is unavailable for acceptance. Diagnose the recorded phase and
+reconcile owned resources before requesting a fresh authorized attempt;
+these diagnostics do not renew the deadline or enable automatic publication.

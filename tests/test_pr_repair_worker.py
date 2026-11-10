@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 import pr_repair_worker as worker
+original_waitid = os.waitid
 
 
 class WorkerTests(unittest.TestCase):
@@ -492,3 +493,171 @@ class WorkerTests(unittest.TestCase):
             wire=json.dumps(result,sort_keys=True).encode()
             self.assertLess(len(wire),4*1024*1024)
             self.assertFalse(result['review_receipt']['model_result']['truncated'])
+
+    def assert_blocked_diagnostic(self, result, job, phase):
+        self.assertEqual(result['status'], 'blocked')
+        self.assertIs(result['independently_accepted'], False)
+        self.assertEqual(result['task_id'], job['task_id'])
+        self.assertEqual(result['base_sha'], job['base_sha'])
+        self.assertEqual(result['failure_diagnostic']['phase'], phase)
+        self.assertNotIn('SENSITIVE-FAILURE', json.dumps(result['failure_diagnostic']))
+        import github_pr_repair
+        with self.assertRaisesRegex(ValueError, 'did not complete'):
+            github_pr_repair.validate_result(job, result)
+
+    def invoke_main(self, root, job, **patches):
+        inp, out = root/'job.json', root/'result.json'
+        inp.write_text(json.dumps(job))
+        with patch.object(sys, 'argv', ['worker', '--input', str(inp), '--output', str(out)]):
+            code=worker.main()
+        self.assertEqual(code, 2)
+        return json.loads(out.read_text())
+
+    def test_real_implementation_timeout_then_expired_snapshot_preserves_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();source=root/'source';source.mkdir();(source/'code').write_text('old');job=self.job(source);job['timeout_seconds']=1
+            actual_run=worker.run
+            def executor(argv,cwd,env,deadline,receipts,name):
+                self.assertTrue(name.endswith('implement'))
+                return worker.execute([sys.executable,'-c','import time; print("before timeout",flush=True); time.sleep(30)'],cwd,env,deadline,receipts,name)
+            with patch.object(worker,'run',side_effect=lambda j:actual_run(j,executor=executor)):
+                result=self.invoke_main(root,job)
+            self.assert_blocked_diagnostic(result,job,'final_snapshot')
+            self.assertEqual(result['failure_diagnostic']['exception_type'],'timeout')
+            receipt=result['implementation'];self.assertEqual(receipt['reason'],'timeout')
+            self.assertEqual(receipt['execution_reason'],'timeout')
+            self.assertTrue(receipt['cleanup']['attempted']);self.assertTrue(receipt['cleanup']['confirmed']);self.assertTrue(receipt['cleanup']['leader_reaped'])
+            self.assertIsNot(receipt['cleanup']['owned_group_stopped'],True)
+            self.assertIsNot(receipt['cleanup']['remote_completion_verified'],True)
+            self.assertIn(b'before timeout',base64.b64decode(receipt['receipts']['stdout']['retained_base64']))
+
+    def test_exceptions_after_implementation_check_and_review_keep_prior_receipts(self):
+        for phase in ('implementation','check','review'):
+            with self.subTest(phase=phase),tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp).resolve();source=root/'source';source.mkdir();(source/'code').write_text('old');job=self.job(source);delegate=self.fake_executor(source);actual=worker.run
+                def executor(argv,cwd,env,deadline,receipts,name):
+                    record=delegate(argv,cwd,env,deadline,receipts,name)
+                    if phase=='implementation' and name.endswith('implement'):
+                        policy=self.implementation_manifest(argv);policy.write_text('{}')
+                    elif phase=='check' and 'check-' in name:
+                        (cwd/'code').write_text('SENSITIVE-FAILURE')
+                    elif phase=='review' and name.endswith('review'):
+                        (source/'code').write_text('SENSITIVE-FAILURE')
+                    return record
+                with patch.object(worker,'run',side_effect=lambda j:actual(j,executor=executor)):
+                    result=self.invoke_main(root,job)
+                self.assert_blocked_diagnostic(result,job,phase+'_integrity')
+                self.assertIn('implementation',result)
+                if phase in ('check','review'):self.assertEqual(len(result['checks']),1)
+                if phase=='review':self.assertIn('review_receipt',result)
+
+    def test_final_integrity_error_cannot_serialize_prior_completed_approval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();source=root/'source';source.mkdir();(source/'code').write_text('old');job=self.job(source);delegate=self.fake_executor(source);actual=worker.run;original_snapshot=worker.snapshot;after_review=False
+            def executor(argv,cwd,env,deadline,receipts,name):
+                nonlocal after_review
+                record=delegate(argv,cwd,env,deadline,receipts,name)
+                if name.endswith('review'):after_review=True
+                return record
+            count=0
+            def snapshot(*args,**kwargs):
+                nonlocal count
+                if after_review:
+                    count+=1
+                    if count==2:raise OSError('SENSITIVE-FAILURE')
+                return original_snapshot(*args,**kwargs)
+            with patch.object(worker,'run',side_effect=lambda j:actual(j,executor=executor)),patch.object(worker,'snapshot',side_effect=snapshot):
+                result=self.invoke_main(root,job)
+            self.assert_blocked_diagnostic(result,job,'final_snapshot')
+            self.assertEqual(result['review']['verdict'],'approve')
+            self.assertEqual(result['checks'][0]['exit_code'],0)
+            self.assertIn('review_receipt',result)
+
+    def test_validation_failure_is_machine_readable_and_does_not_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();source=root/'source';source.mkdir();job=self.job(source);job['max_rounds']='SENSITIVE-FAILURE'
+            with patch.object(worker,'run') as runner:
+                result=self.invoke_main(root,job)
+                runner.assert_not_called()
+            self.assert_blocked_diagnostic(result,job,'validation')
+            self.assertEqual(result['failure_diagnostic']['exception_type'],'invalid_data')
+            self.assertNotIn('SENSITIVE-FAILURE',json.dumps(result))
+
+    def test_primary_and_cleanup_errors_preserve_distinct_types_without_closure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();cleanup=worker.workflow_checks._cleanup()
+            def failed_cleanup(process):
+                cleanup(process)
+                raise ValueError('SENSITIVE-FAILURE-cleanup')
+            with patch.object(worker.os,'waitid',side_effect=OSError('SENSITIVE-FAILURE-primary')),patch.object(worker.workflow_checks,'_cleanup',return_value=failed_cleanup):
+                # The real cleanup must observe the actual child itself.
+                def cleanup_without_mock(process):
+                    with patch.object(worker.os,'waitid',original_waitid):return cleanup(process)
+                def fail_after_cleanup(process):
+                    cleanup_without_mock(process)
+                    raise ValueError('SENSITIVE-FAILURE-cleanup')
+                with patch.object(worker.workflow_checks,'_cleanup',return_value=fail_after_cleanup):
+                    with self.assertRaises(ValueError) as failure:
+                        worker.execute([sys.executable,'-c','import time;time.sleep(30)'],root,worker.environment(root),time.monotonic()+2,root,'cleanup-fail')
+            record=failure.exception.command_receipt
+            self.assertEqual(record['execution_error_type'],'os_error')
+            self.assertEqual(record['cleanup']['error_type'],'invalid_data')
+            self.assertTrue(record['cleanup']['attempted']);self.assertFalse(record['cleanup']['confirmed']);self.assertIsNone(record['cleanup']['leader_reaped'])
+            self.assertNotIn('SENSITIVE-FAILURE',json.dumps(record))
+
+    def test_output_read_failure_keeps_confirmed_cleanup_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            with patch.object(worker,'_command_logs',side_effect=OSError('SENSITIVE-FAILURE')):
+                with self.assertRaises(OSError) as failure:
+                    worker.execute([sys.executable,'-c','pass'],root,worker.environment(root),time.monotonic()+2,root,'read-fail')
+            record=failure.exception.command_receipt
+            self.assertTrue(record['cleanup']['confirmed']);self.assertTrue(record['cleanup']['leader_reaped'])
+            self.assertEqual(record['evidence_collection_error_type'],'os_error')
+            self.assertNotIn('SENSITIVE-FAILURE',json.dumps(record))
+
+    def test_foreign_exception_attributes_do_not_become_host_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();source=root/'source';source.mkdir();job=self.job(source);error=ValueError('SENSITIVE-FAILURE');error.worker_result={'status':'completed','secret':'SENSITIVE-FAILURE'}
+            with patch.object(worker,'run',side_effect=error):result=self.invoke_main(root,job)
+            self.assert_blocked_diagnostic(result,job,'validation')
+            self.assertNotIn('SENSITIVE-FAILURE',json.dumps(result))
+
+    def test_wire_cap_replaces_oversize_result_with_bound_omission_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();source=root/'source';source.mkdir();job=self.job(source)
+            oversized=worker.initial_result(job);oversized.update(status='completed',review_receipt={'padding':'SENSITIVE-FAILURE'*(300000)})
+            with patch.object(worker,'run',return_value=oversized):result=self.invoke_main(root,job)
+            self.assertLess(len(json.dumps(result)),4*1024*1024)
+            self.assert_blocked_diagnostic(result,job,'result_serialization')
+            self.assertEqual(result['diagnostic'],'result_size_limit')
+            self.assertGreater(result['omitted_result']['bytes'],4*1024*1024)
+            self.assertNotIn('SENSITIVE-FAILURE',json.dumps(result))
+
+    def test_command_evidence_survives_later_integrity_exception(self):
+        for role in ('implementation','check'):
+            with self.subTest(role=role), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp).resolve();source=root/'source';source.mkdir();(source/'code').write_text('old');job=self.job(source);actual=worker.run;delegate=self.fake_executor(source);failed=False
+                real_verify=worker.verify_check_manifest;real_copy=worker.verify_checkcopy
+                def executor(argv,cwd,env,deadline,receipts,name):
+                    nonlocal failed
+                    selected=name.endswith('implement') if role=='implementation' else 'check-' in name
+                    if not selected:return delegate(argv,cwd,env,deadline,receipts,name)
+                    try:
+                        with patch.object(worker,'_command_logs',side_effect=OSError('SENSITIVE-FAILURE')):
+                            return worker.execute([sys.executable,'-c','pass'],cwd,env,deadline,receipts,name)
+                    finally:failed=True
+                def manifest(*args,**kwargs):
+                    if failed and role=='implementation':raise TimeoutError('SENSITIVE-FAILURE')
+                    return real_verify(*args,**kwargs)
+                def copy(*args,**kwargs):
+                    if failed and role=='check':raise TimeoutError('SENSITIVE-FAILURE')
+                    return real_copy(*args,**kwargs)
+                with patch.object(worker,'run',side_effect=lambda j:actual(j,executor=executor)),patch.object(worker,'verify_check_manifest',side_effect=manifest),patch.object(worker,'verify_checkcopy',side_effect=copy):
+                    result=self.invoke_main(root,job)
+                self.assert_blocked_diagnostic(result,job,role+'_integrity')
+                self.assertEqual(result['failure_diagnostic']['exception_type'],'timeout')
+                self.assertTrue(any(h['role']==role and h['exception_type']=='os_error' for h in result['failure_history']))
+                receipt=result['implementation'] if role=='implementation' else result['checks'][0]
+                self.assertTrue(receipt['cleanup']['confirmed']);self.assertTrue(receipt['cleanup']['leader_reaped'])
+                self.assertEqual(receipt['evidence_collection_error_type'],'os_error')
