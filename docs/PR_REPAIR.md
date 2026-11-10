@@ -47,6 +47,15 @@ Truncated command receipts retain a bounded head and a separately identified
 tail with its original byte offset. They are partial evidence, not a complete
 transcript or a reconstructed JSON document.
 
+Qualification verifiers must use the same role limits: implementation 40 and
+reviewer 20. Update the mounted verifier hash in the admission renderer when
+that verifier changes, and keep the independent typed host verifier aligned.
+Operational helpers outside the worker image require fresh admission and model
+qualification; their edits do not change the worker task deadline.
+The qualification entry program retains a blocked worker report and rejects it
+before reading success-only metadata. Missing implementation or review receipts
+cannot turn a failed qualification into an accepted result.
+
 The FCC proxy runs in a separate native sidecar in the worker Pod. Only this
 sidecar receives the provider Secret. The regular worker uses the reviewed
 loopback Harness launcher and admission protocol. Pointing inherited
@@ -386,3 +395,31 @@ Do not delete the state PVC to clear a stuck task: stop admission, preserve
 intent/evidence and reconcile the owned Job and remote head first. Scaling to
 zero pauses the controller but does not itself prove an already-running worker
 has stopped. Shutdown and cleanup must preserve that distinction.
+
+## Failure diagnostics
+
+A caught worker failure remains `blocked`, even if implementation, checks or an
+advisory review succeeded earlier. The worker retains their bounded private
+receipts instead of replacing them with a generic failure. An exception during
+final snapshot or integrity validation cannot publish an earlier candidate.
+
+`failure_diagnostic` records a fixed host phase, role, round and exception
+classification. `failure_history` retains at most eight such observations,
+including command and subsequent integrity failures when both occur. These
+fields contain no exception message, traceback, prompt or environment values.
+The role describes the host stage; it does not prove that a provider accepted
+a model request. Read the retained command receipt to establish what executed.
+
+Command `cleanup` flags distinguish attempted cleanup, confirmed cleanup and
+leader reaping from `owned_group_stopped` and `remote_completion_verified`.
+A reaped leader does not prove arbitrary descendants or remote work stopped.
+False or unknown closure evidence must remain explicit. Existing private
+command receipts may contain arguments and bounded output; do not publish
+those receipts as public diagnostics or Telegram status text.
+
+If serialization exceeds the existing 4 MiB result limit, the worker emits a
+small blocked omission envelope with the original byte count and SHA-256,
+rather than an oversized or apparently successful partial report. Omitted
+evidence is unavailable for acceptance. Diagnose the recorded phase and
+reconcile owned resources before requesting a fresh authorized attempt;
+these diagnostics do not renew the deadline or enable automatic publication.
