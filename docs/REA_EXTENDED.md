@@ -23,9 +23,9 @@ Debugger, process-capture and network operations are excluded from that profile;
 the broader `reverse-extended` profile remains action-capable and is not a
 filesystem or network sandbox.
 
-The optional runtime explicitly overrides Zod to **4.6.6** to address
+The optional runtime explicitly overrides Zod to **4.6.7** to address
 [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5).
-REA is pinned to 6.8.0. This changes the generated catalog hash: nullable primitive
+REA is pinned to 6.8.0. Its pinned catalog remains unchanged: nullable primitive
 unions use JSON Schema type arrays, and affected timestamps require seconds.
 When supplying `compare_web_captures` inputs, use an observed timestamp such as
 `2026-10-25T12:30:00Z` or `2026-10-25T12:30:00.123Z`; a minute-only value such as

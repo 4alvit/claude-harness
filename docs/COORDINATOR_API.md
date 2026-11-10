@@ -486,6 +486,18 @@ path does not establish that an artifact was created or verified. Reasons are
 also bounded to 2,000 characters. Read only the needed local evidence when the
 compact result is insufficient.
 
+Saved-read `kronos` jobs selecting both `watchlist_brief` and `forecast_quality`
+can additionally expose `result.host_observations`. This object is derived again
+from linked, successful retained MCP responses, not from the stored observation
+blob or the worker's narrative. `available: true` means a bounded, typed source
+projection exists; it does not mean every requested asset has a saved forecast.
+Inspect `assets` and `unavailable_symbols`. Its compact `summary` preserves percent
+units, exact timestamps, sample/population counts and uncertainty. Other fields
+include `return_units`, `population`, `quality`, `transcript_sha256`, `scope` and
+`independently_accepted: false`. Invalid, ambiguous, missing or oversized evidence
+returns `available: false` and a diagnostic reason. The original `worker_report`
+and task outcome remain separate. See [Kronos bounds and interpretation](KRONOS.md).
+
 Newly reconciled final results validate the worker-report schema and derive
 `task_outcome` from normal process completion and that report. Conflicting
 duplicated outcome fields prevent successful reconciliation. A nonzero runner
