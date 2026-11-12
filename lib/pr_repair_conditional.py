@@ -21,7 +21,11 @@ SHA = re.compile(r"[a-f0-9]{40}")
 WORKFLOW = re.compile(r"\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml")
 
 
-def _need(value, message, error=GitHubError):
+class ConditionalEvidenceError(GitHubError):
+    """Deterministic evidence validation, not a failed transport read."""
+
+
+def _need(value, message, error=ConditionalEvidenceError):
     if not value:
         raise error("Conditional required policy: " + message)
 

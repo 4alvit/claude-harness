@@ -23,7 +23,9 @@ Authenticate with that CLI's `auth login` outside worker runs. Verify the accoun
 and billing workspace. Never put credentials in tasks or receipts. This adapter
 uses the operator's home directory; it does not log in or upload reference files.
 It does not forward arbitrary endpoint, proxy or credential environment variables.
-The host code needs only Python 3.11+ on macOS or Linux, independently of FCC.
+The host code needs Python 3.13+ on macOS or Python 3.11+ on Linux,
+independently of FCC. Safe local process cleanup requires `os.waitid` and
+`WNOWAIT`; unsupported interpreters are rejected before a CLI process starts.
 
 The [upstream README](https://github.com/higgsfield-ai/cli) documents commands,
 but not a complete stable JSON response schema. **Live response compatibility is
@@ -104,6 +106,12 @@ python3 bin/higgsfield-jobs --root /absolute/project --name sample wait \
 prints progress to stderr and polls within a deadline. Neither creates work.
 Individual CLI calls default to thirty seconds, maximum 120 seconds, with a
 combined 64 KiB output limit and cleanup of owned subprocess groups.
+Cleanup uses the harness runner's separate, finite eight-second allowance:
+the leader stays unreaped until the final group signal, and the call returns
+only after no live members remain in that group and the leader is reaped.
+Zombies are not treated as running work. Unverified cleanup is an error even
+when the CLI reported success. This local check does not cancel or verify a
+remote provider job; retain its job ID and use `poll` or `wait` for that state.
 `poll`/`wait` exit 0 on provider completion, 2 on errors or remote failure and
 3 while pending or after a wait deadline. Completion still does not verify an
 artifact. State is retained under `.state/higgsfield-jobs/`; keep it private

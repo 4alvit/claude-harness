@@ -210,6 +210,61 @@ a model's success claim alone is not acceptance.
 
 A repaired commit starts new CI through the existing push/PR triggers. Rerunning
 an old workflow checks its old SHA, so that is not used to validate a new patch.
+An optional `failed_workflow_reruns` policy maps exact owned repository names to
+exact trusted workflow paths, for example
+`{"owner/repo": [".github/workflows/checks.yml"]}`. Omission or an empty mapping
+disables it. Repository/path wildcards are rejected, and every path must already
+be covered by that repository's `trusted_workflows` policy. This authorizes one
+failed-workflow retry; it does not classify a failure as transient from logs or
+model prose.
+
+For an eligible current PR, the controller may request `rerun-failed-jobs` once
+per exact PR head, for a current completed `failure` or `timed_out` run. The
+endpoint reruns failed **and dependent** jobs, rather than all jobs in the run.
+GitHub documents fine-grained `Actions: write` permission (classic tokens use
+the `repo` scope) and HTTP 201 on acceptance in its
+[failed-jobs rerun API](https://docs.github.com/en/rest/actions/workflow-runs#re-run-failed-jobs-from-a-workflow-run).
+The configured credential's write capability is not proven until an actual
+authorized request succeeds; the source tests use a fake client. The initial
+scope is current-target `pull_request` runs and current-branch `push`
+runs; historical-target failures and downstream `workflow_run` runs are not
+eligible. Actor, PR/head/target, holds, workflow identity, attempt and policy
+are checked again before the request. This endpoint has no documented atomic
+head/attempt precondition, so these reads do not eliminate a concurrent change.
+
+The consumed head allowance and intent are committed before the write. They
+survive restart, policy toggles and an A-to-B-to-A head change. A failed final
+preflight consumes that allowance too. A lost acknowledgement or crash after
+intent permits only read-only reconciliation, never another POST. The fixed
+3600-second reconciliation deadline is stored once; existing read backoff and
+request budgets cannot renew it. Unknown identity, source drift or expiry holds
+the episode without cancelling a workflow. Observing a later attempt does not
+prove who requested it.
+
+A confirmed retry that is still waiting at expiry enters a passive hold with an
+intent-digest marker. It does not block other repositories. Only that marked,
+round-zero episode may later reconcile a fresh, exact next-attempt failure under
+the unchanged head, target, workflow and current policy. It then returns to the
+ordinary repair path on a subsequent tick. The consumed cap, original deadline
+and round remain unchanged: there is no second rerun request or worker retry.
+Generic holds, uncertain acknowledgements, changed authority and worker failures
+remain held. Deterministic evidence drift removes the recovery marker; unavailable
+HTTP/transport reads keep the passive hold and existing read backoff, so a later
+complete proof can still be checked. A later whole-PR green result retains the
+existing green behavior. An unchanged conditional contract may temporarily lack
+new leaf jobs while the exact expected rerun is queued, running, or has just
+failed before its new checks become visible. That
+specific gap preserves only the passive hold; it cannot authorize a worker or
+count as green, and fresh known failed-job evidence is still required to resume.
+
+Once the exact next attempt completes, fresh whole-PR required-check evaluation
+still decides green. A failed retry can proceed to the existing bounded repair
+path; the worker round cap, checks, reviewer, execution/queue limits and signed
+publication rules are unchanged. No empty commit is created. Enabling this option
+does not reopen existing held or exhausted episodes. Enabling it is a policy
+change requiring the normal reviewed activation; it is not enabled by these
+docs or by an image build.
+
 The publisher creates a signed commit through GitHub using the authenticated
 `4alvit` account and an atomic expected-head guard. The live target branch is
 read separately immediately before publication; that target read is not an
@@ -423,3 +478,19 @@ rather than an oversized or apparently successful partial report. Omitted
 evidence is unavailable for acceptance. Diagnose the recorded phase and
 reconcile owned resources before requesting a fresh authorized attempt;
 these diagnostics do not renew the deadline or enable automatic publication.
+
+### Integration with current optional metadata and worker budgets
+
+The retry intent additionally binds `optional_cancelled_metadata_fingerprint`
+when observation supplies it. Selection excludes only the exact admitted
+optional check identities already established by ordinary observation; there is
+no generic cancellation exemption. Fresh pre-POST authority and read-only
+reconciliation reject drift in that optional evidence. A product rerun may be
+queued while GitHub still displays an old job/check snapshot: reconciliation
+requires unchanged optional metadata, not a prematurely green or failed product
+observation. The ordinary full required-check evaluation remains authoritative.
+
+The one workflow retry is independent of the worker round budget. An eligible
+`waiting_ci` episode at its maximum worker round can consume its still-unused
+per-head retry, but an already `held` or `exhausted` episode remains closed. A
+still-failed rerun never creates an extra worker round or replenishes budgets.
