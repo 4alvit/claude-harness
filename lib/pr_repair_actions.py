@@ -20,9 +20,14 @@ ROUTINE = {"success", "neutral", "skipped"}
 FAILED = {"failure", "timed_out", "startup_failure", "action_required", "stale"}
 
 
+
+class ActionsEvidenceError(GitHubError):
+    """Deterministic validation failure, distinct from an unavailable read."""
+
+
 def _need(value, message):
     if not value:
-        raise GitHubError("Live Actions evidence: " + message)
+        raise ActionsEvidenceError("Live Actions evidence: " + message)
 
 
 def _digest(value):
@@ -265,7 +270,7 @@ def _metadata_created(run):
     value=run.get('created_at')
     _need(isinstance(value,str), 'optional catalogue creation time missing')
     try: parsed=datetime.fromisoformat(value.replace('Z','+00:00'))
-    except ValueError: raise GitHubError('Live Actions evidence: invalid optional creation time') from None
+    except ValueError: raise ActionsEvidenceError('Live Actions evidence: invalid optional creation time') from None
     _need(parsed.tzinfo is not None and parsed.utcoffset()==timezone.utc.utcoffset(parsed), 'optional creation timezone differs')
     return parsed.timestamp()
 
