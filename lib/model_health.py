@@ -30,6 +30,19 @@ MAX_RECORD_BYTES = 16 * 1024
 MAX_RESULT_LIMIT = 100
 RECENT_SECONDS = 15 * 60
 MAX_RETRY_AFTER_SECONDS = 86400
+MAX_CONTEXT_OBSERVATION_UNITS = 1_000_000_000
+MAX_CONTEXT_OBSERVATION_BYTES = 1 << 30
+_CONTEXT_COUNTS = {
+    "context_length": (1, MAX_CONTEXT_OBSERVATION_UNITS),
+    **{key: (0, MAX_CONTEXT_OBSERVATION_UNITS) for key in (
+        "input_token_estimate", "output_token_reserve", "uncertainty_token_reserve",
+        "input_token_allowance", "image_token_reserve", "tokenizer_anthropic_json_tokens",
+        "tokenizer_converted_json_tokens")},
+    "estimated_remaining_tokens": (-MAX_CONTEXT_OBSERVATION_UNITS, MAX_CONTEXT_OBSERVATION_UNITS),
+    "image_count": (0, 100_000),
+    "text_json_bytes": (0, MAX_CONTEXT_OBSERVATION_BYTES),
+    "converted_text_json_bytes": (0, MAX_CONTEXT_OBSERVATION_BYTES),
+}
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\Z")
 _OBSERVATION_ID = re.compile(r"[0-9a-f]{16}\Z")
 _EXACT_FREE_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}/[A-Za-z0-9][A-Za-z0-9._-]{0,119}:free\Z")
@@ -127,6 +140,23 @@ def _boolean(value: object) -> bool | None:
     return value if type(value) is bool else None
 
 
+def _context_aggregates(value: dict) -> dict:
+    """Keep bounded, content-free admission evidence without changing its verdict."""
+    result = {}
+    for key, (minimum, maximum) in _CONTEXT_COUNTS.items():
+        count = value.get(key)
+        if type(count) is int and minimum <= count <= maximum:
+            result[key] = count
+    stage = value.get("context_stage")
+    if isinstance(stage, str) and stage in {"initial", "continued"}:
+        result["context_stage"] = stage
+    if type(value.get("context_policy_version")) is int and value["context_policy_version"] == 1:
+        result["context_policy_version"] = 1
+    if value.get("context_estimator") == "utf8_bytes_plus_image_reserve_v1":
+        result["context_estimator"] = "utf8_bytes_plus_image_reserve_v1"
+    return result
+
+
 def _safe_record(value: object, *, now: float, selectors: dict, models: dict) -> dict | None:
     if not isinstance(value, dict) or value.get("kind") not in _KINDS:
         return None
@@ -213,6 +243,7 @@ def _safe_record(value: object, *, now: float, selectors: dict, models: dict) ->
         "free_failover_last_http_status": None, "free_failover_outcome": None,
         "free_failover_catalog_sha256": None,
     }
+    result.update(_context_aggregates(value))
     failover_policy = value.get("free_failover_policy")
     primary = value.get("free_failover_primary_model")
     if (failover_policy == "exact_free_pre_response_v1"
@@ -494,6 +525,54 @@ def summarize_health(path: str | Path, *, run_id: str | None = None, model: str 
             "observations": observations, "routes": routes,
             "linked_request_observations": sum(item["request_observation_id"] is not None for item in observations),
             "legacy_record_observations": sum(item["request_observation_id"] is None for item in observations)}
+
+
+def context_failure_summary(metadata: object) -> dict | None:
+    """Project a known CLI context failure without retaining its surrounding output."""
+    if not isinstance(metadata, dict):
+        return None
+    diagnostic = metadata.get("diagnostic")
+    run_id = metadata.get("run_id")
+    if (not isinstance(diagnostic, dict) or diagnostic.get("code") != "context_budget_exceeded"
+            or not isinstance(run_id, str) or not _RUN_ID.fullmatch(run_id)):
+        return None
+    result = {"schema_version": 1, "code": "context_budget_exceeded", "run_id": run_id,
+              "matching_rejection_observed": False, "context_metrics_present": False,
+              "context": {}}
+    receipt = metadata.get("transport_observations")
+    if receipt is None or (isinstance(receipt, dict) and receipt.get("available") is False):
+        return result
+    if not isinstance(receipt, dict) or receipt.get("run_id") != run_id:
+        return None
+    summary = receipt.get("transport_observations")
+    if not isinstance(summary, dict):
+        return None
+    observed_at = _timestamp(summary.get("observed_at"))
+    observations = summary.get("observations")
+    if (observed_at is None or observed_at < 0 or not isinstance(observations, list)
+            or len(observations) > 20):
+        return None
+    latest = None
+    for item in observations:
+        if not isinstance(item, dict):
+            return None
+        if (item.get("run_id") != run_id or item.get("kind") != "context_admission"
+                or item.get("status") != "rejected"):
+            continue
+        # Revalidate only the closed projection, never provider bodies or route metadata.
+        candidate = {"run_id": run_id, "kind": "context_admission", "status": "rejected",
+                     "recorded_at": item.get("recorded_at"), **_context_aggregates(item)}
+        clean = _safe_record(candidate, now=observed_at, selectors={}, models={})
+        if clean is None:
+            return None
+        if latest is None or clean["recorded_at"] > latest["recorded_at"]:
+            latest = clean
+    if latest is not None:
+        context = _context_aggregates(latest)
+        result.update(matching_rejection_observed=True,
+                      context_metrics_present=any(key in context for key in _CONTEXT_COUNTS),
+                      context=context)
+    return result
 
 
 def run_health_receipt(path: str | Path, run_id: str, *, model: str | None = None,
