@@ -19,7 +19,7 @@ RUNTIME = "harness-pr-repair-nuc"
 HANDLER = "victron-private-nuc-kvm"  # Existing live handler, not a runsc alias.
 APP = "harness-pr-repair-worker"
 SOURCE = "bc68c9872faf42e3fc4ac9e9ae3135ff1bb9fc52"
-RENDERER_SHA = "efcc182828a5fb986d9a4696494df5776750970f286c29496f80c8c2e16dfa04"
+RENDERER_SHA = "3311d80e943ef5876a4f0f484fdb7d0463fbb616ef25d62c88ca28597e0a621b"
 ENTRY_SHA = "a51fa4dc1fb6a1deddc3c663dc7f265de14737bf954f934f96f967363271c0c7"
 VERIFY_SHA = '317bf523752b6224589373df600551cfc0ab15a395984bcfb122d9486b73813a'
 CONTRACT_SHA = "39be995650cb1399bbfddcd1d3f3ae5635d6a97b118a4311f4b2539dc5e4ce83"
@@ -221,15 +221,24 @@ def validate_inputs(image, source, qualification, contract_sha256):
         raise ValueError("Invalid disarmed admission")
 
 
-def templates(image, qualification=None):
+def serial_affinity(worker_serial_domain):
+    if worker_serial_domain not in ("nuc-kvm", "harness-pr-repair-nuc"):
+        raise ValueError("Invalid NUC worker serial domain")
+    affinity = copy.deepcopy(SERIAL_AFFINITY)
+    affinity["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"][0]["labelSelector"]["matchLabels"][SERIAL_LABEL] = worker_serial_domain
+    return affinity
+
+
+def templates(image, qualification=None, worker_serial_domain="nuc-kvm"):
+    expected_affinity = serial_affinity(worker_serial_domain)
     config = {"worker_image": image, "worker_image_pull_secrets": ["harness-pr-repair-registry"],
               "namespace": NAMESPACE, "broker_url": "http://harness-pr-repair:8080",
-              "proxy_credentials_secret": "harness-pr-repair-provider", "worker_runtime_class": RUNTIME, "worker_serial_domain": "nuc-kvm",
+              "proxy_credentials_secret": "harness-pr-repair-provider", "worker_runtime_class": RUNTIME, "worker_serial_domain": worker_serial_domain,
               "worker_node_selector": {"kubernetes.io/hostname": "nuc", "kubernetes.io/arch": "amd64"}}
     base = job_manifest({"task_id": TASK, "timeout_seconds": 300}, TOKEN, config)
     production = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "nuc-worker-positive", "namespace": NAMESPACE,
                   **base["spec"]["template"]["metadata"]}, "spec": base["spec"]["template"]["spec"]}
-    if production["spec"]["affinity"] != SERIAL_AFFINITY:
+    if production["spec"]["affinity"] != expected_affinity:
         raise ValueError("Job renderer serialization drift")
     result = [production]
     if qualification is not None:
@@ -249,9 +258,9 @@ def templates(image, qualification=None):
     return result
 
 
-def profiles(image, qualification):
+def profiles(image, qualification, worker_serial_domain="nuc-kvm"):
     result = []
-    for i, pod in enumerate(templates(image, qualification)):
+    for i, pod in enumerate(templates(image, qualification, worker_serial_domain)):
         rules = shape_rules(pod["spec"])
         # Controller policy permits T=30..3600 seconds; the node-active Pod
         # budget is T+120, independent of the separate Job queue allowance.
@@ -296,15 +305,15 @@ def identity_expr(obj):
             f"'app.kubernetes.io/name' in {obj}.metadata.labels && {obj}.metadata.labels['app.kubernetes.io/name'] == '{APP}')")
 
 
-def render(image, source=SOURCE, qualification=None, contract_sha256=None):
+def render(image, source=SOURCE, qualification=None, contract_sha256=None, worker_serial_domain="nuc-kvm"):
     validate_inputs(image, source, qualification, contract_sha256)
-    all_profiles = profiles(image, qualification)
+    all_profiles = profiles(image, qualification, worker_serial_domain)
     expr = " || ".join("(" + " && ".join("(" + rule_cel(r) + ")" for r in rules) + ")" for rules in all_profiles)
     expr = "has(object.metadata.labels) && (" + expr + ")"
     match = f"({identity_expr('object')}) || (oldObject != null && ({identity_expr('oldObject')}))"
     validations = [
         ("Only the exact Harness namespace and worker identity are admitted", f"request.namespace == '{NAMESPACE}' && object.metadata.namespace == '{NAMESPACE}' && has(object.metadata.labels) && 'app.kubernetes.io/name' in object.metadata.labels && 'task-id' in object.metadata.labels && object.metadata.labels['app.kubernetes.io/name'] == '{APP}' && object.metadata.labels['task-id'].matches('^[0-9a-f]{{32}}$')"),
-        ("Runtime overrides and foreign network identities are forbidden", "(!has(object.metadata.annotations) || size(object.metadata.annotations) == 0) && has(object.metadata.labels) && 'private-runners.github.io/serial-domain' in object.metadata.labels && object.metadata.labels['private-runners.github.io/serial-domain'] == 'nuc-kvm' && object.metadata.labels.all(k, k in ['app.kubernetes.io/name','task-id','harness-qualification','private-runners.github.io/serial-domain','batch.kubernetes.io/controller-uid','batch.kubernetes.io/job-name','controller-uid','job-name'])"),
+        ("Runtime overrides and foreign network identities are forbidden", f"(!has(object.metadata.annotations) || size(object.metadata.annotations) == 0) && has(object.metadata.labels) && 'private-runners.github.io/serial-domain' in object.metadata.labels && object.metadata.labels['private-runners.github.io/serial-domain'] == '{worker_serial_domain}' && object.metadata.labels.all(k, k in ['app.kubernetes.io/name','task-id','harness-qualification','private-runners.github.io/serial-domain','batch.kubernetes.io/controller-uid','batch.kubernetes.io/job-name','controller-uid','job-name'])"),
         ("Scheduling may not be bypassed", "request.operation != 'CREATE' || !has(object.spec.nodeName) || object.spec.nodeName == ''"),
         ("Only exact reviewed worker, initializer, proxy and qualification shapes are admitted", expr),
     ]
@@ -329,17 +338,18 @@ def render(image, source=SOURCE, qualification=None, contract_sha256=None):
     return {"apiVersion": "v1", "kind": "List", "items": objects}
 
 
-def accepts(pod, image, qualification=None, operation="CREATE"):
+def accepts(pod, image, qualification=None, operation="CREATE", worker_serial_domain="nuc-kvm"):
     """Offline constraint oracle, not API/CEL typechecking or live admission proof."""
+    serial_affinity(worker_serial_domain)
     m = pod.get("metadata", {})
     labels = m.get("labels", {})
     if m.get("namespace") != NAMESPACE or labels.get("app.kubernetes.io/name") != APP or not re.fullmatch(r"[0-9a-f]{32}", labels.get("task-id", "")):
         return False
-    if m.get("annotations") or labels.get(SERIAL_LABEL) != "nuc-kvm" or set(labels) - {"app.kubernetes.io/name", "task-id", "harness-qualification", SERIAL_LABEL, "batch.kubernetes.io/controller-uid", "batch.kubernetes.io/job-name", "controller-uid", "job-name"}:
+    if m.get("annotations") or labels.get(SERIAL_LABEL) != worker_serial_domain or set(labels) - {"app.kubernetes.io/name", "task-id", "harness-qualification", SERIAL_LABEL, "batch.kubernetes.io/controller-uid", "batch.kubernetes.io/job-name", "controller-uid", "job-name"}:
         return False
     if operation == "CREATE" and pod.get("spec", {}).get("nodeName"):
         return False
-    return any(all(rule_passes(r, pod) for r in rules) for rules in profiles(image, qualification))
+    return any(all(rule_passes(r, pod) for r in rules) for rules in profiles(image, qualification, worker_serial_domain))
 
 
 def main():
@@ -348,9 +358,12 @@ def main():
     p.add_argument("--source", required=True, help="Reviewed immutable image-source commit")
     p.add_argument("--qualification-configmap", type=Path)
     p.add_argument("--qualification-contract-sha256", help="Independently reviewed canonical contract digest")
+    p.add_argument("--worker-serial-domain", choices=("nuc-kvm", "harness-pr-repair-nuc"), default="nuc-kvm",
+                   help="Exact shared or dedicated Harness NUC serial domain")
     args = p.parse_args()
     cm = json.loads(args.qualification_configmap.read_text()) if args.qualification_configmap else None
-    print(json.dumps(render(args.image, source=args.source, qualification=cm, contract_sha256=args.qualification_contract_sha256), indent=2))
+    print(json.dumps(render(args.image, source=args.source, qualification=cm, contract_sha256=args.qualification_contract_sha256,
+                            worker_serial_domain=args.worker_serial_domain), indent=2))
 
 
 if __name__ == "__main__":

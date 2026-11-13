@@ -265,6 +265,78 @@ does not reopen existing held or exhausted episodes. Enabling it is a policy
 change requiring the normal reviewed activation; it is not enabled by these
 docs or by an image build.
 
+An optional `renovate_claims` policy coordinates selected Renovate PRs before
+requesting a workflow retry or submitting a worker. It maps exact owned
+repositories to a verified author, branch prefix and effective Renovate stop
+label, for example:
+
+```json
+{"owner/repo": {"author_login": "renovate[bot]", "head_ref_prefix": "renovate/", "label": "stop-updating"}}
+```
+
+Omission or an empty mapping disables claims and preserves the old policy
+digest. No repository wildcard is allowed. The author must match the account
+actually used by Renovate, including a personal account for self-hosted runs.
+The operator must verify the effective Renovate configuration before opting in;
+[Renovate's stopUpdatingLabel](https://docs.renovatebot.com/configuration-options/#stopupdatinglabel)
+defaults to `stop-updating` but may be overridden. PRs outside the configured
+branch prefix are not labeled. A matching branch with an unexpected author is
+held for manual review before labeling, retry, worker dispatch or publication;
+it cannot bypass coordination as an ordinary PR. Holds, apply=false and all
+source/required-policy checks remain effective.
+
+The stop label must already be provisioned in each opted-in repository by a
+separately authorized setup. Before a missing PR label can be added, the
+controller reads its exact repository label definition. A missing definition
+holds for review before any claim intent or POST. It never creates repository
+labels or changes label definitions. Up to 1000 exact claim entries are allowed.
+
+The controller commits one PR-scoped claim intent in its existing private
+metadata table before adding only the configured label. It preserves unrelated
+labels. Fresh label and unchanged head/target readback is required; an existing
+label is adopted read-only without claiming who added it. The claim tick ends
+before retry or worker admission. A later tick evaluates fresh CI, including any
+workflow triggered by the label event, rather than reusing pre-label failure
+evidence. The label is rechecked before retry, after failure-log reads before
+worker submission, and before signed publication.
+
+A lost acknowledgement or crash after intent permits only reads, never another
+label POST. Missing readback stays passive; label removal or observed binding
+drift requires manual review. The durable claim and label are retained through
+repair, green CI, retirement and merge/manual review; this controller never
+removes labels automatically. It does not reset workflow-retry caps or worker
+rounds. Enabling the option is a policy change, not permission to reopen held
+work or bypass the normal activation review.
+
+For production coordination, configure an explicit central writer gate in the
+same claim entry. The optional `writer` object contains `repository`, exact
+`workflow_path`, numeric `workflow_id` and GitHub Actions `app_id` (15368).
+Its repository must belong to an allowed owner. The controller validates the
+workflow, bounded complete nonterminal-run listings, each run's repository,
+workflow, source and attempt, and its check-suite App identity. It retains known
+writer run IDs and waits read-only for their terminal state before retry/worker
+admission. Queued, requested, waiting and pending runs also block. Unknown or
+incomplete metadata cannot prove quiescence, and ordinary API backoff/budget
+limits remain effective. No run is cancelled or modified.
+
+Without `writer`, label-only mode is advisory coordination and must not be
+presented as production writer quiescence. This conservative implementation also
+checks current writers immediately before retry, dispatch and publication. A
+later central batch can therefore delay a completed repair's publication; it
+does not renew any worker/pilot deadline. The initial claim head is retained for
+audit, not reused as task authority. If an in-flight writer replaces that head
+before admission, the ordinary fresh observation/new-revision path may qualify
+the new head after writer quiescence. Old retry caps remain intact; active tasks
+and publication intents still follow their existing cancellation/head guards.
+
+A stop label is coordination, not an atomic lock: an already-running Renovate
+job may have cached older labels and can still replace the PR head. Existing
+head/target guards therefore remain mandatory. For a bounded canary, reconcile
+a known active Renovate writer before arming its finite window. A pilot wrapper
+must explicitly fence the selected label POST as a mutation and preserve claim
+metadata in its closure evidence; an image build or label readback alone grants
+no new runtime authority.
+
 The publisher creates a signed commit through GitHub using the authenticated
 `4alvit` account and an atomic expected-head guard. The live target branch is
 read separately immediately before publication; that target read is not an
@@ -370,6 +442,50 @@ state owns retry decisions and uncertain execution must remain visible.
 An optional `runtime.worker_runtime_class` pins a separately qualified sandbox
 runtime by its exact RuntimeClass name. Omitting it uses the cluster default;
 the template does not infer sandbox isolation from a runtime's name.
+
+## Dedicated Harness worker domain
+
+The NUC worker profile accepts two exact `runtime.worker_serial_domain` values:
+legacy `nuc-kvm` and opt-in `harness-pr-repair-nuc`. Both require the existing
+Harness namespace, NUC/amd64 placement and `harness-pr-repair-nuc` RuntimeClass.
+The tracked example and existing admission policy retain the legacy shared
+domain; this source capability does not switch a live workload automatically.
+
+The canonical admission renderer accepts the same two choices through
+`--worker-serial-domain`; omitting it keeps `nuc-kvm`. To prepare the dedicated
+policy for review using the existing render command:
+
+```sh
+python3 deployments/pr-repair/render_nuc_runtime.py \
+  --image "$REVIEWED_PRIVATE_IMAGE" --source "$REVIEWED_SOURCE_SHA" \
+  --worker-serial-domain harness-pr-repair-nuc \
+  > /path/to/owned/production-admission.json
+```
+
+Use the same option with the reviewed `--qualification-configmap` and
+`--qualification-contract-sha256` arguments when rendering the synthetic
+qualification policy. Each rendered policy admits only its selected domain;
+it does not admit both. The controller's runtime configuration must select the
+same domain. Rendering JSON does not apply it to the cluster.
+
+The shared domain serializes Harness behind unrelated legitimate CI jobs even
+when node resource requests would fit. A long CI job can consume the entire
+finite worker queue allowance. The dedicated domain separates that serial
+anti-affinity from CI while keeping Harness workers serialized with one another.
+It changes only the Job serial label, Pod serial label and corresponding
+anti-affinity selector value. The controller still permits one active Harness
+worker, and the scheduler still checks resource requests and placement.
+
+The sandbox RuntimeClass and its existing gVisor configuration, requests/limits,
+security contexts, NetworkPolicy, credentials, Job backoff and all queue/worker
+clocks are unchanged. No CI job is cancelled, preempted or resized. An already
+admitted Task keeps its original domain, identity and deadlines.
+
+The dedicated option is not yet qualified for runtime activation. The legacy
+admission predicate intentionally rejects it. Activation requires a reviewed
+matching admission policy, the full admission dry-run suite and a bounded actual
+coexistence canary under fresh capacity evidence. A successful source test is
+not evidence that the new domain is admitted or that concurrent workloads fit.
 
 ## Queue and execution budgets
 
