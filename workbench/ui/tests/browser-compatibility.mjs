@@ -15,7 +15,7 @@ const probe = path.join(output, 'workbench-browser.json');
 fs.rmSync(probe, { force: true });
 const timeout = acceptanceTimeoutMs(process.platform, process.env.CI_BROWSER_ENGINE || 'chromium');
 const started = performance.now();
-const test = spawnSync(process.execPath, ['--test', '--test-reporter=' + fileURLToPath(new URL('./compatibility-reporter.mjs', import.meta.url)),
+const test = spawnSync(process.execPath, ['--test', '--test-reporter=' + new URL('./compatibility-reporter.mjs', import.meta.url).href,
   fileURLToPath(new URL('./result-panels.mjs', import.meta.url))], {
   cwd: root, env: { ...process.env, CI_BROWSER_DIAGNOSTICS: output, WORKBENCH_BROWSER_PROBE: probe },
   encoding: 'utf8', timeout, maxBuffer: 10 * 1024 * 1024,
