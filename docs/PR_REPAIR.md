@@ -40,12 +40,31 @@ manifest produced by the host after implementation. The implementation must
 not invent that context or claim these checks passed during its own preview.
 
 Implementation is limited to 40 turns and independent review to 20 turns.
+Each role requests at most 8,192 output tokens per response. This leaves more
+room for the conversation without increasing the model's advertised capacity.
+The implementation also uses an 8,192-character Bash result limit and is asked
+to read bounded file ranges. These limits reduce context pressure; they do not
+guarantee that a long conversation will fit.
 Both share the original task deadline: more implementation turns do not extend
 the execution time or renew it when the controller polls. A failed implementation
 still blocks publication and requires diagnosis before another admitted task.
 Truncated command receipts retain a bounded head and a separately identified
 tail with its original byte offset. They are partial evidence, not a complete
 transcript or a reconstructed JSON document.
+
+When complete, bounded Harness metadata reports a context-admission failure,
+the stdout receipt also retains a sanitized `context_failure_summary` before
+head/tail truncation. It contains the fixed diagnostic, same-run rejection and
+available numeric budget measurements. It excludes prompts, command output and
+credentials. Partial, malformed or unrelated output cannot supply this summary.
+
+For `context_budget_exceeded`, inspect the retained context stage, input estimate,
+input allowance and output reserve before choosing a smaller task or different
+reviewed model. These are conservative admission measurements, not exact provider
+token counts. A completion-limit rejection and an input-budget rejection require
+different remedies. Missing measurements remain unknown. Do not raise a model's
+declared capacity, disable admission, or replay a retired task to obtain a green
+status. Keep its original round, retry cap and failure evidence.
 
 Qualification verifiers must use the same role limits: implementation 40 and
 reviewer 20. Update the mounted verifier hash in the admission renderer when

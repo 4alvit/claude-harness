@@ -209,7 +209,7 @@ def environment(home):
         raise ValueError('Worker must disable service-account token mounting')
     allowed = ('PATH', 'FCC_PYTHON', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'LANG', 'LC_ALL')
     env = {key: os.environ[key] for key in allowed if key in os.environ}
-    env.update(HOME=str(home), PYTHONNOUSERSITE='1', PYTHONDONTWRITEBYTECODE='1', GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null', GIT_TERMINAL_PROMPT='0')
+    env.update(HOME=str(home), PYTHONNOUSERSITE='1', PYTHONDONTWRITEBYTECODE='1', GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null', GIT_TERMINAL_PROMPT='0', BASH_MAX_OUTPUT_LENGTH='8192')
     return env
 
 
@@ -237,13 +237,25 @@ def _command_logs(record, receipt_dir, name):
         if not path.exists():
             continue
         with path.open('rb') as stream:
-            data = stream.read(MAX_LOG)
+            raw = stream.read(MAX_LOG + 1)
+        data = raw[:MAX_LOG]
         path.write_bytes(data)
         records[label] = {'path': str(path), 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data), 'retained_base64': base64.b64encode(data[:4096]).decode(), 'retained_bytes': min(len(data), 4096), 'truncated': len(data) > 4096}
         if len(data) > 4096:
             tail = data[-4096:]
             records[label].update(tail_base64=base64.b64encode(tail).decode(),
                                   tail_bytes=len(tail), tail_offset=len(data)-len(tail))
+        # At the exact retention cap an earlier collection may have truncated
+        # the file; do not promote that prefix to a complete JSON diagnostic.
+        if (label == 'stdout' and len(raw) < MAX_LOG
+                and re.fullmatch(r'round-[1-3]-(?:implement|review)', name)):
+            from model_health import context_failure_summary
+            try:
+                capsule = context_failure_summary(strict_review_json(data))
+            except (ValueError, TypeError, RecursionError):
+                capsule = None
+            if capsule is not None:
+                records[label]['context_failure_summary'] = capsule
 
 
 def execute(argv, cwd, env, deadline, receipt_dir, name):
@@ -502,6 +514,11 @@ def _run(job, *, harness_root, executor, result, state):
         trusted_manifest.write_bytes(trusted_manifest_bytes)
         trusted_manifest.chmod(0o600)
         verify_check_manifest(trusted_manifest, trusted_manifest_bytes)
+        context_instructions = ('\nKeep context bounded: search for relevant files first, then read explicit line ranges '
+            'with offset and limit instead of whole files or directories. Display at most 8192 characters '
+            'from any command result; save longer output to a file and inspect targeted ranges. '
+            'Do not repeat large logs already supplied here. These display bounds do not permit skipping '
+            'checks, changing their arguments, hiding failures, or discarding the complete saved results.\n')
         trusted_instructions = ('\nTrusted check policy is at ' + str(trusted_manifest)
             + ' (SHA256 ' + hashlib.sha256(trusted_manifest_bytes).hexdigest() + '). '
             'Read it and run applicable checks from source_root to reproduce the failure and validate your repair. '
@@ -510,11 +527,11 @@ def _run(job, *, harness_root, executor, result, state):
             'checks needing that variable cannot be previewed directly here. Do not invent that manifest '
             'or claim those checks passed. Do not modify the trusted-check policy file. '
             'The host will independently run every original check on its frozen candidate copy; '
-            'your reported results do not replace host receipts.\n')
+            'your reported results do not replace host receipts.\n' + context_instructions)
         feedback = ''
         for round_number in range(1, job['max_rounds'] + 1):
             state.update(phase='implementation', role='implementation', round=round_number)
-            argv = [sys.executable, str(harness_root / 'bin/harness'), 'run', '--backend', 'fcc', '--model', job['model'], '--profile', 'workspace', '--workdir', str(source), '--timeout', str(max(1, int(deadline-time.monotonic()))), '--deadline', str(time.time() + max(0, deadline-time.monotonic())), '--max-turns', '40', '--prompt', job['task'] + '\nNo commits, pushes, network publication or credentials. Fix the cause; do not delete, skip or weaken tests, CI gates or security requirements to make checks green. Preserve supported platforms, APIs and minimum versions; do not raise a minimum to evade a compatibility failure.\n' + trusted_instructions + untrusted + feedback]
+            argv = [sys.executable, str(harness_root / 'bin/harness'), 'run', '--backend', 'fcc', '--model', job['model'], '--max-output-tokens', '8192', '--profile', 'workspace', '--workdir', str(source), '--timeout', str(max(1, int(deadline-time.monotonic()))), '--deadline', str(time.time() + max(0, deadline-time.monotonic())), '--max-turns', '40', '--prompt', job['task'] + '\nNo commits, pushes, network publication or credentials. Fix the cause; do not delete, skip or weaken tests, CI gates or security requirements to make checks green. Preserve supported platforms, APIs and minimum versions; do not raise a minimum to evade a compatibility failure.\n' + trusted_instructions + untrusted + feedback]
             verify_check_manifest(trusted_manifest, trusted_manifest_bytes)
             try:
                 implementation = dispatch(result, state, executor, argv, source, env, deadline, receipts, f'round-{round_number}-implement')
@@ -565,6 +582,7 @@ def _run(job, *, harness_root, executor, result, state):
             review_argv[review_argv.index('--max-turns')+1] = '20'
             review_argv[review_argv.index('--model')+1] = job.get('review_model', 'nemotron')
             review_argv[review_argv.index('--prompt')+1] = review_prompt
+            review_argv[review_argv.index('--prompt')+1] += context_instructions
             review_argv += ['--only-tools', 'Read,Glob,Grep', '--review-candidate-sha256', identity]
             state.update(phase='review', role='review')
             receipt = dispatch(result, state, executor, review_argv, source, env, deadline, receipts, f'round-{round_number}-review')
