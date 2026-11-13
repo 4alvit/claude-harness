@@ -47,6 +47,7 @@ ISOLATION_ENVIRONMENT = {
     "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS": "4096",
 }
 OUTPUT_BUDGET_ENV = "CLAUDE_HARNESS_OUTPUT_TOKEN_BUDGET"
+READ_BUDGET_ENV = "CLAUDE_HARNESS_READ_TOKEN_BUDGET"
 INHERITED_CUSTOMIZATION_VARIABLES = (
     "CLAUDE_CODE_SIMPLE",
     "CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS_EXCEPT",
@@ -70,6 +71,19 @@ def output_token_budget(base_env):
     return number
 
 
+def read_token_budget(base_env):
+    """Allow a host to lower the isolated Read ceiling, never raise it."""
+    value = base_env.get(READ_BUDGET_ENV)
+    if value is None:
+        return 4096
+    if not isinstance(value, str) or not value.isascii() or not value.isdigit():
+        raise ModelPolicyError("Harness Read-token budget must be an ASCII integer")
+    digits = value.lstrip("0")
+    if len(digits) != 4 or not 1024 <= int(digits) <= 4096:
+        raise ModelPolicyError("Harness Read-token budget is outside the supported bounds")
+    return int(digits)
+
+
 def build_harness_env(*, proxy_root_url, auth_token, base_env):
     model = base_env.get("CLAUDE_HARNESS_MODEL")
     run_id = base_env.get("CLAUDE_HARNESS_CURRENT_RUN_ID")
@@ -79,6 +93,7 @@ def build_harness_env(*, proxy_root_url, auth_token, base_env):
     if not known_model_ref(model):
         raise ModelPolicyError("The harness launcher requires a reviewed CLAUDE_HARNESS_MODEL")
     output_budget = output_token_budget(base_env)
+    read_budget = read_token_budget(base_env)
     if output_budget is not None and (is_local_model(model) or is_gateway_model(model)
                                      or temporary.is_temporary(model)):
         raise ModelPolicyError("The explicit output-token budget is limited to automatic free FCC routes")
@@ -93,6 +108,7 @@ def build_harness_env(*, proxy_root_url, auth_token, base_env):
     environment = fcc_build_env(proxy_root_url=proxy_root_url, auth_token=auth_token,
                                 base_env=worker_environment(base_env, require_config=is_gateway_model(model)))
     environment.pop(OUTPUT_BUDGET_ENV, None)
+    environment.pop(READ_BUDGET_ENV, None)
     if output_budget is not None:
         environment["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(output_budget)
     # These switches select a different Claude transport even when an
@@ -104,6 +120,7 @@ def build_harness_env(*, proxy_root_url, auth_token, base_env):
     for variable in INHERITED_CUSTOMIZATION_VARIABLES:
         environment.pop(variable, None)
     environment.update(ISOLATION_ENVIRONMENT)
+    environment["CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"] = str(read_budget)
     is_temporary = temporary.is_temporary(model)
     if is_local_model(model) or is_gateway_model(model) or is_temporary:
         for variable in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
