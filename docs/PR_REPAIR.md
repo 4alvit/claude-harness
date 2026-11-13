@@ -42,9 +42,11 @@ not invent that context or claim these checks passed during its own preview.
 Implementation is limited to 40 turns and independent review to 20 turns.
 Each role requests at most 8,192 output tokens per response. This leaves more
 room for the conversation without increasing the model's advertised capacity.
-The implementation also uses an 8,192-character Bash result limit and is asked
-to read bounded file ranges. These limits reduce context pressure; they do not
-guarantee that a long conversation will fit.
+Repair workers use a 2,048-character Bash result limit and a validated
+1,024-token Read result limit, with instructions to search first and read bounded
+file ranges. These worker-only settings leave the general Harness defaults
+unchanged. Each limit applies to an individual tool result; it is not an
+aggregate conversation budget or a guarantee that a long conversation will fit.
 Both share the original task deadline: more implementation turns do not extend
 the execution time or renew it when the controller polls. A failed implementation
 still blocks publication and requires diagnosis before another admitted task.
@@ -376,6 +378,23 @@ than relying on a mutable alias. A worker has at most three rounds within one
 30–3600-second budget; up to sixteen trusted checks each have a 1–600-second
 limit, clipped to that remaining budget. Per-repository and wildcard
 `held_head_refs` patterns supplement explicit repository/PR `holds`.
+
+The host runs the trusted checks before deciding whether to request review. A
+candidate with a known failed check skips model review and supplies bounded,
+candidate-bound check diagnostics to the next implementation round, if that
+round still fits the original limits. The host retains the complete admitted CI
+failure evidence in a private file and supplies a bounded summary and file
+reference; the existing evidence size limits still apply. Logs remain untrusted
+data, not executable policy or instructions. A successful candidate still needs
+every trusted check to pass and a fresh independent typed approval for that exact
+candidate.
+
+The reviewer receives a readable, multiline manifest of changed paths, content
+hashes and sizes, baseline/current source locations, and host check receipts.
+The full encoded candidate remains a separate host artifact. Review uses
+targeted reads of the actual files and keeps the same candidate digest; the
+summary cannot replace the host's candidate or check validation.
+
 The read-only reviewer uses `--review-candidate-sha256` to bind the CLI's
 structured output to the immutable candidate. Its fixed JSON Schema requires
 exactly `verdict`, `findings`, and `candidate_sha256`. An `approve` verdict requires
@@ -592,6 +611,11 @@ A caught worker failure remains `blocked`, even if implementation, checks or an
 advisory review succeeded earlier. The worker retains their bounded private
 receipts instead of replacing them with a generic failure. An exception during
 final snapshot or integrity validation cannot publish an earlier candidate.
+Failed implementation output and previous candidates are historical evidence;
+neither can substitute for the current candidate's checks and independent
+approval. Smaller tool results and focused feedback do not establish that a
+failed live repair is resolved; that requires a fresh, authorized repair and
+actual new-head CI success while preserving the earlier attempt and cap.
 
 `failure_diagnostic` records a fixed host phase, role, round and exception
 classification. `failure_history` retains at most eight such observations,

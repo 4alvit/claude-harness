@@ -147,11 +147,13 @@ class StructuredReviewRoundPeerTests(unittest.TestCase):
         self.assertNotIn('Prior review/check receipts require repair:', prompt)
         self.assertEqual(len({c['deadline'] for c in calls if '-check-' not in c['name']}), 1)
 
-    def test_valid_empty_approval_never_overrides_failed_trusted_check(self):
-        result, _ = self.run_reviews([{'verdict': 'approve', 'findings': []}], check_exit=1)
+    def test_failed_trusted_check_blocks_before_model_review(self):
+        result, calls = self.run_reviews([{'verdict': 'approve', 'findings': []}], check_exit=1)
         self.assertEqual(result['status'], 'blocked')
-        self.assertEqual(result['diagnostic'], 'bounded_rounds_exhausted')
-        self.assertEqual(result['review']['verdict'], 'approve')
+        self.assertEqual(result['diagnostic'], 'trusted_checks_failed')
+        self.assertEqual(result['review']['verdict'], 'request_changes')
+        self.assertFalse(any(call['name'].endswith('review') for call in calls))
+        self.assertNotIn('review_receipt', result)
         self.assertEqual(result['checks'][0]['exit_code'], 1)
         self.assertFalse(result['independently_accepted'])
 
