@@ -513,12 +513,24 @@ class ResultTests(unittest.TestCase):
 
 
 class PublicationTests(unittest.TestCase):
+    @staticmethod
+    def graphql_provider(endpoint, method, body):
+        # Retained provider introspection, not a shape derived from publish().
+        fixture = json.loads((Path(__file__).parent / 'fixtures/github-committable-branch.json').read_text())
+        fields = {field['name'] for field in fixture['schema']['inputFields']}
+        branch = body['variables']['input']['branch']
+        if set(branch) - fields:
+            return {'errors': [{'type': 'GRAPHQL_VALIDATION_FAILED', 'message': 'Unknown CommittableBranch input field'}]}
+        if not branch.get('id') and not (branch.get('repositoryNameWithOwner') and branch.get('branchName')):
+            return {'errors': [{'type': 'GRAPHQL_VALIDATION_FAILED', 'message': 'Missing branch identity'}]}
+        return {'data': {'createCommitOnBranch': {'commit': {'oid': NEW}, 'ref': {'target': {'oid': NEW}}}}}
+
     def setUp(self):
         self.client=Client();self.api=repair.GitHubRepair(self.client,config());self.message='Fix failing checks\n\nRepair-Id: marker'
         self.client.responses['user']={'login':'4alvit'}
         self.client.responses[f'repos/{REPO}/commits/{HEAD}']={'sha':HEAD,'commit':{'tree':{'sha':TARGET}}}
         self.client.responses[f'repos/{REPO}/git/trees/{TARGET}?recursive=1']={'truncated':False,'tree':[{'path':'app.py','type':'blob','mode':'100644'}]}
-        self.client.responses['graphql']={'data':{'createCommitOnBranch':{'commit':{'oid':NEW},'ref':{'target':{'oid':NEW}}}}}
+        self.client.responses['graphql'] = self.graphql_provider
         raw=b'fixed\n'
         self.client.responses[f'repos/{REPO}/commits/{NEW}']={'sha':NEW,'parents':[{'sha':HEAD}],'author':{'login':'4alvit'},'commit':{'message':self.message,'verification':{'verified':True}},'files':[{'filename':'app.py','status':'modified','sha':hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()}]}
 
@@ -526,8 +538,20 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(self.api.publish(REPO,1,HEAD,changes(),self.message,expected_target=TARGET),NEW)
         request=next(c for c in self.client.calls if c[0]=='graphql')
         args=request[2]['variables']['input']
-        self.assertEqual(args['expectedHeadOid'],HEAD);self.assertEqual(args['branch']['refName'],'fix/test')
+        self.assertEqual(args['expectedHeadOid'],HEAD);self.assertEqual(args['branch']['branchName'],'fix/test')
         self.assertEqual(args['message'],{'headline':'Fix failing checks','body':'Repair-Id: marker'})
+
+    def test_provider_contract_rejects_legacy_branch_field(self):
+        body = {'variables': {'input': {'branch': {'repositoryNameWithOwner': REPO, 'refName': 'fix/test'}}}}
+        response = self.graphql_provider('graphql', 'POST', body)
+        self.assertTrue(response.get('errors'))
+        self.assertNotIn('data', response)
+
+    def test_provider_validation_error_cannot_become_a_publication(self):
+        self.client.responses['graphql'] = {'errors': [{'type': 'GRAPHQL_VALIDATION_FAILED'}]}
+        with self.assertRaises(repair.UncertainWrite):
+            self.api.publish(REPO, 1, HEAD, changes(), self.message, expected_target=TARGET)
+        self.assertFalse(any(c[0] == f'repos/{REPO}/commits/{NEW}' for c in self.client.calls))
 
     def test_no_write_wrong_actor_stale_head_hold_or_unsafe_tree(self):
         for mode in ['actor','head','hold','symlink','submodule','truncated','control']:
