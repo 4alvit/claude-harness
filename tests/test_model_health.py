@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import gateway_policy
+import context_budget
+import fcc_vision_server
 import model_health as health
 import model_policy
 import temporary_model_policy
@@ -299,6 +301,142 @@ class ModelHealthTests(unittest.TestCase):
         self.assertEqual(self.summary()["observations"][0]["context_pressure_mode"], "report_only")
         self.write(event(context_pressure_mode="SECRET_PROMPT_KEY_AND_ERROR_BODY"))
         self.assertIsNone(self.summary()["observations"][0]["context_pressure_mode"])
+
+    def test_context_admission_aggregates_survive_the_run_receipt_roundtrip(self):
+        selection = {"context_limits": {"context_length": 10000, "max_completion_tokens": 2000}}
+        with patch.object(context_budget, "tokenizer_diagnostics", return_value={}):
+            admitted = context_budget.admit_request(
+                {"messages": [{"role": "user", "content": "small request"}], "max_tokens": 1000}, selection)
+            with self.assertRaises(context_budget.ContextBudgetError) as caught:
+                context_budget.admit_request(
+                    {"messages": [{"role": "assistant", "content": "prior response"},
+                                  {"role": "user", "content": "x" * 7000}], "max_tokens": 1000}, selection)
+        rejected = caught.exception.details
+        self.assertLess(rejected["estimated_remaining_tokens"], 0)
+        success_fields = fcc_vision_server.context_health(admitted)
+        rejected_fields = fcc_vision_server.context_health(rejected)
+        with patch.object(model_policy, "utc_now", return_value=iso(NOW - 20)):
+            model_policy.record_health(event(**success_fields), path=self.path)
+        with patch.object(model_policy, "utc_now", return_value=iso(NOW - 10)):
+            model_policy.record_health(event(kind="context_admission", request_kind=None,
+                                            status="rejected", http_status=None, response_state=None,
+                                            response_terminal_observed=None, response_body_complete=None,
+                                            **rejected_fields), path=self.path)
+        journal = [json.loads(line) for line in self.path.read_text().splitlines()]
+        receipt = health.run_health_receipt(self.path, "run-a", now=NOW)
+        observations = receipt["transport_observations"]["observations"]
+        for actual, original, recorded in zip(observations, (rejected_fields, success_fields), reversed(journal)):
+            for key, value in original.items():
+                if value is not None:
+                    self.assertEqual(recorded[key], value)
+                    self.assertEqual(actual[key], value)
+        latest = receipt["transport_observations"]["routes"][0]
+        self.assertEqual(latest["current_status_inference"], "recent_admission_rejection")
+        self.assertEqual(latest["latest_inference_observation"]["context_stage"], "continued")
+        self.assertIsNone(latest["inference_ready"])
+        self.assertFalse(latest["task_success_verified"])
+        self.assertFalse(receipt["task_acceptance_changed"])
+
+        capsule = health.context_failure_summary({
+            "run_id": "run-a", "diagnostic": {"code": "context_budget_exceeded", "message": SECRET},
+            "transport_observations": receipt, "prompt": SECRET, "argv": [SECRET]})
+        self.assertTrue(capsule["matching_rejection_observed"])
+        self.assertTrue(capsule["context_metrics_present"])
+        self.assertEqual(capsule["context"]["estimated_remaining_tokens"], rejected["estimated_remaining_tokens"])
+        self.assertEqual(capsule["context"]["context_stage"], "continued")
+        self.assertNotIn(SECRET, json.dumps(capsule))
+
+    def test_context_failure_summary_is_pure_bounded_and_matches_the_current_run(self):
+        metadata = {"run_id": "run-a", "diagnostic": {"code": "context_budget_exceeded"},
+                    "transport_observations": {"run_id": "run-a", "transport_observations": {
+                        "observed_at": iso(NOW), "observations": [
+                            event(kind="context_admission", status="rejected", input_token_estimate=50,
+                                  context_stage="continued", prompt=SECRET, url=SECRET,
+                                  input_token_allowance=True, output_token_reserve=-1),
+                            event(kind="context_admission", status="rejected", recorded_at=iso(NOW - 20),
+                                  input_token_estimate=20),
+                            event(kind="context_admission", status="rejected", run_id="foreign",
+                                  recorded_at=iso(NOW), input_token_estimate=999),
+                            event(recorded_at=iso(NOW), input_token_estimate=999)]}}}
+        with patch.object(health, "_routes", side_effect=AssertionError("no configuration IO")):
+            capsule = health.context_failure_summary(metadata)
+        self.assertEqual(capsule["context"], {"input_token_estimate": 50, "context_stage": "continued"})
+        self.assertNotIn(SECRET, json.dumps(capsule))
+        for bad in (None, [], {}, {"run_id": "run-a", "diagnostic": {"code": "other"}},
+                    {"run_id": SECRET + "/bad", "diagnostic": {"code": "context_budget_exceeded"}}):
+            self.assertIsNone(health.context_failure_summary(bad))
+        for mutate in (
+                lambda m: m["transport_observations"].update(run_id="foreign"),
+                lambda m: m["transport_observations"].update(transport_observations=[]),
+                lambda m: m["transport_observations"]["transport_observations"].update(observed_at="bad"),
+                lambda m: m["transport_observations"]["transport_observations"].update(observations=[{}] * 21),
+                lambda m: m["transport_observations"]["transport_observations"].update(observations=[None]),
+                lambda m: m["transport_observations"]["transport_observations"]["observations"][0].update(
+                    recorded_at=iso(NOW + 61))):
+            malformed = deepcopy(metadata)
+            mutate(malformed)
+            self.assertIsNone(health.context_failure_summary(malformed))
+
+    def test_context_failure_summary_reports_missing_metrics_without_inventing_them(self):
+        metadata = {"run_id": "run-a", "diagnostic": {"code": "context_budget_exceeded"}}
+        capsule = health.context_failure_summary(metadata)
+        self.assertFalse(capsule["matching_rejection_observed"])
+        self.assertFalse(capsule["context_metrics_present"])
+        self.assertEqual(capsule["context"], {})
+        metadata["transport_observations"] = {"run_id": "run-a", "transport_observations": {
+            "observed_at": iso(NOW), "observations": [event(kind="context_admission", status="rejected",
+                input_token_estimate=True, context_stage=SECRET, prompt=SECRET)]}}
+        capsule = health.context_failure_summary(metadata)
+        self.assertTrue(capsule["matching_rejection_observed"])
+        self.assertFalse(capsule["context_metrics_present"])
+        self.assertEqual(capsule["context"], {})
+
+    def test_context_receipt_strips_malformed_and_private_metadata(self):
+        with patch.object(model_policy, "utc_now", return_value=iso(NOW - 10)):
+            model_policy.record_health(event(
+                context_length=True, input_token_estimate=1.5, output_token_reserve=-1,
+                uncertainty_token_reserve=10 ** 100, input_token_allowance=False,
+                estimated_remaining_tokens=True, image_count=-1, image_token_reserve=-1,
+                text_json_bytes=SECRET, converted_text_json_bytes=1 << 40,
+                context_stage=SECRET, context_policy_version=True, context_estimator=SECRET,
+                tokenizer_anthropic_json_tokens=False, tokenizer_converted_json_tokens=-1,
+                prompt=SECRET, url=SECRET, env=SECRET, exception_text=SECRET,
+                arbitrary_context_metric=SECRET), path=self.path)
+        journal = json.loads(self.path.read_text())
+        for key in ("prompt", "url", "env", "exception_text", "arbitrary_context_metric"):
+            self.assertNotIn(key, journal)
+        receipt = health.run_health_receipt(self.path, "run-a", now=NOW)
+        item = receipt["transport_observations"]["observations"][0]
+        for key in ("context_length", "input_token_estimate", "output_token_reserve",
+                    "uncertainty_token_reserve", "input_token_allowance", "estimated_remaining_tokens",
+                    "image_count", "image_token_reserve", "text_json_bytes", "converted_text_json_bytes",
+                    "context_stage", "context_policy_version", "context_estimator",
+                    "tokenizer_anthropic_json_tokens", "tokenizer_converted_json_tokens"):
+            self.assertNotIn(key, item)
+        self.assertNotIn(SECRET, json.dumps(receipt))
+        self.assertFalse(receipt["task_acceptance_changed"])
+
+    def test_context_counts_are_bounded_integers_and_only_remaining_can_be_negative(self):
+        keys = ("context_length", "input_token_estimate", "output_token_reserve",
+                "uncertainty_token_reserve", "input_token_allowance", "estimated_remaining_tokens",
+                "image_count", "image_token_reserve", "text_json_bytes", "converted_text_json_bytes",
+                "tokenizer_anthropic_json_tokens", "tokenizer_converted_json_tokens")
+        selectors, models = health._routes()
+        for key in keys:
+            for bad in (True, False, 1.0, float("nan"), float("inf"), float("-inf"),
+                        10 ** 1000, SECRET, {}, []):
+                with self.subTest(key=key, bad_type=type(bad).__name__):
+                    item = health._safe_record(event(**{key: bad}), now=NOW, selectors=selectors, models=models)
+                    self.assertIsNotNone(item)
+                    self.assertNotIn(key, item)
+            item = health._safe_record(event(**{key: -1}), now=NOW, selectors=selectors, models=models)
+            if key == "estimated_remaining_tokens":
+                self.assertEqual(item[key], -1)
+            else:
+                self.assertNotIn(key, item)
+        for stage in (SECRET, True, {}, []):
+            item = health._safe_record(event(context_stage=stage), now=NOW, selectors=selectors, models=models)
+            self.assertNotIn("context_stage", item)
 
     def test_terminal_error_after_http_200_overrides_success(self):
         self.write(event(response_state="stream_error"))
