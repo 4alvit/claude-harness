@@ -104,6 +104,81 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(receipt['tail_bytes'],4096); self.assertTrue(receipt['truncated'])
             self.assertEqual(receipt['sha256'],hashlib.sha256(payload).hexdigest())
 
+    @staticmethod
+    def context_failure_metadata(directory):
+        import datetime as dt
+        import context_budget
+        import fcc_vision_server
+        import model_health
+        run_id='worker-context-fixture'; now=time.time()
+        payload={'max_tokens':64000,'messages':[{'role':'assistant','content':'prior'},
+                                               {'role':'user','content':'x'*160000}]}
+        try:
+            context_budget.admit_request(payload,{'context_limits':{'context_length':256000,'max_completion_tokens':64000}})
+        except context_budget.ContextBudgetError as error:
+            metrics=fcc_vision_server.context_health(error.details)
+        else:
+            raise AssertionError('Fixture must exercise real input admission rejection')
+        health=directory/'health.jsonl'
+        health.write_text(json.dumps({'recorded_at':dt.datetime.fromtimestamp(now,dt.timezone.utc).isoformat(),
+            'run_id':run_id,'kind':'context_admission','status':'rejected','alias':'north',
+            'catalog_id':'cohere/north-mini-code:free',**metrics})+'\n')
+        return {'private_before':'PRIVATE_PROMPT_'+('x'*6000),'run_id':run_id,'status':'failed','exit_code':1,
+                'diagnostic':{'code':'context_budget_exceeded','source':'claude_terminal_event','retryable_unchanged':False},
+                'transport_observations':model_health.run_health_receipt(health,run_id,model='north',now=now),
+                'private_after':'PRIVATE_ARGV_AND_BODY_'+('y'*6000)}
+
+    def test_failed_cli_context_capsule_survives_lost_middle_of_stdout(self):
+        import model_health
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp); source=directory/'source';source.mkdir();(source/'code').write_text('old')
+            metadata=self.context_failure_metadata(directory)
+            raw=json.dumps(metadata).encode(); fixture=directory/'cli-output.json';fixture.write_bytes(raw)
+            self.assertNotIn(b'input_token_estimate',raw[:4096]+raw[-4096:])
+            def executor(argv,cwd,env,deadline,receipts,name):
+                self.assertEqual(name,'round-1-implement')
+                return worker.execute([sys.executable,'-c',
+                    'import pathlib,sys;sys.stdout.buffer.write(pathlib.Path(sys.argv[1]).read_bytes());sys.exit(1)',
+                    str(fixture)],cwd,env,deadline,receipts,name)
+            result=worker.run(self.job(source),executor=executor)
+            receipt=result['implementation']['receipts']['stdout']
+            self.assertTrue(receipt['truncated'])
+            self.assertEqual(receipt['sha256'],hashlib.sha256(raw).hexdigest())
+            capsule=receipt['context_failure_summary']
+            self.assertEqual(capsule,model_health.context_failure_summary(metadata))
+            self.assertEqual(capsule['code'],'context_budget_exceeded')
+            self.assertEqual(capsule['run_id'],metadata['run_id'])
+            self.assertTrue(capsule['matching_rejection_observed'])
+            self.assertTrue(capsule['context_metrics_present'])
+            self.assertEqual(capsule['context']['input_token_allowance'],153600)
+            self.assertGreater(capsule['context']['input_token_estimate'],153600)
+            self.assertNotIn('PRIVATE_',json.dumps(capsule))
+            self.assertLess(len(json.dumps(capsule)),4096)
+            self.assertEqual(result['implementation']['exit_code'],1)
+            self.assertTrue(result['implementation']['cleanup']['confirmed'])
+            self.assertEqual(result['status'],'blocked');self.assertFalse(result['independently_accepted'])
+            self.assertEqual(result['checks'],[]);self.assertEqual(result['file_changes'],{'additions':[],'deletions':[]})
+
+    def test_context_capsule_omits_partial_malformed_and_unrelated_command_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp); metadata=self.context_failure_metadata(directory);raw=json.dumps(metadata).encode()
+            for name,data in (
+                    ('round-1-implement',raw[:-1]),
+                    ('round-1-implement',b'{"run_id":"duplicate",'+raw[1:]),
+                    ('round-1-implement',raw+b' '*(worker.MAX_LOG+1-len(raw))),
+                    ('round-1-check-unit',raw),
+                    ('round-1-implement',json.dumps(dict(metadata,diagnostic={'code':'different_failure'})).encode())):
+                with self.subTest(name=name,bytes=len(data)):
+                    (directory/(name+'.stdout')).write_bytes(data)
+                    (directory/(name+'.stderr')).write_bytes(raw)
+                    record={'receipts':{},'exit_code':1}
+                    worker._command_logs(record,directory,name)
+                    self.assertNotIn('context_failure_summary',record['receipts']['stdout'])
+                    self.assertNotIn('context_failure_summary',record['receipts']['stderr'])
+                    self.assertEqual(record['exit_code'],1)
+                    worker._command_logs(record,directory,name)
+                    self.assertNotIn('context_failure_summary',record['receipts']['stdout'])
+
     def test_review_model_is_explicit_and_separate_from_implementation(self):
         for selected in (None, 'north', 'nemotron', 'nvidia/nemotron-3.5-lightning:free'):
             with self.subTest(selected=selected), tempfile.TemporaryDirectory() as tmp:
@@ -172,6 +247,52 @@ class WorkerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{'GH_TOKEN':'secret','OPENROUTER_API_KEY':'secret','SSH_AUTH_SOCK':'secret','GIT_CONFIG_COUNT':'1'}):
             env=worker.environment(Path(tmp))
             for key in ('GH_TOKEN','OPENROUTER_API_KEY','SSH_AUTH_SOCK','GIT_CONFIG_COUNT'):self.assertNotIn(key,env)
+
+    def test_both_roles_have_bounded_output_without_changing_task_or_host_checks(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'BASH_MAX_OUTPUT_LENGTH': '999999'}):
+            root=Path(tmp); (root/'code').write_text('old'); job=self.job(root)
+            before=json.dumps(job,sort_keys=True); delegate=self.fake_executor(root); roles=[]; checks=[]
+            def execute(argv,cwd,env,deadline,receipts,name):
+                self.assertEqual(env['BASH_MAX_OUTPUT_LENGTH'],'8192')
+                if '--model' in argv:
+                    roles.append((argv[argv.index('--model')+1],argv[argv.index('--max-turns')+1],
+                                  argv[argv.index('--max-output-tokens')+1],deadline,argv[argv.index('--deadline')+1]))
+                    prompt=argv[argv.index('--prompt')+1]
+                    self.assertIn('read explicit line ranges',prompt)
+                    self.assertIn('save longer output to a file',prompt)
+                    self.assertIn('do not permit skipping checks',prompt)
+                else: checks.append(argv)
+                return delegate(argv,cwd,env,deadline,receipts,name)
+            result=worker.run(job,executor=execute)
+            self.assertEqual(result['status'],'completed')
+            self.assertEqual([row[:3] for row in roles],[('north','40','8192'),('nemotron','20','8192')])
+            self.assertEqual(roles[0][3:],roles[1][3:])
+            self.assertEqual(checks,[job['checks'][0]['argv']])
+            self.assertEqual(json.dumps(job,sort_keys=True),before)
+
+    def test_bounded_response_budget_adds_continued_headroom_without_truncation(self):
+        from context_budget import ContextBudgetError, admit_request
+        selection={'context_limits':{'context_length':256000,'max_completion_tokens':64000}}
+        payload={'max_tokens':64000,'messages':[{'role':'user','content':'task'},
+            {'role':'assistant','content':'inspect a bounded result'},
+            {'role':'user','content':[{'type':'tool_result','tool_use_id':'read-1','content':'x'*160000}]}]}
+        before=json.dumps(payload,sort_keys=True)
+        with self.assertRaises(ContextBudgetError) as rejected: admit_request(payload,selection)
+        self.assertEqual(rejected.exception.details['stage'],'continued')
+        self.assertEqual(json.dumps(payload,sort_keys=True),before)
+        bounded=dict(payload,max_tokens=8192)
+        admitted=admit_request(bounded,selection)
+        self.assertEqual(admitted['output_token_reserve'],8192)
+        self.assertEqual(admitted['input_token_allowance'],209408)
+        self.assertIs(bounded['messages'],payload['messages'])
+        self.assertEqual(json.dumps(payload,sort_keys=True),before)
+        for messages,stage in (([{'role':'user','content':'x'*130000}],'initial'),
+                               ([{'role':'assistant','content':'prior'},{'role':'user','content':'x'*220000}],'continued')):
+            oversized=dict(bounded,messages=messages); retained=json.dumps(oversized,sort_keys=True)
+            with self.subTest(stage=stage),self.assertRaises(ContextBudgetError) as rejected:
+                admit_request(oversized,selection)
+            self.assertEqual(rejected.exception.details['stage'],stage)
+            self.assertEqual(json.dumps(oversized,sort_keys=True),retained)
 
     def fake_executor(self, root, approve=True, mutate_check=False):
         def run(argv,cwd,env,deadline,receipts,name):

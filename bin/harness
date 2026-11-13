@@ -229,7 +229,7 @@ def parser() -> argparse.ArgumentParser:
         if mode == "run":
             run.add_argument("--max-turns", type=bounded_turns, default=20)
             run.add_argument("--max-output-tokens", type=bounded_output_tokens,
-                         help="per-response FCC output cap; use auto-free or an exact :free model route")
+                         help="per-response FCC output cap; use auto-free, an exact :free route, or its reviewed alias")
             run.add_argument("--context-from", metavar="RUN_ID", help="include bounded historical task/report context from a finished run; starts a fresh Claude session")
             run.add_argument("--first-output-timeout", type=positive_timeout,
                              help="Opt-in FCC deadline for first nonempty model output; headers and pings do not count")
@@ -860,10 +860,13 @@ def run_task(args: argparse.Namespace) -> int:
     args.backend, args.auth = policy["backend"], policy["auth"]
     native = args.backend == "claude-native"
     requested_output_tokens = getattr(args, "max_output_tokens", None)
+    reviewed_alias = model_policy.REGISTRY.get(args.model) if isinstance(args.model, str) else None
     selected_free_route = (isinstance(args.model, str)
-                           and model_policy.is_exact_free_model_id(args.model.removeprefix("open_router/")))
+                           and (model_policy.is_exact_free_model_id(args.model.removeprefix("open_router/"))
+                                or (reviewed_alias is not None
+                                    and model_policy.is_exact_free_model_id(reviewed_alias["id"]))))
     if requested_output_tokens is not None and (native or (args.model != "auto-free" and not selected_free_route)):
-        raise ValueError("--max-output-tokens is supported only for FCC auto-free or an exact :free catalog route")
+        raise ValueError("--max-output-tokens requires FCC auto-free, an exact :free catalog route, or a reviewed alias for one")
     liveness_enabled = (getattr(args, "first_output_timeout", None) is not None
                         or getattr(args, "idle_output_timeout", None) is not None)
     if liveness_enabled and (native or args.command != "run"):
@@ -951,6 +954,9 @@ def run_task(args: argparse.Namespace) -> int:
                                               if args.model == "auto-free" else 0)
         args.model_ref = selection["fcc_model"]
     if requested_output_tokens is not None:
+        completion_limit = selection.get("context_limits", {}).get("max_completion_tokens")
+        if completion_limit is not None and requested_output_tokens > completion_limit:
+            raise ValueError("Requested output exceeds the advertised model completion limit")
         selection["requested_output_tokens"] = requested_output_tokens
     if args.proxy_port is None:
         args.proxy_port = (18083 if not native and model_policy.is_local_model(args.model_ref) else

@@ -37,6 +37,9 @@ pathlib.Path("received.json").write_text(json.dumps({"argv": sys.argv[1:], "task
                                                     "report_dir_env": os.environ.get("HARNESS_RUN_DIR"),
                                                     "model_env": os.environ.get("CLAUDE_HARNESS_MODEL"),
                                                     "output_budget_env": os.environ.get("CLAUDE_HARNESS_OUTPUT_TOKEN_BUDGET"),
+                                                    "cli_output_budget_env": os.environ.get("CLAUDE_CODE_MAX_OUTPUT_TOKENS"),
+                                                    "bash_output_budget_env": os.environ.get("BASH_MAX_OUTPUT_LENGTH"),
+                                                    "read_output_budget_env": os.environ.get("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"),
                                                     "cli_mode_env": os.environ.get("CLAUDE_HARNESS_CLI_MODE"),
                                                     "custom_headers": os.environ.get("ANTHROPIC_CUSTOM_HEADERS"),
                                                     "cwd": str(pathlib.Path.cwd())}))
@@ -681,11 +684,75 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(received["argv"][received["argv"].index("--model") + 1], "sonnet")
         self.assertIn("X-Harness-Model: open_router/" + exact, received["custom_headers"])
 
-    def test_output_budget_requires_auto_free_and_is_bounded(self):
-        process, result = self.run_task("success", "--model", "north", "--max-output-tokens", "8192")
-        self.assertEqual(process.returncode, 2)
-        self.assertIn("only for FCC auto-free or an exact :free catalog route", result["error"])
+    def test_reviewed_free_alias_output_budget_reaches_actual_fcc_environment(self):
+        # Real launcher environment construction, followed only by the local
+        # fixture: no Claude executable, model, desktop or provider request.
+        self.fixture.write_text(
+            f'#!{sys.executable}\nimport os, sys\n'
+            f'sys.path.insert(0, {str(SOURCE.parents[1] / "lib")!r})\n'
+            'from fcc_harness_client import build_harness_env\n'
+            'env = build_harness_env(proxy_root_url="http://127.0.0.1:" + os.environ["PORT"], '
+            'auth_token="fixture", base_env=dict(os.environ))\n'
+            'os.environ.clear(); os.environ.update(env)\n' + FIXTURE)
+        for alias, exact in (("north", "cohere/north-mini-code:free"),
+                             ("nemotron", "nvidia/nemotron-3-super-120b-a12b:free")):
+            with self.subTest(alias=alias), mock.patch.dict(os.environ, {
+                    "BASH_MAX_OUTPUT_LENGTH": "8192", "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "65536"}):
+                process, result = self.run_task("success", "--profile", "workspace", "--model", alias,
+                                               "--max-output-tokens", "8192")
+                self.assertEqual(process.returncode, 0, result)
+                self.assertEqual(result["model_selection"]["alias"], alias)
+                self.assertEqual(result["model_selection"]["catalog_id"], exact)
+                self.assertEqual(result["output_token_budget"], 8192)
+                received = json.loads((self.root / "received.json").read_text())
+                self.assertEqual(received["cli_output_budget_env"], "8192")
+                self.assertEqual(received["bash_output_budget_env"], "8192")
+                self.assertEqual(received["read_output_budget_env"], "4096")
+                self.assertIsNone(received["output_budget_env"])
+                self.assertEqual(received["model_env"], "open_router/" + exact)
+                self.assertIn("X-Harness-Model: open_router/" + exact, received["custom_headers"])
+
+    def test_output_budget_rejects_router_nonfree_and_non_fcc_routes(self):
+        for route in ("free", "open_router/openrouter/free", "vendor/paid", "local", "gateway:north", "temporary:fixture"):
+            with self.subTest(route=route):
+                process, result = self.run_task("must not launch", "--profile", "workspace", "--model", route,
+                                               "--max-output-tokens", "8192")
+                self.assertEqual(process.returncode, 2, result)
+                self.assertIn("--max-output-tokens requires FCC", result["error"])
+                self.assertFalse((self.root / "received.json").exists())
+        process, result = self.run_task("must not launch", "--backend", "claude-native", "--model", "sonnet",
+                                       "--max-output-tokens", "8192")
+        self.assertEqual(process.returncode, 2, result)
+        self.assertIn("--max-output-tokens requires FCC", result["error"])
+        self.assertFalse((self.root / ".runs").exists())
+
+    def test_reviewed_alias_budget_preserves_catalog_price_and_completion_guards(self):
+        original = json.loads(self.catalog.read_text())
+        for change, message in (({"pricing": {"prompt": "0.01", "completion": "0"}}, "zero"),
+                                ({"top_provider": {"context_length": 256000, "max_completion_tokens": 4096}}, "completion limit"),
+                                ({"supported_parameters": ["tools"]}, "tool_choice")):
+            with self.subTest(change=change):
+                catalog = json.loads(json.dumps(original))
+                next(row for row in catalog["data"] if row["id"] == "cohere/north-mini-code:free").update(change)
+                self.catalog.write_text(json.dumps(catalog))
+                process, result = self.run_task("must not launch", "--profile", "workspace", "--model", "north",
+                                               "--max-output-tokens", "8192")
+                self.assertEqual(process.returncode, 2, result)
+                self.assertIn(message, result["error"])
+                self.assertFalse((self.root / "received.json").exists())
+                self.assertFalse((self.root / ".runs").exists())
+
+    def test_alias_resolving_to_nonfree_id_cannot_use_output_budget(self):
+        policy = self.root / "lib/model_policy.py"
+        policy.write_text(policy.read_text().replace('"north": {"id": "cohere/north-mini-code:free"',
+                                                     '"north": {"id": "cohere/north-mini-code"'))
+        process, result = self.run_task("must not launch", "--profile", "workspace", "--model", "north",
+                                       "--max-output-tokens", "8192")
+        self.assertEqual(process.returncode, 2, result)
+        self.assertIn("--max-output-tokens requires FCC", result["error"])
         self.assertFalse((self.root / "received.json").exists())
+
+    def test_output_budget_remains_bounded(self):
         command = self.command("success", "--model", "auto-free", "--max-output-tokens", "81921")
         rejected = subprocess.run(command, capture_output=True, text=True, timeout=15)
         self.assertEqual(rejected.returncode, 2)
