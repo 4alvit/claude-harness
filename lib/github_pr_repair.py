@@ -562,9 +562,10 @@ class GitHubRepair:
         if policy is None:
             return None
         pull = self._pull(repo, number)
-        if ((pull.get("user") or {}).get("login") != policy["author_login"]
-                or not pull.get("head", {}).get("ref", "").startswith(policy["head_ref_prefix"])):
-            return None  # Ordinary PRs are not selected by this opt-in.
+        if not pull.get("head", {}).get("ref", "").startswith(policy["head_ref_prefix"]):
+            return None  # Ordinary branches are not selected by this opt-in.
+        _need((pull.get("user") or {}).get("login") == policy["author_login"],
+              "Renovate branch author differs; manual review required")
         _need(self._identity(repo, pull) and observation.get("eligible") is True
               and pull["head"]["sha"] == observation["head_sha"]
               and pull["head"]["ref"] == observation["head_ref"]
