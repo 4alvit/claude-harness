@@ -40,6 +40,7 @@ pathlib.Path("received.json").write_text(json.dumps({"argv": sys.argv[1:], "task
                                                     "cli_output_budget_env": os.environ.get("CLAUDE_CODE_MAX_OUTPUT_TOKENS"),
                                                     "bash_output_budget_env": os.environ.get("BASH_MAX_OUTPUT_LENGTH"),
                                                     "read_output_budget_env": os.environ.get("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"),
+                                                    "read_host_budget_env": os.environ.get("CLAUDE_HARNESS_READ_TOKEN_BUDGET"),
                                                     "cli_mode_env": os.environ.get("CLAUDE_HARNESS_CLI_MODE"),
                                                     "custom_headers": os.environ.get("ANTHROPIC_CUSTOM_HEADERS"),
                                                     "cwd": str(pathlib.Path.cwd())}))
@@ -711,6 +712,67 @@ class RunnerTests(unittest.TestCase):
                 self.assertIsNone(received["output_budget_env"])
                 self.assertEqual(received["model_env"], "open_router/" + exact)
                 self.assertIn("X-Harness-Model: open_router/" + exact, received["custom_headers"])
+
+    def install_fcc_environment_fixture(self):
+        # Exercise the real launcher overlay, then only the local fake CLI.
+        self.fixture.write_text(
+            f'#!{sys.executable}\nimport os, sys\n'
+            f'sys.path.insert(0, {str(SOURCE.parents[1] / "lib")!r})\n'
+            'from fcc_harness_client import build_harness_env\n'
+            'env = build_harness_env(proxy_root_url="http://127.0.0.1:" + os.environ["PORT"], '
+            'auth_token="fixture", base_env=dict(os.environ))\n'
+            'os.environ.clear(); os.environ.update(env)\n' + FIXTURE)
+
+    def test_lower_read_budget_reaches_fcc_cli_and_internal_marker_is_removed(self):
+        self.install_fcc_environment_fixture()
+        for budget in ("1024", "2048", "4096"):
+            with self.subTest(budget=budget), mock.patch.dict(os.environ, {
+                    "CLAUDE_HARNESS_READ_TOKEN_BUDGET": budget,
+                    "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS": "999999",
+                    "BASH_MAX_OUTPUT_LENGTH": "2048"}):
+                process, result = self.run_task("success", "--profile", "workspace", "--model", "north")
+                self.assertEqual(process.returncode, 0, result)
+                received = json.loads((self.root / "received.json").read_text())
+                self.assertEqual(received["read_output_budget_env"], budget)
+                self.assertEqual(received["bash_output_budget_env"], "2048")
+                self.assertIsNone(received["read_host_budget_env"])
+
+    def test_raw_read_environment_cannot_raise_or_lower_default(self):
+        self.install_fcc_environment_fixture()
+        for spoof in ("999999", "1"):
+            with self.subTest(spoof=spoof), mock.patch.dict(os.environ, {
+                    "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS": spoof}):
+                os.environ.pop("CLAUDE_HARNESS_READ_TOKEN_BUDGET", None)
+                process, result = self.run_task("success", "--profile", "workspace", "--model", "north")
+                self.assertEqual(process.returncode, 0, result)
+                received = json.loads((self.root / "received.json").read_text())
+                self.assertEqual(received["read_output_budget_env"], "4096")
+                self.assertIsNone(received["read_host_budget_env"])
+
+    def test_invalid_read_budget_rejects_before_fake_cli_launch(self):
+        self.install_fcc_environment_fixture()
+        for invalid in ("", "1023", "4097", "8192", "1" * 5000, "1024\n", " 1024", "1e3", "１０２４"):
+            with self.subTest(value=invalid[:20]), mock.patch.dict(os.environ, {
+                    "CLAUDE_HARNESS_READ_TOKEN_BUDGET": invalid}):
+                process, result = self.run_task("must not launch", "--profile", "workspace", "--model", "north")
+                self.assertNotEqual(process.returncode, 0, result)
+                self.assertFalse((self.root / "received.json").exists())
+
+    def test_read_budget_parser_is_typed_and_validates_before_fcc_environment(self):
+        with mock.patch.object(sys, "path", [str(SOURCE.parents[1] / "lib"), *sys.path]):
+            namespace = runpy.run_path(str(SOURCE.parents[1] / "lib/fcc_harness_client.py"))
+        build = namespace["build_harness_env"]
+        base = {"CLAUDE_HARNESS_MODEL": "open_router/cohere/north-mini-code:free",
+                "CLAUDE_HARNESS_CURRENT_RUN_ID": "read-budget-fixture"}
+        constructor = mock.Mock(side_effect=AssertionError("Must validate before FCC environment construction"))
+        with mock.patch.dict(build.__globals__, {"fcc_build_env": constructor}):
+            for invalid in (True, 1024, 1024.0, [], {}, "4097"):
+                with self.subTest(value=invalid), self.assertRaisesRegex(ValueError, "Read-token budget"):
+                    build(proxy_root_url="http://127.0.0.1:18082", auth_token="fixture",
+                          base_env={**base, "CLAUDE_HARNESS_READ_TOKEN_BUDGET": invalid})
+        constructor.assert_not_called()
+        self.assertEqual(namespace["read_token_budget"]({}), 4096)
+        self.assertEqual(namespace["read_token_budget"]({"CLAUDE_HARNESS_READ_TOKEN_BUDGET": "01024"}), 1024)
 
     def test_output_budget_rejects_router_nonfree_and_non_fcc_routes(self):
         for route in ("free", "open_router/openrouter/free", "vendor/paid", "local", "gateway:north", "temporary:fixture"):
