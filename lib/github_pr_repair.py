@@ -77,6 +77,8 @@ def _policy_digest(config):
         values.pop("conditional_required_policy", None)
     if not values.get("failed_workflow_reruns"):
         values.pop("failed_workflow_reruns", None)
+    if not values.get("renovate_claims"):
+        values.pop("renovate_claims", None)
     return _digest(values)
 
 
@@ -122,7 +124,7 @@ def _required_checks(value):
 
 def validate_config(config):
     _need(isinstance(config, dict), "Repair policy must be an object")
-    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "conditional_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login", "optional_cancelled_metadata", "failed_workflow_reruns"}
+    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "conditional_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login", "optional_cancelled_metadata", "failed_workflow_reruns", "renovate_claims"}
     _need(not set(config) - allowed, "Unknown repair policy option")
     owners = config.get("owners")
     _need(isinstance(owners, list) and 1 <= len(owners) <= 20 and all(isinstance(o, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", o) for o in owners) and len(set(owners)) == len(owners), "Supply exact owned accounts")
@@ -168,6 +170,28 @@ def validate_config(config):
         result["failed_workflow_reruns"] = {repo: list(paths) for repo, paths in reruns.items()}
     else:
         result.pop("failed_workflow_reruns", None)
+    claims = config.get("renovate_claims", {})
+    _need(isinstance(claims, dict) and len(claims) <= 1000, "Invalid Renovate claim policy")
+    for repo, claim in claims.items():
+        _need(_repo(repo).split("/")[0] in owners and (not repos or repo in repos), "Claim repository outside owned scope")
+        _need(isinstance(claim, dict) and set(claim) in ({"author_login", "head_ref_prefix", "label"}, {"author_login", "head_ref_prefix", "label", "writer"}), "Invalid Renovate claim selector")
+        _need(isinstance(claim["author_login"], str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\[bot\])?", claim["author_login"]), "Invalid claim author")
+        _need(isinstance(claim["head_ref_prefix"], str) and re.fullmatch(r"[A-Za-z0-9_./-]{1,100}/", claim["head_ref_prefix"])
+              and not claim["head_ref_prefix"].startswith(("/", "-")) and ".." not in claim["head_ref_prefix"], "Invalid claim branch prefix")
+        _need(isinstance(claim["label"], str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,49}", claim["label"]), "Invalid claim stop label")
+        writer = claim.get("writer")
+        if writer is not None:
+            _need(isinstance(writer, dict) and set(writer) == {"repository", "workflow_path", "workflow_id", "app_id"}, "Invalid Renovate writer policy")
+            _need(_repo(writer["repository"]).split("/")[0] in owners, "Writer repository outside owned scope")
+            _need(isinstance(writer["workflow_path"], str) and re.fullmatch(r"\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml", writer["workflow_path"]), "Invalid writer workflow path")
+            _integer(writer["workflow_id"], 1, 2**53-1, "writer workflow ID")
+            _need(type(writer["app_id"]) is int and writer["app_id"] == 15368, "Writer must use GitHub Actions App")
+        else:
+            _need("writer" not in claim, "Omit an unconfigured writer gate")
+    if claims:
+        result["renovate_claims"] = {repo: dict(claim) for repo, claim in claims.items()}
+    else:
+        result.pop("renovate_claims", None)
     for entries in result["held_head_refs"].values():
         _need(all(re.fullmatch(r"[A-Za-z0-9_./*?-]{1,250}", x) and ".." not in x and not x.startswith("/") for x in entries), "Invalid held branch pattern")
     optional = config.get("optional_cancelled_metadata", {})
@@ -531,6 +555,89 @@ class GitHubRepair:
                 raise ObservationChanged("Conditional workflow runs changed during observation")
         return state
 
+    def renovate_claim_state(self, observation):
+        """Exact opt-in PR identity and fresh label readback, never a lock."""
+        repo, number = observation["repository"], observation["pull_request"]
+        policy = self.config.get("renovate_claims", {}).get(repo)
+        if policy is None:
+            return None
+        pull = self._pull(repo, number)
+        if ((pull.get("user") or {}).get("login") != policy["author_login"]
+                or not pull.get("head", {}).get("ref", "").startswith(policy["head_ref_prefix"])):
+            return None  # Ordinary PRs are not selected by this opt-in.
+        _need(self._identity(repo, pull) and observation.get("eligible") is True
+              and pull["head"]["sha"] == observation["head_sha"]
+              and pull["head"]["ref"] == observation["head_ref"]
+              and self._target(repo, pull["base"]["ref"]) == observation["target_sha"], "Renovate claim source changed")
+        _need(not self.config["holds"].get(repo) and not self.config["holds"].get(f"{repo}#{number}")
+              and not any(fnmatch.fnmatchcase(pull["head"]["ref"], p) for p in _policy(self.config, "held_head_refs", repo)), "Renovate PR held")
+        labels = self.client.pages(f"repos/{repo}/issues/{number}/labels", max_pages=2)
+        _need(isinstance(labels, list) and len(labels) <= 200 and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in labels), "Unknown claim labels")
+        if not any(x["name"] == policy["label"] for x in labels):
+            try:
+                definition = self.client.request(f"repos/{repo}/labels/{quote(policy['label'], safe='')}")
+            except GitHubError as error:
+                if error.status == 404:
+                    raise RepairError("Configured Renovate stop label is not provisioned") from None
+                raise
+            _need(isinstance(definition, dict) and definition.get("name") == policy["label"]
+                  and type(definition.get("id")) is int and definition["id"] > 0, "Repository stop-label identity unknown")
+        fresh = self._pull(repo, number)
+        _need(self._identity(repo, fresh) and fresh["head"]["sha"] == observation["head_sha"]
+              and fresh["head"]["ref"] == observation["head_ref"] and fresh["base"]["ref"] == pull["base"]["ref"]
+              and (fresh.get("user") or {}).get("login") == policy["author_login"]
+              and self._target(repo, pull["base"]["ref"]) == observation["target_sha"], "Renovate claim source changed during readback")
+        return dict(policy, target_ref=pull["base"]["ref"], present=any(x["name"] == policy["label"] for x in labels))
+
+    def renovate_writer_runs(self, writer, prior=()):
+        """Complete bounded active-run lists plus every previously seen writer."""
+        if writer is None:
+            return []  # Advisory label-only coordination; never an idle proof.
+        repo, workflow_id = writer["repository"], writer["workflow_id"]
+        workflow = self.client.request(f"repos/{repo}/actions/workflows/{workflow_id}")
+        _need(isinstance(workflow, dict) and workflow.get("id") == workflow_id
+              and workflow.get("path") == writer["workflow_path"] and workflow.get("state") == "active", "Writer workflow identity unknown")
+        known = {r["id"]: r for r in prior}
+        _need(len(known) == len(prior) and len(known) <= 20, "Writer run evidence exceeds bound")
+        for status in ("in_progress", "queued", "requested", "waiting", "pending"):
+            rows = self.client.pages(f"repos/{repo}/actions/workflows/{workflow_id}/runs?status={status}", field="workflow_runs", max_pages=2)
+            _need(isinstance(rows, list) and len(rows) <= 199, "Writer run listing incomplete")
+            for run in rows:
+                _need(isinstance(run, dict) and type(run.get("id")) is int and 0 < run["id"] < 2**53
+                      and run.get("workflow_id") == workflow_id and run.get("path") == writer["workflow_path"]
+                      and (run.get("repository") or {}).get("full_name") == repo
+                      and (run.get("head_repository") or {}).get("full_name") == repo
+                      and SHA.fullmatch(str(run.get("head_sha"))), "Writer run catalogue identity unknown")
+                if run["id"] in known:
+                    _need(known[run["id"]]["head_sha"] == run["head_sha"], "Writer run source changed")
+                known[run["id"]] = {"id": run["id"], "head_sha": run["head_sha"]}
+                _need(len(known) <= 20, "Too many outstanding writer runs")
+        result = []
+        for run_id, previous in sorted(known.items()):
+            run = self.client.request(f"repos/{repo}/actions/runs/{run_id}")
+            _need(isinstance(run, dict) and run.get("id") == run_id and run.get("workflow_id") == workflow_id
+                  and run.get("path") == writer["workflow_path"] and run.get("head_sha") == previous["head_sha"]
+                  and (run.get("repository") or {}).get("full_name") == repo and (run.get("head_repository") or {}).get("full_name") == repo
+                  and type(run.get("run_attempt")) is int and 0 < run["run_attempt"] < 2**31
+                  and run.get("status") in {"queued", "in_progress", "requested", "waiting", "pending", "completed"}
+                  and isinstance(run.get("event"), str) and type(run.get("check_suite_id")) is int and run["check_suite_id"] > 0,
+                  "Writer run identity or state unknown")
+            suite = self.client.request(f"repos/{repo}/check-suites/{run['check_suite_id']}")
+            _need(isinstance(suite, dict) and suite.get("id") == run["check_suite_id"]
+                  and suite.get("head_sha") == run["head_sha"] and (suite.get("app") or {}).get("id") == writer["app_id"], "Writer Actions App identity unknown")
+            if run["status"] == "completed":
+                _need(run.get("conclusion") in {"success", "failure", "cancelled", "timed_out", "neutral", "skipped", "action_required", "startup_failure", "stale"}, "Writer terminal outcome unknown")
+            result.append({k: run[k] for k in ("id", "head_sha", "run_attempt", "status", "conclusion")})
+        return result
+
+    def require_renovate_claim(self, observation):
+        state = self.renovate_claim_state(observation)
+        _need(state is None or state["present"], "Renovate stop label missing; manual review required")
+        if state is not None and state.get("writer") is not None:
+            if any(r["status"] != "completed" for r in self.renovate_writer_runs(state["writer"])):
+                raise GitHubError("Renovate writer active; read-only waiting")
+            _need(self.renovate_claim_state(observation) == state, "Claim changed during writer readback")
+
     def _path_policy(self, repository, changes):
         allowed = _policy(self.config, "allowed_control_paths", repository)
         contract = self.config.get("conditional_required_policy", {}).get(repository)
@@ -602,6 +709,8 @@ class GitHubRepair:
                   and current_metadata["ci_state"] == "failed"
                   and current_metadata.get("optional_cancelled_metadata_fingerprint") == expected_optional_metadata_fingerprint,
                   "Optional metadata changed before publication")
+        self.require_renovate_claim(dict(repository=repository, pull_request=number, head_sha=expected_head,
+            head_ref=pull["head"]["ref"], target_sha=expected_target, eligible=True))
         try:
             response = self.client.request("graphql", method="POST", body=payload)
             _need(isinstance(response, dict) and not response.get("errors"), "Commit mutation rejected or uncertain")
@@ -726,6 +835,7 @@ class GitHubRepair:
         # Reads above can span a new attempt. Return a fresh identity-bound run
         # so the caller's final attempt/deadline gate never relies on the first
         # snapshot. REST still supplies no atomic compare-and-swap for the POST.
+        self.require_renovate_claim(dict(authority, eligible=True))
         return self._retry_bound_run(authority)
 
     def request_failed_workflow_retry(self, intent):
@@ -1011,6 +1121,74 @@ def _reconcile_expired_retry(api, store, episode, config, observation, now, repo
     return True  # Ordinary fresh observation, round cap and dispatch run next tick.
 
 
+def _ensure_renovate_claim(api, store, episode, config, observation, now, report):
+    """One durable label intent per PR. No automatic replay or label removal."""
+    repo, number = episode["repository"], episode["pull_request"]
+    if not config["apply"] or repo not in config.get("renovate_claims", {}):
+        return True
+    key = "renovate-claim:" + _digest([repo, number])
+    record = store.cursor(key)
+    state = api.renovate_claim_state(observation)
+    if state is None:
+        _need(record is None, "Claimed PR identity changed; manual review required")
+        return True
+    selector = {k: v for k, v in state.items() if k not in {"present", "target_ref"}}
+    if record is not None:
+        _need(record["selector"] == selector and record["policy_sha256"] == _policy_digest(config)
+              and record["head_ref"] == observation["head_ref"] and record["target_ref"] == state["target_ref"], "Renovate claim binding changed")
+        # Claim identity is PR-scoped. initial_head is audit data, not reusable
+        # task authority: ordinary _advance already handles new revisions and
+        # cancels an active task before this admission-only path is reached.
+        if record["status"] == "confirmed":
+            _need(state["present"], "Renovate stop label removed; manual review required")
+            runs = api.renovate_writer_runs(state.get("writer"), record.get("writer_runs", []))
+            record["writer_runs"] = runs
+            store.set_cursor(record, key)
+            if any(r["status"] != "completed" for r in runs):
+                store.save(episode, now, "renovate_writer_wait")
+                report.update(status="renovate_writer_wait")
+                return False
+            _need(api.renovate_claim_state(observation) == state, "Claim changed during writer readback")
+            return True
+        if state["present"]:
+            record["status"] = "confirmed"
+            store.set_cursor(record, key)
+            store.save(episode, now, "renovate_claim_readback")
+            report.update(status="advanced", actions=[{"kind": "renovate_claim_readback", "repository": repo, "pull_request": number}])
+        else:
+            store.save(episode, now, "renovate_claim_read_only_wait")
+            report.update(status="claim_read_only_wait")
+        return False  # Fresh full observation next tick, never same-tick repair.
+    _need(store.admission_available(), "State budget unavailable for Renovate claim")
+    _need(api.client.request("user").get("login") == config["publisher_login"], "Authenticated claim actor differs")
+    runs = api.renovate_writer_runs(state.get("writer"))
+    record = dict(schema_version=1, selector=selector, repository=repo, pull_request=number, writer_runs=runs,
+                  initial_head=observation["head_sha"], head_ref=observation["head_ref"], target_sha=observation["target_sha"], target_ref=state["target_ref"],
+                  policy_sha256=_policy_digest(config), created_at=now, status="confirmed" if state["present"] else "intent")
+    # reconcile() already holds the store's exclusive lock; this commit precedes POST.
+    store.set_cursor(record, key)
+    store.save(episode, now, "renovate_claim_intent")
+    if not state["present"]:
+        final = api.renovate_claim_state(observation)
+        _need(final is not None and {k: final[k] for k in selector} == selector, "Claim identity changed before write")
+        if not final["present"]:
+            try:
+                api.client.request(f"repos/{repo}/issues/{number}/labels", method="POST", body={"labels": [selector["label"]]})
+            except Exception:
+                record["status"] = "uncertain"
+                store.set_cursor(record, key)
+                store.save(episode, now, "renovate_claim_uncertain")
+                report.update(status="claim_read_only_wait")
+                return False
+        after = api.renovate_claim_state(observation)
+        _need(after is not None and {k: after[k] for k in selector} == selector and after["present"], "Renovate claim readback missing")
+        record["status"] = "confirmed"
+        store.set_cursor(record, key)
+    store.save(episode, now, "renovate_claim_confirmed")
+    report.update(status="advanced", actions=[{"kind": "renovate_claim_readback", "repository": repo, "pull_request": number}])
+    return False
+
+
 def _try_retry(api, store, episode, config, observation, now, report):
     if not config["apply"] or not config.get("failed_workflow_reruns", {}).get(episode["repository"]):
         return False
@@ -1219,6 +1397,8 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
     if observation["ci_state"] != "failed" or episode["status"] in {"held", "exhausted"}:
         store.save(episode, now, "observed_pending_or_held")
         return False
+    if not _ensure_renovate_claim(api, store, episode, config, observation, now, report):
+        return True
     if _try_retry(api, store, episode, config, observation, now, report):
         return True
     if episode["round"] >= config["max_rounds"]:
@@ -1236,6 +1416,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
                                  "reason": "State budget unavailable; active evidence retained"})
         return False
     context = _failure_context(api, observation)
+    api.require_renovate_claim(observation)
     episode["round"] += 1
     for key in ("live_required_policy_fingerprint", "conditional_required_policy_fingerprint", "live_actions_fingerprint", "optional_cancelled_metadata_fingerprint"):
         if key in observation:

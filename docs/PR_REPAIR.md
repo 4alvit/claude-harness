@@ -265,6 +265,76 @@ does not reopen existing held or exhausted episodes. Enabling it is a policy
 change requiring the normal reviewed activation; it is not enabled by these
 docs or by an image build.
 
+An optional `renovate_claims` policy coordinates selected Renovate PRs before
+requesting a workflow retry or submitting a worker. It maps exact owned
+repositories to a verified author, branch prefix and effective Renovate stop
+label, for example:
+
+```json
+{"owner/repo": {"author_login": "renovate[bot]", "head_ref_prefix": "renovate/", "label": "stop-updating"}}
+```
+
+Omission or an empty mapping disables claims and preserves the old policy
+digest. No repository wildcard is allowed. The author must match the account
+actually used by Renovate, including a personal account for self-hosted runs.
+The operator must verify the effective Renovate configuration before opting in;
+[Renovate's stopUpdatingLabel](https://docs.renovatebot.com/configuration-options/#stopupdatinglabel)
+defaults to `stop-updating` but may be overridden. Ordinary PRs outside the
+configured author/branch selector are not labeled. Holds, apply=false and all
+source/required-policy checks remain effective.
+
+The stop label must already be provisioned in each opted-in repository by a
+separately authorized setup. Before a missing PR label can be added, the
+controller reads its exact repository label definition. A missing definition
+holds for review before any claim intent or POST. It never creates repository
+labels or changes label definitions. Up to 1000 exact claim entries are allowed.
+
+The controller commits one PR-scoped claim intent in its existing private
+metadata table before adding only the configured label. It preserves unrelated
+labels. Fresh label and unchanged head/target readback is required; an existing
+label is adopted read-only without claiming who added it. The claim tick ends
+before retry or worker admission. A later tick evaluates fresh CI, including any
+workflow triggered by the label event, rather than reusing pre-label failure
+evidence. The label is rechecked before retry, after failure-log reads before
+worker submission, and before signed publication.
+
+A lost acknowledgement or crash after intent permits only reads, never another
+label POST. Missing readback stays passive; label removal or observed binding
+drift requires manual review. The durable claim and label are retained through
+repair, green CI, retirement and merge/manual review; this controller never
+removes labels automatically. It does not reset workflow-retry caps or worker
+rounds. Enabling the option is a policy change, not permission to reopen held
+work or bypass the normal activation review.
+
+For production coordination, configure an explicit central writer gate in the
+same claim entry. The optional `writer` object contains `repository`, exact
+`workflow_path`, numeric `workflow_id` and GitHub Actions `app_id` (15368).
+Its repository must belong to an allowed owner. The controller validates the
+workflow, bounded complete nonterminal-run listings, each run's repository,
+workflow, source and attempt, and its check-suite App identity. It retains known
+writer run IDs and waits read-only for their terminal state before retry/worker
+admission. Queued, requested, waiting and pending runs also block. Unknown or
+incomplete metadata cannot prove quiescence, and ordinary API backoff/budget
+limits remain effective. No run is cancelled or modified.
+
+Without `writer`, label-only mode is advisory coordination and must not be
+presented as production writer quiescence. This conservative implementation also
+checks current writers immediately before retry, dispatch and publication. A
+later central batch can therefore delay a completed repair's publication; it
+does not renew any worker/pilot deadline. The initial claim head is retained for
+audit, not reused as task authority. If an in-flight writer replaces that head
+before admission, the ordinary fresh observation/new-revision path may qualify
+the new head after writer quiescence. Old retry caps remain intact; active tasks
+and publication intents still follow their existing cancellation/head guards.
+
+A stop label is coordination, not an atomic lock: an already-running Renovate
+job may have cached older labels and can still replace the PR head. Existing
+head/target guards therefore remain mandatory. For a bounded canary, reconcile
+a known active Renovate writer before arming its finite window. A pilot wrapper
+must explicitly fence the selected label POST as a mutation and preserve claim
+metadata in its closure evidence; an image build or label readback alone grants
+no new runtime authority.
+
 The publisher creates a signed commit through GitHub using the authenticated
 `4alvit` account and an atomic expected-head guard. The live target branch is
 read separately immediately before publication; that target read is not an
