@@ -443,6 +443,50 @@ An optional `runtime.worker_runtime_class` pins a separately qualified sandbox
 runtime by its exact RuntimeClass name. Omitting it uses the cluster default;
 the template does not infer sandbox isolation from a runtime's name.
 
+## Dedicated Harness worker domain
+
+The NUC worker profile accepts two exact `runtime.worker_serial_domain` values:
+legacy `nuc-kvm` and opt-in `harness-pr-repair-nuc`. Both require the existing
+Harness namespace, NUC/amd64 placement and `harness-pr-repair-nuc` RuntimeClass.
+The tracked example and existing admission policy retain the legacy shared
+domain; this source capability does not switch a live workload automatically.
+
+The canonical admission renderer accepts the same two choices through
+`--worker-serial-domain`; omitting it keeps `nuc-kvm`. To prepare the dedicated
+policy for review using the existing render command:
+
+```sh
+python3 deployments/pr-repair/render_nuc_runtime.py \
+  --image "$REVIEWED_PRIVATE_IMAGE" --source "$REVIEWED_SOURCE_SHA" \
+  --worker-serial-domain harness-pr-repair-nuc \
+  > /path/to/owned/production-admission.json
+```
+
+Use the same option with the reviewed `--qualification-configmap` and
+`--qualification-contract-sha256` arguments when rendering the synthetic
+qualification policy. Each rendered policy admits only its selected domain;
+it does not admit both. The controller's runtime configuration must select the
+same domain. Rendering JSON does not apply it to the cluster.
+
+The shared domain serializes Harness behind unrelated legitimate CI jobs even
+when node resource requests would fit. A long CI job can consume the entire
+finite worker queue allowance. The dedicated domain separates that serial
+anti-affinity from CI while keeping Harness workers serialized with one another.
+It changes only the Job serial label, Pod serial label and corresponding
+anti-affinity selector value. The controller still permits one active Harness
+worker, and the scheduler still checks resource requests and placement.
+
+The sandbox RuntimeClass and its existing gVisor configuration, requests/limits,
+security contexts, NetworkPolicy, credentials, Job backoff and all queue/worker
+clocks are unchanged. No CI job is cancelled, preempted or resized. An already
+admitted Task keeps its original domain, identity and deadlines.
+
+The dedicated option is not yet qualified for runtime activation. The legacy
+admission predicate intentionally rejects it. Activation requires a reviewed
+matching admission policy, the full admission dry-run suite and a bounded actual
+coexistence canary under fresh capacity evidence. A successful source test is
+not evidence that the new domain is admitted or that concurrent workloads fit.
+
 ## Queue and execution budgets
 
 `runtime.worker_queue_timeout_seconds` adds a finite allowance to the Job's

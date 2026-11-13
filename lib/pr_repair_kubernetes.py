@@ -178,12 +178,12 @@ def validate_image_pull_secrets(value):
 
 
 def validate_worker_serial_domain(config):
-    """The opt-in NUC profile shares ARC's existing one-heavy-job domain."""
+    """Keep NUC workers in an exact shared or dedicated serial domain."""
     domain = config.get("worker_serial_domain")
     nuc = config.get("worker_runtime_class") == "harness-pr-repair-nuc"
     if not nuc and "worker_serial_domain" not in config:
         return None
-    if (not nuc or domain != "nuc-kvm" or config.get("namespace") != "harness-pr-repair"
+    if (not nuc or domain not in ("nuc-kvm", "harness-pr-repair-nuc") or config.get("namespace") != "harness-pr-repair"
             or config.get("worker_node_selector") != {"kubernetes.io/hostname": "nuc", "kubernetes.io/arch": "amd64"}):
         raise ValueError("Invalid NUC worker serial domain or placement")
     return domain
