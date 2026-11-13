@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import vm from 'node:vm';
 import reporter, { acceptanceTimeoutMs, completedScenarios } from './compatibility-reporter.mjs';
 
 const file = '/fixture/result-panels.mjs';
@@ -23,6 +24,37 @@ function passing(count = 3) {
   ];
 }
 const matching = (events, type) => events.filter(event => event.type === type);
+
+test('the browser entrypoint keeps Windows reporter URLs separate from native test paths', () => {
+  const source = fs.readFileSync(new URL('./browser-compatibility.mjs', import.meta.url), 'utf8');
+  const argv = source.match(/spawnSync\(process\.execPath, (\[[\s\S]*?\]), \{/)[1];
+  const args = vm.runInNewContext(argv.replaceAll('import.meta.url', 'entryURL'), {
+    URL, entryURL: 'file:///D:/Harness%20checkout/workbench/ui/tests/browser-compatibility.mjs',
+    fileURLToPath: value => fileURLToPath(value, { windows: true }),
+  });
+  assert.deepEqual(Array.from(args), [
+    '--test', '--test-reporter=file:///D:/Harness%20checkout/workbench/ui/tests/compatibility-reporter.mjs',
+    String.raw`D:\Harness checkout\workbench\ui\tests\result-panels.mjs`,
+  ]);
+});
+
+test('the real Node runner loads a reporter file URL containing spaces', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'harness reporter space-'));
+  try {
+    const reporterPath = path.join(directory, 'compatibility reporter.mjs');
+    const fixture = path.join(directory, 'fixture with spaces.mjs');
+    fs.copyFileSync(new URL('./compatibility-reporter.mjs', import.meta.url), reporterPath);
+    fs.writeFileSync(fixture, "import { test } from 'node:test'; test('portable reporter', () => {});");
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync(process.execPath, ['--test', `--test-reporter=${pathToFileURL(reporterPath).href}`, fixture],
+      { encoding: 'utf8', timeout: 10_000, env });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, result.stderr);
+    const events = result.stdout.trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(completedScenarios(events), ['portable reporter']);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
 
 test('only Linux WebKit gets the measured four-minute whole-suite budget', () => {
   assert.equal(acceptanceTimeoutMs('linux', 'webkit'), 240_000);
@@ -184,14 +216,14 @@ test('a real per-test after hook retains its original failure cause and remains 
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-hook-cause-'));
   try {
     const fixture = path.join(directory, 'fixture.mjs');
-    const reporterPath = fileURLToPath(new URL('./compatibility-reporter.mjs', import.meta.url));
+    const reporterURL = new URL('./compatibility-reporter.mjs', import.meta.url).href;
     fs.writeFileSync(fixture, `import { test } from 'node:test';
       test('fixture assertion passes', (t) => {
         t.after(() => { throw new Error('Original per-test teardown failure'); });
       });`);
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT;
-    const result = spawnSync(process.execPath, ['--test', `--test-reporter=${reporterPath}`, fixture],
+    const result = spawnSync(process.execPath, ['--test', `--test-reporter=${reporterURL}`, fixture],
       { encoding: 'utf8', timeout: 10_000, env });
     assert.equal(result.error, undefined);
     assert.equal(result.status, 1, result.stderr);
@@ -207,14 +239,14 @@ test('the real Node runner emits accepted dynamic plans and rejected after-hook 
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-browser-reporter-'));
   try {
     const fixture = path.join(directory, 'fixture.mjs');
-    const reporterPath = fileURLToPath(new URL('./compatibility-reporter.mjs', import.meta.url));
+    const reporterURL = new URL('./compatibility-reporter.mjs', import.meta.url).href;
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT; // The fixture needs its own isolated runner, not this test's child context.
     for (const cleanupFailure of [false, true]) {
       fs.writeFileSync(fixture, `import {test, after} from 'node:test';
         for (const n of [1, 2, 3]) test('dynamic ' + n, () => {});
         ${cleanupFailure ? "after(() => { throw new Error('fixture cleanup failed'); });" : ''}`);
-      const result = spawnSync(process.execPath, ['--test', `--test-reporter=${reporterPath}`, fixture],
+      const result = spawnSync(process.execPath, ['--test', `--test-reporter=${reporterURL}`, fixture],
         { encoding: 'utf8', timeout: 10_000, env });
       assert.equal(result.error, undefined);
       assert.equal(result.status, cleanupFailure ? 1 : 0, result.stderr);
