@@ -1,0 +1,34 @@
+{
+  "provider": "https://api.github.com/graphql",
+  "reference": "https://docs.github.com/en/graphql/reference/git#committablebranch",
+  "verified_on": "2026-11-13",
+  "schema": {
+    "inputFields": [
+      {
+        "name": "id",
+        "type": {
+          "kind": "SCALAR",
+          "name": "ID",
+          "ofType": null
+        }
+      },
+      {
+        "name": "repositoryNameWithOwner",
+        "type": {
+          "kind": "SCALAR",
+          "name": "String",
+          "ofType": null
+        }
+      },
+      {
+        "name": "branchName",
+        "type": {
+          "kind": "SCALAR",
+          "name": "String",
+          "ofType": null
+        }
+      }
+    ],
+    "name": "CommittableBranch"
+  }
+}
