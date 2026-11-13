@@ -591,7 +591,7 @@ class GitHubRepair:
         return dict(policy, target_ref=pull["base"]["ref"], present=any(x["name"] == policy["label"] for x in labels))
 
     def renovate_writer_runs(self, writer, prior=()):
-        """Complete bounded active-run lists plus every previously seen writer."""
+        """Complete bounded active-run lists plus the outstanding frontier."""
         if writer is None:
             return []  # Advisory label-only coordination; never an idle proof.
         repo, workflow_id = writer["repository"], writer["workflow_id"]
@@ -600,21 +600,7 @@ class GitHubRepair:
               and workflow.get("path") == writer["workflow_path"] and workflow.get("state") == "active", "Writer workflow identity unknown")
         known = {r["id"]: r for r in prior}
         _need(len(known) == len(prior) and len(known) <= 20, "Writer run evidence exceeds bound")
-        for status in ("in_progress", "queued", "requested", "waiting", "pending"):
-            rows = self.client.pages(f"repos/{repo}/actions/workflows/{workflow_id}/runs?status={status}", field="workflow_runs", max_pages=2)
-            _need(isinstance(rows, list) and len(rows) <= 199, "Writer run listing incomplete")
-            for run in rows:
-                _need(isinstance(run, dict) and type(run.get("id")) is int and 0 < run["id"] < 2**53
-                      and run.get("workflow_id") == workflow_id and run.get("path") == writer["workflow_path"]
-                      and (run.get("repository") or {}).get("full_name") == repo
-                      and (run.get("head_repository") or {}).get("full_name") == repo
-                      and SHA.fullmatch(str(run.get("head_sha"))), "Writer run catalogue identity unknown")
-                if run["id"] in known:
-                    _need(known[run["id"]]["head_sha"] == run["head_sha"], "Writer run source changed")
-                known[run["id"]] = {"id": run["id"], "head_sha": run["head_sha"]}
-                _need(len(known) <= 20, "Too many outstanding writer runs")
-        result = []
-        for run_id, previous in sorted(known.items()):
+        def verified_run(run_id, previous):
             run = self.client.request(f"repos/{repo}/actions/runs/{run_id}")
             _need(isinstance(run, dict) and run.get("id") == run_id and run.get("workflow_id") == workflow_id
                   and run.get("path") == writer["workflow_path"] and run.get("head_sha") == previous["head_sha"]
@@ -628,7 +614,37 @@ class GitHubRepair:
                   and suite.get("head_sha") == run["head_sha"] and (suite.get("app") or {}).get("id") == writer["app_id"], "Writer Actions App identity unknown")
             if run["status"] == "completed":
                 _need(run.get("conclusion") in {"success", "failure", "cancelled", "timed_out", "neutral", "skipped", "action_required", "startup_failure", "stale"}, "Writer terminal outcome unknown")
-            result.append({k: run[k] for k in ("id", "head_sha", "run_attempt", "status", "conclusion")})
+            return {k: run[k] for k in ("id", "head_sha", "run_attempt", "status", "conclusion")}
+
+        # Verify and retire old terminal identities before counting a fresh
+        # batch. Completed runs must not consume outstanding slots.
+        identities = {run_id: previous["head_sha"] for run_id, previous in known.items()}
+        verified, result = {}, []
+        for run_id, previous in sorted(list(known.items())):
+            row = verified_run(run_id, previous)
+            if row["status"] == "completed":
+                result.append(row)
+                del known[run_id]
+            else:
+                verified[run_id] = row
+        for status in ("in_progress", "queued", "requested", "waiting", "pending"):
+            rows = self.client.pages(f"repos/{repo}/actions/workflows/{workflow_id}/runs?status={status}", field="workflow_runs", max_pages=2)
+            _need(isinstance(rows, list) and len(rows) <= 199, "Writer run listing incomplete")
+            for run in rows:
+                _need(isinstance(run, dict) and type(run.get("id")) is int and 0 < run["id"] < 2**53
+                      and run.get("workflow_id") == workflow_id and run.get("path") == writer["workflow_path"]
+                      and (run.get("repository") or {}).get("full_name") == repo
+                      and (run.get("head_repository") or {}).get("full_name") == repo
+                      and SHA.fullmatch(str(run.get("head_sha"))), "Writer run catalogue identity unknown")
+                if run["id"] in identities:
+                    _need(identities[run["id"]] == run["head_sha"], "Writer run source changed")
+                identities[run["id"]] = run["head_sha"]
+                known[run["id"]] = {"id": run["id"], "head_sha": run["head_sha"]}
+                _need(len(known) <= 20, "Too many outstanding writer runs")
+        for run_id, previous in sorted(known.items()):
+            # A previously active snapshot may cause one conservative extra
+            # wait; it can never turn a later active run into an idle proof.
+            result.append(verified[run_id] if run_id in verified else verified_run(run_id, previous))
         return result
 
     def require_renovate_claim(self, observation):
@@ -1143,7 +1159,7 @@ def _ensure_renovate_claim(api, store, episode, config, observation, now, report
         if record["status"] == "confirmed":
             _need(state["present"], "Renovate stop label removed; manual review required")
             runs = api.renovate_writer_runs(state.get("writer"), record.get("writer_runs", []))
-            record["writer_runs"] = runs
+            record["writer_runs"] = [r for r in runs if r["status"] != "completed"]
             store.set_cursor(record, key)
             if any(r["status"] != "completed" for r in runs):
                 store.save(episode, now, "renovate_writer_wait")
@@ -1163,7 +1179,8 @@ def _ensure_renovate_claim(api, store, episode, config, observation, now, report
     _need(store.admission_available(), "State budget unavailable for Renovate claim")
     _need(api.client.request("user").get("login") == config["publisher_login"], "Authenticated claim actor differs")
     runs = api.renovate_writer_runs(state.get("writer"))
-    record = dict(schema_version=1, selector=selector, repository=repo, pull_request=number, writer_runs=runs,
+    record = dict(schema_version=1, selector=selector, repository=repo, pull_request=number,
+                  writer_runs=[r for r in runs if r["status"] != "completed"],
                   initial_head=observation["head_sha"], head_ref=observation["head_ref"], target_sha=observation["target_sha"], target_ref=state["target_ref"],
                   policy_sha256=_policy_digest(config), created_at=now, status="confirmed" if state["present"] else "intent")
     # reconcile() already holds the store's exclusive lock; this commit precedes POST.

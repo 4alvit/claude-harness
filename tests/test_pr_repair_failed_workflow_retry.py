@@ -1019,6 +1019,73 @@ class RenovateClaimTests(unittest.TestCase):
         self.finish_writer(run)
         self.assertEqual(self.tick(1240)['actions'][0]['kind'],'failed_workflow_retry_requested')
         self.assertEqual([c[0]for c in self.posts()],[LABELS,RERUN])
+
+    def install_writer_run(self, template, run_id, status='in_progress'):
+        run=copy.deepcopy(template);run.update(id=run_id,check_suite_id=run_id+200,status=status,
+                                             conclusion='success' if status=='completed' else None)
+        self.client.responses[f'repos/owner/toolkit/actions/runs/{run_id}']=run
+        self.client.responses[f'repos/owner/toolkit/check-suites/{run_id+200}']={
+            'id':run_id+200,'head_sha':run['head_sha'],'app':{'id':15368}}
+        return run
+
+    def test_more_than_twenty_sequential_writer_batches_do_not_exhaust_frontier(self):
+        _,run=self.writer_fixture();self.tick()
+        original_claim=copy.deepcopy(self.record())
+        old_cap={'status':'uncertain','original_deadline':4600}
+        old_key=self.store.retry_key(REPO,1,'f'*40);self.store.set_cursor(old_cap,old_key)
+        for batch in range(25):
+            now=1120+batch*120
+            if batch:
+                self.finish_writer(run)
+                run=self.install_writer_run(run,700+batch)
+                self.client.page_responses['repos/owner/toolkit/actions/workflows/88/runs?status=in_progress']=[copy.deepcopy(run)]
+            self.assertEqual(self.tick(now)['status'],'renovate_writer_wait')
+            self.assertEqual([r['id']for r in self.record()['writer_runs']],[run['id']])
+            self.assertLessEqual(len(self.record()['writer_runs']),20)
+            self.assertFalse(self.dispatch.tasks);self.assertEqual(len(self.posts()),1)
+            self.assertEqual(self.store.cursor(old_key),old_cap)
+        self.finish_writer(run)
+        self.assertEqual(self.tick(1120+25*120)['actions'][0]['kind'],'dispatched')
+        self.assertEqual(self.record()['writer_runs'],[])
+        for key in ('initial_head','created_at','selector','policy_sha256'):
+            self.assertEqual(self.record()[key],original_claim[key])
+        self.assertEqual(self.store.cursor(old_key),old_cap)
+        self.assertEqual([c[0]for c in self.posts()],[LABELS])
+        self.assertEqual(len(self.dispatch.tasks),1)
+
+    def test_legacy_twenty_completed_records_are_verified_before_new_batch(self):
+        _,template=self.writer_fixture();self.tick();self.finish_writer(template)
+        record=self.record();history=[]
+        for run_id in range(700,720):
+            run=self.install_writer_run(template,run_id,'completed')
+            history.append({k:run[k]for k in ('id','head_sha','run_attempt','status','conclusion')})
+        record['writer_runs']=history
+        self.store.set_cursor(record,'renovate-claim:'+repair._digest([REPO,1]))
+        active=self.install_writer_run(template,720)
+        self.client.page_responses['repos/owner/toolkit/actions/workflows/88/runs?status=in_progress']=[copy.deepcopy(active)]
+        self.assertEqual(self.tick(1120)['status'],'renovate_writer_wait')
+        self.assertEqual([r['id']for r in self.record()['writer_runs']],[720])
+        self.assertFalse(self.dispatch.tasks);self.assertEqual(len(self.posts()),1)
+        self.finish_writer(active)
+        self.assertEqual(self.tick(1240)['actions'][0]['kind'],'dispatched')
+
+    def test_twenty_one_actual_outstanding_writers_still_hold(self):
+        _,template=self.writer_fixture()
+        runs=[self.install_writer_run(template,run_id)for run_id in range(700,721)]
+        self.client.page_responses['repos/owner/toolkit/actions/workflows/88/runs?status=in_progress']=copy.deepcopy(runs)
+        self.tick()
+        self.assertEqual(self.store.get(REPO,1)['status'],'held')
+        self.assertIn('Too many outstanding writer runs',self.store.get(REPO,1)['reason'])
+        self.assertIsNone(self.record());self.assertFalse(self.posts());self.assertFalse(self.dispatch.tasks)
+
+    def test_completed_prior_wrong_app_cannot_be_pruned_or_admit_worker(self):
+        _,run=self.writer_fixture();self.tick();before=copy.deepcopy(self.record())
+        self.finish_writer(run)
+        self.client.responses['repos/owner/toolkit/check-suites/900']['app']['id']=999
+        self.tick(1120)
+        self.assertEqual(self.store.get(REPO,1)['status'],'held')
+        self.assertEqual(self.record(),before)
+        self.assertFalse(self.dispatch.tasks);self.assertEqual(len(self.posts()),1)
     def test_active_writer_changes_head_before_quiescence_then_fresh_head_repairs(self):
         _,run=self.writer_fixture();self.tick()
         self.assertEqual(self.record()['initial_head'],HEAD);self.assertFalse(self.dispatch.tasks)
