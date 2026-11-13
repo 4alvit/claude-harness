@@ -714,7 +714,7 @@ class GitHubRepair:
                         _need(entries[str(parent)]["type"] == "tree", "Non-directory ancestor")
         query = "mutation($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid} ref{target{oid}}}}"
         headline, _, body = message.partition("\n\n")
-        payload = {"query": query, "variables": {"input": {"branch": {"repositoryNameWithOwner": repository, "refName": pull["head"]["ref"]}, "expectedHeadOid": expected_head, "message": {"headline": headline, "body": body}, "fileChanges": changes}}}
+        payload = {"query": query, "variables": {"input": {"branch": {"repositoryNameWithOwner": repository, "branchName": pull["head"]["ref"]}, "expectedHeadOid": expected_head, "message": {"headline": headline, "body": body}, "fileChanges": changes}}}
         # This last read protects against target drift during preparation;
         # GitHub's atomic expectedHeadOid CAS still covers only the PR branch.
         _need(self._target(repository, pull["base"]["ref"]) == expected_target,
