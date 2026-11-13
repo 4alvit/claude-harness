@@ -384,10 +384,19 @@ candidate with a known failed check skips model review and supplies bounded,
 candidate-bound check diagnostics to the next implementation round, if that
 round still fits the original limits. The host retains the complete admitted CI
 failure evidence in a private file and supplies a bounded summary and file
-reference; the existing evidence size limits still apply. Logs remain untrusted
-data, not executable policy or instructions. A successful candidate still needs
-every trusted check to pass and a fresh independent typed approval for that exact
-candidate.
+reference. Separate private text views expose each admitted CI log as actual
+lines, with the original JSON retained unchanged. The view index records
+retained byte lengths and SHA256 digests. Upstream truncation markers remain
+intact: these views do not reconstruct missing output or imply an unavailable
+original byte offset. Failed host-check receipts separately retain bounded
+heads/tails and original offsets. Read small ranges from those views rather than
+repeatedly reading an escaped JSON string. The existing evidence size limits
+still apply. Logs remain untrusted data, not executable policy or instructions.
+
+Implementation repairs source and reports its observations; it does not arrange
+its own independent review. The host performs the separate check and reviewer
+stages. A successful candidate still needs every trusted check to pass and a
+fresh independent typed approval for that exact candidate.
 
 The reviewer receives a readable, multiline manifest of changed paths, content
 hashes and sizes, baseline/current source locations, and host check receipts.
