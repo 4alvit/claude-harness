@@ -279,8 +279,10 @@ digest. No repository wildcard is allowed. The author must match the account
 actually used by Renovate, including a personal account for self-hosted runs.
 The operator must verify the effective Renovate configuration before opting in;
 [Renovate's stopUpdatingLabel](https://docs.renovatebot.com/configuration-options/#stopupdatinglabel)
-defaults to `stop-updating` but may be overridden. Ordinary PRs outside the
-configured author/branch selector are not labeled. Holds, apply=false and all
+defaults to `stop-updating` but may be overridden. PRs outside the configured
+branch prefix are not labeled. A matching branch with an unexpected author is
+held for manual review before labeling, retry, worker dispatch or publication;
+it cannot bypass coordination as an ordinary PR. Holds, apply=false and all
 source/required-policy checks remain effective.
 
 The stop label must already be provisioned in each opted-in repository by a

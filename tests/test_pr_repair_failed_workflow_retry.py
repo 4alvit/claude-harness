@@ -923,6 +923,30 @@ class RenovateClaimTests(unittest.TestCase):
                     try:repair.reconcile(api,store,fixtures.Dispatch(),cfg,1000)
                     finally:store.close()
                 self.assertFalse(any(c[1]=='POST' for c in client.calls))
+    def test_matching_prefix_wrong_author_holds_before_label_retry_or_worker(self):
+        self.api.config=claim_policy(failed_workflow_reruns={REPO:['.github/workflows/ci.yml']})
+        self.client.responses[f'repos/{REPO}/pulls/1']['user']={'login':'unexpected-author'}
+        self.client.responses[RERUN]={}
+        self.tick();self.tick(1120)
+        self.assertEqual(self.store.get(REPO,1)['status'],'held')
+        self.assertIn('author differs',self.store.get(REPO,1)['reason'])
+        self.assertFalse(self.posts());self.assertFalse(self.dispatch.tasks)
+        self.assertIsNone(self.record());self.assertIsNone(self.store.retry_intent(REPO,1,HEAD))
+        self.assertFalse(any(c[0]==LABELS for c in self.client.calls))
+        with self.assertRaisesRegex(repair.RepairError,'author differs'):
+            self.api.require_renovate_claim(self.api.observe(REPO,1))
+        publication=fixtures.PublicationTests();publication.setUp();publication.api.config=claim_policy()
+        publication.client.responses[f'repos/{REPO}/pulls/1']['user']={'login':'unexpected-author'}
+        with self.assertRaisesRegex(repair.RepairError,'author differs'):
+            publication.api.publish(REPO,1,HEAD,fixtures.changes(),publication.message,expected_target=TARGET)
+        self.assertFalse(any(c[1]=='POST' for c in publication.client.calls))
+    def test_nonmatching_prefix_ordinary_author_still_repairs_without_claim(self):
+        pull=self.client.responses[f'repos/{REPO}/pulls/1']
+        pull['user']={'login':'ordinary-author'};pull['head']['ref']='feature/test'
+        self.assertEqual(self.tick()['actions'][0]['kind'],'dispatched')
+        self.assertEqual(len(self.dispatch.tasks),1);self.assertFalse(self.posts());self.assertIsNone(self.record())
+        self.assertFalse(any(c[0]==LABELS for c in self.client.calls))
+
     def test_default_empty_digest_and_invalid_config(self):
         self.assertEqual(fixtures.config(),fixtures.config(renovate_claims={}))
         self.assertEqual(repair._policy_digest(fixtures.config()),repair._policy_digest(fixtures.config(renovate_claims={})))
