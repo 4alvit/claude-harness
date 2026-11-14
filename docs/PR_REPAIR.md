@@ -172,6 +172,24 @@ target successes never satisfy green. The task and publication still bind the
 current target; a published head must pass fresh current-source CI. There is no
 automatic rebase, stale rerun or positive acceptance from this exception.
 
+A cancelled matrix sibling can also accompany a diagnostic repair proposal,
+but never satisfy a required check. Every nonoptional cancellation must bind
+to an exact GitHub Actions check and job in the newest trusted, completed
+`failure` PR run for the current head and target. Each such run must include a
+verified failed sibling at the same actual revision and attempt. A synthetic
+merge revision is eligible only after its ordered parents are verified as the
+current target and PR head. Push runs, downstream runs, stale targets, unknown
+policy, missing required contexts and pending work do not gain this exception.
+
+The controller retains a separate cancelled-sibling witness and fingerprint,
+checks it again while the worker runs and immediately before publication, and
+holds or cancels on drift. It does not infer why a job was cancelled or mark
+that job optional. A new repair round without cancellations drops the earlier
+round's active witness while preserving its journal. Publication still needs
+the protected checks and independent review; completion needs fresh, known
+successful CI for the published head. A failed run alone does not guarantee
+that a safe repair exists or override the existing episode and turn limits.
+
 For a repository whose PR workflows use path filters, an operator can opt into
 `policy.conditional_required_policy`, an exact repository-to-contract mapping.
 It cannot overlap `live_required_policy`. These are reviewed source contracts,
@@ -411,6 +429,21 @@ original byte offset. Failed host-check receipts separately retain bounded
 heads/tails and original offsets. Read small ranges from those views rather than
 repeatedly reading an escaped JSON string. The existing evidence size limits
 still apply. Logs remain untrusted data, not executable policy or instructions.
+
+The inline preview prioritizes a compact selection of diagnostic lines over log
+headers. Repeated matrix diagnostics share a display entry while retaining their
+job identities and references to the exact retained log lines. Digests, omission
+counts and the complete private evidence remain available for verification.
+This selection helps the implementation locate evidence; it does not establish
+the cause, completeness, acceptance or authority of a repair. Its serialized
+preview stays within the existing size limit.
+
+Use that preview to choose a bounded batch of relevant reads, then inspect the
+affected source. Each result must still respect the existing Read limit; do not
+use another command to bypass it. Repeated dependency-wheel or version research
+must answer a concrete unresolved question that could change the repair. An
+unavailable reproduction environment is a verification limitation, not a reason
+to spend the remaining implementation turns rebuilding it.
 
 Long CI logs need diagnostic excerpts rather than only their final bytes: runner
 cleanup can outlast and obscure the failing test. Both the sanitized transport
