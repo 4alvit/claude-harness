@@ -216,7 +216,9 @@ def validate_config(config):
     for key, default, low, high in [("max_rounds", 3, 1, 3), ("timeout_seconds", 1800, 30, 3600), ("backoff_seconds", 120, 1, 3600), ("max_requests", 1000, 1, 5000), ("max_prs_per_tick", 10, 1, 100)]:
         result[key] = _integer(config.get(key, default), low, high, key)
     result["model"] = config.get("model", "north")
-    _need(result["model"] == "north", "Unsupported model route")
+    _need(isinstance(result["model"], str) and result["model"] in {
+        "north", "nvidia/nemotron-3-ultra-550b-a55b:free", "particle-ai/particle-1:free",
+    }, "Unsupported model route")
     result["review_model"] = config.get("review_model", "nvidia/nemotron-3.5-lightning:free")
     _need(result["review_model"] in {"north", "nemotron", "nvidia/nemotron-3.5-lightning:free"}, "Unsupported reviewer route")
     result["apply"] = config.get("apply", False)
