@@ -234,6 +234,53 @@ def live_actions_evidence(client, repository, number, head, target, branch,
     diagnostics.sort(key=lambda d: (d["run_id"], d["job_id"]))
     raw_pending = any(c["status"] != "completed" or c["conclusion"] not in ROUTINE | FAILED for c in checks)
     diagnostic_admission = bool(diagnostics) and not pending and not raw_pending and set(reasons) <= {"stale_pr_run_target"}
+    # A terminal cancellation is never positive CI. It can accompany a repair
+    # proposal only when every cancelled check is an exact current-target PR
+    # job in the same latest trusted FAILED run as a verified failed sibling.
+    # This does not claim fail-fast caused the cancellation, or make it optional.
+    cancelled = sorted((c for c in checks if c["status"] == "completed"
+                        and c["conclusion"] == "cancelled"),
+                       key=lambda c: (c["kind"], str(c["id"]), c["head_sha"]))
+    cancelled_keys = [(c["kind"], c["id"], c["head_sha"]) for c in cancelled]
+    all_keys = [(c["kind"], c["id"], c["head_sha"]) for c in checks]
+    bindings, failed_siblings = [], {}
+    exact_cancelled = (bool(cancelled) and len(set(cancelled_keys)) == len(cancelled_keys)
+                       and len(set(all_keys)) == len(all_keys))
+    for check in cancelled:
+        matches = [e for e in evidence if e["kind"] == "pull_request_head_and_target"
+                   and e["check"] == check and check["kind"] == "check"
+                   and check["app_id"] == APP_ID and check["head_sha"] in revisions
+                   and type(check["id"]) is int and check["id"] > 0]
+        if len(matches) != 1:
+            exact_cancelled = False
+            continue
+        bound = matches[0]
+        run = catalogue[bound["run_id"]]
+        siblings = [e for e in evidence if e["kind"] == "pull_request_head_and_target"
+                    and e.get("run_id") == bound["run_id"]
+                    and e.get("run_attempt") == bound["run_attempt"]
+                    and e["check"]["kind"] == "check" and e["check"]["app_id"] == APP_ID
+                    and e["check"]["head_sha"] == check["head_sha"] and e["check"]["conclusion"] in FAILED
+                    and type(e["check"]["id"]) is int and e["check"]["id"] > 0]
+        if (run["status"] != "completed" or run["conclusion"] != "failure"
+                or run["event"] != "pull_request" or not run["current_target"]
+                or run["id"] not in bound_failure_runs or not siblings):
+            exact_cancelled = False
+            continue
+        bindings.append({k: bound[k] for k in ("run_id", "run_attempt", "workflow_id", "workflow_path", "job_id")}
+                        | {"check_id": check["id"], "check_head_sha": check["head_sha"]})
+        failed_siblings[run["id"]] = sorted([
+            {"job_id": e["job_id"], "check_id": e["check"]["id"]} for e in siblings],
+            key=lambda e: (e["job_id"], e["check_id"]))
+    cancelled_diagnostic = {"schema": "current-target-failed-run-cancelled-siblings-v1",
+        "admissible": exact_cancelled and not pending and not reasons
+            and not any(c["status"] != "completed" or c["conclusion"] not in ROUTINE | FAILED | {"cancelled"} for c in checks),
+        "repository": repository, "pull_request": number, "head_sha": head,
+        "target_sha": target, "target_branch": branch,
+        "bindings": bindings,
+        "failed_siblings": [{"run_id": run_id, "jobs": failed_siblings[run_id]}
+                            for run_id in sorted(failed_siblings)]}
+    cancelled_diagnostic["fingerprint"] = _digest(cancelled_diagnostic)
     result = {"known": not reasons, "pending": pending, "checks": qualified,
               "reasons": sorted(set(reasons)), "excluded": excluded, "runs": source_runs,
               "scopes": sorted({e["kind"] for e in evidence}),
@@ -243,6 +290,7 @@ def live_actions_evidence(client, repository, number, head, target, branch,
                                      "runs": source_runs, "evidence": evidence,
                                      "excluded": excluded, "reasons": result["reasons"], "pending": pending,
                                      "diagnostics": diagnostics, "diagnostic_failure_admissible": diagnostic_admission})
+    result["cancelled_failed_run_diagnostic"] = cancelled_diagnostic
     return result
 
 

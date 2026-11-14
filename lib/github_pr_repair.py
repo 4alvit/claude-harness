@@ -471,16 +471,21 @@ class GitHubRepair:
         action_checks = [c for c in checks if (c["kind"], c["id"], c["head_sha"]) not in optional_keys]
         live_actions = None
         qualification_checks = [c for c in action_checks if not any(c["name"] == e["context"] and c["app_id"] == e["app_id"] for e in optional_entries)]
-        if live is not None:
+        policy_known = conditional is not None and conditional["known"] or live is not None or _policy(self.config, "required_policy_known", repository) is True
+        cancelled_with_failure = (policy_known
+            and any(c["status"] == "completed" and c["conclusion"] == "cancelled" for c in action_checks)
+            and any(c["status"] == "completed" and c["conclusion"] in FAILED for c in checks))
+        if live is not None or cancelled_with_failure:
             live_actions = live_actions_evidence(
                 self.client, repository, number, head["sha"], target, base["ref"],
                 head["ref"], revisions, trusted, action_checks, state["runs"])
-            state["live_actions_fingerprint"] = live_actions["fingerprint"]
-            state["live_actions_runs"] = live_actions["runs"]
-            state["live_actions_scopes"] = live_actions["scopes"]
-            state["live_actions_excluded"] = live_actions["excluded"]
-            state["live_actions_diagnostic_only"] = live_actions["diagnostic_failure_admissible"]
-            state["live_actions_diagnostics"] = live_actions["diagnostics"]
+            if live is not None:
+                state["live_actions_fingerprint"] = live_actions["fingerprint"]
+                state["live_actions_runs"] = live_actions["runs"]
+                state["live_actions_scopes"] = live_actions["scopes"]
+                state["live_actions_excluded"] = live_actions["excluded"]
+                state["live_actions_diagnostic_only"] = live_actions["diagnostic_failure_admissible"]
+                state["live_actions_diagnostics"] = live_actions["diagnostics"]
             state["reasons"].extend(live_actions["reasons"])
             qualification_checks = live_actions["checks"]
         def matches(check, requirement):
@@ -490,11 +495,26 @@ class GitHubRepair:
         pending = any(c["status"] != "completed" or c["conclusion"] not in ROUTINE | FAILED | {"cancelled"} for c in checks)
         pending = pending or bool(optional_evidence and optional_evidence["pending"])
         blocked_cancelled = any(c["status"] == "completed" and c["conclusion"] == "cancelled" and (c["kind"], c["id"], c["head_sha"]) not in optional_keys for c in checks)
-        if blocked_cancelled: state["reasons"].append("cancelled_check_not_optional")
+        known = policy_known
+        cancelled_diagnostic = (live_actions or {}).get("cancelled_failed_run_diagnostic", {})
+        cancelled_failure_admitted = (blocked_cancelled and failed and not pending and known
+            and live_actions is not None and live_actions["known"] and not live_actions["pending"]
+            and cancelled_diagnostic.get("admissible") is True and not state["reasons"]
+            and not (optional_evidence and not optional_evidence["known"])
+            and all(any(matches(c, rule) for c in qualification_checks) for rule in missing)
+            and (conditional is None or conditional["known"] and conditional_bound is not None and conditional_bound["known"]))
+        if cancelled_failure_admitted:
+            state["cancelled_failed_run_diagnostic_only"] = True
+            state["cancelled_failed_run_diagnostic"] = cancelled_diagnostic
+            state["cancelled_failed_run_fingerprint"] = _digest({
+                "diagnostic": cancelled_diagnostic, "actions": live_actions["fingerprint"],
+                "live_required_policy": state.get("live_required_policy_fingerprint"),
+                "conditional_required_policy": state.get("conditional_required_policy_fingerprint")})
+        elif blocked_cancelled:
+            state["reasons"].append("cancelled_check_not_optional")
         meaningful = any(c["status"] == "completed" and c["conclusion"] == "success" for c in qualification_checks)
-        known = conditional is not None and conditional["known"] or live is not None or _policy(self.config, "required_policy_known", repository) is True
         state["required_policy_known"] = known
-        state["ci_state"] = "pending" if pending else "unknown" if blocked_cancelled or optional_evidence and not optional_evidence["known"] else "failed" if failed else "unknown" if missing or not meaningful or not known or state["reasons"] else "green"
+        state["ci_state"] = "pending" if pending else "unknown" if blocked_cancelled and not cancelled_failure_admitted or optional_evidence and not optional_evidence["known"] else "failed" if failed else "unknown" if missing or not meaningful or not known or state["reasons"] else "green"
         if any(not any(matches(c, rule) for c in qualification_checks) for rule in missing):
             state["reasons"].append("required_contexts_missing")
         if any(any(matches(c, rule) and c["conclusion"] in {"neutral", "skipped"} for c in qualification_checks) for rule in missing):
@@ -687,7 +707,7 @@ class GitHubRepair:
                 _need(f["sha"] == hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest(), "Published bytes differ")
         return oid
 
-    def publish(self, repository, number, expected_head, file_changes, message, *, expected_target, expected_optional_metadata_fingerprint=None):
+    def publish(self, repository, number, expected_head, file_changes, message, *, expected_target, expected_optional_metadata_fingerprint=None, expected_cancelled_failed_run_fingerprint=None):
         _need(self.config["apply"], "Publishing disabled")
         _need(SHA.fullmatch(str(expected_target)), "Expected live target is required")
         changes = normalize_changes(file_changes)
@@ -728,6 +748,15 @@ class GitHubRepair:
                   and current_metadata["ci_state"] == "failed"
                   and current_metadata.get("optional_cancelled_metadata_fingerprint") == expected_optional_metadata_fingerprint,
                   "Optional metadata changed before publication")
+        if expected_cancelled_failed_run_fingerprint is not None:
+            _need(isinstance(expected_cancelled_failed_run_fingerprint, str)
+                  and re.fullmatch(r"[a-f0-9]{64}", expected_cancelled_failed_run_fingerprint),
+                  "Cancelled failed-run publication binding missing")
+            current_diagnostic = self.observe(repository, number)
+            _need(current_diagnostic["eligible"] and current_diagnostic["head_sha"] == expected_head
+                  and current_diagnostic["target_sha"] == expected_target and current_diagnostic["ci_state"] == "failed"
+                  and current_diagnostic.get("cancelled_failed_run_fingerprint") == expected_cancelled_failed_run_fingerprint,
+                  "Cancelled failed-run evidence changed before publication")
         self.require_renovate_claim(dict(repository=repository, pull_request=number, head_sha=expected_head,
             head_ref=pull["head"]["ref"], target_sha=expected_target, eligible=True))
         try:
@@ -1428,12 +1457,12 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
             _cancel(dispatch, store, episode, now)
             return True
         reply = dispatch.status(episode["task"]["task_id"])
-        if any(observation.get(key) != episode.get(key) for key in ("live_required_policy_fingerprint", "conditional_required_policy_fingerprint", "live_actions_fingerprint", "optional_cancelled_metadata_fingerprint")):
+        if any(observation.get(key) != episode.get(key) for key in ("live_required_policy_fingerprint", "conditional_required_policy_fingerprint", "live_actions_fingerprint", "optional_cancelled_metadata_fingerprint", "cancelled_failed_run_fingerprint")):
             if reply.get("status") == "pending":
                 _cancel(dispatch, store, episode, now)
             else:
                 _need(reply.get("status") in {"completed", "failed"}, "Worker outcome unknown")
-                episode.update(status="held", reason="optional_metadata_changed" if observation.get("optional_cancelled_metadata_fingerprint") != episode.get("optional_cancelled_metadata_fingerprint") else "conditional_required_policy_changed" if "conditional_required_policy_fingerprint" in observation else "live_actions_changed" if observation.get("live_actions_fingerprint") != episode.get("live_actions_fingerprint") else "live_required_policy_changed")
+                episode.update(status="held", reason="cancelled_failed_run_evidence_changed" if observation.get("cancelled_failed_run_fingerprint") != episode.get("cancelled_failed_run_fingerprint") else "optional_metadata_changed" if observation.get("optional_cancelled_metadata_fingerprint") != episode.get("optional_cancelled_metadata_fingerprint") else "conditional_required_policy_changed" if "conditional_required_policy_fingerprint" in observation else "live_actions_changed" if observation.get("live_actions_fingerprint") != episode.get("live_actions_fingerprint") else "live_required_policy_changed")
                 store.save(episode, now, episode["reason"])
                 _retire(dispatch, store, episode, now)
             return True
@@ -1456,8 +1485,8 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         # Recheck source and CI after the worker; publish() then checks the head
         # again and the server enforces expectedHeadOid at the mutation boundary.
         fresh = api.observe(repository, number)
-        if any(fresh.get(key) != episode.get(key) for key in ("live_required_policy_fingerprint", "conditional_required_policy_fingerprint", "live_actions_fingerprint", "optional_cancelled_metadata_fingerprint")):
-            episode.update(status="held", reason="optional_metadata_changed" if fresh.get("optional_cancelled_metadata_fingerprint") != episode.get("optional_cancelled_metadata_fingerprint") else "conditional_required_policy_changed" if "conditional_required_policy_fingerprint" in fresh else "live_actions_changed" if fresh.get("live_actions_fingerprint") != episode.get("live_actions_fingerprint") else "live_required_policy_changed")
+        if any(fresh.get(key) != episode.get(key) for key in ("live_required_policy_fingerprint", "conditional_required_policy_fingerprint", "live_actions_fingerprint", "optional_cancelled_metadata_fingerprint", "cancelled_failed_run_fingerprint")):
+            episode.update(status="held", reason="cancelled_failed_run_evidence_changed" if fresh.get("cancelled_failed_run_fingerprint") != episode.get("cancelled_failed_run_fingerprint") else "optional_metadata_changed" if fresh.get("optional_cancelled_metadata_fingerprint") != episode.get("optional_cancelled_metadata_fingerprint") else "conditional_required_policy_changed" if "conditional_required_policy_fingerprint" in fresh else "live_actions_changed" if fresh.get("live_actions_fingerprint") != episode.get("live_actions_fingerprint") else "live_required_policy_changed")
             store.save(episode, now, episode["reason"])
             _retire(dispatch, store, episode, now)
             return True
@@ -1474,6 +1503,8 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         try:
             publication_policy = ({"expected_optional_metadata_fingerprint": episode["optional_cancelled_metadata_fingerprint"]}
                                   if "optional_cancelled_metadata_fingerprint" in episode else {})
+            if "cancelled_failed_run_fingerprint" in episode:
+                publication_policy["expected_cancelled_failed_run_fingerprint"] = episode["cancelled_failed_run_fingerprint"]
             oid = api.publish(repository, number, task["base_sha"], changes, message,
                               expected_target=task["target_sha"], **publication_policy)
         except UncertainWrite:
@@ -1524,7 +1555,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         store.save(episode, now, "new_revision")
     episode["next_at"] = now + config["backoff_seconds"]
     if observation["ci_state"] == "green":
-        for key in ("conditional_required_policy_fingerprint", "live_actions_fingerprint", "optional_cancelled_metadata_fingerprint"):
+        for key in ("conditional_required_policy_fingerprint", "live_actions_fingerprint", "optional_cancelled_metadata_fingerprint", "cancelled_failed_run_fingerprint"):
             if key in observation:
                 episode[key] = observation[key]
         episode["status"] = "green"
@@ -1555,9 +1586,17 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
     context = _failure_context(api, observation)
     api.require_renovate_claim(observation)
     episode["round"] += 1
-    for key in ("live_required_policy_fingerprint", "conditional_required_policy_fingerprint", "live_actions_fingerprint", "optional_cancelled_metadata_fingerprint"):
+    # This is a NEW dispatch, not an active worker's freshness check. Retain
+    # earlier journal receipts but never carry their diagnostic authority onto
+    # a later head/round admitted without cancelled siblings.
+    if "cancelled_failed_run_fingerprint" not in observation:
+        episode.pop("cancelled_failed_run_fingerprint", None)
+        episode.pop("cancelled_failed_run_diagnostic", None)
+    for key in ("live_required_policy_fingerprint", "conditional_required_policy_fingerprint", "live_actions_fingerprint", "optional_cancelled_metadata_fingerprint", "cancelled_failed_run_fingerprint"):
         if key in observation:
             episode[key] = observation[key]
+    if observation.get("cancelled_failed_run_diagnostic_only"):
+        episode["cancelled_failed_run_diagnostic"] = observation["cancelled_failed_run_diagnostic"]
     if observation.get("live_actions_diagnostic_only"):
         episode["live_actions_diagnostics"] = observation["live_actions_diagnostics"]
     episode["task"] = _task(observation, config, episode, context)
