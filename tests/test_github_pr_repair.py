@@ -90,6 +90,40 @@ class Client:
 
 
 class PolicyTests(unittest.TestCase):
+    def test_explicit_free_implementation_routes_are_bound_unchanged(self):
+        selectors = ('north', 'nvidia/nemotron-3-ultra-550b-a55b:free',
+                     'particle-ai/particle-1:free')
+        policies, tasks = set(), set()
+        for selector in selectors:
+            with self.subTest(selector=selector):
+                c = config(model=selector)
+                policy = repair._policy_digest(c)
+                task = repair._task(observation(), c, {'round': 1, 'policy_sha256': policy},
+                                    [dict(observation()['failures'][0], log='test assertion')])
+                self.assertEqual(c['model'], selector)
+                self.assertEqual(task['model'], selector)
+                self.assertEqual(c['review_model'], 'nvidia/nemotron-3.5-lightning:free')
+                self.assertEqual(task['review_model'], c['review_model'])
+                self.assertEqual({**config(), 'model': selector}, c)
+                self.assertEqual(task['task_id'], repair._digest({
+                    'repository': REPO, 'pr': 1, 'head': HEAD, 'target': TARGET,
+                    'round': 1, 'policy': policy})[:32])
+                policies.add(policy)
+                tasks.add(task['task_id'])
+        self.assertEqual(len(policies), len(selectors))
+        self.assertEqual(len(tasks), len(selectors))
+        self.assertEqual(config()['model'], 'north')
+        self.assertEqual(repair._policy_digest(config()), repair._policy_digest(config(model='north')))
+
+    def test_other_implementation_routes_are_rejected(self):
+        for selector in ('nemotron', 'qwen', 'nvidia/nemotron-3-super-120b-a12b:free',
+                         'nvidia/nemotron-3-ultra-550b-a55b', 'particle-ai/particle-1',
+                         'open_router/particle-ai/particle-1:free',
+                         'particle-ai/particle-1:free ', 'Particle-ai/particle-1:free',
+                         'openai/gpt-4o', '', None, [], {'model': 'north'}):
+            with self.subTest(selector=selector), self.assertRaises(repair.RepairError):
+                config(model=selector)
+
     def test_disabled_default_and_exact_publisher(self):
         c = repair.validate_config({'owners': ['owner']})
         self.assertFalse(c['apply']); self.assertEqual(c['publisher_login'], '4alvit')
