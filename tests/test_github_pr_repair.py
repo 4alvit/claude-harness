@@ -595,10 +595,12 @@ class PublicationTests(unittest.TestCase):
         self.assertTrue(all(c[1]=='GET' for c in self.client.calls))
 
     def test_rerun_bound_to_failure_attempt_and_head(self):
-        endpoint=f'repos/{REPO}/actions/runs/100/rerun-failed-jobs'
+        endpoint=f'repos/{REPO}/actions/runs/100/rerun'
         self.client.responses[endpoint]={}
-        self.api.rerun(REPO,100,1,HEAD)
-        self.assertEqual(sum(c[1]=='POST' for c in self.client.calls),1)
+        self.assertEqual(self.api.rerun(REPO,100,1,HEAD),
+                         {'status':'requested','run_id':100,'prior_attempt':1,'head_sha':HEAD})
+        self.assertEqual([c for c in self.client.calls if c[1]=='POST'],
+                         [(endpoint,'POST',{'enable_debug_logging':False})])
         with self.assertRaises(repair.RepairError):self.api.rerun(REPO,100,2,HEAD)
         self.client.responses[endpoint]=GitHubError('lost response')
         with self.assertRaises(repair.UncertainWrite):self.api.rerun(REPO,100,1,HEAD)
