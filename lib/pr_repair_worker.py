@@ -587,6 +587,12 @@ def retain_command_failure(result, state, error):
 
 def dispatch(result, state, executor, *args):
     try:
+        # Never reuse model-writable bytecode in a later check, role or round.
+        # Keep each cache until the existing private-home cleanup, after closure.
+        args = list(args)
+        env = dict(args[2])
+        env['PYTHONPYCACHEPREFIX'] = tempfile.mkdtemp(prefix='pycache-', dir=env['HOME'])
+        args[2] = env
         return executor(*args)
     except CAUGHT_FAILURES as error:
         # Persist owned evidence before a finally integrity observation can fail.
