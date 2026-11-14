@@ -1,5 +1,6 @@
 """Actual live-policy core and Actions evidence against provider fixtures."""
 import copy
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -479,6 +480,293 @@ class BudgetTests(unittest.TestCase):
                 self.assertEqual(client.requests, 0)
             spawn.assert_not_called()
 
+
+
+def cancelled_failure_fixture(client=None):
+    """Two provider-verified siblings of ONE current failed PR run, no live API."""
+    c = client or fixture('failure')
+    cancelled = check('cancelled', id=10, name='matrix sibling',
+        details_url=f'https://github.com/{REPO}/actions/runs/100/job/201')
+    c.page_responses[CHECKS].append(cancelled)
+    sibling = copy.deepcopy(c.responses[PREFIX + '/actions/jobs/200'])
+    sibling.update(id=201, name='matrix sibling', conclusion='cancelled',
+        check_run_url=f'https://api.github.com/{PREFIX}/check-runs/10',
+        html_url=f'https://github.com/{REPO}/actions/runs/100/job/201')
+    c.responses[PREFIX + '/actions/jobs/201'] = sibling
+    c.page_responses[PR_RUNS] = [copy.deepcopy(c.responses[PREFIX + '/actions/runs/100'])]
+    c.page_responses[PUSH_RUNS] = []
+    return c
+
+
+class CancelledFailedRunTests(unittest.TestCase):
+    def setUp(self):
+        self.client = cancelled_failure_fixture()
+        self.policy = config(live_required_policy=[REPO], required_policy_known={})
+        self.api = repair.GitHubRepair(self.client, self.policy)
+        self.rules = {'checks': [{'context': 'unit', 'app_id': 15368}],
+                      'fingerprint': '1' * 64, 'not_evaluated_types': []}
+        live = patch.object(repair, 'live_required_checks', return_value=self.rules)
+        live.start(); self.addCleanup(live.stop)
+
+    def see(self, client=None, policy=None):
+        return repair.GitHubRepair(client or self.client, policy or self.policy).observe(REPO, 1)
+
+    def assert_not_admitted(self, client, policy=None):
+        try:
+            state = self.see(client, policy)
+        except (repair.RepairError, GitHubError):
+            return  # Provider refusal is not worker/green authority.
+        self.assertNotEqual(state['ci_state'], 'green')
+        self.assertNotEqual(state['ci_state'], 'failed')
+        self.assertNotIn('cancelled_failed_run_fingerprint', state)
+
+    def test_same_failed_run_cancelled_sibling_is_diagnostic_failed_never_optional(self):
+        state = self.see()
+        self.assertEqual(state['ci_state'], 'failed')
+        self.assertTrue(state['cancelled_failed_run_diagnostic_only'])
+        self.assertRegex(state['cancelled_failed_run_fingerprint'], r'^[a-f0-9]{64}$')
+        self.assertFalse(state['live_actions_diagnostic_only'])  # Old-base mode stays separate.
+        self.assertEqual([x['conclusion'] for x in state['checks']], ['failure', 'cancelled'])
+        self.assertNotIn('optional_cancelled_metadata', state)
+        proof = state['cancelled_failed_run_diagnostic']
+        self.assertEqual(proof['bindings'][0]['job_id'], 201)
+        self.assertEqual(proof['failed_siblings'], [{'run_id': 100, 'jobs': [{'job_id': 200, 'check_id': 9}]}])
+        self.assertEqual(state['failures'][0]['job_id'], 200)
+
+    def test_conditional_only_uses_real_bindings_without_faking_live_policy(self):
+        import test_pr_repair_conditional as conditional_fixture
+        c = cancelled_failure_fixture(conditional_fixture.fixture('failure'))
+        policy = config(conditional_required_policy={REPO: conditional_fixture.contract()}, required_policy_known={})
+        state = self.see(c, policy)
+        self.assertEqual(state['ci_state'], 'failed')
+        self.assertTrue(state['required_policy_known'])
+        self.assertNotIn('live_actions_fingerprint', state)
+        self.assertNotIn('live_required_policy_fingerprint', state)
+        self.assertIn('cancelled_failed_run_fingerprint', state)
+        c.responses[PREFIX + '/contents/.github/workflows?ref=' + HEAD][0]['sha'] = 'f' * 40
+        self.assert_not_admitted(c, policy)
+
+    def test_every_cancelled_identity_requires_exact_app_job_and_check_url(self):
+        for mode in ('app', 'job_url', 'check_run_url', 'name', 'head', 'attempt', 'one_unbound', 'duplicate'):
+            c = cancelled_failure_fixture()
+            if mode == 'app': c.page_responses[CHECKS][1]['app'] = {'id': 57789}
+            if mode == 'job_url': c.page_responses[CHECKS][1]['details_url'] = f'https://github.com/{REPO}/actions/runs/100/job/202'; c.responses[PREFIX + '/actions/jobs/202'] = copy.deepcopy(c.responses[PREFIX + '/actions/jobs/201'])
+            if mode == 'check_run_url': c.responses[PREFIX + '/actions/jobs/201']['check_run_url'] += '0'
+            if mode == 'name': c.responses[PREFIX + '/actions/jobs/201']['name'] = 'different'
+            if mode == 'head': c.page_responses[CHECKS][1]['head_sha'] = NEW
+            if mode == 'attempt': c.responses[PREFIX + '/actions/jobs/201']['run_attempt'] = 2
+            if mode == 'duplicate': c.page_responses[CHECKS].append(copy.deepcopy(c.page_responses[CHECKS][1]))
+            if mode == 'one_unbound': c.page_responses[CHECKS].append(check('cancelled', id=11, name='unbound', app={'id': 57789}))
+            with self.subTest(mode=mode): self.assert_not_admitted(c)
+
+    def test_run_scope_latest_target_and_trust_cannot_be_inferred(self):
+        for mode in ('old_target', 'queued', 'superseded', 'whole_cancelled', 'untrusted', 'push', 'no_bound_failure', 'whole_timeout'):
+            c = cancelled_failure_fixture(); policy = self.policy
+            if mode == 'old_target':
+                c.responses[PREFIX + '/actions/runs/100']['pull_requests'][0]['base']['sha'] = NEW
+                c.page_responses[PR_RUNS][0]['pull_requests'][0]['base']['sha'] = NEW
+            if mode in ('queued', 'superseded'):
+                run = copy.deepcopy(c.page_responses[PR_RUNS][0]); run.update(id=101, status='queued' if mode == 'queued' else 'completed', conclusion=None if mode == 'queued' else 'success'); c.page_responses[PR_RUNS].append(run)
+            if mode == 'whole_timeout':
+                c.responses[PREFIX + '/actions/runs/100']['conclusion'] = 'timed_out'; c.page_responses[PR_RUNS][0]['conclusion'] = 'timed_out'
+            if mode == 'whole_cancelled':
+                c.responses[PREFIX + '/actions/runs/100']['conclusion'] = 'cancelled'; c.page_responses[PR_RUNS][0]['conclusion'] = 'cancelled'
+            if mode == 'untrusted': policy = dict(self.policy, trusted_workflows={REPO: ['.github/workflows/else.yml']})
+            if mode == 'push':
+                c.responses[PREFIX + '/actions/runs/100']['event'] = 'push'; c.page_responses[PR_RUNS] = []; c.page_responses[PUSH_RUNS] = [copy.deepcopy(c.responses[PREFIX + '/actions/runs/100'])]
+            if mode == 'no_bound_failure': c.responses[PREFIX + '/actions/jobs/200']['check_run_url'] += '0'
+            with self.subTest(mode=mode): self.assert_not_admitted(c, policy)
+
+    def test_all_cancelled_unknown_policy_missing_required_or_pending_cannot_admit(self):
+        for mode in ('all_cancelled', 'policy_unknown', 'missing_required', 'pending'):
+            c = cancelled_failure_fixture(); policy = self.policy
+            if mode == 'all_cancelled': c.page_responses[CHECKS][0]['conclusion'] = 'cancelled'; c.responses[PREFIX + '/actions/jobs/200']['conclusion'] = 'cancelled'
+            if mode == 'policy_unknown': policy = config(required_policy_known={})
+            if mode == 'missing_required': policy = dict(self.policy, required_checks={REPO: [{'context': 'missing', 'app_id': 15368}]})
+            if mode == 'pending': c.page_responses[CHECKS].append(check(None, id=11, name='pending', status='in_progress', app={'id': 57789}))
+            with self.subTest(mode=mode): self.assert_not_admitted(c, policy)
+
+    def test_proof_is_order_stable_but_tracks_provider_identity_changes(self):
+        first = self.see()['cancelled_failed_run_fingerprint']
+        self.client.page_responses[CHECKS].reverse()
+        self.assertEqual(self.see()['cancelled_failed_run_fingerprint'], first)
+        # A different exact cancellation job is a different diagnostic authority.
+        check_row = next(x for x in self.client.page_responses[CHECKS] if x['conclusion'] == 'cancelled')
+        check_row['details_url'] = f'https://github.com/{REPO}/actions/runs/100/job/202'
+        job = self.client.responses.pop(PREFIX + '/actions/jobs/201'); job.update(id=202); self.client.responses[PREFIX + '/actions/jobs/202'] = job
+        self.assertNotEqual(self.see()['cancelled_failed_run_fingerprint'], first)
+
+    def test_ordinary_live_actions_fingerprint_bytes_stay_identical(self):
+        # Independently derived from pinned source897 Actions/provider fixtures.
+        # Fixed goldens remain meaningful after this patch is applied on Linux.
+        expected = {
+            'success': 'ed72553ac1fc7eeb39a4ae7bb4e48daf8728b66c9d5f8d4382be1213fce029d1',
+            'failure': 'f55dcfbfed6d09698aab02fe168901d05f9313d5ebf0103e09b81800ebba56d6',
+        }
+        for conclusion, fingerprint in expected.items():
+            with self.subTest(conclusion=conclusion):
+                self.assertEqual(self.see(fixture(conclusion))['live_actions_fingerprint'], fingerprint)
+
+    def test_fresh_all_success_qualifies_green_without_diagnostic_exception(self):
+        self.client.page_responses[CHECKS] = [check('success')]
+        self.client.responses[PREFIX + '/actions/jobs/200']['conclusion'] = 'success'
+        self.client.responses[PREFIX + '/actions/runs/100']['conclusion'] = 'success'
+        self.client.page_responses[PR_RUNS][0]['conclusion'] = 'success'
+        state = self.see(); self.assertEqual(state['ci_state'], 'green')
+        self.assertNotIn('cancelled_failed_run_fingerprint', state)
+
+    def controller(self):
+        temp = tempfile.TemporaryDirectory(prefix='cancelled-admission-test-'); self.addCleanup(temp.cleanup)
+        store = repair.RepairStore(Path(temp.name) / 'state'); self.addCleanup(store.close)
+        dispatch = Dispatch(); self.api.inventory = lambda: [REPO]
+        return store, dispatch
+
+    def test_normal_dispatch_persists_typed_witness_and_fingerprint(self):
+        store, dispatch = self.controller()
+        repair.reconcile(self.api, store, dispatch, self.policy, 1000)
+        self.assertEqual(len(dispatch.tasks), 1)
+        episode = store.get(REPO, 1)
+        self.assertEqual(episode['round'], 1)
+        self.assertRegex(episode['cancelled_failed_run_fingerprint'], r'^[a-f0-9]{64}$')
+        self.assertTrue(episode['cancelled_failed_run_diagnostic']['admissible'])
+
+    def test_changed_witness_cancels_pending_worker_without_second_task(self):
+        store, dispatch = self.controller(); repair.reconcile(self.api, store, dispatch, self.policy, 1000)
+        self.client.responses[PREFIX + '/actions/jobs/201']['check_run_url'] += '0'
+        repair.reconcile(self.api, store, dispatch, self.policy, 1120)
+        self.assertEqual(dispatch.cancelled, [dispatch.tasks[0]['task_id']])
+        self.assertEqual(len(dispatch.tasks), 1); self.assertEqual(store.get(REPO, 1)['status'], 'cancel_pending')
+
+    def test_changed_witness_holds_completed_worker_before_result_publication(self):
+        store, dispatch = self.controller(); repair.reconcile(self.api, store, dispatch, self.policy, 1000)
+        dispatch.complete(dispatch.tasks[0]); self.client.responses[PREFIX + '/actions/jobs/201']['check_run_url'] += '0'
+        repair.reconcile(self.api, store, dispatch, self.policy, 1120)
+        self.assertEqual(store.get(REPO, 1)['status'], 'held')
+        self.assertEqual(store.get(REPO, 1)['reason'], 'cancelled_failed_run_evidence_changed')
+        self.assertEqual(dispatch.retired, [dispatch.tasks[0]['task_id']])
+        self.assertFalse(any(c[1] == 'POST' for c in self.client.calls))
+
+    def test_drift_after_worker_status_is_held_before_publication(self):
+        store, dispatch = self.controller(); repair.reconcile(self.api, store, dispatch, self.policy, 1000)
+        dispatch.complete(dispatch.tasks[0]); original_status = dispatch.status
+        def drift(task_id):
+            reply = original_status(task_id)
+            self.client.responses[PREFIX + '/actions/jobs/201']['check_run_url'] += '0'
+            return reply
+        with patch.object(dispatch, 'status', side_effect=drift):
+            repair.reconcile(self.api, store, dispatch, self.policy, 1120)
+        self.assertEqual(store.get(REPO, 1)['reason'], 'cancelled_failed_run_evidence_changed')
+        self.assertEqual(dispatch.retired, [dispatch.tasks[0]['task_id']])
+        self.assertFalse(any(c[1] == 'POST' for c in self.client.calls))
+
+    def test_publication_receives_original_diagnostic_fingerprint(self):
+        store, dispatch = self.controller(); repair.reconcile(self.api, store, dispatch, self.policy, 1000)
+        expected = store.get(REPO, 1)['cancelled_failed_run_fingerprint']
+        dispatch.complete(dispatch.tasks[0])
+        with patch.object(self.api, 'publish', return_value=NEW) as publish:
+            repair.reconcile(self.api, store, dispatch, self.policy, 1120)
+        self.assertEqual(publish.call_args.kwargs['expected_cancelled_failed_run_fingerprint'], expected)
+        self.assertEqual(store.get(REPO, 1)['status'], 'waiting_ci')
+
+    def test_retry_keeps_existing_cap_schema_and_rechecks_before_post(self):
+        policy = dict(self.policy, failed_workflow_reruns={REPO: ['.github/workflows/ci.yml']})
+        api = repair.GitHubRepair(self.client, policy)
+        authority = api.retry_candidate(api.observe(REPO, 1))
+        self.assertIsNotNone(authority)
+        self.assertNotIn('cancelled_failed_run_fingerprint', authority)
+        self.assertIn('actions_fingerprint', authority)  # Already binds exact provider evidence.
+        self.client.responses['user'] = {'login': '4alvit'}
+        self.client.responses[PREFIX + '/actions/jobs/201']['check_run_url'] += '0'
+        with self.assertRaisesRegex(repair.RepairError, 'Retry authority changed'):
+            api.request_failed_workflow_retry({'authority': authority, 'deadline_at': 9999999999})
+        self.assertFalse(any(c[1] == 'POST' for c in self.client.calls))
+
+    def test_new_failed_head_without_cancellation_drops_prior_round_authority_only_at_dispatch(self):
+        store, dispatch = self.controller()
+        repair.reconcile(self.api, store, dispatch, self.policy, 1000)
+        original_fingerprint = store.get(REPO, 1)['cancelled_failed_run_fingerprint']
+        dispatch.complete(dispatch.tasks[0])
+        with patch.object(self.api, 'publish', return_value=NEW):
+            repair.reconcile(self.api, store, dispatch, self.policy, 1120)
+        self.assertEqual(store.get(REPO, 1)['current_head'], NEW)
+        self.assertEqual(store.get(REPO, 1)['cancelled_failed_run_fingerprint'], original_fingerprint)
+        prior_rows = list(store.db.execute('SELECT * FROM journal ORDER BY id'))
+        self.assertEqual(json.loads(prior_rows[-1][-1])['episode_sha256'], repair._digest(store.get(REPO, 1)))
+        # The new published head has its OWN current trusted FAILED run, with
+        # no cancellation. Only provider fixtures change; the controller is real.
+        pull = self.client.responses[PREFIX + '/pulls/1']; pull['head']['sha'] = NEW
+        row = check('failure', id=11, head_sha=NEW,
+                    details_url=f'https://github.com/{REPO}/actions/runs/101/job/202')
+        self.client.page_responses[PREFIX + f'/commits/{NEW}/check-runs?filter=latest'] = [row]
+        self.client.page_responses[PREFIX + f'/commits/{NEW}/statuses'] = []
+        job = copy.deepcopy(self.client.responses[PREFIX + '/actions/jobs/200'])
+        job.update(id=202, run_id=101, head_sha=NEW,
+                   check_run_url=f'https://api.github.com/{PREFIX}/check-runs/11',
+                   html_url=f'https://github.com/{REPO}/actions/runs/101/job/202')
+        self.client.responses[PREFIX + '/actions/jobs/202'] = job
+        run = copy.deepcopy(self.client.responses[PREFIX + '/actions/runs/100'])
+        run.update(id=101, head_sha=NEW)
+        run['pull_requests'][0]['head']['sha'] = NEW
+        self.client.responses[PREFIX + '/actions/runs/101'] = run
+        self.client.page_responses[PREFIX + f'/actions/runs?event=pull_request&head_sha={NEW}'] = [copy.deepcopy(run)]
+        self.client.page_responses[PREFIX + f'/actions/runs?event=push&head_sha={NEW}&branch=fix%2Ftest'] = []
+        repair.reconcile(self.api, store, dispatch, self.policy, 1240)  # ordinary discovery cursor rollover
+        repair.reconcile(self.api, store, dispatch, self.policy, 1360)
+        current = store.get(REPO, 1)
+        self.assertEqual(current['round'], 2); self.assertEqual(len(dispatch.tasks), 2)
+        self.assertNotIn('cancelled_failed_run_fingerprint', current)
+        self.assertNotIn('cancelled_failed_run_diagnostic', current)
+        self.assertNotEqual(dispatch.tasks[0]['task_id'], dispatch.tasks[1]['task_id'])
+        repair.reconcile(self.api, store, dispatch, self.policy, 1480)
+        self.assertEqual(dispatch.cancelled, [])
+        self.assertEqual(store.get(REPO, 1)['status'], 'running')
+        dispatch.complete(dispatch.tasks[1])
+        with patch.object(self.api, 'publish', return_value=MERGE) as publish:
+            repair.reconcile(self.api, store, dispatch, self.policy, 1600)
+        self.assertNotIn('expected_cancelled_failed_run_fingerprint', publish.call_args.kwargs)
+        self.assertEqual(store.get(REPO, 1)['status'], 'waiting_ci')
+        after_rows = list(store.db.execute('SELECT * FROM journal ORDER BY id'))
+        self.assertEqual(after_rows[:len(prior_rows)], prior_rows)  # prior authority hashes/history untouched
+
+    def test_verified_merge_revision_is_diagnostic_only_and_requires_ordered_parents(self):
+        def merge_fixture():
+            c = cancelled_failure_fixture()
+            c.responses[PREFIX + '/pulls/1']['merge_commit_sha'] = MERGE
+            c.responses[PREFIX + '/commits/' + MERGE] = {'sha': MERGE, 'parents': [{'sha': TARGET}, {'sha': HEAD}]}
+            rows = c.page_responses[CHECKS]
+            for row in rows: row['head_sha'] = MERGE
+            c.page_responses[CHECKS] = []
+            c.page_responses[PREFIX + f'/commits/{MERGE}/check-runs?filter=latest'] = rows
+            c.page_responses[PREFIX + f'/commits/{MERGE}/statuses'] = []
+            c.responses[PREFIX + '/actions/runs/100']['head_sha'] = MERGE
+            for job in (200, 201): c.responses[PREFIX + f'/actions/jobs/{job}']['head_sha'] = MERGE
+            c.page_responses[PR_RUNS] = []
+            c.page_responses[PREFIX + f'/actions/runs?event=pull_request&head_sha={MERGE}'] = [copy.deepcopy(c.responses[PREFIX + '/actions/runs/100'])]
+            return c
+        state = self.see(merge_fixture())
+        self.assertEqual(state['ci_state'], 'failed')
+        self.assertEqual(state['head_sha'], HEAD)
+        self.assertEqual(state['cancelled_failed_run_diagnostic']['bindings'][0]['check_head_sha'], MERGE)
+        for mode in ('parents', 'parent_order', 'run_revision', 'mixed_sibling_revision'):
+            c = merge_fixture()
+            if mode == 'parents': c.responses[PREFIX + '/commits/' + MERGE]['parents'][0]['sha'] = NEW
+            if mode == 'parent_order': c.responses[PREFIX + '/commits/' + MERGE]['parents'].reverse()
+            if mode == 'run_revision': c.responses[PREFIX + '/actions/runs/100']['head_sha'] = HEAD
+            if mode == 'mixed_sibling_revision':
+                row = c.page_responses[PREFIX + f'/commits/{MERGE}/check-runs?filter=latest'].pop(0)
+                row['head_sha'] = HEAD; c.page_responses[CHECKS] = [row]
+                c.responses[PREFIX + '/actions/jobs/200']['head_sha'] = HEAD
+            with self.subTest(mode=mode): self.assert_not_admitted(c)
+
+    def test_publication_boundary_refuses_changed_witness_before_any_post(self):
+        import test_github_pr_repair as original_tests
+        case = original_tests.PublicationTests(); case.setUp()
+        observation = dict(eligible=True, head_sha=HEAD, target_sha=TARGET, ci_state='failed', cancelled_failed_run_fingerprint='2' * 64)
+        with patch.object(case.api, 'observe', return_value=observation):
+            with self.assertRaisesRegex(repair.RepairError, 'evidence changed before publication'):
+                case.api.publish(REPO, 1, HEAD, changes(), case.message, expected_target=TARGET,
+                    expected_cancelled_failed_run_fingerprint='1' * 64)
+        self.assertFalse(any(c[1] == 'POST' for c in case.client.calls))
 
 if __name__ == '__main__':
     unittest.main()

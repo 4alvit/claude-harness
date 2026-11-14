@@ -19,7 +19,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 from github_maintenance import GitHubClient, GitHubError, GitHubBudgetError
-from github_pr_repair import GitHubRepair, RepairStore, reconcile, validate_config
+from github_pr_repair import GitHubRepair, RepairStore, reconcile, validate_config, actionable_log_excerpt
 from pr_repair_kubernetes import BrokerServer, KubernetesDispatch, atomic_json, validate_image_pull_secrets, validate_worker_serial_domain, validate_worker_queue_timeout
 
 
@@ -121,9 +121,12 @@ class RepairGitHubClient(GitHubClient):
         safe = redact_log(strip_terminal_controls(raw.decode("utf-8", errors="surrogateescape"))).encode("utf-8")
         if time.monotonic() >= end:
             raise GitHubError("Job log read deadline")
-        # Keep a bounded diagnostic tail; it is not an exhaustive log assertion.
-        text = safe[-96000:].decode("utf-8", errors="ignore")
-        return ("[Earlier log bytes omitted]\n" if max(len(raw), len(safe)) > 96000 else "") + text
+        # Select before either evidence cap can discard the failure amid cleanup.
+        # Hash only the fully sanitized input, never raw credentials/control data.
+        text = actionable_log_excerpt(safe.decode("utf-8"), 96000, provenance=True)
+        if time.monotonic() >= end:
+            raise GitHubError("Job log read deadline")
+        return text
 
 
 def configuration(path):
