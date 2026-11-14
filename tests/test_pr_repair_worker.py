@@ -397,6 +397,89 @@ class WorkerTests(unittest.TestCase):
             env=worker.environment(Path(tmp))
             for key in ('GH_TOKEN','OPENROUTER_API_KEY','SSH_AUTH_SOCK','GIT_CONFIG_COUNT'):self.assertNotIn(key,env)
 
+    def test_explicit_python_compile_cache_is_outside_candidate(self):
+        # -B/PYTHONDONTWRITEBYTECODE suppress imports, but not explicit py_compile.
+        # Reconstruct the private runtime umask without executing model commands.
+        for private_cache in (False, True):
+            with self.subTest(private_cache=private_cache), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve(); source = root/'source'; source.mkdir()
+                home = root/'home'; home.mkdir(mode=0o700)
+                code = source/'arithmetic.py'; code.write_text('def add(a, b):\n    return a - b\n'); code.chmod(0o644)
+                before = worker.snapshot(source)
+                code.write_text('def add(a, b):\n    return a + b\n')
+                env = worker.environment(home)
+                command = [sys.executable, '-B', '-c',
+                    "import os; os.umask(0o077); import arithmetic, py_compile; "
+                    "assert arithmetic.add(2, 3) == 5; py_compile.compile('arithmetic.py', doraise=True)"]
+                args = (command, source, env, time.monotonic()+10, root, 'compile')
+                receipt = (worker.dispatch({}, {'phase':'implementation','role':'implementation','round':1}, worker.execute, *args)
+                           if private_cache else worker.execute(*args))
+                self.assertEqual(receipt['exit_code'], 0)
+                self.assertTrue(receipt['cleanup']['confirmed'])
+                if private_cache:
+                    candidate = worker.changes(before, worker.snapshot(source))
+                    self.assertEqual([x['path'] for x in candidate['additions']], ['arithmetic.py'])
+                    self.assertEqual(candidate['deletions'], [])
+                    self.assertFalse((source/'__pycache__').exists())
+                    self.assertTrue(list(home.rglob('arithmetic.*.pyc')))
+                else:
+                    cache = list((source/'__pycache__').glob('*.pyc'))
+                    self.assertEqual(len(cache), 1)
+                    self.assertEqual(stat.S_IMODE(cache[0].stat().st_mode), 0o600)
+                    with self.assertRaisesRegex(ValueError, '^Mode change is forbidden$'):
+                        worker.changes(before, worker.snapshot(source))
+
+    def test_cache_prefix_cannot_be_inherited_from_caller(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'PYTHONPYCACHEPREFIX':'/untrusted/source/__pycache__'}):
+            home = Path(tmp)
+            self.assertNotIn('PYTHONPYCACHEPREFIX', worker.environment(home))
+
+    def test_each_dispatch_has_fresh_cache_and_rejects_stale_bytecode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve(); home = root/'home'; home.mkdir(mode=0o700)
+            trusted = root/'trusted.py'; trusted.write_text("VALUE = 'trusted'\n")
+            poison = root/'poison.py'; poison.write_text("VALUE = 'poisoned'\n")
+            # Even a deliberately seeded unchecked-hash cache must not cross calls.
+            prefixes = []
+            def execute(argv, cwd, env, deadline, receipts, name):
+                prefix = Path(env['PYTHONPYCACHEPREFIX'])
+                self.assertNotIn(prefix, prefixes)
+                self.assertEqual(prefix.parent, home)
+                self.assertEqual(stat.S_IMODE(prefix.stat().st_mode), 0o700)
+                prefixes.append(prefix)
+                return worker.execute(argv, cwd, env, deadline, receipts, name)
+            seed = [sys.executable, '-B', '-c',
+                    "import importlib.util, py_compile; "
+                    "py_compile.compile('poison.py', cfile=importlib.util.cache_from_source('trusted.py'), "
+                    "invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH, doraise=True)"]
+            state = {'phase':'implementation','role':'implementation','round':1}
+            env = dict(worker.environment(home), PYTHONPYCACHEPREFIX=str(home/'preseeded'))
+            first = worker.dispatch({}, state, execute, seed, root, env, time.monotonic()+10, root, 'seed')
+            self.assertEqual(first['exit_code'], 0)
+            self.assertTrue(list(prefixes[0].rglob('trusted.*.pyc')))
+            for index, (role, round_number) in enumerate([('check',1), ('check',1), ('review',1), ('implementation',2)]):
+                state.update(phase=role, role=role, round=round_number)
+                check = [sys.executable, '-B', '-c', "import trusted; assert trusted.VALUE == 'trusted'"]
+                receipt = worker.dispatch({}, state, execute, check, root, env, time.monotonic()+10, root, 'check-'+str(index))
+                self.assertEqual(receipt['exit_code'], 0)
+            self.assertEqual(len(set(prefixes)), 5)
+            self.assertTrue(all(p.is_dir() for p in prefixes))
+            self.assertEqual(env['PYTHONPYCACHEPREFIX'], str(home/'preseeded'))
+
+    def test_original_cache_files_keep_candidate_mode_and_link_guards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); cache = root/'__pycache__'; cache.mkdir()
+            code = cache/'tracked.pyc'; code.write_bytes(b'original'); code.chmod(0o644)
+            before = worker.snapshot(root); code.write_bytes(b'changed')
+            changed = worker.changes(before, worker.snapshot(root))
+            self.assertEqual([x['path'] for x in changed['additions']], ['__pycache__/tracked.pyc'])
+            code.chmod(0o600)
+            with self.assertRaisesRegex(ValueError, '^Mode change is forbidden$'):
+                worker.changes(before, worker.snapshot(root))
+            code.unlink(); code.symlink_to('other')
+            with self.assertRaisesRegex(ValueError, '^Changed symlink is forbidden$'):
+                worker.changes(before, worker.snapshot(root))
+
     def test_both_roles_have_bounded_output_without_changing_task_or_host_checks(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'BASH_MAX_OUTPUT_LENGTH': '999999'}):
             root=Path(tmp); (root/'code').write_text('old'); job=self.job(root)
