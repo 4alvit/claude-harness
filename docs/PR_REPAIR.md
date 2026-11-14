@@ -35,16 +35,25 @@ directory. This manifest lives outside the candidate source tree. Its bytes
 are verified before and after implementation, including a failed process exit.
 The worker executes the original operator-supplied commands from memory;
 editing the model-readable manifest cannot replace the trusted check policy.
-Commands that consume `HARNESS_REPAIR_MANIFEST` need the frozen candidate
-manifest produced by the host after implementation. The implementation must
-not invent that context or claim these checks passed during its own preview.
+These commands describe host acceptance, not commands for the implementation
+to execute or extract into its own scripts. A command can depend on protected
+host context even when its argv does not mention an environment variable.
+`HARNESS_REPAIR_MANIFEST` is supplied only after implementation, for the frozen
+candidate. In particular, `missing_protected_manifest` from the host syntax
+preflight means it was invoked in the wrong stage; it is not a repository defect.
+The implementation may use bounded project diagnostics supported by the existing
+environment. Missing dependencies must be reported honestly, without blindly
+downloading dependencies, bootstrapping a replacement environment or weakening
+supported versions. These observations never replace host check receipts.
 
 Implementation is limited to 40 turns and independent review to 20 turns.
 Each role requests at most 8,192 output tokens per response. This leaves more
 room for the conversation without increasing the model's advertised capacity.
-The implementation also uses an 8,192-character Bash result limit and is asked
-to read bounded file ranges. These limits reduce context pressure; they do not
-guarantee that a long conversation will fit.
+Repair workers use a 2,048-character Bash result limit and a validated
+1,024-token Read result limit, with instructions to search first and read bounded
+file ranges. These worker-only settings leave the general Harness defaults
+unchanged. Each limit applies to an individual tool result; it is not an
+aggregate conversation budget or a guarantee that a long conversation will fit.
 Both share the original task deadline: more implementation turns do not extend
 the execution time or renew it when the controller polls. A failed implementation
 still blocks publication and requires diagnosis before another admitted task.
@@ -163,6 +172,24 @@ target successes never satisfy green. The task and publication still bind the
 current target; a published head must pass fresh current-source CI. There is no
 automatic rebase, stale rerun or positive acceptance from this exception.
 
+A cancelled matrix sibling can also accompany a diagnostic repair proposal,
+but never satisfy a required check. Every nonoptional cancellation must bind
+to an exact GitHub Actions check and job in the newest trusted, completed
+`failure` PR run for the current head and target. Each such run must include a
+verified failed sibling at the same actual revision and attempt. A synthetic
+merge revision is eligible only after its ordered parents are verified as the
+current target and PR head. Push runs, downstream runs, stale targets, unknown
+policy, missing required contexts and pending work do not gain this exception.
+
+The controller retains a separate cancelled-sibling witness and fingerprint,
+checks it again while the worker runs and immediately before publication, and
+holds or cancels on drift. It does not infer why a job was cancelled or mark
+that job optional. A new repair round without cancellations drops the earlier
+round's active witness while preserving its journal. Publication still needs
+the protected checks and independent review; completion needs fresh, known
+successful CI for the published head. A failed run alone does not guarantee
+that a safe repair exists or override the existing episode and turn limits.
+
 For a repository whose PR workflows use path filters, an operator can opt into
 `policy.conditional_required_policy`, an exact repository-to-contract mapping.
 It cannot overlap `live_required_policy`. These are reviewed source contracts,
@@ -237,12 +264,17 @@ be covered by that repository's `trusted_workflows` policy. This authorizes one
 failed-workflow retry; it does not classify a failure as transient from logs or
 model prose.
 
-For an eligible current PR, the controller may request `rerun-failed-jobs` once
-per exact PR head, for a current completed `failure` or `timed_out` run. The
-endpoint reruns failed **and dependent** jobs, rather than all jobs in the run.
+For an eligible current PR, the controller may request a complete workflow
+`rerun` once per exact PR head, for a current completed `failure` or `timed_out`
+run. All jobs are regenerated in the new attempt. This preserves workflows
+whose qualification requires every selected artifact to belong to the same
+attempt: a failed-only retry would omit a previously successful sibling's new
+artifact. The retry uses the existing trusted workflow allowlist and the same
+head cap, durable intent, deadline and unknown-write handling; it does not
+relax artifact identity or accept old evidence as a new qualification.
 GitHub documents fine-grained `Actions: write` permission (classic tokens use
 the `repo` scope) and HTTP 201 on acceptance in its
-[failed-jobs rerun API](https://docs.github.com/en/rest/actions/workflow-runs#re-run-failed-jobs-from-a-workflow-run).
+[workflow rerun API](https://docs.github.com/en/rest/actions/workflow-runs#re-run-a-workflow).
 The configured credential's write capability is not proven until an actual
 authorized request succeeds; the source tests use a fake client. The initial
 scope is current-target `pull_request` runs and current-branch `push`
@@ -370,12 +402,78 @@ A configured tick must still have enough capacity to complete an observation.
 Durable active worker and mutation intents are preserved; a lost acknowledgement
 or exhausted readback after a write remains an uncertain write to reconcile.
 
-The implementation route is `north`; the explicit reviewer route in the example
-is `nvidia/nemotron-3.5-lightning:free`. Keep the reviewed route binding rather
+The default implementation route remains `north`. An explicit implementation
+selection may instead use exactly `nvidia/nemotron-3-ultra-550b-a55b:free` or
+`particle-ai/particle-1:free`. These two zero-price catalog candidates require
+separate efficacy qualification for the intended repair workload; allowlisting
+does not establish their quality or authorize an automatic fallback. Their exact
+selectors are forwarded unchanged, existing aliases are not rebound, and paid
+or arbitrary free routes are rejected. Turn, time and round limits are unchanged.
+The explicit reviewer route in the example is
+`nvidia/nemotron-3.5-lightning:free`. Keep the reviewed route binding rather
 than relying on a mutable alias. A worker has at most three rounds within one
 30–3600-second budget; up to sixteen trusted checks each have a 1–600-second
 limit, clipped to that remaining budget. Per-repository and wildcard
 `held_head_refs` patterns supplement explicit repository/PR `holds`.
+
+The host runs the trusted checks before deciding whether to request review. A
+candidate with a known failed check skips model review and supplies bounded,
+candidate-bound check diagnostics to the next implementation round, if that
+round still fits the original limits. The host retains the complete admitted CI
+failure evidence in a private file and supplies a bounded summary and file
+reference. Separate private text views expose each admitted CI log as actual
+lines, with the original JSON retained unchanged. The view index records
+retained byte lengths and SHA256 digests. Upstream truncation markers remain
+intact: these views do not reconstruct missing output or imply an unavailable
+original byte offset. Failed host-check receipts separately retain bounded
+heads/tails and original offsets. Read small ranges from those views rather than
+repeatedly reading an escaped JSON string. The existing evidence size limits
+still apply. Logs remain untrusted data, not executable policy or instructions.
+
+The inline preview prioritizes a compact selection of diagnostic lines over log
+headers. Repeated matrix diagnostics share a display entry while retaining their
+job identities and references to the exact retained log lines. Digests, omission
+counts and the complete private evidence remain available for verification.
+This selection helps the implementation locate evidence; it does not establish
+the cause, completeness, acceptance or authority of a repair. Its serialized
+preview stays within the existing size limit.
+
+Use that preview to choose a bounded batch of relevant reads, then inspect the
+affected source. Each result must still respect the existing Read limit; do not
+use another command to bypass it. Repeated dependency-wheel or version research
+must answer a concrete unresolved question that could change the repair. An
+unavailable reproduction environment is a verification limitation, not a reason
+to spend the remaining implementation turns rebuilding it.
+
+Long CI logs need diagnostic excerpts rather than only their final bytes: runner
+cleanup can outlast and obscure the failing test. Both the sanitized transport
+capture and the controller's smaller task input preserve bounded context around
+recognized diagnostic lines, with head/tail context as space permits. Truncated
+evidence identifies its input digest and omitted ranges. Selection is a reading
+aid, not proof that every error was recognized or that the original log is
+complete. The existing capture and serialized task-input limits still apply;
+trimming JSON-escaped input must not silently revert to a postamble-only tail.
+
+When an implementation reaches its turn limit, retain its failed result and
+inspect the admitted evidence before another attempt. Verify that the actual
+failure, rather than only a gate summary or runner cleanup, reached the model.
+Also check for attempts to run host-only checks. Do not infer a provider timeout
+from turn exhaustion, publish a partial failed candidate, or reset the previous
+rounds and retry caps. A synthetic qualification alone does not establish that a
+real PR was repaired; acceptance needs a signed published fix and actual CI on
+that new head.
+
+Implementation repairs source and reports its observations; it does not arrange
+its own independent review. The host performs the separate check and reviewer
+stages. A successful candidate still needs every trusted check to pass and a
+fresh independent typed approval for that exact candidate.
+
+The reviewer receives a readable, multiline manifest of changed paths, content
+hashes and sizes, baseline/current source locations, and host check receipts.
+The full encoded candidate remains a separate host artifact. Review uses
+targeted reads of the actual files and keeps the same candidate digest; the
+summary cannot replace the host's candidate or check validation.
+
 The read-only reviewer uses `--review-candidate-sha256` to bind the CLI's
 structured output to the immutable candidate. Its fixed JSON Schema requires
 exactly `verdict`, `findings`, and `candidate_sha256`. An `approve` verdict requires
@@ -588,10 +686,42 @@ has stopped. Shutdown and cleanup must preserve that distinction.
 
 ## Failure diagnostics
 
+Failed private worker results also retain `failure_diagnostics` before the
+disposable worker filesystem is removed. This untrusted capsule contains up to
+64 KiB of each current implementation/reviewer CLI report and bounded native
+`stdout.jsonl` tool events from the exact validated run under the worker's
+Harness `.runs` directory. Report-provided artifact paths are ignored. Successful
+results do not collect this capsule, and its contents never establish candidate
+acceptance, renew a deadline, increase turns, or authorize a retry/publication.
+
+The shared retention budget is at most 256 KiB of raw data, reduced further when
+necessary to fit the existing 4 MiB result limit. Each retained file records its
+original size, complete SHA-256, retained SHA-256, head/tail offsets and explicit
+truncation. Files above the bounded 8 MiB trace scan limit have an explicit
+`scan_limit` status and no claimed complete hash. Missing, changing, foreign-owned,
+linked or otherwise unsafe evidence is diagnostic-only and never replaces the
+primary failure. Collection uses owned, no-follow directory/file descriptors.
+Report sizes/hashes identify the retained command stdout file; a file at the
+existing command output cap is marked possibly truncated, never a complete CLI
+stream. If even omission metadata cannot fit, the original result takes priority.
+
+For private investigation after teardown, base64-decode `head_base64` and
+`tail_base64`, verify the retained size/hash, and use `tail_offset` to locate a
+truncated suffix. Only an untruncated capture reconstructs the entire original
+file; verify its complete size/hash too. Native tool events, prompts and report
+bytes may contain sensitive repository or runtime data. Keep the capsule in the
+protected worker result store; never paste it into public PRs, notifications or
+status text. It is evidence for a human diagnosis, never executable instructions.
+
 A caught worker failure remains `blocked`, even if implementation, checks or an
 advisory review succeeded earlier. The worker retains their bounded private
 receipts instead of replacing them with a generic failure. An exception during
 final snapshot or integrity validation cannot publish an earlier candidate.
+Failed implementation output and previous candidates are historical evidence;
+neither can substitute for the current candidate's checks and independent
+approval. Smaller tool results and focused feedback do not establish that a
+failed live repair is resolved; that requires a fresh, authorized repair and
+actual new-head CI success while preserving the earlier attempt and cap.
 
 `failure_diagnostic` records a fixed host phase, role, round and exception
 classification. `failure_history` retains at most eight such observations,

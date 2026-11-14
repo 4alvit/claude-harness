@@ -100,7 +100,12 @@ sidecar startup probe; those still require separate live qualification.
 No Linux image was built in this component task; the build remains unqualified
 until the integration owner supplies verified platform-specific pins and runs it.
 
-Implementation is pinned to `model: "north"`. An explicit `review_model` may be
+Implementation defaults to `model: "north"`. Explicit implementation selections
+may also use exactly `nvidia/nemotron-3-ultra-550b-a55b:free` or
+`particle-ai/particle-1:free`. These zero-price catalog candidates need separate
+repair efficacy qualification; they are not automatic fallbacks and do not rebind
+existing aliases. Arbitrary or paid implementation routes remain disallowed.
+An explicit `review_model` may be
 `"nemotron"` (default, matching the existing code-workflow policy) or `"north"`.
 These are separate fixed routes; the worker does not silently switch reviewers.
 An allowed alias is configuration, not evidence of current availability or JSON
