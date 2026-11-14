@@ -239,12 +239,17 @@ be covered by that repository's `trusted_workflows` policy. This authorizes one
 failed-workflow retry; it does not classify a failure as transient from logs or
 model prose.
 
-For an eligible current PR, the controller may request `rerun-failed-jobs` once
-per exact PR head, for a current completed `failure` or `timed_out` run. The
-endpoint reruns failed **and dependent** jobs, rather than all jobs in the run.
+For an eligible current PR, the controller may request a complete workflow
+`rerun` once per exact PR head, for a current completed `failure` or `timed_out`
+run. All jobs are regenerated in the new attempt. This preserves workflows
+whose qualification requires every selected artifact to belong to the same
+attempt: a failed-only retry would omit a previously successful sibling's new
+artifact. The retry uses the existing trusted workflow allowlist and the same
+head cap, durable intent, deadline and unknown-write handling; it does not
+relax artifact identity or accept old evidence as a new qualification.
 GitHub documents fine-grained `Actions: write` permission (classic tokens use
 the `repo` scope) and HTTP 201 on acceptance in its
-[failed-jobs rerun API](https://docs.github.com/en/rest/actions/workflow-runs#re-run-failed-jobs-from-a-workflow-run).
+[workflow rerun API](https://docs.github.com/en/rest/actions/workflow-runs#re-run-a-workflow).
 The configured credential's write capability is not proven until an actual
 authorized request succeeds; the source tests use a fake client. The initial
 scope is current-target `pull_request` runs and current-branch `push`

@@ -755,8 +755,9 @@ class GitHubRepair:
         _integer(attempt, 1, 1000, "attempt")
         run = self.client.request(f"repos/{repository}/actions/runs/{run_id}")
         _need(run.get("id") == run_id and run.get("run_attempt") == attempt and run.get("head_sha") == expected_head and run.get("status") == "completed" and run.get("conclusion") in FAILED, "Rerun identity/state changed")
+        # Successful sibling jobs must regenerate evidence bound to this attempt.
         try:
-            self.client.request(f"repos/{repository}/actions/runs/{run_id}/rerun-failed-jobs", method="POST", body={"enable_debug_logging": False})
+            self.client.request(f"repos/{repository}/actions/runs/{run_id}/rerun", method="POST", body={"enable_debug_logging": False})
         except GitHubError as error:
             raise UncertainWrite("Rerun outcome uncertain; do not repeat") from error
         return {"status": "requested", "run_id": run_id, "prior_attempt": attempt, "head_sha": expected_head}
@@ -864,9 +865,11 @@ class GitHubRepair:
         run = self._retry_current(authority)
         _need(type(run.get("run_attempt")) is int and run["run_attempt"] == authority["prior_attempt"] and run.get("status") == "completed"
               and run.get("conclusion") in RERUN_FAILED and time.time() < intent["deadline_at"], "Retry attempt or deadline changed")
-        # REST supplies no atomic PR-head/target/attempt CAS. Never replay this POST.
+        # Rerun the whole workflow: a failed-only retry leaves successful siblings'
+        # artifacts bound to the old attempt. REST has no atomic source/attempt CAS;
+        # never replay this POST, including when its response is uncertain.
         try:
-            self.client.request(f"repos/{authority['repository']}/actions/runs/{authority['run_id']}/rerun-failed-jobs",
+            self.client.request(f"repos/{authority['repository']}/actions/runs/{authority['run_id']}/rerun",
                                 method="POST", body={"enable_debug_logging": False})
         except Exception as error:
             raise UncertainWrite("Failed-workflow retry outcome uncertain; read-only reconciliation required") from error
