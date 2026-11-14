@@ -239,12 +239,17 @@ be covered by that repository's `trusted_workflows` policy. This authorizes one
 failed-workflow retry; it does not classify a failure as transient from logs or
 model prose.
 
-For an eligible current PR, the controller may request `rerun-failed-jobs` once
-per exact PR head, for a current completed `failure` or `timed_out` run. The
-endpoint reruns failed **and dependent** jobs, rather than all jobs in the run.
+For an eligible current PR, the controller may request a complete workflow
+`rerun` once per exact PR head, for a current completed `failure` or `timed_out`
+run. All jobs are regenerated in the new attempt. This preserves workflows
+whose qualification requires every selected artifact to belong to the same
+attempt: a failed-only retry would omit a previously successful sibling's new
+artifact. The retry uses the existing trusted workflow allowlist and the same
+head cap, durable intent, deadline and unknown-write handling; it does not
+relax artifact identity or accept old evidence as a new qualification.
 GitHub documents fine-grained `Actions: write` permission (classic tokens use
 the `repo` scope) and HTTP 201 on acceptance in its
-[failed-jobs rerun API](https://docs.github.com/en/rest/actions/workflow-runs#re-run-failed-jobs-from-a-workflow-run).
+[workflow rerun API](https://docs.github.com/en/rest/actions/workflow-runs#re-run-a-workflow).
 The configured credential's write capability is not proven until an actual
 authorized request succeeds; the source tests use a fake client. The initial
 scope is current-target `pull_request` runs and current-branch `push`
@@ -384,10 +389,19 @@ candidate with a known failed check skips model review and supplies bounded,
 candidate-bound check diagnostics to the next implementation round, if that
 round still fits the original limits. The host retains the complete admitted CI
 failure evidence in a private file and supplies a bounded summary and file
-reference; the existing evidence size limits still apply. Logs remain untrusted
-data, not executable policy or instructions. A successful candidate still needs
-every trusted check to pass and a fresh independent typed approval for that exact
-candidate.
+reference. Separate private text views expose each admitted CI log as actual
+lines, with the original JSON retained unchanged. The view index records
+retained byte lengths and SHA256 digests. Upstream truncation markers remain
+intact: these views do not reconstruct missing output or imply an unavailable
+original byte offset. Failed host-check receipts separately retain bounded
+heads/tails and original offsets. Read small ranges from those views rather than
+repeatedly reading an escaped JSON string. The existing evidence size limits
+still apply. Logs remain untrusted data, not executable policy or instructions.
+
+Implementation repairs source and reports its observations; it does not arrange
+its own independent review. The host performs the separate check and reviewer
+stages. A successful candidate still needs every trusted check to pass and a
+fresh independent typed approval for that exact candidate.
 
 The reviewer receives a readable, multiline manifest of changed paths, content
 hashes and sizes, baseline/current source locations, and host check receipts.
