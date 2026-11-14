@@ -560,7 +560,7 @@ test('observed quiet time updates without inventing progress or losing keyboard 
   assert.equal(await page.locator('#attention-count').textContent(), '0');
   await card.focus();
   job.observation.elapsed_seconds = 95; job.observation.quiet_seconds = 95;
-  await page.waitForFunction(() => document.querySelector('#job-list').textContent.includes('1m elapsed'));
+  await page.waitForFunction(() => document.querySelector('#job-list .job-card .job-observation-timing')?.textContent?.startsWith('1m elapsed · '));
   assert.equal(await card.evaluate((node) => node === document.activeElement), true);
   await card.press('Enter'); await page.waitForSelector('#job-detail-dialog[open]');
   assert.match(await page.locator('#job-detail-observation').textContent(), /No output observed for 1m/);
