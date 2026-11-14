@@ -377,8 +377,15 @@ A configured tick must still have enough capacity to complete an observation.
 Durable active worker and mutation intents are preserved; a lost acknowledgement
 or exhausted readback after a write remains an uncertain write to reconcile.
 
-The implementation route is `north`; the explicit reviewer route in the example
-is `nvidia/nemotron-3.5-lightning:free`. Keep the reviewed route binding rather
+The default implementation route remains `north`. An explicit implementation
+selection may instead use exactly `nvidia/nemotron-3-ultra-550b-a55b:free` or
+`particle-ai/particle-1:free`. These two zero-price catalog candidates require
+separate efficacy qualification for the intended repair workload; allowlisting
+does not establish their quality or authorize an automatic fallback. Their exact
+selectors are forwarded unchanged, existing aliases are not rebound, and paid
+or arbitrary free routes are rejected. Turn, time and round limits are unchanged.
+The explicit reviewer route in the example is
+`nvidia/nemotron-3.5-lightning:free`. Keep the reviewed route binding rather
 than relying on a mutable alias. A worker has at most three rounds within one
 30–3600-second budget; up to sixteen trusted checks each have a 1–600-second
 limit, clipped to that remaining budget. Per-repository and wildcard
@@ -620,6 +627,33 @@ zero pauses the controller but does not itself prove an already-running worker
 has stopped. Shutdown and cleanup must preserve that distinction.
 
 ## Failure diagnostics
+
+Failed private worker results also retain `failure_diagnostics` before the
+disposable worker filesystem is removed. This untrusted capsule contains up to
+64 KiB of each current implementation/reviewer CLI report and bounded native
+`stdout.jsonl` tool events from the exact validated run under the worker's
+Harness `.runs` directory. Report-provided artifact paths are ignored. Successful
+results do not collect this capsule, and its contents never establish candidate
+acceptance, renew a deadline, increase turns, or authorize a retry/publication.
+
+The shared retention budget is at most 256 KiB of raw data, reduced further when
+necessary to fit the existing 4 MiB result limit. Each retained file records its
+original size, complete SHA-256, retained SHA-256, head/tail offsets and explicit
+truncation. Files above the bounded 8 MiB trace scan limit have an explicit
+`scan_limit` status and no claimed complete hash. Missing, changing, foreign-owned,
+linked or otherwise unsafe evidence is diagnostic-only and never replaces the
+primary failure. Collection uses owned, no-follow directory/file descriptors.
+Report sizes/hashes identify the retained command stdout file; a file at the
+existing command output cap is marked possibly truncated, never a complete CLI
+stream. If even omission metadata cannot fit, the original result takes priority.
+
+For private investigation after teardown, base64-decode `head_base64` and
+`tail_base64`, verify the retained size/hash, and use `tail_offset` to locate a
+truncated suffix. Only an untruncated capture reconstructs the entire original
+file; verify its complete size/hash too. Native tool events, prompts and report
+bytes may contain sensitive repository or runtime data. Keep the capsule in the
+protected worker result store; never paste it into public PRs, notifications or
+status text. It is evidence for a human diagnosis, never executable instructions.
 
 A caught worker failure remains `blocked`, even if implementation, checks or an
 advisory review succeeded earlier. The worker retains their bounded private

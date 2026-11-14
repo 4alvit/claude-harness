@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -105,6 +107,132 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(receipt['sha256'],hashlib.sha256(payload).hexdigest())
 
     @staticmethod
+    def diagnostic_bytes(record):
+        data = base64.b64decode(record['head_base64']) + base64.b64decode(record['tail_base64'])
+        assert len(data) == record['retained_bytes']
+        assert hashlib.sha256(data).hexdigest() == record['retained_sha256']
+        return data
+
+    def test_failed_cli_full_report_and_native_forty_turn_trace_survive_teardown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp).resolve();source=directory/'source';source.mkdir();(source/'code').write_text('old')
+            harness=directory/'harness';run=harness/'.runs'/'20261114T000000Z-1234abcd';run.mkdir(parents=True)
+            trace=b''.join((json.dumps({'type':'assistant','turn':n,'tool_use':{'name':'Read','input':{'offset':n}},
+                                      'private_context':'native-turn-'+str(n)})+'\n').encode() for n in range(1,41))
+            (run/'stdout.jsonl').write_bytes(trace)
+            report=json.dumps({'run_id':run.name,'status':'failed','diagnostic':{'code':'max_turns_exceeded'},
+                               'artifacts':'/untrusted/ignored','padding':'x'*49000}).encode()
+            def executor(argv,cwd,env,deadline,receipts,name):
+                (receipts/(name+'.stdout')).write_bytes(report)
+                record=dict(argv=argv,exit_code=1,reason='exited',receipts={})
+                worker._command_logs(record,receipts,name)
+                return record
+            with patch.object(worker.subprocess,'Popen',side_effect=AssertionError('model/process forbidden')):
+                result=worker.run(self.job(source),harness_root=harness,executor=executor)
+            shutil.rmtree(run)
+            shutil.rmtree(Path(result['implementation']['receipts']['stdout']['path']).parent)
+            capsule=result['failure_diagnostics'];evidence=capsule['roles']['implementation']
+            self.assertEqual(self.diagnostic_bytes(evidence['report']),report)
+            recovered=self.diagnostic_bytes(evidence['trace'])
+            self.assertEqual(recovered,trace);self.assertEqual([json.loads(line)['turn'] for line in recovered.splitlines()],list(range(1,41)))
+            for name,data in [('report',report),('trace',trace)]:
+                self.assertFalse(evidence[name]['truncated']);self.assertEqual(evidence[name]['original_bytes'],len(data))
+                self.assertEqual(evidence[name]['sha256'],hashlib.sha256(data).hexdigest())
+            self.assertTrue(capsule['private']);self.assertTrue(capsule['untrusted']);self.assertFalse(capsule['acceptance_evidence'])
+            self.assertEqual(result['diagnostic'],'implementation_failed');self.assertFalse(result['candidate_current'])
+            self.assertFalse(result['independently_accepted']);self.assertEqual(result['checks'],[])
+            self.assertEqual(result['file_changes'],{'additions':[],'deletions':[]})
+            import github_pr_repair
+            with self.assertRaisesRegex(ValueError,'did not complete'):github_pr_repair.validate_result(self.job(source),result)
+
+    def test_failure_trace_size_bounds_full_hash_and_unsafe_sources_are_explicit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();path=root/'stdout.jsonl';data=b'A'*10000+b'MIDDLE'+b'Z'*10000;path.write_bytes(data)
+            record,_=worker.diagnostic_file(root,['stdout.jsonl'],1000,30000)
+            self.assertTrue(record['truncated']);self.assertEqual(record['sha256'],hashlib.sha256(data).hexdigest())
+            self.assertEqual(record['original_bytes'],len(data));self.assertEqual(self.diagnostic_bytes(record),data[:500]+data[-500:])
+            self.assertEqual(record['tail_offset'],len(data)-500)
+            oversize,_=worker.diagnostic_file(root,['stdout.jsonl'],1000,10000)
+            self.assertEqual(oversize,dict(status='scan_limit',original_bytes=len(data),sha256=None,retained_bytes=0,truncated=True))
+            for kind in ('missing','symlink','hardlink','directory','fifo','parent-symlink','foreign-owner','changed'):
+                with self.subTest(kind=kind):
+                    target=root/('unsafe-'+kind)
+                    parts=[target.name]
+                    if kind=='symlink':target.symlink_to(path)
+                    elif kind=='hardlink':os.link(path,target)
+                    elif kind=='directory':target.mkdir()
+                    elif kind=='fifo':os.mkfifo(target)
+                    elif kind=='parent-symlink':target.symlink_to(root,target_is_directory=True);parts=[target.name,'stdout.jsonl']
+                    elif kind in ('foreign-owner','changed'):target.write_bytes(b'private')
+                    original=worker.os.fstat;calls=0
+                    def fstat(fd):
+                        nonlocal calls
+                        value=original(fd)
+                        if not stat.S_ISREG(value.st_mode):return value
+                        fields=list(value)
+                        if kind=='foreign-owner':fields[4]=os.getuid()+1;return os.stat_result(fields)
+                        if kind=='changed':
+                            calls+=1
+                            if calls==2:fields[6]+=1;return os.stat_result(fields)
+                        return value
+                    with patch.object(worker.os,'fstat',side_effect=fstat),self.assertRaises((OSError,ValueError)):
+                        worker.diagnostic_file(root,parts,1000,30000)
+                    if kind=='hardlink':target.unlink()
+
+    def test_failure_capsule_budget_and_missing_or_untrusted_run_paths_do_not_replace_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();harness=root/'harness';harness.mkdir();receipts=root/'receipts';receipts.mkdir()
+            run_id='20261114T000000Z-1234abcd';run=harness/'.runs'/run_id;run.mkdir(parents=True)
+            trace=b'T'*(worker.FAILURE_DIAGNOSTIC_RAW*2);(run/'stdout.jsonl').write_bytes(trace)
+            for label,metadata in [('bounded',{'run_id':run_id}),('missing',{'run_id':'20261114T000000Z-00000000'}),
+                                   ('traversal',{'run_id':'../../foreign'}),('foreign-artifacts',{'run_id':run_id,'artifacts':str(root)}),
+                                   ('huge-report',{'run_id':run_id,'padding':'x'*(worker.FAILURE_REPORT_BYTES+1)})]:
+                with self.subTest(label=label):
+                    raw=json.dumps(metadata).encode();path=receipts/'round-1-implement.stdout';path.write_bytes(raw)
+                    record={'receipts':{}};worker._command_logs(record,receipts,'round-1-implement')
+                    result={'status':'blocked','diagnostic':'implementation_failed','candidate_current':False,'implementation':record,
+                            'padding':'x'*(4*1024*1024-100000)}
+                    worker.retain_failure_diagnostics(result,harness,receipts)
+                    capsule=result['failure_diagnostics'];evidence=capsule['roles']['implementation']
+                    self.assertLessEqual(capsule['retained_bytes'],worker.FAILURE_DIAGNOSTIC_RAW)
+                    self.assertLess(len(json.dumps(result,sort_keys=True).encode()),4*1024*1024)
+                    self.assertEqual(result['diagnostic'],'implementation_failed');self.assertFalse(result['candidate_current'])
+                    if label=='missing':self.assertEqual(evidence['trace']['status'],'missing')
+                    elif label=='traversal':self.assertEqual(evidence['trace']['status'],'unsafe')
+                    elif label=='huge-report':self.assertEqual(evidence['trace']['status'],'report_truncated')
+                    else:self.assertEqual(evidence['trace']['sha256'],hashlib.sha256(trace).hexdigest())
+
+    def test_successful_result_has_no_failure_capsule_or_trace_reads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();(root/'code').write_text('old')
+            with patch.object(worker,'diagnostic_file',side_effect=AssertionError('success must not collect diagnostics')):
+                result=worker.run(self.job(root),executor=self.fake_executor(root))
+            self.assertEqual(result['status'],'completed');self.assertNotIn('failure_diagnostics',result)
+            import github_pr_repair
+            self.assertEqual(github_pr_repair.validate_result(self.job(root),result),result['file_changes'])
+
+    def test_failure_capsule_prioritizes_failed_review_and_never_overflows_primary_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();receipts=root/'receipts';receipts.mkdir();harness=root/'harness'
+            result={'status':'blocked','diagnostic':'model_review_unverified','implementation':{'receipts':{}},
+                    'review_receipt':{'receipts':{}}}
+            for role,suffix,run_id in [('implementation','implement','20261114T000000Z-00000000'),
+                                       ('review_receipt','review','20261114T000000Z-11111111')]:
+                run=harness/'.runs'/run_id;run.mkdir(parents=True);(run/'stdout.jsonl').write_bytes(b'tool trace\n'*50000)
+                path=receipts/('round-1-'+suffix+'.stdout');path.write_text(json.dumps({'run_id':run_id}))
+                worker._command_logs(result[role],receipts,'round-1-'+suffix)
+            worker.retain_failure_diagnostics(result,harness,receipts)
+            capsule=result.pop('failure_diagnostics')
+            self.assertEqual(list(capsule['roles'])[0],'review')
+            self.assertGreater(capsule['roles']['review']['trace']['retained_bytes'],200000)
+            self.assertLessEqual(capsule['retained_bytes'],worker.FAILURE_DIAGNOSTIC_RAW)
+            result['padding']='x'*(4*1024*1024-len(json.dumps(result,sort_keys=True).encode())-30)
+            before={key:result[key] for key in ('status','diagnostic')}
+            worker.retain_failure_diagnostics(result,harness,receipts)
+            self.assertLessEqual(len(json.dumps(result,sort_keys=True).encode())+1,4*1024*1024)
+            self.assertEqual({key:result[key] for key in before},before)
+
+    @staticmethod
     def context_failure_metadata(directory):
         import datetime as dt
         import context_budget
@@ -193,6 +321,27 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(calls,[('round-1-implement','north'),('round-1-review',selected or 'nemotron')])
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError): worker.validate(dict(self.job(Path(tmp)),review_model='unqualified'))
+
+    def test_explicit_free_implementation_routes_are_forwarded_without_rebinding_defaults(self):
+        for selected in ('north','nvidia/nemotron-3-ultra-550b-a55b:free','particle-ai/particle-1:free'):
+            with self.subTest(selected=selected),tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp).resolve();(root/'code').write_text('old');job=self.job(root);job['model']=selected
+                calls=[];delegate=self.fake_executor(root)
+                def executor(argv,*args):
+                    if '--model' in argv:
+                        calls.append((args[-1],argv[argv.index('--model')+1],
+                                      argv[argv.index('--max-turns')+1],argv[argv.index('--max-output-tokens')+1]))
+                    return delegate(argv,*args)
+                result=worker.run(job,executor=executor)
+                self.assertEqual(result['status'],'completed')
+                self.assertEqual(calls,[('round-1-implement',selected,'40','8192'),
+                                        ('round-1-review','nemotron','20','8192')])
+        with tempfile.TemporaryDirectory() as tmp:
+            for model in ('nvidia/nemotron-3-ultra-550b-a55b','particle-ai/particle-1',
+                          'nvidia/nemotron-3-ultra-550b-a55b:paid','other/model:free',
+                          'nemotron','particle','particle-ai/particle-1:free ',None,True,{},[]):
+                with self.subTest(model=model),self.assertRaises(ValueError):
+                    worker.validate(dict(self.job(Path(tmp)),model=model))
 
     def test_exact_input_rejects_unknown_and_invalid_budgets(self):
         with tempfile.TemporaryDirectory() as tmp:
