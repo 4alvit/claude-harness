@@ -15,12 +15,72 @@ import test_github_pr_repair as fixtures
 REPO, HEAD, TARGET = fixtures.REPO, fixtures.HEAD, fixtures.TARGET
 WORKFLOW = '.github/workflows/ci.yml'
 RUN = f'repos/{REPO}/actions/runs/100'
-POST = RUN + '/rerun-failed-jobs'
+POST = RUN + '/rerun'
 
 
 def policy(**extra):
     extra.setdefault('failed_workflow_reruns', {REPO: [WORKFLOW]})
     return fixtures.config(**extra)
+
+
+class AttemptBoundWorkflow:
+    """Provider fixture with one successful leaf, one failed leaf and a verdict.
+
+    Like the vendored browser release verifier, the verdict requires the exact
+    selected artifact set, source SHA, run ID and current attempt. A failed-only
+    retry does not execute a previously successful sibling or replace its artifact.
+    """
+    targets = ('sibling-a', 'sibling-b')
+
+    def __init__(self, client):
+        self.client = client
+        self.attempt = 1
+        self.jobs = {'sibling-a': 'success', 'sibling-b': 'failure'}
+        self.artifacts = {'sibling-a': (HEAD, 100, 1)}
+        self.executed = []
+        client.responses[RUN + '/rerun'] = self.rerun
+        client.responses[RUN + '/rerun-failed-jobs'] = self.rerun
+        self.publish_snapshot()
+
+    def verify_evidence(self):
+        expected = {target: (HEAD, 100, self.attempt) for target in self.targets}
+        if self.artifacts != expected or any(self.jobs[target] != 'success' for target in self.targets):
+            raise ValueError('Missing exact current-attempt sibling evidence')
+
+    def publish_snapshot(self):
+        try:
+            self.verify_evidence()
+            verdict = 'success'
+        except ValueError:
+            verdict = 'failure'
+        run = self.client.responses[RUN]
+        run.update(run_attempt=self.attempt, status='completed', conclusion=verdict)
+        self.client.page_responses[f'repos/{REPO}/actions/runs?event=pull_request&head_sha={HEAD}'] = [copy.deepcopy(run)]
+        checks = []
+        for index, (name, conclusion) in enumerate([('unit', verdict), *self.jobs.items()]):
+            job_id, check_id = 200 + index, 9 + index
+            url = f'https://github.com/{REPO}/actions/runs/100/job/{job_id}'
+            self.client.responses[f'repos/{REPO}/actions/jobs/{job_id}'] = {
+                'id': job_id, 'run_id': 100, 'run_attempt': self.attempt, 'head_sha': HEAD,
+                'status': 'completed', 'conclusion': conclusion, 'name': name, 'html_url': url,
+                'check_run_url': f'https://api.github.com/repos/{REPO}/check-runs/{check_id}'}
+            checks.append(fixtures.check(conclusion, id=check_id, name=name, details_url=url))
+        self.client.page_responses[f'repos/{REPO}/commits/{HEAD}/check-runs?filter=latest'] = checks
+
+    def rerun(self, endpoint, method, body):
+        assert method == 'POST' and body == {'enable_debug_logging': False}
+        if endpoint == RUN + '/rerun':
+            selected = list(self.targets)
+        else:
+            assert endpoint == RUN + '/rerun-failed-jobs'
+            selected = [target for target in self.targets if self.jobs[target] != 'success']
+        self.attempt += 1
+        self.executed.append(selected)
+        for target in selected:
+            self.jobs[target] = 'success'
+            self.artifacts[target] = (HEAD, 100, self.attempt)
+        self.publish_snapshot()
+        return {}
 
 
 class FailedWorkflowRetry(unittest.TestCase):
@@ -73,7 +133,7 @@ class FailedWorkflowRetry(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(repair.MaintenanceError):
                 policy(failed_workflow_reruns=value)
 
-    def test_cap_episode_and_journal_exist_before_single_failed_jobs_post(self):
+    def test_cap_episode_and_journal_exist_before_single_workflow_post(self):
         def post(*args):
             self.assertEqual(self.store.get(REPO, 1)['status'], 'rerun_intent')
             self.assertEqual(self.store.get(REPO, 1)['rerun'], self.intent())
@@ -90,6 +150,66 @@ class FailedWorkflowRetry(unittest.TestCase):
         self.assertFalse(self.dispatch.tasks)
         self.tick(1120)
         self.assertEqual(len(self.posts()), 1)
+
+    def test_full_workflow_retry_regenerates_successful_sibling_evidence_once(self):
+        workflow = AttemptBoundWorkflow(self.client)
+        self.assertEqual(self.api.observe(REPO, 1)['ci_state'], 'failed')
+        self.assertEqual(self.tick()['actions'][0]['kind'], 'failed_workflow_retry_requested')
+        original = copy.deepcopy(self.intent())
+        workflow.verify_evidence()
+        self.assertEqual(workflow.executed, [['sibling-a', 'sibling-b']])
+        self.assertEqual(workflow.artifacts, {target: (HEAD, 100, 2) for target in workflow.targets})
+        self.tick(1120)
+        self.tick(1240)
+        self.tick(1360)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'green')
+        self.assertEqual(self.store.get(REPO, 1)['round'], 0)
+        self.assertEqual(self.intent(), original)
+        self.assertEqual(len(self.posts()), 1)
+        self.assertFalse(self.dispatch.tasks)
+
+    def test_failed_only_counterexample_cannot_reuse_old_sibling_artifact(self):
+        workflow = AttemptBoundWorkflow(self.client)
+        request = self.client.request
+        def failed_only(endpoint, method='GET', body=None):
+            if method == 'POST' and endpoint == POST:
+                endpoint = RUN + '/rerun-failed-jobs'
+            return request(endpoint, method, body)
+        with patch.object(self.client, 'request', side_effect=failed_only):
+            self.tick()
+        self.assertEqual(workflow.executed, [['sibling-b']])
+        self.assertEqual(workflow.artifacts['sibling-a'], (HEAD, 100, 1))
+        with self.assertRaisesRegex(ValueError, 'current-attempt'):
+            workflow.verify_evidence()
+        self.assertEqual(self.api.observe(REPO, 1)['ci_state'], 'failed')
+        self.tick(1120)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'waiting_ci')
+        self.assertEqual(len(self.posts()), 1)
+        self.assertFalse(self.dispatch.tasks)
+
+    def test_legacy_failed_only_lost_ack_cap_reopens_readonly_after_upgrade(self):
+        workflow = AttemptBoundWorkflow(self.client)
+        request = self.client.request
+        def legacy_lost_ack(endpoint, method='GET', body=None):
+            if method == 'POST' and endpoint == POST:
+                request(RUN + '/rerun-failed-jobs', method, body)
+                raise repair.GitHubError('legacy response lost')
+            return request(endpoint, method, body)
+        with patch.object(self.client, 'request', side_effect=legacy_lost_ack):
+            self.tick()
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'rerun_uncertain')
+        original = copy.deepcopy(self.intent())
+        self.store.close()
+        self.store = repair.RepairStore(self.path)
+        self.tick(1120)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'waiting_ci')
+        self.assertEqual(self.intent(), original)
+        self.assertEqual(original['deadline_at'], 4600)
+        self.assertEqual(workflow.attempt, 2)
+        self.assertEqual(len(self.posts()), 1)
+        self.assertEqual(self.posts()[0][0], RUN + '/rerun-failed-jobs')
+        with self.assertRaisesRegex(ValueError, 'current-attempt'):
+            workflow.verify_evidence()
 
     def test_final_actor_failure_consumes_cap_without_post(self):
         self.client.responses['user'] = {'login': 'other'}
@@ -834,7 +954,7 @@ class FailedWorkflowRetry(unittest.TestCase):
 
 
 LABELS = f'repos/{REPO}/issues/1/labels'
-RERUN = f'repos/{REPO}/actions/runs/100/rerun-failed-jobs'
+RERUN = f'repos/{REPO}/actions/runs/100/rerun'
 CLAIM = {'author_login': 'renovate[bot]', 'head_ref_prefix': 'fix/', 'label': 'stop-updating'}
 
 def claim_policy(**extra):

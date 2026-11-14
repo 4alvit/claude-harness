@@ -595,10 +595,12 @@ class PublicationTests(unittest.TestCase):
         self.assertTrue(all(c[1]=='GET' for c in self.client.calls))
 
     def test_rerun_bound_to_failure_attempt_and_head(self):
-        endpoint=f'repos/{REPO}/actions/runs/100/rerun-failed-jobs'
+        endpoint=f'repos/{REPO}/actions/runs/100/rerun'
         self.client.responses[endpoint]={}
-        self.api.rerun(REPO,100,1,HEAD)
-        self.assertEqual(sum(c[1]=='POST' for c in self.client.calls),1)
+        self.assertEqual(self.api.rerun(REPO,100,1,HEAD),
+                         {'status':'requested','run_id':100,'prior_attempt':1,'head_sha':HEAD})
+        self.assertEqual([c for c in self.client.calls if c[1]=='POST'],
+                         [(endpoint,'POST',{'enable_debug_logging':False})])
         with self.assertRaises(repair.RepairError):self.api.rerun(REPO,100,2,HEAD)
         self.client.responses[endpoint]=GitHubError('lost response')
         with self.assertRaises(repair.UncertainWrite):self.api.rerun(REPO,100,1,HEAD)
@@ -652,6 +654,20 @@ class ReconcileTests(unittest.TestCase):
         self.store=repair.RepairStore(self.path);self.addCleanup(self.store.close)
         self.api=StubRepair();self.dispatch=Dispatch()
     def tick(self,now=1000):return repair.reconcile(self.api,self.store,self.dispatch,self.api.config,now)
+
+    def test_dispatched_task_assigns_implementation_only_and_preserves_host_checks(self):
+        self.assertEqual(self.tick()['actions'][0]['kind'], 'dispatched')
+        task = self.dispatch.tasks[0]
+        self.assertIn('Your role is implementation only.', task['task'])
+        self.assertIn('The host will run every trusted check on the frozen candidate', task['task'])
+        self.assertIn('obtain an independent review, and handle publication', task['task'])
+        self.assertIn('Do not launch or delegate a review yourself.', task['task'])
+        self.assertNotIn('and obtain an independent review of the exact candidate', task['task'])
+        self.assertEqual(task['checks'], self.api.config['checks']['*'])
+        self.assertEqual(task['base_sha'], HEAD)
+        self.assertEqual(task['target_sha'], TARGET)
+        self.assertEqual(self.store.get(REPO, 1)['round'], 1)
+        self.assertEqual(self.api.published, [])
 
     def test_durable_dispatch_then_publication_and_retirement(self):
         self.assertEqual(self.tick()['actions'][0]['kind'],'dispatched')
