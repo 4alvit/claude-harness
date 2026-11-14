@@ -19,6 +19,9 @@ import workflow_checks
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 2 * 1024 * 1024
 MAX_LOG = 256 * 1024
+FAILURE_DIAGNOSTIC_RAW = 256 * 1024
+FAILURE_REPORT_BYTES = 64 * 1024
+FAILURE_TRACE_SCAN = 8 * 1024 * 1024
 SHA = re.compile(r'[0-9a-f]{40}\Z')
 
 
@@ -40,7 +43,8 @@ def validate(job):
         raise ValueError('Invalid repository')
     if type(job['pull_request']) is not int or job['pull_request'] < 1 or not isinstance(job['head_ref'], str) or not job['head_ref']:
         raise ValueError('Invalid PR identity')
-    if type(job['max_rounds']) is not int or not 1 <= job['max_rounds'] <= 3 or job['model'] != 'north':
+    if type(job['max_rounds']) is not int or not 1 <= job['max_rounds'] <= 3 or job['model'] not in (
+            'north', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'particle-ai/particle-1:free'):
         raise ValueError('Invalid worker budget or route')
     if job.get('review_model', 'nemotron') not in ('north', 'nemotron', 'nvidia/nemotron-3.5-lightning:free'):
         raise ValueError('Invalid explicit review route')
@@ -228,6 +232,128 @@ def exception_kind(error):
         if isinstance(error, classes):
             return kind
     return 'unknown'
+
+
+def diagnostic_file(root, parts, retained_limit, scan_limit):
+    """Copy untrusted bytes through owned no-follow descriptors, never execute them."""
+    root = Path(root)
+    if not root.is_absolute() or root.resolve() != root:
+        raise ValueError('Noncanonical diagnostic root')
+    if not parts or any(not isinstance(part, str) or not re.fullmatch(r'[A-Za-z0-9_.-]+', part)
+                        or part in ('.', '..') for part in parts):
+        raise ValueError('Invalid diagnostic component')
+    descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for part in parts[:-1]:
+            info = os.fstat(descriptor)
+            if info.st_uid != os.getuid():
+                raise ValueError('Foreign diagnostic directory')
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        if os.fstat(descriptor).st_uid != os.getuid():
+            raise ValueError('Foreign diagnostic directory')
+        fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptor)
+        with os.fdopen(fd, 'rb') as stream:
+            before = os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode) or before.st_uid != os.getuid() or before.st_nlink != 1:
+                raise ValueError('Unsafe diagnostic file')
+            if before.st_size > scan_limit:
+                return {'status': 'scan_limit', 'original_bytes': before.st_size,
+                        'sha256': None, 'retained_bytes': 0, 'truncated': True}, b''
+            head_limit = (retained_limit + 1) // 2
+            tail_limit = retained_limit // 2
+            head, tail, size = b'', b'', 0
+            hasher = hashlib.sha256()
+            while True:
+                chunk = stream.read(min(65536, scan_limit + 1 - size))
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > scan_limit:
+                    raise ValueError('Diagnostic grew beyond scan bound')
+                hasher.update(chunk)
+                head += chunk[:max(0, head_limit - len(head))]
+                if tail_limit:
+                    tail = (tail + chunk)[-tail_limit:]
+            after = os.fstat(stream.fileno())
+            identity = lambda info: (info.st_dev, info.st_ino, info.st_uid, info.st_nlink,
+                                     info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            if identity(before) != identity(after) or size != before.st_size:
+                raise ValueError('Diagnostic changed during capture')
+            # Avoid overlapping head/tail bytes for a complete small file.
+            tail = tail[-max(0, size - len(head)):] if size > len(head) else b''
+            retained = head + tail
+            record = {'status': 'retained', 'original_bytes': size, 'sha256': hasher.hexdigest(),
+                      'retained_bytes': len(retained), 'retained_sha256': hashlib.sha256(retained).hexdigest(),
+                      'truncated': len(retained) != size, 'head_base64': base64.b64encode(head).decode(),
+                      'head_bytes': len(head), 'tail_base64': base64.b64encode(tail).decode(),
+                      'tail_bytes': len(tail), 'tail_offset': size - len(tail)}
+            return record, retained
+    finally:
+        os.close(descriptor)
+
+
+def retain_failure_diagnostics(result, harness_root, receipt_dir):
+    """Failure-only private evidence, with one raw-byte budget for both roles."""
+    if result.get('status') == 'completed' or receipt_dir is None:
+        return
+    # Base64 grows by 4/3; reserve metadata space within the existing wire cap.
+    available = 4 * 1024 * 1024 - len(json.dumps(result, sort_keys=True).encode()) - 16384
+    budget = min(FAILURE_DIAGNOSTIC_RAW, max(0, available * 3 // 4))
+    capsule = {'schema_version': 1, 'private': True, 'untrusted': True,
+               'acceptance_evidence': False, 'raw_byte_limit': FAILURE_DIAGNOSTIC_RAW,
+               'retained_bytes': 0, 'roles': {}}
+    roles = [('implementation', 'implementation', 'implement'), ('review', 'review_receipt', 'review')]
+    primary_role = result.get('failure_diagnostic', {}).get('role')
+    if primary_role not in ('implementation', 'review'):
+        primary_role = 'review' if isinstance(result.get('review_receipt'), dict) else 'implementation'
+    roles.sort(key=lambda row: row[0] != primary_role)
+    for role, key, suffix in roles:
+        receipt = result.get(key)
+        if not isinstance(receipt, dict):
+            continue
+        evidence = capsule['roles'][role] = {}
+        try:
+            reference = receipt['receipts']['stdout']
+            path = Path(reference['path'])
+            if path.parent != receipt_dir or not re.fullmatch(r'round-[1-3]-' + suffix + r'\.stdout', path.name):
+                raise ValueError('Foreign diagnostic report')
+            report, raw = diagnostic_file(receipt_dir, [path.name], min(FAILURE_REPORT_BYTES, budget), MAX_LOG)
+            if report['sha256'] != reference['sha256'] or report['original_bytes'] != reference['bytes']:
+                raise ValueError('Diagnostic report identity differs')
+            report['original_bytes_scope'] = 'retained_command_stdout_file'
+            report['command_output_may_be_truncated'] = report['original_bytes'] >= MAX_LOG
+            evidence['report'] = report
+            budget -= report['retained_bytes']
+            capsule['retained_bytes'] += report['retained_bytes']
+            if report['truncated']:
+                evidence['trace'] = {'status': 'report_truncated', 'retained_bytes': 0}
+                continue
+            metadata = strict_review_json(raw)
+            run_id = metadata.get('run_id') if isinstance(metadata, dict) else None
+            if not isinstance(run_id, str) or not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}', run_id):
+                raise ValueError('Invalid diagnostic run identity')
+            evidence['run_id'] = run_id
+            # Ignore report paths/artifact fields: only this fixed native trace is eligible.
+            trace, _ = diagnostic_file(harness_root, ['.runs', run_id, 'stdout.jsonl'], budget, FAILURE_TRACE_SCAN)
+            evidence['trace'] = trace
+            budget -= trace['retained_bytes']
+            capsule['retained_bytes'] += trace['retained_bytes']
+        except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
+            status = ('missing' if isinstance(error, FileNotFoundError) else
+                      'unsafe' if isinstance(error, (ValueError, TypeError, KeyError, RecursionError)) else
+                      'unavailable_or_unsafe')
+            evidence.setdefault('report', {'status': status, 'retained_bytes': 0})
+            evidence.setdefault('trace', {'status': status, 'retained_bytes': 0})
+            evidence['collection_error_type'] = exception_kind(error)
+    if capsule['roles']:
+        result['failure_diagnostics'] = capsule
+        if len(json.dumps(result, sort_keys=True).encode()) + 1 > 4 * 1024 * 1024:
+            result['failure_diagnostics'] = {'schema_version': 1, 'private': True, 'untrusted': True,
+                                            'acceptance_evidence': False, 'status': 'wire_budget', 'retained_bytes': 0}
+            if len(json.dumps(result, sort_keys=True).encode()) + 1 > 4 * 1024 * 1024:
+                result.pop('failure_diagnostics')
 
 
 def _command_logs(record, receipt_dir, name):
@@ -587,6 +713,21 @@ def run(job, *, harness_root=ROOT, executor=execute):
         error.worker_result = result
         error._worker_evidence_owner = _RESULT_EVIDENCE
         raise
+    finally:
+        # Capture before the caller tears down the disposable worker filesystem.
+        # Diagnostics must never replace a primary worker error or imply acceptance.
+        try:
+            retain_failure_diagnostics(result, harness_root, state.get('_receipt_dir'))
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            if result.get('status') != 'completed':
+                result['failure_diagnostics'] = {'schema_version': 1, 'private': True,
+                    'untrusted': True, 'acceptance_evidence': False,
+                    'status': 'collection_unavailable', 'retained_bytes': 0}
+                try:
+                    if len(json.dumps(result, sort_keys=True).encode()) + 1 > 4 * 1024 * 1024:
+                        result.pop('failure_diagnostics')
+                except (ValueError, TypeError, RecursionError):
+                    result.pop('failure_diagnostics', None)
 
 
 def _run(job, *, harness_root, executor, result, state):
@@ -602,6 +743,7 @@ def _run(job, *, harness_root, executor, result, state):
     with tempfile.TemporaryDirectory(prefix='pr-repair-home-') as home:
         env = environment(Path(home))
         receipts = Path(tempfile.mkdtemp(prefix='pr-repair-receipts-')).resolve()
+        state['_receipt_dir'] = receipts
         baseline_root = receipts / 'baseline'
         shutil.copytree(source, baseline_root, symlinks=True)
         if snapshot(source, deadline) != baseline:
