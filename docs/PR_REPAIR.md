@@ -172,6 +172,24 @@ target successes never satisfy green. The task and publication still bind the
 current target; a published head must pass fresh current-source CI. There is no
 automatic rebase, stale rerun or positive acceptance from this exception.
 
+A cancelled matrix sibling can also accompany a diagnostic repair proposal,
+but never satisfy a required check. Every nonoptional cancellation must bind
+to an exact GitHub Actions check and job in the newest trusted, completed
+`failure` PR run for the current head and target. Each such run must include a
+verified failed sibling at the same actual revision and attempt. A synthetic
+merge revision is eligible only after its ordered parents are verified as the
+current target and PR head. Push runs, downstream runs, stale targets, unknown
+policy, missing required contexts and pending work do not gain this exception.
+
+The controller retains a separate cancelled-sibling witness and fingerprint,
+checks it again while the worker runs and immediately before publication, and
+holds or cancels on drift. It does not infer why a job was cancelled or mark
+that job optional. A new repair round without cancellations drops the earlier
+round's active witness while preserving its journal. Publication still needs
+the protected checks and independent review; completion needs fresh, known
+successful CI for the published head. A failed run alone does not guarantee
+that a safe repair exists or override the existing episode and turn limits.
+
 For a repository whose PR workflows use path filters, an operator can opt into
 `policy.conditional_required_policy`, an exact repository-to-contract mapping.
 It cannot overlap `live_required_policy`. These are reviewed source contracts,
