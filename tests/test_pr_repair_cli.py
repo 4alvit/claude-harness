@@ -159,7 +159,12 @@ class TerminalLogTests(unittest.TestCase):
     def test_actual_transport_keeps_failure_before_large_vm_cleanup(self):
         token = "ghp_" + "X" * 36
         text = "setup\n" * 20000 + "::error::AssertionError: genuine_failure " + token + "\n" + "VM cleanup\n" * 20000
-        result = self.capture(repr(text.encode()))
+        # Generate the stream in the child: Linux CI rejected the expanded
+        # fixture argument with E2BIG, independently of the 8 MiB output cap.
+        expression = ("b'setup\\n' * 20000 + "
+                      + repr(("::error::AssertionError: genuine_failure " + token + "\n").encode())
+                      + " + b'VM cleanup\\n' * 20000")
+        result = self.capture(expression)
         self.assertIn("genuine_failure", result)
         self.assertNotIn(token, result)
         safe = cli.redact_log(cli.strip_terminal_controls(text))
