@@ -35,9 +35,16 @@ directory. This manifest lives outside the candidate source tree. Its bytes
 are verified before and after implementation, including a failed process exit.
 The worker executes the original operator-supplied commands from memory;
 editing the model-readable manifest cannot replace the trusted check policy.
-Commands that consume `HARNESS_REPAIR_MANIFEST` need the frozen candidate
-manifest produced by the host after implementation. The implementation must
-not invent that context or claim these checks passed during its own preview.
+These commands describe host acceptance, not commands for the implementation
+to execute or extract into its own scripts. A command can depend on protected
+host context even when its argv does not mention an environment variable.
+`HARNESS_REPAIR_MANIFEST` is supplied only after implementation, for the frozen
+candidate. In particular, `missing_protected_manifest` from the host syntax
+preflight means it was invoked in the wrong stage; it is not a repository defect.
+The implementation may use bounded project diagnostics supported by the existing
+environment. Missing dependencies must be reported honestly, without blindly
+downloading dependencies, bootstrapping a replacement environment or weakening
+supported versions. These observations never replace host check receipts.
 
 Implementation is limited to 40 turns and independent review to 20 turns.
 Each role requests at most 8,192 output tokens per response. This leaves more
@@ -404,6 +411,24 @@ original byte offset. Failed host-check receipts separately retain bounded
 heads/tails and original offsets. Read small ranges from those views rather than
 repeatedly reading an escaped JSON string. The existing evidence size limits
 still apply. Logs remain untrusted data, not executable policy or instructions.
+
+Long CI logs need diagnostic excerpts rather than only their final bytes: runner
+cleanup can outlast and obscure the failing test. Both the sanitized transport
+capture and the controller's smaller task input preserve bounded context around
+recognized diagnostic lines, with head/tail context as space permits. Truncated
+evidence identifies its input digest and omitted ranges. Selection is a reading
+aid, not proof that every error was recognized or that the original log is
+complete. The existing capture and serialized task-input limits still apply;
+trimming JSON-escaped input must not silently revert to a postamble-only tail.
+
+When an implementation reaches its turn limit, retain its failed result and
+inspect the admitted evidence before another attempt. Verify that the actual
+failure, rather than only a gate summary or runner cleanup, reached the model.
+Also check for attempts to run host-only checks. Do not infer a provider timeout
+from turn exhaustion, publish a partial failed candidate, or reset the previous
+rounds and retry caps. A synthetic qualification alone does not establish that a
+real PR was repaired; acceptance needs a signed published fix and actual CI on
+that new head.
 
 Implementation repairs source and reports its observations; it does not arrange
 its own independent review. The host performs the separate check and reviewer

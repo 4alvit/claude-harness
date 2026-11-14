@@ -129,26 +129,43 @@ class TerminalLogTests(unittest.TestCase):
 
     def test_control_string_begins_before_raw_tail_boundary(self):
         result = self.capture("b'prefix\\x1b]52;c;' + b'HIDDEN' * 20000 + b'\\x1b\\\\visible failure'")
-        self.assertEqual(result, "[Earlier log bytes omitted]\nprefixvisible failure")
+        self.assertIn("prefixvisible failure", result)
+        self.assertNotIn("HIDDEN", result)
+        self.assertIn("input_sha256=", result)
 
     def test_raw_c1_payload_is_removed_without_corrupting_utf8(self):
         result = self.capture("b'\\x9dhidden\\x9c\\x90also hidden\\x9c\\xff' + 'Ошибка 😀'.encode()")
-        self.assertEqual(result, "\ufffdОшибка 😀")
+        self.assertTrue(result.endswith("\ufffdОшибка 😀"))
+        self.assertIn("input_sha256=", result)
 
     def test_redaction_precedes_tail_even_for_cross_boundary_token(self):
         result = self.capture("b'ghp_' + b'X' * 100000 + b'\\nlast failure'")
-        self.assertEqual(result, "[Earlier log bytes omitted]\n[REDACTED_GITHUB_TOKEN]\nlast failure")
+        self.assertIn("[REDACTED_GITHUB_TOKEN]\nlast failure", result)
+        self.assertNotIn("X" * 30, result)
 
     def test_visible_tail_is_bounded_and_unicode_valid(self):
         result = self.capture("('😀' * 30000).encode()")
-        marker = "[Earlier log bytes omitted]\n"
-        self.assertTrue(result.startswith(marker))
-        self.assertEqual(len(result[len(marker):].encode()), 96000)
+        self.assertTrue(result.startswith("[UNTRUSTED_LOG input_sha256="))
+        self.assertLessEqual(len(result.encode()), 96000)
+        self.assertIn("omitted input bytes", result)
         self.assertNotIn("\ufffd", result)
 
     def test_capture_accepts_exact_eight_mib(self):
         result = self.capture("b'x' * (8 * 1024 * 1024)")
-        self.assertEqual(result, "[Earlier log bytes omitted]\n" + "x" * 96000)
+        self.assertLessEqual(len(result.encode()), 96000)
+        self.assertIn("input_bytes=8388608", result)
+        self.assertIn("omitted input bytes", result)
+
+    def test_actual_transport_keeps_failure_before_large_vm_cleanup(self):
+        token = "ghp_" + "X" * 36
+        text = "setup\n" * 20000 + "::error::AssertionError: genuine_failure " + token + "\n" + "VM cleanup\n" * 20000
+        result = self.capture(repr(text.encode()))
+        self.assertIn("genuine_failure", result)
+        self.assertNotIn(token, result)
+        safe = cli.redact_log(cli.strip_terminal_controls(text))
+        import hashlib
+        self.assertIn(hashlib.sha256(safe.encode()).hexdigest(), result)
+        self.assertLessEqual(len(result.encode()), 96000)
 
     def test_capture_rejects_over_eight_mib_without_retry(self):
         with self.assertRaisesRegex(cli.GitHubError, "evidence limit"):

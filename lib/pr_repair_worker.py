@@ -779,11 +779,18 @@ def _run(job, *, harness_root, executor, result, state):
             'checks, changing their arguments, hiding failures, or discarding the complete saved results.\n')
         trusted_instructions = ('\nTrusted check policy is at ' + str(trusted_manifest)
             + ' (SHA256 ' + hashlib.sha256(trusted_manifest_bytes).hexdigest() + '). '
-            'Read it and run applicable checks from source_root to reproduce the failure and validate your repair. '
-            'Each command is an argv array, not shell text; preserve its arguments without shell interpolation. '
+            'Read it as the host acceptance specification, not as implementation-stage commands. '
+            'Every listed argv is reserved for the host to run unchanged on its frozen candidate copy; '
+            'do not run those argv or extract their scripts for execution during implementation, '
+            'even if the task asks you to run trusted checks. '
             'HARNESS_REPAIR_MANIFEST is supplied only during the host candidate-check stage; '
-            'checks needing that variable cannot be previewed directly here. Do not invent that manifest '
-            'or claim those checks passed. Do not modify the trusted-check policy file. '
+            'the host syntax preflight cannot run directly here. A missing_protected_manifest result '
+            'means a host-only check was invoked, not a repository defect. Do not invent that manifest '
+            'or claim host checks passed. Do not modify the trusted-check policy file. '
+            'You may run bounded project diagnostics and tests supported by the existing environment '
+            'to investigate the supplied failure. If dependencies are unavailable, record that limitation '
+            'and continue with the available evidence; do not blindly install or download dependencies, '
+            'bootstrap another environment, or change supported minimum versions to make diagnostics pass. '
             'The host will independently run every original check on its frozen candidate copy; '
             'your reported results do not replace host receipts.\n' + context_instructions)
         feedback = ''
