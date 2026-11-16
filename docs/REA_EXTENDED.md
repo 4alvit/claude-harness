@@ -40,6 +40,8 @@ For bounded static JavaScript/Electron work, keep using
 has four static operations over captured inputs. Neither REA profile is added
 to `full`, workspace tasks, or the parent's default MCP catalog.
 
+Renovate keeps `rea-agents` below `6.9.0` pending the [reviewed migration](https://github.com/4alvit/claude-harness/issues/108). Eligible 6.8 patch updates remain available; a security fix available only in 6.9 or later requires explicit manual review. REA 6.9 adds 26 unreviewed operations and retains bundled Zod 4.6.6 despite the declared 4.6.7 override. Zod 4.6.6 is outside the advisory's affected range; the stricter override and expanded capability surface still require review. Keep the existing catalog and allowlists until that review is complete.
+
 ## Install and check
 
 From the intended harness checkout, use a compatible Node/npm and the Python
