@@ -31,8 +31,8 @@ def digest(value):
 
 
 def validate(job):
-    keys = {'schema_version', 'task_id', 'repository', 'pull_request', 'base_sha', 'target_sha', 'head_ref', 'source_root', 'task', 'checks', 'max_rounds', 'model', 'timeout_seconds', 'source_archive_sha256', 'failure_context', 'review_model'}
-    if not isinstance(job, dict) or bool(set(job) - keys) or bool((keys - {'failure_context', 'review_model'}) - set(job)) or type(job['schema_version']) is not int or job['schema_version'] != 1:
+    keys = {'schema_version', 'task_id', 'repository', 'pull_request', 'base_sha', 'target_sha', 'head_ref', 'source_root', 'task', 'checks', 'max_rounds', 'model', 'timeout_seconds', 'source_archive_sha256', 'failure_context', 'review_model', 'implementation_max_turns'}
+    if not isinstance(job, dict) or bool(set(job) - keys) or bool((keys - {'failure_context', 'review_model', 'implementation_max_turns'}) - set(job)) or type(job['schema_version']) is not int or job['schema_version'] != 1:
         raise ValueError('Invalid job contract')
     if not isinstance(job['source_archive_sha256'], str) or not re.fullmatch('[0-9a-f]{64}', job['source_archive_sha256']):
         raise ValueError('Invalid archive identity')
@@ -49,6 +49,8 @@ def validate(job):
         raise ValueError('Invalid worker budget or route')
     if job.get('review_model', 'nemotron') not in ('north', 'nemotron', 'nvidia/nemotron-3.5-lightning:free'):
         raise ValueError('Invalid explicit review route')
+    if type(job.get('implementation_max_turns', 40)) is not int or not 1 <= job.get('implementation_max_turns', 40) <= 80:
+        raise ValueError('Invalid implementation turn budget')
     if type(job['timeout_seconds']) is not int or not 1 <= job['timeout_seconds'] <= 3600:
         raise ValueError('Invalid deadline')
     if not isinstance(job['task'], str) or not 0 < len(job['task'].encode()) <= 16384:
@@ -795,6 +797,39 @@ def run(job, *, harness_root=ROOT, executor=execute):
                     result.pop('failure_diagnostics', None)
 
 
+def trusted_acceptance_synopsis(checks):
+    """Display only whole leading notes from operator-bound Python -c checks."""
+    limit = 2048
+    synopsis = ('\nBEGIN OPERATOR-BOUND ACCEPTANCE SYNOPSIS\nCheck IDs: '
+                + ', '.join(check['id'] for check in checks)
+                + '\nHost-only acceptance specification; do not execute these checks during implementation.\n')
+    footer = 'END OPERATOR-BOUND ACCEPTANCE SYNOPSIS\n'
+    omitted = 0
+    for check in checks:
+        argv = check['argv']
+        if not re.fullmatch(r'python(?:\d+(?:\.\d+)*)?', Path(argv[0]).name) or '-c' not in argv:
+            continue
+        index = argv.index('-c')
+        if index + 1 >= len(argv) or any(flag not in {'-I', '-B', '-E', '-s', '-S', '-u'} for flag in argv[1:index]):
+            continue
+        lines = argv[index + 1].split('\n')
+        if not lines or not lines[0].startswith('# TRUSTED acceptance:'):
+            continue
+        end = 0
+        while end < len(lines) and lines[end].startswith('#'):
+            end += 1
+        block = '\n'.join(lines[:end]) + ('\n' if end < len(lines) else '')
+        entry = check['id'] + ':\n' + block + ('' if block.endswith('\n') else '\n')
+        # Reserve the bounded omission notice rather than truncate a critical note.
+        if len((synopsis + entry + footer).encode()) + 100 <= limit:
+            synopsis += entry
+        else:
+            omitted += 1
+    if omitted:
+        synopsis += f'Whole note blocks omitted: {omitted}; read the immutable check policy for complete notes.\n'
+    return synopsis + footer
+
+
 def _run(job, *, harness_root, executor, result, state):
     source = validate(job)
     started = time.monotonic()
@@ -851,12 +886,13 @@ def _run(job, *, harness_root, executor, result, state):
             'and continue with the available evidence; do not blindly install or download dependencies, '
             'bootstrap another environment, or change supported minimum versions to make diagnostics pass. '
             'The host will independently run every original check on its frozen candidate copy; '
-            'your reported results do not replace host receipts.\n' + context_instructions)
+            'your reported results do not replace host receipts.\n'
+            + trusted_acceptance_synopsis(job['checks']) + context_instructions)
         feedback = ''
         implementation_failed = False
         for round_number in range(1, job['max_rounds'] + 1):
             state.update(phase='implementation', role='implementation', round=round_number)
-            argv = [sys.executable, str(harness_root / 'bin/harness'), 'run', '--backend', 'fcc', '--model', job['model'], '--max-output-tokens', '8192', '--profile', 'workspace', '--workdir', str(source), '--timeout', str(max(1, int(deadline-time.monotonic()))), '--deadline', str(time.time() + max(0, deadline-time.monotonic())), '--max-turns', '40', '--prompt', job['task'] + '\nNo commits, pushes, network publication or credentials. Fix the cause; do not delete, skip or weaken tests, CI gates or security requirements to make checks green. Preserve supported platforms, APIs and minimum versions; do not raise a minimum to evade a compatibility failure.\n' + trusted_instructions + untrusted + feedback]
+            argv = [sys.executable, str(harness_root / 'bin/harness'), 'run', '--backend', 'fcc', '--model', job['model'], '--max-output-tokens', '8192', '--profile', 'workspace', '--workdir', str(source), '--timeout', str(max(1, int(deadline-time.monotonic()))), '--deadline', str(time.time() + max(0, deadline-time.monotonic())), '--max-turns', str(job.get('implementation_max_turns', 40)), '--prompt', job['task'] + '\nNo commits, pushes, network publication or credentials. Fix the cause; do not delete, skip or weaken tests, CI gates or security requirements to make checks green. Preserve supported platforms, APIs and minimum versions; do not raise a minimum to evade a compatibility failure.\n' + trusted_instructions + untrusted + feedback]
             verify_check_manifest(trusted_manifest, trusted_manifest_bytes)
             for path, expected in evidence_manifests:
                 verify_check_manifest(path, expected)
