@@ -319,9 +319,41 @@ That fallback is a location, not a guarantee of current dependencies. Do not
 modify Codex's bundled environment to repair Harness. Select a separate
 application-owned environment with the reviewed libraries instead. The artifact
 adapter reports the selected executable and dependency versions; document/image
-operations reject versions below the reviewed Pillow 13.0.0 and pypdf 6.21.4
+operations reject versions below the reviewed Pillow 13.0.0 and pypdf 7.1.0
 baseline. Passing that baseline is not a claim that every dependency is free of
 vulnerabilities.
+
+The pypdf 7.1.0 floor includes the object-stream offset fix documented in
+[GHSA-59jv-x5x2-gg4c](https://github.com/py-pdf/pypdf/security/advisories/GHSA-59jv-x5x2-gg4c)
+(affected: below 7.0.0; upstream also documents a backport). This adapter's
+reviewed baseline is 7.1.0, rather than a claim that every 7.x release has been
+tested. ReportLab remains at the separately reviewed 4.5.1 test pin; its major
+migration requires its own compatibility review.
+
+**Source updates do not upgrade an installed artifact interpreter.** Prepare a
+separate application-owned environment, install the reviewed document packages
+(the exact package names and versions are in `requirements-test.txt`), and
+qualify it before selecting it in profiles. That requirements file also contains
+FCC/test-only dependencies; it is not a minimal artifact-runtime installer.
+Do not update the PR-repair container's FCC manifest as a substitute: it does
+not install the document runtime. Keep previous PDF fixtures and run, using the
+new interpreter with `HARNESS_ARTIFACT_PYTHON` set to that same absolute path:
+
+```sh
+/absolute/path/to/qualified/python -m unittest discover -s tests -p 'test_artifact_runtime.py' -v
+/absolute/path/to/qualified/python -m unittest discover -s tests -p 'test_dependency_compatibility.py' -v
+/absolute/path/to/qualified/python -m unittest discover -s tests -p 'test_pdf_security_compatibility.py' -v
+/absolute/path/to/qualified/python -m unittest discover -s tests -p 'test_artifacts.py' -v
+```
+
+These use local synthetic files, not production PDFs or provider requests. The
+security fixture has only two compressed objects, is below 2 KiB and exercises
+valid, repeated and decreasing offsets; it does not reproduce a large-memory
+attack. The parser cases run in time/CPU-bounded children (and address-space
+bounded children on Linux). A skipped optional dependency test is not evidence
+of compatibility. Confirm the chosen interpreter reports `compatible: true`,
+then restart only the consumers deliberately selected for that environment.
+A source merge, passing CI or an old image receipt is not runtime rollout proof.
 
 For a durable FCC worker-specific setting, set
 `mcpServers.artifacts.env.HARNESS_ARTIFACT_PYTHON` in each generated profile that
