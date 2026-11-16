@@ -46,7 +46,17 @@ environment. Missing dependencies must be reported honestly, without blindly
 downloading dependencies, bootstrapping a replacement environment or weakening
 supported versions. These observations never replace host check receipts.
 
-Implementation is limited to 40 turns and independent review to 20 turns.
+Implementation defaults to 40 turns. An operator may set
+`policy.implementation_max_turns` to an integer from 1 through 80; independent
+review remains limited to 20 turns. For example:
+
+```json
+{"implementation_max_turns": 64}
+```
+
+Set this once in the central controller policy, rather than editing consumer
+repositories. An explicit value is bound into the policy and immutable task;
+omitting it preserves the existing policy identity and default task format.
 Each role requests at most 8,192 output tokens per response. This leaves more
 room for the conversation without increasing the model's advertised capacity.
 Repair workers use a 2,048-character Bash result limit and a validated
@@ -57,6 +67,10 @@ aggregate conversation budget or a guarantee that a long conversation will fit.
 Both share the original task deadline: more implementation turns do not extend
 the execution time or renew it when the controller polls. A failed implementation
 still blocks publication and requires diagnosis before another admitted task.
+An `error_max_turns` terminal event can occur while wall time remains. Inspect
+the actual terminal turn count and retained trajectory before adjusting the
+operator budget; it does not establish a provider outage or a timeout. Changing
+the budget never resumes a retired task or removes its failed attempt.
 Truncated command receipts retain a bounded head and a separately identified
 tail with its original byte offset. They are partial evidence, not a complete
 transcript or a reconstructed JSON document.
@@ -75,8 +89,24 @@ different remedies. Missing measurements remain unknown. Do not raise a model's
 declared capacity, disable admission, or replay a retired task to obtain a green
 status. Keep its original round, retry cap and failure evidence.
 
-Qualification verifiers must use the same role limits: implementation 40 and
-reviewer 20. Update the mounted verifier hash in the admission renderer when
+The implementation prompt also contains a compact trusted-check synopsis. An
+explicitly marked leading comment block in an operator-supplied inline Python
+check can provide acceptance guidance without requiring the implementation to
+read a dense encoded command first:
+
+```python
+# TRUSTED acceptance: Preserve the manifest and all existing assertions.
+# Update only the expected dependency version in the named test.
+```
+
+These notes come only from immutable operator check arguments. Repository
+files, PR text and failure logs cannot supply them. The bounded synopsis retains
+complete note blocks or explicitly reports their omission; it does not replace
+the original commands, host-only separation, frozen-candidate checks or review.
+
+Qualification verifiers must use the task's effective implementation turn limit
+(40 when omitted) and reviewer limit 20. Update the mounted verifier hash in the
+admission renderer when
 that verifier changes, and keep the independent typed host verifier aligned.
 Operational helpers outside the worker image require fresh admission and model
 qualification; their edits do not change the worker task deadline.
