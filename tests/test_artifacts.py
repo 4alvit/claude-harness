@@ -157,6 +157,22 @@ class ArtifactIntegrationTests(unittest.TestCase):
         error, _ = self.call("artifact_render_pdf", {"path": str(path), "page": 1, "filename": "page.png"}, False)
         self.assertEqual(error["code"], "OUTPUT_EXISTS")
 
+    def test_pdf_table_and_escaped_text_roundtrip(self):
+        paragraph = "Literal <tag> & café"
+        document = {"title": "Table compatibility", "sections": [{
+            "paragraphs": [paragraph],
+            "table": {"headers": ["Item", "Value"], "rows": [["Tariff", "37.50"], ["Unicode", "café"]]},
+        }]}
+        path = self.create("pdf", document)
+        result, _ = self.call("artifact_inspect", {"path": str(path)})
+        self.assertEqual(result["page_count"], 1)
+        for text in (paragraph, "Item", "Value", "Tariff", "37.50", "Unicode"):
+            self.assertIn(text, result["text"])
+        rendered, reply = self.call("artifact_render_pdf", {"path": str(path), "page": 1, "dpi": 72, "filename": "table.png"})
+        self.assertEqual(base64.b64decode(reply["content"][1]["data"])[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertGreater(rendered["width"], 0)
+        self.assertGreater(rendered["height"], 0)
+
     def test_unsupported_pdf_glyph_fails_without_output(self):
         error, _ = self.call("artifact_create", {"format": "pdf", "filename": "unsupported.pdf", "spec": {"sections": [{"paragraphs": ["Missing glyph: \U0001fae0"]}]}}, False)
         self.assertEqual(error["code"], "UNSUPPORTED_GLYPHS")
