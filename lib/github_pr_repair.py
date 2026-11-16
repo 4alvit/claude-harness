@@ -124,7 +124,7 @@ def _required_checks(value):
 
 def validate_config(config):
     _need(isinstance(config, dict), "Repair policy must be an object")
-    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "conditional_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login", "optional_cancelled_metadata", "failed_workflow_reruns", "renovate_claims"}
+    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "conditional_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "implementation_max_turns", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login", "optional_cancelled_metadata", "failed_workflow_reruns", "renovate_claims"}
     _need(not set(config) - allowed, "Unknown repair policy option")
     owners = config.get("owners")
     _need(isinstance(owners, list) and 1 <= len(owners) <= 20 and all(isinstance(o, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", o) for o in owners) and len(set(owners)) == len(owners), "Supply exact owned accounts")
@@ -215,6 +215,10 @@ def validate_config(config):
     result["holds"] = holds
     for key, default, low, high in [("max_rounds", 3, 1, 3), ("timeout_seconds", 1800, 30, 3600), ("backoff_seconds", 120, 1, 3600), ("max_requests", 1000, 1, 5000), ("max_prs_per_tick", 10, 1, 100)]:
         result[key] = _integer(config.get(key, default), low, high, key)
+    # The worker retains its default of 40 when omitted. Do not add a default here:
+    # existing policy digests and immutable Task payloads must remain unchanged.
+    if "implementation_max_turns" in config:
+        result["implementation_max_turns"] = _integer(config["implementation_max_turns"], 1, 80, "implementation_max_turns")
     result["model"] = config.get("model", "north")
     _need(isinstance(result["model"], str) and result["model"] in {
         "north", "nvidia/nemotron-3-ultra-550b-a55b:free", "particle-ai/particle-1:free",
@@ -1038,7 +1042,10 @@ def _task(observation, config, episode, failure_context):
     if observation.get("live_actions_diagnostic_only"):
         description += (" Historical integration failure only: the verified job involves this PR head but an older base on the same target branch. Head metadata does not prove which checkout the workflow tested. Determine whether the failure justifies a source repair; do not assume a head-only defect. The task target is the current live target. This evidence cannot establish green; a published candidate requires fresh current-source CI. Bound source metadata: "
                         + json.dumps(observation["live_actions_diagnostics"], sort_keys=True))
-    return {"schema_version": 1, "task_id": task_id, "repository": repository, "pull_request": observation["pull_request"], "base_sha": observation["head_sha"], "target_sha": observation["target_sha"], "head_ref": observation["head_ref"], "task": description, "checks": checks, "max_rounds": config["max_rounds"], "model": config["model"], "review_model": config["review_model"], "timeout_seconds": config["timeout_seconds"], "failure_context": failure_context}
+    task = {"schema_version": 1, "task_id": task_id, "repository": repository, "pull_request": observation["pull_request"], "base_sha": observation["head_sha"], "target_sha": observation["target_sha"], "head_ref": observation["head_ref"], "task": description, "checks": checks, "max_rounds": config["max_rounds"], "model": config["model"], "review_model": config["review_model"], "timeout_seconds": config["timeout_seconds"], "failure_context": failure_context}
+    if "implementation_max_turns" in config:
+        task["implementation_max_turns"] = _integer(config["implementation_max_turns"], 1, 80, "implementation_max_turns")
+    return task
 
 
 # These are display-selection hints on untrusted text, never evidence of CI
