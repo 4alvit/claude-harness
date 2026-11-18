@@ -12,6 +12,7 @@ import json
 import re
 from urllib.parse import urlencode, quote
 from datetime import datetime, timezone
+from pathlib import PurePosixPath
 
 from github_maintenance import GitHubError, SHA
 
@@ -299,16 +300,32 @@ def validate_optional_metadata_contract(entries, trusted):
     _need(isinstance(entries, list) and 1 <= len(entries) <= 16, 'invalid optional metadata list')
     seen, paths = set(), {}
     for row in entries:
-        _need(isinstance(row, dict) and set(row) == {'version','workflow_id','path','event','app_id','context','workflow_blob_sha'}, 'invalid optional metadata identity')
-        _need(type(row['version']) is int and row['version']==1
+        fields = {'version','workflow_id','path','event','app_id','context','workflow_blob_sha'}
+        version = row.get('version') if isinstance(row, dict) else None
+        _need(isinstance(row, dict) and set(row) == fields | ({'workflow_blobs'} if version == 2 else set()), 'invalid optional metadata identity')
+        _need(type(version) is int and version in {1, 2}
             and type(row['workflow_id']) is int and 0<row['workflow_id']<2**53
             and type(row['app_id']) is int and row['app_id']==APP_ID
             and isinstance(row['path'],str) and re.fullmatch(r'\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml',row['path'])
-            and isinstance(row['event'],str) and row['event'] in {'pull_request','push'}
+            and isinstance(row['event'],str) and row['event'] in ({'pull_request','push'} if version == 1 else {'pull_request_target'})
             and isinstance(row['context'],str) and 0<len(row['context'])<=256
             and not any(ord(c)<32 or ord(c)==127 for c in row['context'])
             and isinstance(row['workflow_blob_sha'],str) and SHA.fullmatch(row['workflow_blob_sha']), 'invalid optional metadata fields')
         _need(not any(fnmatch.fnmatchcase(row['path'],p) for p in trusted), 'optional metadata overlaps product workflows')
+        if version == 2:
+            # This is an operator-reviewed complete local execution closure,
+            # not a YAML parser or permission to ignore arbitrary metadata.
+            pins = row['workflow_blobs']
+            _need(isinstance(pins, dict) and 1 <= len(pins) <= 32
+                  and pins.get(row['path']) == row['workflow_blob_sha'], 'invalid optional metadata closure')
+            for path, blob in pins.items():
+                _need(isinstance(path, str) and 0 < len(path) <= 1024
+                      and not any(ord(c) < 32 or ord(c) == 127 for c in path)
+                      and '\\' not in path and not path.startswith('/')
+                      and bool(PurePosixPath(path).parts) and str(PurePosixPath(path)) == path
+                      and all(p.casefold() not in {'.', '..', '.git'} for p in PurePosixPath(path).parts)
+                      and isinstance(blob, str) and SHA.fullmatch(blob), 'invalid optional metadata closure pin')
+                _need(not any(fnmatch.fnmatchcase(path, p) for p in trusted), 'optional metadata overlaps product workflows')
         key=(row['context'],row['app_id'])
         _need(key not in seen and paths.get(row['workflow_id'],(row['path'],row['workflow_blob_sha']))==(row['path'],row['workflow_blob_sha']), 'ambiguous optional metadata contract')
         seen.add(key);paths[row['workflow_id']]=(row['path'],row['workflow_blob_sha'])
@@ -334,10 +351,89 @@ def bind_optional_cancelled_checks(client, repository, number, head, target, bra
     validate_optional_metadata_contract(entries,trusted)
     prefix='repos/'+repository
     catalogue, latest, run_cache, job_cache, blobs = {}, {}, {}, {}, {}
+    qualified_blob_paths = set()
     admitted, reasons, pending = [], [], False
+    has_target_metadata = any(c['version'] == 2 for c in entries)
+    default_source = None
+    def default_snapshot():
+        repo = client.request(prefix)
+        _need(isinstance(repo, dict) and repo.get('full_name') == repository
+              and type(repo.get('id')) is int and repo['id'] > 0
+              and isinstance(repo.get('default_branch'), str)
+              and 0 < len(repo['default_branch']) <= 1024
+              and not any(ord(c) < 32 or ord(c) == 127 for c in repo['default_branch'])
+              and '\\' not in repo['default_branch'] and not repo['default_branch'].startswith('/')
+              and bool(PurePosixPath(repo['default_branch']).parts)
+              and str(PurePosixPath(repo['default_branch'])) == repo['default_branch']
+              and all(p not in {'.', '..'} for p in PurePosixPath(repo['default_branch']).parts),
+              'optional default repository identity missing')
+        ref = client.request(prefix + '/git/ref/heads/' + quote(repo['default_branch'], safe=''))
+        obj = ref.get('object') if isinstance(ref, dict) else None
+        _need(isinstance(ref, dict) and ref.get('ref') == 'refs/heads/' + repo['default_branch']
+              and isinstance(obj, dict) and obj.get('type') == 'commit'
+              and isinstance(obj.get('sha'), str) and SHA.fullmatch(obj['sha']),
+              'optional default ref identity missing')
+        return {'repository': repository, 'repository_id': repo['id'],
+                'default_branch': repo['default_branch'], 'sha': obj['sha']}
+    def same_repository(row):
+        return (isinstance(row, dict) and type(row.get('id')) is int
+                and row['id'] == default_source['repository_id']
+                and (row.get('full_name') == repository
+                     or (row.get('name') == repository.rsplit('/', 1)[-1]
+                         and row.get('url') == 'https://api.github.com/' + prefix))
+                and ('full_name' not in row or row['full_name'] == repository)
+                and ('name' not in row or row['name'] == repository.rsplit('/', 1)[-1])
+                and ('url' not in row or row['url'] == 'https://api.github.com/' + prefix))
+    def target_pull_facts(pull):
+        if not isinstance(pull, dict):
+            return None
+        h, b = pull.get('head'), pull.get('base')
+        if not (isinstance(h, dict) and isinstance(b, dict)
+                and type(pull.get('number')) is int and pull['number'] == number
+                and pull.get('state') == 'open' and pull.get('draft') is False
+                and pull.get('merged') is False
+                and h.get('sha') == head and h.get('ref') == head_ref
+                and b.get('sha') == target and b.get('ref') == branch
+                and same_repository(h.get('repo')) and same_repository(b.get('repo'))):
+            return None
+        return {'number': number, 'head': head, 'head_ref': head_ref,
+                'target': target, 'branch': branch,
+                'repository_id': default_source['repository_id']}
+    target_pull = None
+    if has_target_metadata:
+        default_source = default_snapshot()
+        _need(default_source['default_branch'] == branch and default_source['sha'] == target,
+              'optional PR-target does not bind current default branch')
+        pull = client.request(prefix + f'/pulls/{number}')
+        target_pull = target_pull_facts(pull)
+        _need(target_pull is not None, 'optional PR-target pull source differs')
+        _need(isinstance(revisions, list) and 1 <= len(revisions) <= 2
+              and all(isinstance(r, str) and SHA.fullmatch(r) for r in revisions)
+              and len(set(revisions)) == len(revisions) and head in revisions,
+              'optional PR-target check revisions differ')
+        for revision in revisions:
+            _need(isinstance(revision, str) and SHA.fullmatch(revision),
+                  'optional PR-target check revision missing')
+            if revision != head:
+                _need(revision == pull.get('merge_commit_sha'), 'optional PR-target merge revision differs')
+                commit = client.request(prefix + '/commits/' + revision)
+                _need(isinstance(commit, dict) and
+                      [p.get('sha') for p in commit.get('parents', [])] == [target, head],
+                      'optional PR-target merge parents differ')
     def source(run):
-        if run['event']=='pull_request':
-            relevant,current,_=_pr_source(run,number,head,target,branch);return relevant and current and run.get('head_branch')==head_ref
+        if run['event'] in {'pull_request', 'pull_request_target'}:
+            relevant,current,_=_pr_source(run,number,head,target,branch)
+            if not (relevant and current and run.get('head_branch') == head_ref):
+                return False
+            if run['event'] == 'pull_request_target':
+                associated = next(r for r in run['pull_requests'] if r['number'] == number and r['head']['sha'] == head)
+                return (has_target_metadata and run['head_sha'] in revisions
+                        and same_repository(run.get('repository'))
+                        and same_repository(run.get('head_repository'))
+                        and associated['head'].get('ref') == head_ref
+                        and same_repository(associated['head'].get('repo'))
+                        and same_repository(associated['base'].get('repo')))
+            return True
         return run['event']=='push' and run['head_sha']==head and run.get('head_branch')==head_ref
     def facts(run):
         return {k:run.get(k) for k in ['id','workflow_id','path','event','head_sha','head_branch','run_attempt','status','conclusion','created_at','pull_requests']}
@@ -355,22 +451,39 @@ def bind_optional_cancelled_checks(client, repository, number, head, target, bra
         return job_cache[job_id]
     def check_key(check):return (check['kind'],check['id'])
     duplicate_checks=len({check_key(c) for c in checks})!=len(checks)
+    def target_metadata_conclusion(run, contract):
+        if contract['version'] == 2 and run['status'] == 'completed':
+            # A retried older run can fail after a newer run was created.
+            # Its failed check may not yet be visible in the CheckRun API.
+            # Cancellation supersession must never waive that current failure.
+            if run['conclusion'] in FAILED:
+                reasons.append('optional_metadata_failed_run')
+            elif run['conclusion'] not in ROUTINE | {'cancelled'}:
+                reasons.append('optional_metadata_unqualified_run_conclusion')
     # Exact reviewed workflow blob at both PR source and target. A path/name
     # that remains the same after a workflow edit cannot demote product work.
     for contract in entries:
         wid,event=contract['workflow_id'],contract['event'];key=(wid,event)
+        if key in catalogue and contract['version'] == 1:continue
+        if key not in catalogue:
+            provider=client.request(prefix+f'/actions/workflows/{wid}')
+            _need(isinstance(provider,dict) and provider.get('id')==wid and provider.get('path')==contract['path'] and provider.get('state')=='active', 'optional workflow provider differs')
+        pins = contract['workflow_blobs'] if contract['version'] == 2 else {contract['path']: contract['workflow_blob_sha']}
+        pin_revisions = revisions + ([target] if event in {'pull_request', 'pull_request_target'} else [])
+        for path, expected_blob in sorted(pins.items()):
+            for revision in sorted(set(pin_revisions)):
+                blob_key=(path,revision)
+                if blob_key not in blobs or (contract['version'] == 2 and blob_key not in qualified_blob_paths):
+                    row=client.request(prefix+'/contents/'+quote(path,safe='/')+'?ref='+revision)
+                    _need(isinstance(row,dict) and row.get('type')=='file' and isinstance(row.get('sha'),str) and SHA.fullmatch(row['sha']), 'optional workflow blob unknown')
+                    if contract['version'] == 2:
+                        _need(row.get('path') == path, 'optional closure response path differs')
+                        qualified_blob_paths.add(blob_key)
+                    blobs[blob_key]=row['sha']
+                if blobs[blob_key]!=expected_blob:reasons.append('optional_metadata_workflow_changed')
         if key in catalogue:continue
-        provider=client.request(prefix+f'/actions/workflows/{wid}')
-        _need(isinstance(provider,dict) and provider.get('id')==wid and provider.get('path')==contract['path'] and provider.get('state')=='active', 'optional workflow provider differs')
-        for revision in sorted(set(revisions+([target] if event=='pull_request' else []))):
-            blob_key=(contract['path'],revision)
-            if blob_key not in blobs:
-                row=client.request(prefix+'/contents/'+quote(contract['path'],safe='/')+'?ref='+revision)
-                _need(isinstance(row,dict) and row.get('type')=='file' and isinstance(row.get('sha'),str) and SHA.fullmatch(row['sha']), 'optional workflow blob unknown')
-                blobs[blob_key]=row['sha']
-            if blobs[blob_key]!=contract['workflow_blob_sha']:reasons.append('optional_metadata_workflow_changed')
         rows,seen=[],set()
-        for revision in (revisions if event=='pull_request' else [head]):
+        for revision in (revisions if event in {'pull_request', 'pull_request_target'} else [head]):
             params={'event':event,'head_sha':revision}
             if event=='push':params['branch']=head_ref
             found=client.pages(prefix+f'/actions/workflows/{wid}/runs?'+urlencode(params),field='workflow_runs',max_pages=5)
@@ -381,6 +494,7 @@ def bind_optional_cancelled_checks(client, repository, number, head, target, bra
                 seen.add(run['id'])
                 if not source(run): reasons.append('optional_metadata_catalogue_source_unbound')
                 if run['status']!='completed':pending=True
+                target_metadata_conclusion(run, contract)
                 rows.append(run)
         catalogue[key]=sorted(rows,key=lambda r:(_metadata_created(r),r['id'],r['run_attempt']))
         if rows:latest[key]=max(rows,key=lambda r:(_metadata_created(r),r['id'],r['run_attempt']))
@@ -390,6 +504,7 @@ def bind_optional_cancelled_checks(client, repository, number, head, target, bra
         for row in catalogue[key]:
             current=read_run(row['id'])
             if current['status']!='completed':pending=True
+            target_metadata_conclusion(current, contract)
             if facts(current)!=facts(row) or not source(current):
                 reasons.append('optional_metadata_catalogue_changed')
     def bind(check,contract,run,want):
@@ -403,6 +518,11 @@ def bind_optional_cancelled_checks(client, repository, number, head, target, bra
             and job.get('id')==job_id and job.get('run_id')==run_id and job.get('run_attempt')==run['run_attempt']
             and job.get('head_sha')==check['head_sha'] and job.get('name')==check['name'] and job.get('status')=='completed' and job.get('conclusion')==want
             and job.get('check_run_url')==f'https://api.github.com/{prefix}/check-runs/{check["id"]}')
+        if contract['version'] == 2:
+            exact = (exact and type(check['id']) is int and check['id'] > 0
+                     and type(job.get('id')) is int and job['id'] > 0
+                     and type(job.get('run_id')) is int and job['run_id'] > 0
+                     and type(job.get('run_attempt')) is int and job['run_attempt'] > 0)
         return {'kind':check['kind'],'id':check['id'],'head_sha':check['head_sha'],'context':check['name'],'app_id':check['app_id'],
                 'run_id':run_id,'run_attempt':run['run_attempt'],'workflow_id':run['workflow_id'],'workflow_path':run['path'],'event':run['event'],'job_id':job_id} if exact else None
     cancelled=[c for c in checks if c['status']=='completed' and c['conclusion']=='cancelled']
@@ -427,7 +547,7 @@ def bind_optional_cancelled_checks(client, repository, number, head, target, bra
                 if oldproof and old['status']=='completed' and old['conclusion']=='cancelled' and selected:
                     now=read_run(selected['id'])
                     same=facts(now)==facts(selected) and source(now)
-                    if same and selected['id']==old['id'] and selected['run_attempt']==old['run_attempt']:
+                    if same and contract['version'] == 1 and selected['id']==old['id'] and selected['run_attempt']==old['run_attempt']:
                         proof=dict(oldproof,disposition='terminal_optional_cancelled')
                     elif same and now['status']=='completed' and now['conclusion']=='success' and (_metadata_created(now),now['id'],now['run_attempt'])>(_metadata_created(old),old['id'],old['run_attempt']):
                         positives=[c for c in checks if c['kind']=='check' and c['app_id']==contract['app_id'] and c['name']==contract['context'] and c['status']=='completed' and c['conclusion']=='success' and re.fullmatch(r'https://github\.com/'+re.escape(repository)+f'/actions/runs/{now["id"]}/job/[0-9]+(?:\\?.*)?',c['url'])]
@@ -437,11 +557,30 @@ def bind_optional_cancelled_checks(client, repository, number, head, target, bra
             if proof:admitted.append(proof)
             else:reason='optional_cancelled_identity_unbound'
         if reason:reasons.append(reason)
+    default_readback = None
+    pull_readback = None
+    if has_target_metadata:
+        # PR-target executes the current DEFAULT branch. run.head_sha is not
+        # an execution-source proof, even when the API associates it to HEAD.
+        default_readback = default_snapshot()
+        pull_readback = target_pull_facts(client.request(prefix + f'/pulls/{number}'))
+        if default_readback != default_source or pull_readback != target_pull:
+            reasons.append('optional_metadata_default_or_pull_source_changed')
+            admitted = [p for p in admitted if p['event'] != 'pull_request_target']
     packet={'contracts':entries,'required':required,'policy_known':policy_known,'required_policy_fingerprints':policy_fingerprints,
         'catalogue':[{'workflow_id':k[0],'event':k[1],'runs':[facts(r) for r in v]} for k,v in sorted(catalogue.items())],
         'direct':[{'request_id':k[0],'request_attempt':k[1],'run':facts(v)} for k,v in sorted(run_cache.items(),key=lambda x:(x[0][0],x[0][1] or 0))],
         'jobs':[{k:v.get(k) for k in ['id','run_id','run_attempt','head_sha','name','status','conclusion','check_run_url']} for _,v in sorted(job_cache.items())],
         'blobs':[{'path':k[0],'revision':k[1],'sha':v} for k,v in sorted(blobs.items())],
         'cancelled_checks':cancelled,'admitted':admitted,'reasons':sorted(set(reasons)),'pending':pending}
-    return {'admitted':admitted,'pending':pending,'known':not reasons,'reasons':sorted(set(reasons)),
+    if has_target_metadata:
+        packet['default_source'] = default_source
+        packet['default_source_readback'] = default_readback
+        packet['pr_target_source'] = target_pull
+        packet['pr_target_source_readback'] = pull_readback
+    result = {'admitted':admitted,'pending':pending,'known':not reasons,'reasons':sorted(set(reasons)),
             'fingerprint':_digest(packet),'catalogue':packet['catalogue'],'workflow_blobs':packet['blobs']}
+    if has_target_metadata:
+        result['default_source'] = default_source
+        result['default_source_readback'] = default_readback
+    return result
