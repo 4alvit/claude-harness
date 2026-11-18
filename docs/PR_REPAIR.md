@@ -220,6 +220,32 @@ the protected checks and independent review; completion needs fresh, known
 successful CI for the published head. A failed run alone does not guarantee
 that a safe repair exists or override the existing episode and turn limits.
 
+Cancelled approval/merge metadata can be classified separately through the
+opt-in `optional_cancelled_metadata` policy. Version 1 retains its existing
+`pull_request`/`push` behavior. Version 2 adds only `pull_request_target`
+**supersession**: a cancelled check needs a newer successful check and job for
+the same reviewed workflow, context, App, PR, head and branch, with each
+check bound to its own exact job/run attempt. A latest
+cancelled run without that successor remains unknown. Pending metadata,
+required-context vetoes, incomplete catalogues and source drift still block
+qualification; no cancelled product check becomes successful.
+
+Version 2 adds `workflow_blobs`, a bounded exact path-to-Git-blob map containing
+the caller itself and its reviewed local execution dependencies. Its caller pin
+must equal `workflow_blob_sha`. All listed files are checked at the PR head and
+the verified execution source; unresolved dependencies remain unqualified.
+Immutable external workflow/action references require a separate metadata-only
+role review. Metadata paths and their local workflow closure must be disjoint
+from trusted product workflows.
+
+GitHub resolves `pull_request_target` workflow code from the repository's
+[default branch](https://github.blog/changelog/2025-11-07-actions-pull_request_target-and-environment-branch-protections-changes/).
+Version 2 therefore requires the PR target to be the freshly verified default
+branch and binds its current ref SHA, repository identity and PR association.
+Those identities are read again before acceptance. A run's `head_sha` alone does
+not establish the executed workflow source. This policy grants no rerun,
+publication, approval or merge authority.
+
 For a repository whose PR workflows use path filters, an operator can opt into
 `policy.conditional_required_policy`, an exact repository-to-contract mapping.
 It cannot overlap `live_required_policy`. These are reviewed source contracts,
