@@ -455,11 +455,18 @@ class GitHubRepair:
             job = self.client.request(prefix + f"/actions/jobs/{job_id}")
             run = self.client.request(prefix + f"/actions/runs/{run_id}")
             _need(job.get("id") == job_id and job.get("run_id") == run_id and job.get("head_sha") in revisions and job.get("status") == "completed" and job.get("conclusion") in FAILED, "Failed job binding differs")
-            _need(run.get("id") == run_id and run.get("run_attempt") == job.get("run_attempt") and run.get("status") == "completed", "Failed run attempt is stale")
+            _need(run.get("id") == run_id and type(run.get("run_attempt")) is int and run["run_attempt"] > 0
+                  and type(job.get("run_attempt")) is int and job["run_attempt"] > 0
+                  and run["run_attempt"] == job["run_attempt"], "Failed run attempt is stale")
             _need(run.get("head_sha") in revisions or run.get("event") == "workflow_run" and any(r["id"] == run_id for r in state["runs"]), "Failed run source differs")
             if not any(fnmatch.fnmatchcase(run.get("path", ""), path) for path in trusted):
                 state["reasons"].append("failed_workflow_not_trusted")
                 continue
+            _need(run.get("status") in {"completed", "queued", "in_progress", "requested", "waiting", "pending"}, "Failed workflow run state is unknown")
+            if run["status"] != "completed":
+                # Sibling jobs may still be running in this exact failed attempt.
+                # Use passive read backoff without changing the repair episode.
+                raise GitHubError("Failed workflow run is still active")
             failed_jobs[job_id] = {"run_id": run_id, "run_attempt": run["run_attempt"], "job_id": job_id, "url": job["html_url"], "name": job["name"]}
         state["failures"] = list(failed_jobs.values())
         state["checks"] = checks

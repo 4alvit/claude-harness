@@ -196,6 +196,40 @@ class ObservationTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(repair.RepairError):
                 repair.GitHubRepair(client, config()).observe(REPO,1)
 
+    def test_matching_failed_job_waits_for_active_parent_without_log_access(self):
+        for status in ('queued', 'in_progress', 'requested', 'waiting', 'pending'):
+            client = Client()
+            client.responses[f'repos/{REPO}/actions/runs/100'].update(status=status, conclusion=None)
+            with self.subTest(status=status), self.assertRaisesRegex(GitHubError, 'run is still active') as caught:
+                repair.GitHubRepair(client, config()).observe(REPO, 1)
+            self.assertNotIsInstance(caught.exception, repair.ObservationChanged)
+            self.assertEqual(client.logs, [])
+            self.assertFalse(any(call[1] == 'POST' for call in client.calls))
+
+    def test_active_failed_run_still_rejects_stale_or_unbound_evidence(self):
+        for attempt in (None, '1', True):
+            client = Client()
+            client.responses[f'repos/{REPO}/actions/jobs/200']['run_attempt'] = attempt
+            client.responses[f'repos/{REPO}/actions/runs/100'].update(
+                status='in_progress', conclusion=None, run_attempt=attempt)
+            with self.subTest(attempt=attempt), self.assertRaises(repair.RepairError):
+                repair.GitHubRepair(client, config()).observe(REPO, 1)
+            self.assertEqual(client.logs, [])
+        for key, value in (('run_attempt', 2), ('head_sha', NEW), ('id', 101), ('status', 'unrecognized')):
+            client = Client()
+            run = client.responses[f'repos/{REPO}/actions/runs/100']
+            run.update(status='in_progress', conclusion=None)
+            run[key] = value
+            with self.subTest(key=key), self.assertRaises(repair.RepairError):
+                repair.GitHubRepair(client, config()).observe(REPO, 1)
+            self.assertEqual(client.logs, [])
+        client = Client()
+        client.responses[f'repos/{REPO}/actions/runs/100'].update(
+            status='in_progress', conclusion=None, path='.github/workflows/untrusted.yml')
+        seen = repair.GitHubRepair(client, config()).observe(REPO, 1)
+        self.assertIn('failed_workflow_not_trusted', seen['reasons'])
+        self.assertEqual(seen['failures'], [])
+
     def test_fork_closed_draft_archived_never_eligible(self):
         for kind in ['fork','closed','draft','archived']:
             client=Client(); p=client.responses[f'repos/{REPO}/pulls/1']
@@ -865,6 +899,56 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(self.store.get(REPO, 1), before)
         self.api.config['apply'] = True
         self.assertEqual(self.tick(1240)['actions'][0]['kind'], 'dispatched')
+
+    def test_partial_failure_waits_without_holding_then_dispatches_same_head(self):
+        client = Client()
+        client.page_responses[f'repos/{REPO}/pulls?state=open'] = [{'number': 1}]
+        self.api = repair.GitHubRepair(client, self.api.config)
+        self.api.inventory = lambda: [REPO]
+        endpoint = f'repos/{REPO}/commits/{HEAD}/check-runs?filter=latest'
+        run = client.responses[f'repos/{REPO}/actions/runs/100']
+        run.update(status='in_progress', conclusion=None)
+        client.page_responses[endpoint] = [check(None, status='in_progress')]
+        self.tick(1000); self.tick(1001)  # Complete the ordinary fair-cursor cycle.
+        before = self.store.get(REPO, 1)
+        client.page_responses[endpoint] = [check()]
+        waiting = [self.tick(1120), self.tick(1121)]
+        self.assertTrue(any(row['status'] == 'read_backoff' for row in waiting))
+        self.assertEqual(self.store.get(REPO, 1), before)
+        self.assertEqual((before['status'], before['round']), ('observed', 0))
+        self.assertEqual(self.dispatch.tasks, [])
+        self.assertEqual(client.logs, [])
+        key = 'read:pr:' + REPO + '#1'
+        deadline = self.store.cursor(key)['next_at']
+        self.store.close()
+        self.store = repair.RepairStore(self.path); self.addCleanup(self.store.close)
+        run.update(status='completed', conclusion='failure')
+        self.tick(deadline - 1)
+        self.assertEqual(self.dispatch.tasks, [])
+        self.tick(deadline); self.tick(deadline + 1)
+        self.assertIsNone(self.store.cursor(key))
+        self.assertEqual(len(self.dispatch.tasks), 1)
+        self.assertEqual(self.dispatch.tasks[0]['base_sha'], HEAD)
+        self.assertEqual(self.dispatch.tasks[0]['failure_context'][0]['run_attempt'], 1)
+        self.assertEqual(self.store.get(REPO, 1)['round'], 1)
+        self.assertEqual(self.api.client.logs, [(REPO, 200)])
+
+    def test_inflight_failed_run_preserves_expired_retry_recovery_marker(self):
+        self.api.states[(REPO, 1)]['ci_state'] = 'pending'
+        self.tick(1000); self.tick(1001)
+        episode = self.store.get(REPO, 1)
+        episode.update(status='held', reason='failed_workflow_retry_observation_expired',
+                       rerun_expired_intent_sha256='e' * 64)
+        self.store.save(episode, 1002, 'expired_retry_fixture')
+        client = Client()
+        client.page_responses[f'repos/{REPO}/pulls?state=open'] = [{'number': 1}]
+        client.responses[f'repos/{REPO}/actions/runs/100'].update(status='in_progress', conclusion=None)
+        self.api = repair.GitHubRepair(client, self.api.config)
+        self.api.inventory = lambda: [REPO]
+        self.tick(1120); self.tick(1121)
+        self.assertEqual(self.store.get(REPO, 1), episode)
+        self.assertEqual(self.dispatch.tasks, [])
+        self.assertEqual(client.logs, [])
 
     def test_inventory_and_listing_errors_are_readonly_and_do_not_starve(self):
         with patch.object(self.api, 'inventory', side_effect=GitHubError('unavailable', status=503)) as inventory:
