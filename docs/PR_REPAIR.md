@@ -423,6 +423,12 @@ The publisher creates a signed commit through GitHub using the authenticated
 read separately immediately before publication; that target read is not an
 atomic two-branch transaction. A changed head/target stops that candidate.
 Read failures use persisted exponential backoff without spending repair rounds.
+An already failed job can belong to an attempt whose sibling jobs are still
+running. After checking the exact job, run, positive integer attempt, source
+and trusted workflow, the controller waits through the same read backoff.
+This does not place an observed PR on a permanent hold or authorize a repair
+before the attempt completes. Stale attempts and invalid bindings still fail
+closed, and existing historical holds are not reset.
 An uncertain write is reconciled rather than replayed. Known pre-publication
 rejections retire the completed worker instead of locking the global queue.
 Shared request/deadline exhaustion before admission is reported separately as
