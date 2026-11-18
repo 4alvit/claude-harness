@@ -1,5 +1,26 @@
 # Validation records
 
+## 2026-11-17 — Local command diagnostics and resolved PR notices
+
+Synthetic regressions verify that `doctor` uses each selected MCP server's
+effective `PATH`, including an empty override, and that an unsuccessful provider
+login returns wrapper status 1 while retaining the original signed provider
+exit code and unverified authentication state. A fresh, explicit CI-only waiting
+action or approval with an empty blocker list clears an older notice for the
+same PR. Missing, malformed, mixed-blocker and unrelated evidence preserves it.
+The CLI regressions also run in the native-only lane.
+
+The focused Python 3.11 run passed 72 tests. Documentation checked 168 Markdown
+files with no issues; architecture and whitespace checks passed. Two complete
+Python 3.14.7 native runs each exercised 2,003 tests with nine optional skips,
+but remained failed: the first had two failures and three errors in four existing
+fixture methods; the second had two readiness failures and one outer-process
+timeout in two different existing methods. All six methods passed separate
+isolated controls with unchanged limits. Those controls do not establish the
+original failure causes or relabel either full run green. No timeout, assertion,
+test selection or production guard was relaxed. These are synthetic source
+checks, not live authentication, Telegram delivery or installed-service acceptance.
+
 ## 2026-11-03 — ZenMux denial diagnostics
 
 The route health summary now exposes only the closed-vocabulary ZenMux error

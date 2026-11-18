@@ -68,6 +68,36 @@ class GitHubAlertTests(unittest.TestCase):
         self.assertIn("https://github.com/owner/repo/security/code-scanning/2", text)
         self.assertNotIn("/pull/3", text)
 
+    def test_current_quiet_action_clears_prior_blocker_even_without_notification_delta(self):
+        earlier = {"repository": "owner/repo", "number": 7, "state": "blocked",
+                   "blockers": ["changes_requested"]}
+        for state, blockers, waiting in (("blocked", ["ci_not_all_success"], True),
+                                         ("approved_waiting_gates", ["ci_not_all_success"], True),
+                                         ("approved_waiting_gates", [], False)):
+            for delta in (False, True):
+                with self.subTest(state=state, blockers=blockers, delta=delta):
+                    current = {**earlier, "state": state, "blockers": blockers,
+                               "ci_waiting_only": waiting}
+                    run = self.run_data(actions=[current], notification_actions=[current] if delta else [])
+                    run["attempt_records"] = [{"result": {"actions": [earlier]}}]
+                    self.assertIsNone(github_alert_text(run))
+
+    def test_incomplete_or_unrelated_actions_do_not_clear_prior_blocker(self):
+        earlier = {"repository": "owner/repo", "number": 7, "state": "blocked",
+                   "blockers": ["changes_requested"]}
+        waiting = {**earlier, "blockers": ["ci_not_all_success"], "ci_waiting_only": True}
+        for current in (None, {**waiting, "number": 8}, {**waiting, "repository": "other/repo"},
+                        {**waiting, "blockers": ["ci_not_all_success", "changes_requested"]},
+                        {**waiting, "blockers": []},
+                        {**earlier, "state": "approved_waiting_gates", "blockers": None},
+                        {**earlier, "state": "approval_uncertain"}):
+            with self.subTest(current=current):
+                run = self.run_data(actions=[current] if current else [], notification_actions=[])
+                run["attempt_records"] = [{"result": {"actions": [earlier]}}]
+                text = github_alert_text(run)
+                self.assertIn("a reviewer requested changes", text)
+                self.assertIn("https://github.com/owner/repo/pull/7", text)
+
     def test_only_open_issues_and_real_action_blockers_create_review_notices(self):
         run = self.run_data([{"kind": "issue_changed", "repository": "owner/repo", "number": 5, "after": "open"}],
             notification_actions=[{"repository": "owner/repo", "number": 6, "state": "blocked", "blockers": ["changes_requested", "SECRET"]}],

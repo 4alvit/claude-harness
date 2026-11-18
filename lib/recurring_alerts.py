@@ -142,7 +142,13 @@ def github_alert_text(run, *, notification_scope='all') -> str | None:
         for row in _rows(outcome.get("actions")):
             cleanup = row.get("cleanup")
             cleanup_ok = cleanup is None or isinstance(cleanup, dict) and cleanup.get("state") in ("deleted", "already_absent")
-            if row.get("state") == "merged" and cleanup_ok and _number(row.get("number")):
+            state, blockers = row.get("state"), row.get("blockers")
+            waiting_only = (state in ("blocked", "approved_waiting_gates")
+                            and row.get("ci_waiting_only") is True
+                            and blockers == ["ci_not_all_success"])
+            quiet_approval = state == "approved_waiting_gates" and blockers == []
+            if ((state == "merged" and cleanup_ok or waiting_only or quiet_approval)
+                    and _number(row.get("number"))):
                 alerts.pop(("pr", _repo(row.get("repository")), row["number"]), None)
         for row in _delta(outcome, "actions"):
             repository, identifier, state = _repo(row.get("repository")), row.get("number"), row.get("state")
