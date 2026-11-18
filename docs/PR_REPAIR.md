@@ -9,6 +9,8 @@ This is a separate service from ARC CI runners and the shared FCC provider
 gateway. Installing a manifest does not qualify the Linux worker or activate
 automatic repair. The checked-in deployment has zero replicas and `apply:false`.
 
+For a reviewed change to one controller Python module, the [controller overlay guide](CONTROLLER_OVERLAY.md) describes an offline composition path that reuses the qualified base. It preserves native qualification, source CI and rollback requirements. Dependency or runtime-recipe changes still need the normal build.
+
 ## Trust and state
 
 The controller runs as UID/GID 1000 and holds the GitHub token at
