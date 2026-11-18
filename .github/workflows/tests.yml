@@ -82,7 +82,8 @@ jobs:
     needs: [scope, docs-check]
     if: ${{ needs.scope.outputs.run != 'false' || needs.scope.outputs.reason != 'documentation-only' }}
     runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
-    timeout-minutes: 30
+    # Keep setup and cleanup outside the full headless/REA fixture budget.
+    timeout-minutes: 45
     env:
       npm_config_proxy: ''
       npm_config_https_proxy: ''
@@ -156,6 +157,7 @@ jobs:
           npm run check
           npm run build
       - name: Run offline fixtures
+        timeout-minutes: 30
         run: |
           FCC_PYTHON="$(command -v python)"
           export FCC_PYTHON
