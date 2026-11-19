@@ -24,6 +24,8 @@ ENTRY_SHA = "a51fa4dc1fb6a1deddc3c663dc7f265de14737bf954f934f96f967363271c0c7"
 VERIFY_SHA = '317bf523752b6224589373df600551cfc0ab15a395984bcfb122d9486b73813a'
 CONTRACT_SHA = "39be995650cb1399bbfddcd1d3f3ae5635d6a97b118a4311f4b2539dc5e4ce83"
 FIXTURE_SHA = "7e04231f3428861591f5b065ab49add45de7e2f1595ae37bc46a78ddb346c3b0"
+CAPACITY_SEAL = "capacity.victron.dev/nuc-sealed"
+CAPACITY_CONTROLLER = "system:serviceaccount:kube-system:nuc-ci-capacity-controller"
 SERIAL_LABEL = "private-runners.github.io/serial-domain"
 SERIAL_AFFINITY = {"podAntiAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": [
     {"labelSelector": {"matchLabels": {SERIAL_LABEL: "nuc-kvm"}},
@@ -305,6 +307,20 @@ def identity_expr(obj):
             f"'app.kubernetes.io/name' in {obj}.metadata.labels && {obj}.metadata.labels['app.kubernetes.io/name'] == '{APP}')")
 
 
+def pod_annotation_expression():
+    after = "object.metadata.?annotations.orValue({})"
+    before = "oldObject.metadata.?annotations.orValue({})"
+    expected = "{'" + CAPACITY_SEAL + "': object.metadata.uid}"
+    return (
+        f"((size({after}) == 0 && (oldObject == null || size({before}) == 0)) || "
+        "(request.operation == 'UPDATE' && oldObject != null && oldObject.metadata.uid != '' && "
+        f"oldObject.metadata.uid == object.metadata.uid && {after} == {expected} && "
+        f"({before} == {after} || (size({before}) == 0 && request.?subResource.orValue('') == '' && "
+        f"request.userInfo.username == '{CAPACITY_CONTROLLER}' && object.spec == oldObject.spec && "
+        "object.metadata.labels == oldObject.metadata.labels))))"
+    )
+
+
 def render(image, source=SOURCE, qualification=None, contract_sha256=None, worker_serial_domain="nuc-kvm"):
     validate_inputs(image, source, qualification, contract_sha256)
     all_profiles = profiles(image, qualification, worker_serial_domain)
@@ -313,7 +329,7 @@ def render(image, source=SOURCE, qualification=None, contract_sha256=None, worke
     match = f"({identity_expr('object')}) || (oldObject != null && ({identity_expr('oldObject')}))"
     validations = [
         ("Only the exact Harness namespace and worker identity are admitted", f"request.namespace == '{NAMESPACE}' && object.metadata.namespace == '{NAMESPACE}' && has(object.metadata.labels) && 'app.kubernetes.io/name' in object.metadata.labels && 'task-id' in object.metadata.labels && object.metadata.labels['app.kubernetes.io/name'] == '{APP}' && object.metadata.labels['task-id'].matches('^[0-9a-f]{{32}}$')"),
-        ("Runtime overrides and foreign network identities are forbidden", f"(!has(object.metadata.annotations) || size(object.metadata.annotations) == 0) && has(object.metadata.labels) && 'private-runners.github.io/serial-domain' in object.metadata.labels && object.metadata.labels['private-runners.github.io/serial-domain'] == '{worker_serial_domain}' && object.metadata.labels.all(k, k in ['app.kubernetes.io/name','task-id','harness-qualification','private-runners.github.io/serial-domain','batch.kubernetes.io/controller-uid','batch.kubernetes.io/job-name','controller-uid','job-name'])"),
+        ("Runtime overrides and foreign network identities are forbidden", f"{pod_annotation_expression()} && has(object.metadata.labels) && 'private-runners.github.io/serial-domain' in object.metadata.labels && object.metadata.labels['private-runners.github.io/serial-domain'] == '{worker_serial_domain}' && object.metadata.labels.all(k, k in ['app.kubernetes.io/name','task-id','harness-qualification','private-runners.github.io/serial-domain','batch.kubernetes.io/controller-uid','batch.kubernetes.io/job-name','controller-uid','job-name'])"),
         ("Scheduling may not be bypassed", "request.operation != 'CREATE' || !has(object.spec.nodeName) || object.spec.nodeName == ''"),
         ("Only exact reviewed worker, initializer, proxy and qualification shapes are admitted", expr),
     ]
@@ -338,14 +354,25 @@ def render(image, source=SOURCE, qualification=None, contract_sha256=None, worke
     return {"apiVersion": "v1", "kind": "List", "items": objects}
 
 
-def accepts(pod, image, qualification=None, operation="CREATE", worker_serial_domain="nuc-kvm"):
+def accepts(pod, image, qualification=None, operation="CREATE", worker_serial_domain="nuc-kvm",
+            *, old_pod=None, username="", subresource=""):
     """Offline constraint oracle, not API/CEL typechecking or live admission proof."""
     serial_affinity(worker_serial_domain)
     m = pod.get("metadata", {})
     labels = m.get("labels", {})
     if m.get("namespace") != NAMESPACE or labels.get("app.kubernetes.io/name") != APP or not re.fullmatch(r"[0-9a-f]{32}", labels.get("task-id", "")):
         return False
-    if m.get("annotations") or labels.get(SERIAL_LABEL) != worker_serial_domain or set(labels) - {"app.kubernetes.io/name", "task-id", "harness-qualification", SERIAL_LABEL, "batch.kubernetes.io/controller-uid", "batch.kubernetes.io/job-name", "controller-uid", "job-name"}:
+    prior = (old_pod or {}).get("metadata", {})
+    before = prior.get("annotations", {})
+    after = m.get("annotations", {})
+    if before or after:
+        uid = m.get("uid")
+        if (operation != "UPDATE" or not uid or uid != prior.get("uid") or after != {CAPACITY_SEAL: uid}):
+            return False
+        if before != after and (before or subresource or username != CAPACITY_CONTROLLER
+                                or pod.get("spec") != old_pod.get("spec") or labels != prior.get("labels")):
+            return False
+    if labels.get(SERIAL_LABEL) != worker_serial_domain or set(labels) - {"app.kubernetes.io/name", "task-id", "harness-qualification", SERIAL_LABEL, "batch.kubernetes.io/controller-uid", "batch.kubernetes.io/job-name", "controller-uid", "job-name"}:
         return False
     if operation == "CREATE" and pod.get("spec", {}).get("nodeName"):
         return False
