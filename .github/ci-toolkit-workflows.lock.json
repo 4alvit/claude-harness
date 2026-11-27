@@ -1,21 +1,21 @@
 {
   "calls": {
     ".github/workflows/tests.yml": {
-      "browser-compatibility": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@028cbd550296562c1d3ff94aba9d435d984b0849",
-      "scope": "victron-venus/venus-os-ci-toolkit/.github/workflows/change-scope.yml@028cbd550296562c1d3ff94aba9d435d984b0849",
-      "workbench-browser": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@028cbd550296562c1d3ff94aba9d435d984b0849"
+      "browser-compatibility": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@c015abca0ea127fb4ef3c7eb61355e90b7f71d59",
+      "scope": "victron-venus/venus-os-ci-toolkit/.github/workflows/change-scope.yml@c015abca0ea127fb4ef3c7eb61355e90b7f71d59",
+      "workbench-browser": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@c015abca0ea127fb4ef3c7eb61355e90b7f71d59"
     }
   },
   "files": {
-    ".github/workflows/toolkit-change-scope-028cbd550296562c1d3ff94aba9d435d984b0849.yml": {
-      "sha256": "aeba2844d53e7cc4f17a3586649e12aa9b44e260e9cf0868c9d1e765cf3fd7c0",
+    ".github/workflows/toolkit-change-scope-c015abca0ea127fb4ef3c7eb61355e90b7f71d59.yml": {
+      "sha256": "d8dfbcdf056a4cbaf7c855ce4e3a6666d33ae924c9eea8cca8d5a1f39e9fc252",
       "source_path": ".github/workflows/change-scope.yml",
-      "source_sha": "028cbd550296562c1d3ff94aba9d435d984b0849"
+      "source_sha": "c015abca0ea127fb4ef3c7eb61355e90b7f71d59"
     },
-    ".github/workflows/toolkit-typescript-ci-028cbd550296562c1d3ff94aba9d435d984b0849.yml": {
-      "sha256": "62c11efacf29030e14a95beb9cbf33f6f286be47ee5048a9323d1264db117a15",
+    ".github/workflows/toolkit-typescript-ci-c015abca0ea127fb4ef3c7eb61355e90b7f71d59.yml": {
+      "sha256": "78ad926d055992280631e0d672517f29d7bb561f61dee4479181ddd20c95c446",
       "source_path": ".github/workflows/typescript-ci.yml",
-      "source_sha": "028cbd550296562c1d3ff94aba9d435d984b0849"
+      "source_sha": "c015abca0ea127fb4ef3c7eb61355e90b7f71d59"
     }
   },
   "schema": 1,

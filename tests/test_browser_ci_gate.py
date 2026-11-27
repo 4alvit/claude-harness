@@ -187,7 +187,10 @@ class BrowserCIGateTests(unittest.TestCase):
         self.assertNotIn("    if:", scope)
         self.assertIn("required-paths: '[\"docs/PROJECT_ONBOARDING.md\"]'", scope)
         self.assertEqual(workflow.count("      force-full: true"), 2)
-        self.assertIn("uses: ./.github/workflows/toolkit-change-scope-028cbd550296562c1d3ff94aba9d435d984b0849.yml", scope)
+        scope_revision = json.loads(
+            (ROOT / ".github/ci-toolkit-workflows.lock.json").read_text(),
+        )["calls"][".github/workflows/tests.yml"]["scope"].rsplit("@", 1)[1]
+        self.assertIn(f"uses: ./.github/workflows/toolkit-change-scope-{scope_revision}.yml", scope)
         self.assertIn("egress-policy: audit", scope)
         self.assertFalse((ROOT / "scripts/change_scope.py").exists())
         for name in ("native-core", "fixtures", "browser-compatibility", "workbench-browser"):
