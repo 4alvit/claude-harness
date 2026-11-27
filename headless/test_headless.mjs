@@ -277,7 +277,13 @@ test('MCP cancellation interrupts pending navigation and closes its owned sessio
   const send=value=>child.stdin.write(JSON.stringify(value)+'\n');
   try {
     send({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'headless_open',arguments:{url:origin}}});
-    await requestArrival(requestArrived,reply(1),observed,{signal:t.signal,timeoutMs:20000,label:'Cancellation fixture request'});
+    const describeOpen=result=>{
+      if (!result?.result?.isError) return 'browser open completed before fixture request';
+      try {return `the open tool failed with ${data(result).error}`;} catch {return 'the open tool failed';}
+    };
+    // An early tool error is not an early completion: report which one happened.
+    const opened=reply(1).then(result=>{throw new Error(`Cancellation fixture request: ${describeOpen(result)}`);});
+    await requestArrival(requestArrived,opened,observed,{signal:t.signal,timeoutMs:20000,label:'Cancellation fixture request'});
     send({jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId:1}});
     assert.equal((await childTask(reply(1),observed,{signal:t.signal,timeoutMs:5000,label:'Cancelled open reply'})).result.isError,true);
     send({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'headless_snapshot',arguments:{}}});
@@ -299,6 +305,29 @@ test('startup cancellation closes a browser acquired after cancellation',{skip:!
     await assert.rejects(starting);
     assert.equal(session.browser,null);assert.equal(session.context,null);assert.equal(session.proxy,null);
   } finally {await session.close();fs.rmSync(directory,{recursive:true,force:true});}
+});
+
+test('browser startup failure has its own bounded error and leaks no runtime detail',async()=>{
+  const directory=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'harness-headless-start-failure-')));
+  const runtime=path.join(directory,'playwright');fs.mkdirSync(runtime);
+  fs.writeFileSync(path.join(runtime,'package.json'),JSON.stringify({name:'playwright',version:'1.65.0',main:'index.js'}));
+  fs.writeFileSync(path.join(runtime,'index.js'),"module.exports={chromium:{launch:async()=>{throw new Error('mock launch failure at https://private.example/?token=PRIVATE-CANARY');}}};\n");
+  // runtime() reads the process environment, not the Session environment.
+  const previous=process.env.HEADLESS_PLAYWRIGHT_ROOT;
+  process.env.HEADLESS_PLAYWRIGHT_ROOT=runtime;
+  const session=new Session({CLAUDE_HARNESS_HEADLESS_ORIGINS:'["http://127.0.0.1:1"]',CLAUDE_HARNESS_WORKDIR:directory,CLAUDE_HARNESS_ARTIFACT_DIR:directory,CLAUDE_HARNESS_RUN_ID:'start-failure'});
+  try {
+    const result=await session.call('headless_open',{url:'http://127.0.0.1:1'});
+    assert.equal(result.isError,true);
+    assert.equal(data(result).error,'BROWSER_START_FAILED');
+    assert.equal(JSON.stringify(result).includes('PRIVATE-CANARY'),false);
+    assert.equal(session.browser,null);assert.equal(session.context,null);assert.equal(session.proxy,null);
+  } finally {
+    await session.close();
+    if (previous===undefined) delete process.env.HEADLESS_PLAYWRIGHT_ROOT;
+    else process.env.HEADLESS_PLAYWRIGHT_ROOT=previous;
+    fs.rmSync(directory,{recursive:true,force:true});
+  }
 });
 
 test('text budget rejects a further operation before browser startup',async()=>{
