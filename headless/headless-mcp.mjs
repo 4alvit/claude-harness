@@ -236,7 +236,12 @@ export class Session {
         try {if (policy?.action==='accept') await dialog.accept(policy.prompt || ''); else await dialog.dismiss();} catch {}
       });
       this.page.on('download',download=>download.cancel().catch(()=>{}));
-    } catch (error) {await this.close(); throw error;}
+    } catch (error) {
+      await this.close();
+      if (error instanceof HeadlessError) throw error;
+      // Startup precedes every navigation, so no page action can have occurred.
+      throw new HeadlessError('BROWSER_START_FAILED','The reviewed Chromium headless shell could not start on this host. Run headless-mcp.mjs --check and follow docs/HEADLESS_BROWSER.md.');
+    }
   }
   async close() {
     this.closed=true;
