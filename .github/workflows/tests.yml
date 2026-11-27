@@ -135,28 +135,26 @@ jobs:
         working-directory: headless
         # A stalled package mirror or an unattended dpkg prompt must not hold the
         # one self-hosted worker for the whole job budget, so every command here
-        # is bounded and the step fails when its own budget expires.
-        timeout-minutes: 15
+        # is bounded and the step fails when its own budget expires. The bounds
+        # must also fit inside this step's budget; tests/test_browser_ci_gate.py
+        # recomputes that arithmetic and fails when a bound is dropped.
+        timeout-minutes: 18
         run: |
           unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
           export NO_PROXY='*' no_proxy='*'
           export DEBIAN_FRONTEND=noninteractive
-          timeout --kill-after=30s 6m npm ci --ignore-scripts
+          timeout --kill-after=30s 4m npm ci --ignore-scripts
           if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
-            timeout --kill-after=60s 8m npx --no-install playwright install --with-deps chromium --only-shell
+            timeout --kill-after=60s 6m npx --no-install playwright install --with-deps chromium --only-shell
           else
-<<<<<<< HEAD
-            bash ../scripts/ci/install-browser-system-deps.sh chromium
-            npx --no-install playwright install chromium --only-shell
-=======
             timeout --kill-after=60s 4m npx --no-install playwright install chromium --only-shell
->>>>>>> 28f2f33 (Bound the headless fixture install so a hung apt cannot hold the runner)
+            bash ../scripts/ci/install-browser-system-deps.sh chromium
           fi
           # A packaged browser is not readiness. The self-hosted worker image is
           # outside this repository's reviewed runtime, so prove the pinned shell
           # starts and add its reviewed OS packages only when the image lacks them.
           if ! timeout --kill-after=15s 90s node headless-mcp.mjs --check; then
-            timeout --kill-after=60s 5m npx --no-install playwright install-deps chromium
+            timeout --kill-after=60s 4m npx --no-install playwright install-deps chromium
             timeout --kill-after=15s 90s node headless-mcp.mjs --check
           fi
       - name: Install pinned static REA runtime
