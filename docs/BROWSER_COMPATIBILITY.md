@@ -8,7 +8,11 @@ a missing, failed, skipped or cancelled dependency cannot pass the gate.
 ## Diagnose browser and cleanup failures
 
 Download the failed target's diagnostics artifact and inspect `test-events.jsonl`,
-`test-stderr.txt`, `test-timing.json` and its per-scenario Playwright trace. The
+`test-stderr.txt`, `test-timing.json` and the `traces/` entry for each failed
+scenario. Traces are collected under the runner temporary directory and only the
+failing ones are published, so a green target carries no trace archive at all and
+a failed one carries one file per failed scenario (at most three when the suite
+dies before reporting per-scenario outcomes). The
 reporter retains a bounded chain of nested error causes, including failures in
 `t.after` hooks. A scenario whose assertions finish but whose cleanup detects a
 page error still fails qualification; neither a generated trace nor exit from
@@ -57,13 +61,13 @@ Provisioning and runtime admission remain separate; see [RUNNERS.md](../RUNNERS.
 ### Browser report retention
 
 Both ordinary browser callers set `browser-success-report-retention-days: 1`.
-Successful target reports expire after one day; qualification receipts retain
-14 days. Targets failed or cancelled when their upload step runs keep 14-day
-reports, and release-qualification reports keep 14 days. A later post-action or
-downstream-gate failure does not retroactively extend an uploaded report's
-retention. Inspect an ordinary successful run promptly when its full traces or
-screenshots are needed. Artifact contents, selected targets and acceptance gates
-are unchanged.
+Every ordinary target report - successful, failed or cancelled - expires after
+one day, because a failed target must not outlive its caller's retention and
+consume the account's shared artifact quota. Release qualification reports and
+qualification receipts keep 14 days. A later post-action or downstream-gate
+failure does not retroactively extend an uploaded report's retention. Inspect an
+ordinary run promptly when its evidence is needed. Selected targets and
+acceptance gates are unchanged.
 
 ### Hosted budget and selected acceptance
 
@@ -151,7 +155,8 @@ The HTTP server serves only preloaded, hashed build assets. API and terminal
 responses are synthetic; no provider, personal session or installed native
 service is contacted. Unexpected outbound requests, page errors, skipped tests
 and fixture cleanup failures fail acceptance. Each target retains test events,
-traces, actual browser/version metadata and hashes of the bytes served. This
+actual browser/version metadata and hashes of the bytes served, plus a Playwright
+trace only for a failed scenario. This
 checks UI compatibility; native backend integration remains separate.
 
 To reproduce one installed target from the repository root:
