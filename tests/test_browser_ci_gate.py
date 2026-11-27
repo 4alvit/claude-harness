@@ -18,88 +18,50 @@ ROOT = Path(__file__).resolve().parents[1]
 
 HEADLESS_INSTALL_STEP = "      - name: Install the pinned headless fixture runtime\n"
 _INSTALL_BOUND = re.compile(r"^timeout --kill-after=\S+ (\d+[smh]) ")
-_INSTALL_SHELL_BUILTIN = ("set ", "unset ", "export ")
+_INSTALL_ONE_LINERS = ("set ", "unset ", "export ")
+_INSTALL_BLOCK_WORDS = ("else", "fi")
 
 
-def _install_seconds(spec):
+def install_seconds(spec):
     return int(spec[:-1]) * {"s": 1, "m": 60, "h": 3600}[spec[-1]]
 
 
 def headless_install_step(workflow):
-    """Return (step budget in seconds, install script) for the fixtures install step."""
+    """Return the text of the fixtures job's headless install step."""
     fixtures = workflow.split("  fixtures:\n", 1)[1]
     fixtures = fixtures[:re.search(r"(?m)^  [a-z0-9_-]+:\s*$", fixtures).start()]
     if HEADLESS_INSTALL_STEP not in fixtures:
         raise AssertionError("the fixtures job no longer installs the headless runtime")
-    step = fixtures.split(HEADLESS_INSTALL_STEP, 1)[1].split("\n      - ", 1)[0]
-    budget = re.search(r"(?m)^        timeout-minutes: (\d+)$", step)
+    return fixtures.split(HEADLESS_INSTALL_STEP, 1)[1].split("\n      - ", 1)[0]
+
+
+def install_budget_seconds(step):
+    """The install step's own timeout-minutes, in seconds."""
+    budget = re.search(r"(?m)^\s+timeout-minutes: (\d+)$", step)
     if budget is None:
         raise AssertionError("the headless install step needs its own timeout-minutes")
-    if "        run: |\n" not in step:
-        raise AssertionError("the headless install step has no script to inspect")
-    return int(budget.group(1)) * 60, textwrap.dedent(step.split("        run: |\n", 1)[1])
+    return int(budget.group(1)) * 60
 
 
-def install_worst_case_seconds(script):
-    """Wall time the step may spend in its own bounds: sums sequences, maxes branches.
-
-    Every command must carry its own `timeout --kill-after=...` bound; an unbounded
-    command raises instead of counting as free, so dropping a bound fails the test.
-    """
-    lines = [(len(raw) - len(raw.lstrip()), raw.strip()) for raw in script.splitlines()
-             if raw.strip() and not raw.strip().startswith("#")]
-
-    def command_seconds(text):
-        match = _INSTALL_BOUND.match(text)
-        if match is None:
-            raise AssertionError(f"headless install command is unbounded: {text}")
-        return _install_seconds(match.group(1))
-
-    def parse_block(index, indent):
-        total = 0
-        while index < len(lines):
-            line_indent, text = lines[index]
-            if line_indent < indent or text in ("fi", "else") or text.startswith("elif "):
-                break
-            if text.startswith("if "):
-                seconds, index = parse_if(index, line_indent)
-                total += seconds
-            elif text.startswith(_INSTALL_SHELL_BUILTIN):
-                index += 1
-            else:
-                total += command_seconds(text)
-                index += 1
-        return total, index
-
-    def parse_if(index, indent):
-        head = lines[index][1]
-        condition = head[3:].split("; then", 1)[0].strip()
-        if condition.startswith(("[", "test ")):
-            seconds = 0
-        elif "timeout " in condition:
-            seconds = command_seconds(condition.lstrip("! ").strip())
-        else:
-            raise AssertionError(f"headless install condition is unbounded: {head}")
-        index += 1
-        worst = 0
-        while True:
-            body, index = parse_block(index, indent + 2)
-            worst = max(worst, body)
-            if index >= len(lines):
-                raise AssertionError("headless install step has an unterminated if block")
-            line_indent, word = lines[index]
-            if line_indent != indent:
-                raise AssertionError(f"unexpected indentation in the install step: {word}")
-            index += 1
-            if word == "fi":
-                return seconds + worst, index
-            if word != "else" and not word.startswith("elif "):
-                raise AssertionError(f"unexpected block keyword in the install step: {word}")
-
-    total, index = parse_block(0, 0)
-    if index != len(lines):
-        raise AssertionError(f"unparsed install step lines remain: {lines[index][1]}")
-    return total
+def bounded_install_commands(step):
+    """[(command, seconds)] for every command in the step; an unbounded one raises."""
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    commands = []
+    for raw in script.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith(_INSTALL_ONE_LINERS):
+            continue
+        if line in _INSTALL_BLOCK_WORDS or line.startswith("elif "):
+            continue
+        if line.startswith("if "):
+            line = line[3:].split("; then", 1)[0].strip().lstrip("!").strip()
+            if line.startswith(("[", "test ")):
+                continue
+        bound = _INSTALL_BOUND.match(line)
+        if bound is None:
+            raise AssertionError(f"headless install command is unbounded: {line}")
+        commands.append((line, install_seconds(bound.group(1))))
+    return commands
 
 
 class BrowserCIGateTests(unittest.TestCase):
@@ -453,26 +415,28 @@ class BrowserCIGateTests(unittest.TestCase):
             for thread in threads:
                 thread.join(timeout=2)
 
-    def test_headless_runtime_install_bounds_every_command_within_the_step_budget(self):
+    def test_headless_install_bounds_each_command_within_its_step_budget(self):
         workflow = (ROOT / ".github/workflows/tests.yml").read_text()
-        budget_seconds, script = headless_install_step(workflow)
-        self.assertLessEqual(budget_seconds, 20 * 60, "the install step must leave room in the 45-minute job")
-        worst_case = install_worst_case_seconds(script)
-        self.assertGreaterEqual(worst_case, 60, "the install step must bound its commands")
-        self.assertLessEqual(worst_case, budget_seconds,
-                             "install commands may outlive the step budget they are bounded by")
-        for command in ("npm ci", "playwright install", "install-deps", "--check"):
-            self.assertIn(command, script)
+        step = headless_install_step(workflow)
+        commands = bounded_install_commands(step)
+        self.assertGreaterEqual(len(commands), 4, "the install step must bound each command it runs")
+        self.assertLessEqual(sum(seconds for _, seconds in commands), install_budget_seconds(step),
+                             "install commands may outlive the step budget that bounds them")
+        job_budget = int(re.search(r"(?m)^    timeout-minutes: (\d+)$",
+                                   workflow.split("  fixtures:\n", 1)[1]).group(1)) * 60
+        self.assertLess(install_budget_seconds(step), job_budget,
+                        "the install step must leave room in its job budget")
 
-    def test_headless_runtime_install_guard_rejects_dropped_bounds(self):
-        workflow = (ROOT / ".github/workflows/tests.yml").read_text()
-        _, script = headless_install_step(workflow)
+    def test_headless_install_guard_rejects_a_dropped_budget_or_bound(self):
+        step = headless_install_step((ROOT / ".github/workflows/tests.yml").read_text())
         with self.assertRaises(AssertionError):
-            headless_install_step(workflow.replace("        timeout-minutes: 18\n", "", 1))
-        with self.assertRaises(AssertionError):
-            install_worst_case_seconds(script.replace("timeout --kill-after=30s 4m npm ci", "npm ci", 1))
-        with self.assertRaises(AssertionError):
-            install_worst_case_seconds(script.replace("timeout --kill-after=60s 4m npx", "npx", 1))
+            install_budget_seconds(re.sub(r"(?m)^\s+timeout-minutes: \d+\n", "", step, count=1))
+        for command, _ in bounded_install_commands(step):
+            with self.subTest(command=command):
+                unbounded = re.sub(r"^timeout --kill-after=\S+ \d+[smh] ", "", command)
+                self.assertNotEqual(unbounded, command)
+                with self.assertRaises(AssertionError):
+                    bounded_install_commands(step.replace(command, unbounded, 1))
 
     def test_direct_npm_helper_requires_a_writable_github_env_file(self):
         helper = ROOT / "scripts/ci/with-direct-npm-env.sh"

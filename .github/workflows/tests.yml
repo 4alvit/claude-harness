@@ -143,9 +143,9 @@ jobs:
           unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
           export NO_PROXY='*' no_proxy='*'
           export DEBIAN_FRONTEND=noninteractive
-          timeout --kill-after=30s 4m npm ci --ignore-scripts
+          timeout --kill-after=30s 3m npm ci --ignore-scripts
           if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
-            timeout --kill-after=60s 6m npx --no-install playwright install --with-deps chromium --only-shell
+            timeout --kill-after=60s 4m npx --no-install playwright install --with-deps chromium --only-shell
           else
             timeout --kill-after=60s 4m npx --no-install playwright install chromium --only-shell
             bash ../scripts/ci/install-browser-system-deps.sh chromium
@@ -154,7 +154,7 @@ jobs:
           # outside this repository's reviewed runtime, so prove the pinned shell
           # starts and add its reviewed OS packages only when the image lacks them.
           if ! timeout --kill-after=15s 90s node headless-mcp.mjs --check; then
-            timeout --kill-after=60s 4m npx --no-install playwright install-deps chromium
+            timeout --kill-after=60s 3m npx --no-install playwright install-deps chromium
             timeout --kill-after=15s 90s node headless-mcp.mjs --check
           fi
       - name: Install pinned static REA runtime
