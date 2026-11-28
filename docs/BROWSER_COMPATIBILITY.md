@@ -42,12 +42,18 @@ not redefine the upstream WebKit error as harmless or remove the page-error guar
 ## Runner selection and reproducible workflow sources
 
 The browser jobs call local copies of the shared TypeScript workflow and its
-change-scope dependency. The authoritative source remains toolkit commit
-`028cbd550296562c1d3ff94aba9d435d984b0849`; the original references and generated
-SHA-256 hashes are recorded in
-[the workflow lock](../.github/ci-toolkit-workflows.lock.json). This keeps jobs
+change-scope dependency. The pinned toolkit commit, the original references and
+the generated SHA-256 hashes are recorded in
+[the workflow lock](../.github/ci-toolkit-workflows.lock.json); the lock is the
+authoritative pair of source references and generated hashes. This keeps jobs
 under the caller's owner when selecting private runners. Never edit the generated
 `toolkit-*.yml` files directly.
+
+`auto-approve.yml` and `auto-merge.yml` reference generated bundles that carry
+reviewed local corrections. The lock records them under `local`, and the generator
+leaves those files byte-identical instead of rewriting or deleting them, so a
+vendoring run never needs the callers parked by hand. A bundle cannot be both
+generated and locally patched, and an undeclared local reference still fails.
 
 Regenerate or verify the copies with the toolkit's existing
 `scripts/vendor_workflows.py`, its hash-locked generator dependencies, and
