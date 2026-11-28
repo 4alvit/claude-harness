@@ -50,6 +50,12 @@ def caller_jobs(text):
     return jobs
 
 
+def job_bodies(text):
+    """{job: its whole body} for every job in a workflow."""
+    return {match.group(1): match.group(2) for match in
+            re.finditer(r"(?m)^  ([a-z0-9_-]+):\s*$\n((?:(?!^  \S).*\n?)*)", text)}
+
+
 def declared_inputs(text):
     """Input names a generated reusable workflow declares for its callers."""
     head, _, _ = text.partition("\njobs:\n")
@@ -142,6 +148,17 @@ class ToolkitPinTests(unittest.TestCase):
         self.assertIn(BROWSER_INPUT, declared_inputs(workflow),
                       f"the workflow pinned at {pin} does not declare {BROWSER_INPUT}")
         self.assertNotIn("job.status", workflow, f"the workflow pinned at {pin} branches on job.status")
+
+    def test_ci_jobs_install_the_generator_their_pin_declares(self):
+        pinning = {job: body for job, body in job_bodies((ROOT / CALLER).read_text()).items()
+                   if "fetch-toolkit-pin" in body}
+        self.assertEqual(set(pinning), {"native-core", "fixtures"},
+                         "both suite jobs fetch the pin, so both must run the generator")
+        for job, body in pinning.items():
+            self.assertIn("install-pinned-generator.sh", body,
+                          f"{job} must install the ruamel.yaml version the pin declares")
+            self.assertIn("CI_TOOLKIT_GENERATOR_PYTHON=", body,
+                          f"{job} must point the generator check at that interpreter")
 
     def test_the_pinned_generator_reproduces_the_committed_bundles(self):
         interpreter = next((os.environ[name] for name in GENERATOR_PYTHON_VARIABLES
