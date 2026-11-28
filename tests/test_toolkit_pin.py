@@ -6,7 +6,8 @@ failed later, during regeneration. These checks run with the rest of the offline
 fixtures: a caller may only pass inputs the pinned workflow declares, every
 locally patched bundle must be declared and referenced, and the evidence upload
 must bound its retention with the caller's input in every status. The pinned
-commit itself is read from the toolkit checkout that CI fetches.
+commit itself is read from the toolkit checkout that CI fetches, and its own
+generator must reproduce the bundles this repository commits.
 """
 import fnmatch
 import json
@@ -30,6 +31,9 @@ LOCAL_MARKERS = (
 )
 NO_CHECKOUT = ("no pinned toolkit checkout: CI fetches it with ./.github/actions/fetch-toolkit-pin; "
                "locally set CI_TOOLKIT_REPOSITORY or keep the toolkit next to this repository")
+GENERATOR_PYTHON_VARIABLES = ("CI_TOOLKIT_GENERATOR_PYTHON", "HARNESS_GENERATOR_PYTHON")
+NO_GENERATOR = ("set CI_TOOLKIT_GENERATOR_PYTHON to an interpreter with ruamel.yaml; "
+                "scripts/check-toolkit-pin.sh installs the version the pin declares and sets it")
 
 
 def caller_jobs(text):
@@ -65,6 +69,19 @@ class ToolkitPinTests(unittest.TestCase):
         self.lock = json.loads(LOCK.read_text())
         self.jobs = {caller: caller_jobs((ROOT / caller).read_text())
                      for caller in set(self.lock["calls"]) | set(self.lock.get("local") or {})}
+
+    def checkout(self):
+        """The pinned toolkit checkout CI fetches, or the sibling copy."""
+        checkout = Path(os.environ.get("CI_TOOLKIT_REPOSITORY") or ROOT.parent / "venus-os-ci-toolkit")
+        if not (checkout / ".git").exists():
+            # CI must always verify the pin; only a bare local run may skip.
+            if os.environ.get("GITHUB_ACTIONS") == "true" or os.environ.get("CI_REQUIRE_TOOLKIT_PIN") == "1":
+                self.fail(NO_CHECKOUT)
+            self.skipTest(NO_CHECKOUT)
+        return checkout
+
+    def pin(self):
+        return self.lock["calls"][CALLER]["browser-compatibility"].rsplit("@", 1)[1]
 
     def bundle(self, reference):
         """The committed copy a caller job actually uses."""
@@ -115,13 +132,7 @@ class ToolkitPinTests(unittest.TestCase):
                         f"{Path(__file__).name} must match the fixtures discovery pattern {pattern}")
 
     def test_pinned_commit_provides_the_support_the_lock_declares(self):
-        checkout = os.environ.get("CI_TOOLKIT_REPOSITORY") or ROOT.parent / "venus-os-ci-toolkit"
-        if not (Path(checkout) / ".git").exists():
-            # CI must always verify the pin; only a bare local run may skip.
-            if os.environ.get("GITHUB_ACTIONS") == "true" or os.environ.get("CI_REQUIRE_TOOLKIT_PIN") == "1":
-                self.fail(NO_CHECKOUT)
-            self.skipTest(NO_CHECKOUT)
-        pin = self.lock["calls"][CALLER]["browser-compatibility"].rsplit("@", 1)[1]
+        checkout, pin = self.checkout(), self.pin()
         generator = pinned_commit(checkout, pin, "scripts/vendor_workflows.py")
         for marker in LOCAL_MARKERS:
             self.assertIn(marker, generator,
@@ -131,6 +142,19 @@ class ToolkitPinTests(unittest.TestCase):
         self.assertIn(BROWSER_INPUT, declared_inputs(workflow),
                       f"the workflow pinned at {pin} does not declare {BROWSER_INPUT}")
         self.assertNotIn("job.status", workflow, f"the workflow pinned at {pin} branches on job.status")
+
+    def test_the_pinned_generator_reproduces_the_committed_bundles(self):
+        interpreter = next((os.environ[name] for name in GENERATOR_PYTHON_VARIABLES
+                            if os.environ.get(name)), None)
+        if interpreter is None:
+            self.skipTest(NO_GENERATOR)
+        checkout, pin = self.checkout(), self.pin()
+        result = subprocess.run([interpreter, str(checkout / "scripts/vendor_workflows.py"), str(ROOT),
+                                 "--toolkit-repository", str(checkout), "--check"],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0,
+                         f"the generator pinned at {pin} does not reproduce the committed bundles; "
+                         f"regenerate with it: {result.stdout}{result.stderr}")
 
 
 if __name__ == "__main__":
