@@ -66,6 +66,7 @@ jobs:
           python -I -m venv "$ci_venv"
           printf '%s/bin\n' "$ci_venv" >> "$GITHUB_PATH"
           printf 'PYTHONPATH=\nPYTHONHOME=\n' >> "$GITHUB_ENV"
+      - uses: ./.github/actions/fetch-toolkit-pin
       - name: Verify native core without FCC or provider packages
         timeout-minutes: 10
         run: |
@@ -107,6 +108,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
+      - uses: ./.github/actions/fetch-toolkit-pin
       - name: Set up Java for optional helper regressions
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         timeout-minutes: 5

@@ -62,12 +62,13 @@ The toolkit checkout must contain the source commit recorded in the lock.
 
 `tests/test_toolkit_pin.py` holds the pin to what the lock declares: callers may
 only pass inputs the pinned workflow defines, every locally patched bundle must be
-declared and referenced, the evidence upload must bound its retention with the
-caller's input in every status, and each vendored file must name the commit the lock
-records. With a toolkit checkout available (`CI_TOOLKIT_REPOSITORY`, or a sibling
-`venus-os-ci-toolkit`) it also reads the pinned commit and fails when that
-commit's generator cannot honour the lock's `local` bundles; set
-`CI_REQUIRE_TOOLKIT_PIN=1` to make that check mandatory instead of skipped.
+declared and referenced, and the evidence upload must bound its retention with the
+caller's input in every status. It also reads the pinned commit itself and fails
+when that commit's generator cannot honour the lock's `local` bundles. The CI jobs
+that run the suites fetch the pin first with
+[the composite action](../.github/actions/fetch-toolkit-pin/action.yml), so the
+check never skips there; a bare local run uses `CI_TOOLKIT_REPOSITORY` or a sibling
+checkout and only skips when neither exists.
 
 Linux browser jobs use the existing `CI_RUNNER_MODE` and `CI_RUNNER_LABELS`.
 The final `CI gate` uses `CI_RUNNER_AUTOMATION_LABELS` for trusted private jobs.
