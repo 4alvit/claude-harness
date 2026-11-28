@@ -18,6 +18,14 @@
       "source_sha": "c015abca0ea127fb4ef3c7eb61355e90b7f71d59"
     }
   },
+  "local": {
+    ".github/workflows/auto-approve.yml": {
+      "auto-approve": ".github/workflows/toolkit-auto-approve-reusable-de4848ae46c03248095a31edc937cddd523d7ac0.yml"
+    },
+    ".github/workflows/auto-merge.yml": {
+      "auto-merge": ".github/workflows/toolkit-auto-merge-413248b9fdb724e787097c5c56802412a49e9467.yml"
+    }
+  },
   "schema": 1,
   "upstream": "victron-venus/venus-os-ci-toolkit"
 }
