@@ -70,6 +70,20 @@ that run the suites fetch the pin first with
 check never skips there; a bare local run uses `CI_TOOLKIT_REPOSITORY` or a sibling
 checkout and only skips when neither exists.
 
+`scripts/check-toolkit-pin.sh` runs that check without a CI runner. It reads
+`upstream` and the single pinned commit from the lock, fetches the commit
+anonymously and shallowly into a temporary directory, and runs
+`tests/test_toolkit_pin.py` against that checkout with `GITHUB_ACTIONS=true`, so a
+clone that cannot answer fails instead of skipping. The directory is removed on
+exit and the working tree is untouched.
+
+The script repeats the composite action's fetch rather than calling it, because
+the action only publishes `CI_TOOLKIT_REPOSITORY` through `$GITHUB_ENV` inside a
+job. Both fetch the same locked SHA with `--depth 1`, so the script proves the
+same pin the CI jobs do; the plumbing differs - `HARNESS_PYTHON`, falling back
+to `python3`, instead of the runner's `python`, and `$TMPDIR` instead of
+`$RUNNER_TEMP`.
+
 Linux browser jobs use the existing `CI_RUNNER_MODE` and `CI_RUNNER_LABELS`.
 The final `CI gate` uses `CI_RUNNER_AUTOMATION_LABELS` for trusted private jobs.
 Provisioning and runtime admission remain separate; see [RUNNERS.md](../RUNNERS.md).
