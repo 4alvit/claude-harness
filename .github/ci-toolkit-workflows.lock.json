@@ -1,21 +1,21 @@
 {
   "calls": {
     ".github/workflows/tests.yml": {
-      "browser-compatibility": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@c015abca0ea127fb4ef3c7eb61355e90b7f71d59",
-      "scope": "victron-venus/venus-os-ci-toolkit/.github/workflows/change-scope.yml@c015abca0ea127fb4ef3c7eb61355e90b7f71d59",
-      "workbench-browser": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@c015abca0ea127fb4ef3c7eb61355e90b7f71d59"
+      "browser-compatibility": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@10a0c4d62d3e97d943ac1398ce1e1053a8ac393c",
+      "scope": "victron-venus/venus-os-ci-toolkit/.github/workflows/change-scope.yml@10a0c4d62d3e97d943ac1398ce1e1053a8ac393c",
+      "workbench-browser": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@10a0c4d62d3e97d943ac1398ce1e1053a8ac393c"
     }
   },
   "files": {
-    ".github/workflows/toolkit-change-scope-c015abca0ea127fb4ef3c7eb61355e90b7f71d59.yml": {
-      "sha256": "d8dfbcdf056a4cbaf7c855ce4e3a6666d33ae924c9eea8cca8d5a1f39e9fc252",
+    ".github/workflows/toolkit-change-scope-10a0c4d62d3e97d943ac1398ce1e1053a8ac393c.yml": {
+      "sha256": "0c077d68a2a72b65c3ac3da0e8d3b3a1d644b2d101d09b735e5518d23fbe6f0d",
       "source_path": ".github/workflows/change-scope.yml",
-      "source_sha": "c015abca0ea127fb4ef3c7eb61355e90b7f71d59"
+      "source_sha": "10a0c4d62d3e97d943ac1398ce1e1053a8ac393c"
     },
-    ".github/workflows/toolkit-typescript-ci-c015abca0ea127fb4ef3c7eb61355e90b7f71d59.yml": {
-      "sha256": "78ad926d055992280631e0d672517f29d7bb561f61dee4479181ddd20c95c446",
+    ".github/workflows/toolkit-typescript-ci-10a0c4d62d3e97d943ac1398ce1e1053a8ac393c.yml": {
+      "sha256": "5192b4a94f6c434cab3e1ac2cd72498db51fbb648f05c105a115dbbc311a5d2c",
       "source_path": ".github/workflows/typescript-ci.yml",
-      "source_sha": "c015abca0ea127fb4ef3c7eb61355e90b7f71d59"
+      "source_sha": "10a0c4d62d3e97d943ac1398ce1e1053a8ac393c"
     }
   },
   "local": {
