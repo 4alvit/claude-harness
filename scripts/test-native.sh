@@ -27,4 +27,4 @@ exec "$task_python" -m unittest "$@" \
   test_delivery_evaluation test_evidence_receipts test_evidence_usage test_evidence_output_benchmark \
   test_release_source \
   test_visual_assets test_higgsfield_jobs \
-  test_architecture_checks test_context_observation test_project_onboarding
+  test_architecture_checks test_context_observation test_project_onboarding test_toolkit_pin
