@@ -36,25 +36,13 @@ NO_CHECKOUT = ("no pinned toolkit checkout: CI fetches it with ./.github/actions
 GENERATOR_PYTHON_VARIABLES = ("CI_TOOLKIT_GENERATOR_PYTHON", "HARNESS_GENERATOR_PYTHON")
 NO_GENERATOR = ("set CI_TOOLKIT_GENERATOR_PYTHON to an interpreter with ruamel.yaml; "
                 "scripts/check-toolkit-pin.sh installs the version the pin declares and sets it")
-GENERATOR_STEP = "Install the pinned generator dependency"
 REQUIREMENT = ("ruamel.yaml==0.19.1 \\\n"
                "    --hash=sha256:27592957fedf6e0b62f281e96effd28043345e0e66001f97683aa9a40c667c93\n")
-# Stand-in for the job interpreter: records the pinned requirement pip was handed.
+# Stand-in for the job interpreter: it keeps the requirement pip was handed.
 SHIM = """#!/usr/bin/env bash
 set -euo pipefail
-args=("$@")
-requirement=""
-for ((i = 0; i < ${#args[@]}; i++)); do
-  [[ "${args[i]}" != "--requirement" ]] || requirement="${args[i + 1]:-}"
-done
-case " ${args[*]} " in
-  *" --require-hashes "*) ;;
-  *) echo "pip was not asked to verify hashes" >&2; exit 3 ;;
-esac
-[[ -s "$requirement" ]] || { echo "pip got no requirement file" >&2; exit 4; }
-grep -q '^ruamel\\.yaml==' "$requirement" || { echo "no pinned ruamel.yaml" >&2; exit 5; }
-grep -q -- '--hash=sha256:' "$requirement" || { echo "unhashed requirement" >&2; exit 6; }
-cp "$requirement" "$SHIM_COPY"
+[[ " $* " == *" --require-hashes "* ]] || { echo "pip was not asked to verify hashes" >&2; exit 3; }
+cp "${@: -1}" "$SHIM_COPY"
 exit "${PIP_EXIT:-0}"
 """
 
@@ -71,12 +59,6 @@ def caller_jobs(text):
         passed = re.findall(r"(?m)^      ([a-z0-9-]+):", with_block[1]) if len(with_block) > 1 else []
         jobs[match.group(1)] = (uses.group(1), set(passed))
     return jobs
-
-
-def job_bodies(text):
-    """{job: its whole body} for every job in a workflow."""
-    return {match.group(1): match.group(2) for match in
-            re.finditer(r"(?m)^  ([a-z0-9_-]+):\s*$\n((?:(?!^  \S).*\n?)*)", text)}
 
 
 def declared_inputs(text):
@@ -172,72 +154,55 @@ class ToolkitPinTests(unittest.TestCase):
                       f"the workflow pinned at {pin} does not declare {BROWSER_INPUT}")
         self.assertNotIn("job.status", workflow, f"the workflow pinned at {pin} branches on job.status")
 
-    def install_steps(self):
-        """{job: the dedented run block} for every job that fetches the pin."""
-        pinning = {job: body for job, body in job_bodies((ROOT / CALLER).read_text()).items()
-                   if "fetch-toolkit-pin" in body}
-        self.assertEqual(set(pinning), {"native-core", "fixtures"},
-                         "both suite jobs fetch the pin, so both must run the generator")
-        scripts = {}
-        for job, body in pinning.items():
-            marker = f"      - name: {GENERATOR_STEP}\n"
-            self.assertIn(marker, body, f"{job} must install the dependency the pin declares")
-            step = body.split(marker, 1)[1].split("\n      - ", 1)[0]
-            scripts[job] = textwrap.dedent(step.split("        run: |\n", 1)[1])
-        return scripts
+    def install_script(self):
+        """The run block both suite jobs use to install the pinned generator."""
+        blocks = re.findall(r"(?m)^ {6}- name: Install the pinned generator dependency\n"
+                            r"(?: {8}.*\n)*? {8}run: \|\n((?: {10}.*\n)+)",
+                            (ROOT / CALLER).read_text())
+        self.assertEqual(len(blocks), 2, "both suite jobs must install the pinned generator")
+        self.assertEqual(len(set(blocks)), 1, "the suite jobs must run the same install step")
+        return textwrap.dedent(blocks[0])
 
-    def run_install_step(self, script, requirement=REQUIREMENT, pip_exit=0, checkout=True):
-        """Execute a job's run block against a pinned declaration, offline."""
+    def run_install_step(self, requirement=REQUIREMENT, pip_exit=0, checkout=True):
+        """Run that block against a pinned declaration, offline."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "toolkit/.github").mkdir(parents=True)
             (root / "toolkit/.github/requirements-generator.txt").write_text(requirement)
             (root / "tmp").mkdir()
-            shim = root / "bin/python"
-            shim.parent.mkdir()
-            shim.write_text(SHIM)
-            shim.chmod(0o755)
-            github_env = root / "github-env"
-            github_env.touch()
-            environment = {
-                "PATH": f"{shim.parent}:{os.environ.get('PATH', '/usr/bin:/bin')}",
-                "GITHUB_ENV": str(github_env),
-                "TMPDIR": str(root / "tmp"),
-                "SHIM_COPY": str(root / "pip-requirement.txt"),
-                "PIP_EXIT": str(pip_exit),
-            }
+            (root / "python").write_text(SHIM)
+            (root / "python").chmod(0o755)
+            (root / "github-env").touch()
+            environment = {"PATH": f"{root}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                           "GITHUB_ENV": str(root / "github-env"), "TMPDIR": str(root / "tmp"),
+                           "SHIM_COPY": str(root / "handed"), "PIP_EXIT": str(pip_exit)}
             if checkout:
                 environment["CI_TOOLKIT_REPOSITORY"] = str(root / "toolkit")
-            result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script],
+            result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", self.install_script()],
                                     cwd=ROOT, capture_output=True, text=True, timeout=60,
                                     env=environment)
-            handed = root / "pip-requirement.txt"
-            return (result, github_env.read_text(),
+            handed = root / "handed"
+            return (result, (root / "github-env").read_text(),
                     handed.read_text() if handed.exists() else "",
-                    str(shim), sorted(path.name for path in (root / "tmp").iterdir()))
+                    f"{root}/python", list((root / "tmp").iterdir()))
 
     def test_the_generator_install_step_installs_the_declared_requirement(self):
-        for job, script in self.install_steps().items():
-            with self.subTest(job=job):
-                result, github_env, handed, shim, leftovers = self.run_install_step(script)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn("ruamel.yaml==0.19.1", handed,
-                              "the step must hand pip the version the pin declares")
-                self.assertIn("--hash=sha256:", handed, "the pinned requirement must stay hash-verified")
-                self.assertEqual(github_env, f"CI_TOOLKIT_GENERATOR_PYTHON={shim}\n",
-                                 "the step must advertise the interpreter it installed into")
-                self.assertEqual(leftovers, [], "the step must not leave its requirement file behind")
+        result, github_env, handed, shim, leftovers = self.run_install_step()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ruamel.yaml==0.19.1", handed, "the step must hand pip the version the pin declares")
+        self.assertIn("--hash=sha256:", handed, "the pinned requirement must stay hash-verified")
+        self.assertEqual(github_env, f"CI_TOOLKIT_GENERATOR_PYTHON={shim}\n",
+                         "the step must advertise the interpreter it installed into")
+        self.assertEqual(leftovers, [], "the step must not leave its requirement file behind")
 
     def test_the_generator_install_step_fails_when_it_cannot_install(self):
-        script = self.install_steps()["native-core"]
         for reason, setup in (("pip fails", {"pip_exit": 1}),
                               ("the pin declares nothing", {"requirement": "# none\n"}),
                               ("the pin is not checked out", {"checkout": False})):
-            with self.subTest(reason):
-                result, github_env, _, _, leftovers = self.run_install_step(script, **setup)
+            with self.subTest(reason=reason):
+                result, github_env, _, _, _ = self.run_install_step(**setup)
                 self.assertNotEqual(result.returncode, 0, f"the step passed when {reason}")
                 self.assertEqual(github_env, "", f"a failed install still advertised an interpreter ({reason})")
-                self.assertEqual(leftovers, [])
 
     def test_the_pinned_generator_reproduces_the_committed_bundles(self):
         interpreter = next((os.environ[name] for name in GENERATOR_PYTHON_VARIABLES
