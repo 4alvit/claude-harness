@@ -8,6 +8,7 @@ locally patched bundle must be declared and referenced, and the evidence upload
 must bound its retention with the caller's input in every status. The pinned
 commit itself is read from the toolkit checkout that CI fetches.
 """
+import fnmatch
 import json
 import os
 import re
@@ -39,7 +40,7 @@ def caller_jobs(text):
         uses = re.search(r"(?m)^    uses: (\S+)", body)
         if uses is None:
             continue
-        with_block = re.split(r"(?m)^    with:\s*$\n", body, 1)
+        with_block = re.split(r"(?m)^    with:\s*$\n", body, maxsplit=1)
         passed = re.findall(r"(?m)^      ([a-z0-9-]+):", with_block[1]) if len(with_block) > 1 else []
         jobs[match.group(1)] = (uses.group(1), set(passed))
     return jobs
@@ -101,6 +102,17 @@ class ToolkitPinTests(unittest.TestCase):
         self.assertFalse(any("job.status" in value for value in retention),
                          f"{relative} must not branch the evidence retention on job.status")
         self.assertIn("14", retention, f"{relative} must keep release qualification evidence")
+
+    def test_both_suite_runners_run_this_module(self):
+        native = (ROOT / "scripts/test-native.sh").read_text().split()
+        self.assertIn("test_toolkit_pin", native, "scripts/test-native.sh must list test_toolkit_pin")
+        discovery = re.search(r"discover -s (\S+) -p '([^']+)'",
+                              (ROOT / "scripts/test.sh").read_text())
+        self.assertIsNotNone(discovery, "scripts/test.sh must discover the suites")
+        root, pattern = discovery.groups()
+        self.assertEqual(root, "tests")
+        self.assertTrue(fnmatch.fnmatch(Path(__file__).name, pattern),
+                        f"{Path(__file__).name} must match the fixtures discovery pattern {pattern}")
 
     def test_pinned_commit_provides_the_support_the_lock_declares(self):
         checkout = os.environ.get("CI_TOOLKIT_REPOSITORY") or ROOT.parent / "venus-os-ci-toolkit"
