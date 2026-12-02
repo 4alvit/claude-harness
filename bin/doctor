@@ -132,8 +132,9 @@ def validate_profile_config(runner, profile, selected=None):
     """Validate profile structure, checking executables only for selected servers."""
     config = runner['validate_config'](profile)
     effective = config if selected is None else tool_capabilities.filter_config(config, profile, selected)
-    for server in effective['mcpServers'].values():
-        if not shutil.which(server['command']):
+    for name, server in effective['mcpServers'].items():
+        _, environment = configured_backend([], effective, name)
+        if not shutil.which(server['command'], path=environment.get('PATH', os.defpath)):
             raise ValueError('Configured MCP command is missing or not executable')
     return effective
 

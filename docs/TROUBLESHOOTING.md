@@ -118,9 +118,13 @@ Register a lease before starting the owned FCC proxy. If the proxy was already
 running, drain active work and use the documented
 [proxy readiness procedure](TEMPORARY_MODEL_ROUTES.md#provider-credentials-and-proxy-readiness);
 check the loaded lease IDs afterward. Source publication does not upgrade a
-live process. Temporary preferences apply only to omitted models in selected
-FCC profiles. Explicit model selections, including a workflow's normalized
-implementation/review models, keep their pinned route.
+live process. Temporary preferences apply to omitted models in selected FCC
+profiles. New FCC workflows resolve each omitted `implement_model` or
+`review_model` using the active `workspace` preference; omitting both can select
+the temporary route for both roles. Explicit role fields and saved workflow
+specifications keep their pinned routes. The separate PR-repair service uses
+its configured `policy.model` and `policy.review_model`, without inheriting the
+profile preference.
 
 An expired or disabled explicit selector stops; it does not silently fall back
 or replay partial work. Preserve the affected run and inspect its state before
