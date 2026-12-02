@@ -4,12 +4,26 @@ This private repository supports an explicit choice between GitHub-hosted minute
 
 ## Switch in either direction
 
+Hosted minutes need **both** variables. The workflows compute the label list as
+`vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]'`, so
+`CI_RUNNER_MODE=github` alone is not enough: while `CI_HOSTED_RUNNERS_ENABLED`
+is `false` the expression still evaluates to `[]`. A job with an empty `runs-on`
+matches no runner, so it never starts and fails without a runner instead of
+falling back to hosted minutes. Set both, hosted switch first.
+
 ```sh
+# Hosted minutes: both variables.
+gh variable set CI_HOSTED_RUNNERS_ENABLED --repo 4alvit/claude-harness --body true
 gh variable set CI_RUNNER_MODE --repo 4alvit/claude-harness --body github
-# Restore the pre-provisioned private ARC pools:
+# Restore the pre-provisioned private ARC pools, in this order:
 gh variable set CI_RUNNER_MODE --repo 4alvit/claude-harness --body self-hosted
+gh variable set CI_HOSTED_RUNNERS_ENABLED --repo 4alvit/claude-harness --body false
 gh workflow run runner-smoke.yml --repo 4alvit/claude-harness --ref main
 ```
+
+After switching to hosted, confirm that a new job actually reports
+`RUNNER_ENVIRONMENT=github`; an empty label list shows up as a failed job with
+no runner, not as a queue that eventually drains.
 
 Set `CI_RUNNER_LABELS` to the JSON array containing the exact scale-set name provisioned for this repository (for example `["<repository-ci-scale-set>"]`). Where used, `CI_RUNNER_AUTOMATION_LABELS` and `CI_RUNNER_RELEASE_LABELS` name separate metadata and release pools. Keep these values when switching to `github`, so switching back needs only one variable change. Missing self-hosted labels fail scheduling rather than silently spending hosted minutes. Configure the matching scale sets before selecting self-hosted.
 

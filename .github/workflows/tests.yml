@@ -22,7 +22,7 @@ concurrency:
 jobs:
   scope:
     name: Change scope
-    uses: ./.github/workflows/toolkit-change-scope-028cbd550296562c1d3ff94aba9d435d984b0849.yml
+    uses: ./.github/workflows/toolkit-change-scope-10a0c4d62d3e97d943ac1398ce1e1053a8ac393c.yml
     with:
       required-paths: '["docs/PROJECT_ONBOARDING.md"]'
   docs-check:
@@ -66,6 +66,14 @@ jobs:
           python -I -m venv "$ci_venv"
           printf '%s/bin\n' "$ci_venv" >> "$GITHUB_PATH"
           printf 'PYTHONPATH=\nPYTHONHOME=\n' >> "$GITHUB_ENV"
+      - uses: ./.github/actions/fetch-toolkit-pin
+      - name: Install the pinned generator dependency
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          generator_python="$(command -v python)"
+          bash scripts/install-pinned-generator.sh "$generator_python"
+          printf 'CI_TOOLKIT_GENERATOR_PYTHON=%s\n' "$generator_python" >> "$GITHUB_ENV"
       - name: Verify native core without FCC or provider packages
         timeout-minutes: 10
         run: |
@@ -107,6 +115,14 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
+      - uses: ./.github/actions/fetch-toolkit-pin
+      - name: Install the pinned generator dependency
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          generator_python="$(command -v python)"
+          bash scripts/install-pinned-generator.sh "$generator_python"
+          printf 'CI_TOOLKIT_GENERATOR_PYTHON=%s\n' "$generator_python" >> "$GITHUB_ENV"
       - name: Set up Java for optional helper regressions
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         timeout-minutes: 5
@@ -133,15 +149,29 @@ jobs:
           SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0 python -m pip install -r requirements-test.txt
       - name: Install the pinned headless fixture runtime
         working-directory: headless
+        # A stalled package mirror or an unattended dpkg prompt must not hold the
+        # one self-hosted worker for the whole job budget, so every command here
+        # is bounded and the step fails when its own budget expires. The bounds
+        # must also fit inside this step's budget; tests/test_browser_ci_gate.py
+        # recomputes that arithmetic and fails when a bound is dropped.
+        timeout-minutes: 18
         run: |
           unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
           export NO_PROXY='*' no_proxy='*'
-          npm ci --ignore-scripts
+          export DEBIAN_FRONTEND=noninteractive
+          timeout --kill-after=30s 3m npm ci --ignore-scripts
           if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
-            npx --no-install playwright install --with-deps chromium --only-shell
+            timeout --kill-after=60s 4m npx --no-install playwright install --with-deps chromium --only-shell
           else
+            timeout --kill-after=60s 4m npx --no-install playwright install chromium --only-shell
             bash ../scripts/ci/install-browser-system-deps.sh chromium
-            npx --no-install playwright install chromium --only-shell
+          fi
+          # A packaged browser is not readiness. The self-hosted worker image is
+          # outside this repository's reviewed runtime, so prove the pinned shell
+          # starts and add its reviewed OS packages only when the image lacks them.
+          if ! timeout --kill-after=15s 90s node headless-mcp.mjs --check; then
+            timeout --kill-after=60s 3m npx --no-install playwright install-deps chromium
+            timeout --kill-after=15s 90s node headless-mcp.mjs --check
           fi
       - name: Install pinned static REA runtime
         working-directory: reverse
@@ -180,7 +210,7 @@ jobs:
     needs: [scope, docs-check]
     if: ${{ needs.scope.outputs.run != 'false' || needs.scope.outputs.reason != 'documentation-only' }}
     name: Extension browser acceptance
-    uses: ./.github/workflows/toolkit-typescript-ci-028cbd550296562c1d3ff94aba9d435d984b0849.yml
+    uses: ./.github/workflows/toolkit-typescript-ci-10a0c4d62d3e97d943ac1398ce1e1053a8ac393c.yml
     permissions:
       contents: read
     with:
@@ -200,7 +230,7 @@ jobs:
     needs: [scope, docs-check]
     if: ${{ needs.scope.outputs.run != 'false' || needs.scope.outputs.reason != 'documentation-only' }}
     name: Workbench browser acceptance
-    uses: ./.github/workflows/toolkit-typescript-ci-028cbd550296562c1d3ff94aba9d435d984b0849.yml
+    uses: ./.github/workflows/toolkit-typescript-ci-10a0c4d62d3e97d943ac1398ce1e1053a8ac393c.yml
     permissions:
       contents: read
     with:
