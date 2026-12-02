@@ -1717,6 +1717,12 @@ def reconcile(github, store, dispatch, config, now=None):
                         queue.append((repository, number))
                     if len(queue) >= config["max_prs_per_tick"]:
                         break
+                    # Empty and end-of-repository scans advance the fair cursor
+                    # too, so a single PR waiting on read backoff is revisited
+                    # instead of pinning the cursor to that repository forever.
+                    if not numbers:
+                        index = repositories.index(repository)
+                        store.set_cursor([repositories[(index+1) % len(repositories)], 0])
         for repository, number in queue:
             episode = store.get(repository, number)
             previous_cursor = store.cursor()
