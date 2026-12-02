@@ -21,7 +21,7 @@ exec "$task_python" -m unittest "$@" \
   test_backup_plan test_source_audit test_graph_context \
   test_unorouter_pilot test_provider_discovery test_temporary_model_policy test_temporary_model_cli \
   test_liveness_store test_run_liveness test_harness_retry test_runner_liveness test_runner_cleanup_diagnostics test_harness_console \
-  test_report_completion test_report_completion_review \
+  test_report_completion test_report_completion_review test_cli_local_contracts \
   test_rea_extended_integration test_rea_extended test_rea_transport test_rea_prompts \
   test_artemis_mcp test_artemis_lifecycle test_artemis_protocol test_artemis_targeted test_artemis_helper_runner \
   test_delivery_evaluation test_evidence_receipts test_evidence_usage test_evidence_output_benchmark \
