@@ -845,14 +845,14 @@ class GitHubRepair:
         if not candidates:
             return None
         run = min(candidates, key=lambda r: (r["path"], r["id"], r["run_attempt"]))
-        return dict(repository=repo, pull_request=number, head_sha=head, head_ref=observation["head_ref"],
-            target_sha=target, target_ref=pull["base"]["ref"], workflow_id=run["workflow_id"], workflow_path=run["path"],
-            run_id=run["id"], prior_attempt=run["run_attempt"], run_head_sha=run["head_sha"], event=run["event"],
-            policy_sha256=_policy_digest(self.config), actions_fingerprint=evidence["fingerprint"],
-            live_required_policy_fingerprint=observation.get("live_required_policy_fingerprint"),
-            conditional_required_policy_fingerprint=observation.get("conditional_required_policy_fingerprint"),
+        return {"repository": repo, "pull_request": number, "head_sha": head, "head_ref": observation["head_ref"],
+            "target_sha": target, "target_ref": pull["base"]["ref"], "workflow_id": run["workflow_id"], "workflow_path": run["path"],
+            "run_id": run["id"], "prior_attempt": run["run_attempt"], "run_head_sha": run["head_sha"], "event": run["event"],
+            "policy_sha256": _policy_digest(self.config), "actions_fingerprint": evidence["fingerprint"],
+            "live_required_policy_fingerprint": observation.get("live_required_policy_fingerprint"),
+            "conditional_required_policy_fingerprint": observation.get("conditional_required_policy_fingerprint"),
             **({"optional_cancelled_metadata_fingerprint": observation["optional_cancelled_metadata_fingerprint"]}
-               if "optional_cancelled_metadata_fingerprint" in observation else {}))
+               if "optional_cancelled_metadata_fingerprint" in observation else {})}
 
     def _retry_bound_run(self, authority):
         repo, number = authority["repository"], authority["pull_request"]
@@ -1547,7 +1547,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
             store.save(episode, now, "publication_preflight_rejected")
             _retire(dispatch, store, episode, now)
             raise
-        except (GitHubError, OSError):
+        except (OSError):
             episode["status"] = "publish_uncertain"
             store.save(episode, now, "publish_uncertain")
             raise
@@ -1624,7 +1624,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
     try:
         job_id = dispatch.submit(episode["task"])
         _need(job_id == episode["task"]["task_id"], "Dispatch task identity differs")
-    except Exception:
+    except (GitHubError, OSError):
         episode["status"] = "dispatch_uncertain"
         store.save(episode, now, "dispatch_uncertain")
         raise
