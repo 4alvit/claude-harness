@@ -49,7 +49,10 @@ The launcher supplies the absolute workdir, private artifact directory and run
 identity. Standalone adapter diagnostics do not need those task values.
 `--check` actually starts and closes a fresh browser behind a deny-all proxy; it
 performs no external site request. Discovery alone is not a browser readiness
-check.
+check. The offline CI job runs this check after installing the pinned shell and,
+when the self-hosted worker image does not carry the reviewed OS packages,
+installs them with Playwright's `install-deps chromium` and checks again before
+running the fixtures.
 
 ## Scope and ownership
 
@@ -241,6 +244,9 @@ requires measurement.
   limit. The helper rejects symlinks, directories and special files, and pins
   every path component with directory descriptors. Screenshots are exclusively
   created below the pinned artifact root.
+- `BROWSER_START_FAILED`: the pinned shell did not start, before any navigation,
+  so no page action occurred. Run `headless-mcp.mjs --check` and fix the runtime
+  installation above; do not retry the call as though it had dispatched.
 - `BROWSER_OPERATION_FAILED` / `OPERATION_TIMEOUT`: inspect readback or preserved
   evidence first. A submitted action may already have changed app state. Timeout
   closes the session; a fresh session does not undo earlier changes.
