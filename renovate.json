@@ -44,6 +44,19 @@
       "groupName": "xterm terminal dependencies",
       "groupSlug": "xterm-terminal-dependencies",
       "separateMajorMinor": false
+    },
+    {
+      "description": "Keep REA below6.9 pending reviewed bundled dependency and MCP capability migration; see https://github.com/4alvit/claude-harness/issues/108.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchFileNames": [
+        "reverse/package.json"
+      ],
+      "matchPackageNames": [
+        "rea-agents"
+      ],
+      "allowedVersions": "<6.9.0"
     }
   ],
   "vulnerabilityAlerts": {
