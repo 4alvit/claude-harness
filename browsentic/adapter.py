@@ -1,4 +1,4 @@
-"""Small, explicit Browsentic v0.9.0 MCP surface for harness workers.
+"""Small, explicit Browsentic v0.9.2 MCP surface for harness workers.
 
 The upstream remains responsible for browser policy. This adapter is not an
 origin firewall, tab ownership mechanism, or a substitute for operator consent.
@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'bin'))
 from mcp_client import MCPClient
 
-VERSION = '0.9.0'
+VERSION = '0.9.2'
 MAX_REQUEST = 16 * 1024
 MAX_RESULT = 64 * 1024
 TOTAL_RESULTS = 256 * 1024
@@ -148,7 +148,7 @@ def readiness(root=ROOT):
 
 def runtime_command(root=ROOT):
     if not readiness(root)['compatible']:
-        raise ValueError('Pinned Browsentic 0.9.0 runtime and Node are required; run bin/browsentic check')
+        raise ValueError('Pinned Browsentic 0.9.2 runtime and Node are required; run bin/browsentic check')
     return [sys.executable, str(Path(root) / 'bin/browsentic'), '_upstream']
 
 
