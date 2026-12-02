@@ -137,6 +137,14 @@ confirm no same-name object already exists with different bytes. No generic
    qualification deadline or authorize another attempt.
    No real fleet worker is authorized merely because admission passed.
 
+The NUC capacity controller can add the single `capacity.victron.dev/nuc-sealed`
+annotation to an existing Harness Pod through a normal Pod update. Its value is
+the Pod UID. Only `system:serviceaccount:kube-system:nuc-ci-capacity-controller`
+can introduce it, with the Pod spec and labels unchanged. Pod creation still
+requires empty annotations. Subsequent ordinary and status updates preserve
+the exact seal. The cluster's capacity policy also checks pending placement
+and freezes the reserved resource demand while the Pod is waiting.
+
 The Pod guard matches the dedicated RuntimeClass globally and the Harness worker
 label inside its namespace, including the old object on updates. Other
 namespaces cannot use this class, and removing a matched runtime/label during
