@@ -139,6 +139,7 @@ jobs:
           if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
             npx --no-install playwright install --with-deps chromium --only-shell
           else
+            bash ../scripts/ci/install-browser-system-deps.sh chromium
             npx --no-install playwright install chromium --only-shell
           fi
       - name: Install pinned static REA runtime
@@ -187,7 +188,9 @@ jobs:
       browser-success-report-retention-days: 1
       browser-matrix-file: .github/browser-compatibility.json
       browser-prepare-command: >-
-        scripts/ci/with-direct-npm-env.sh node --check browser/acceptance.cjs
+        scripts/ci/with-direct-npm-env.sh bash -e -o pipefail -c
+        "scripts/ci/install-browser-system-deps.sh '${CI_BROWSER_CHANNEL:-$CI_BROWSER_ENGINE}' &&
+        node --check browser/acceptance.cjs"
       browser-test-command: node browser/acceptance.cjs
       browser-extended: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
@@ -207,7 +210,8 @@ jobs:
       browser-evidence-prefix: workbench-browser
       browser-prepare-command: >-
         scripts/ci/with-direct-npm-env.sh bash -e -o pipefail -c
-        "npm ci --ignore-scripts --prefix workbench/ui &&
+        "scripts/ci/install-browser-system-deps.sh '${CI_BROWSER_CHANNEL:-$CI_BROWSER_ENGINE}' &&
+        npm ci --ignore-scripts --prefix workbench/ui &&
         npm --prefix workbench/ui run build"
       browser-test-command: node workbench/ui/tests/browser-compatibility.mjs
       browser-extended: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
