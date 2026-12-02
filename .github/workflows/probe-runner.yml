@@ -1,0 +1,27 @@
+name: Probe runner capabilities
+on:
+  push:
+    branches: ['probe/**']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '[]') }}
+    timeout-minutes: 8
+    steps:
+      - name: Probe
+        run: |
+          set -x
+          id
+          cat /etc/os-release | head -3
+          echo "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT RUNNER_NAME=$RUNNER_NAME"
+          command -v sudo || echo NO_SUDO_BINARY
+          sudo -n true && echo SUDO_OK || echo SUDO_NO
+          command -v apt-get dpkg-deb apt-cache || true
+          command -v docker && docker info --format '{{.ServerVersion}}' || echo NO_DOCKER
+          ls /usr/lib/x86_64-linux-gnu/libatk* 2>/dev/null || echo NO_LIBATK
+          mkdir -p /tmp/debs && cd /tmp/debs
+          apt-get download libatk1.0-0t64 2>&1 | tail -3 || echo APT_DOWNLOAD_FAIL
+          ls -l
+          dpkg-deb -x libatk1.0-0t64_*.deb /tmp/extract 2>&1 | tail -3 && echo DPKG_X_OK || echo DPKG_X_FAIL
+          ls /tmp/extract/usr/lib/x86_64-linux-gnu/ 2>/dev/null | head
