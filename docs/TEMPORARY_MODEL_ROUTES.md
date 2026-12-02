@@ -261,11 +261,16 @@ priority wins; ties use creation time and then lease ID. This preference
 affects omitted/default FCC model selection. An explicitly chosen normal
 alias remains explicit; native and `local` do not inherit promotional routing.
 
-This is not global priority over every agent. New direct harness tasks and
-MCP job submissions that omit `model` can use the preference. Existing jobs
-retain their original route. Code workflows already normalize their
-implementation/review models, including the usual FCC `north`/`nemotron`
-defaults; those explicit selections are not silently replaced.
+New direct FCC tasks and MCP job submissions that omit `model` can use the
+preference. New FCC code workflows also resolve each omitted `implement_model`
+or `review_model` from the active `workspace` preference. If both are omitted,
+the same temporary route can be selected for both roles. Without a workspace
+preference, the defaults remain `north` for implementation and `nemotron` for
+review. Explicit model fields keep their selected route; existing jobs and
+saved workflow specifications retain their original models.
+
+The separate [PR-repair service](PR_REPAIR.md) uses its configured `policy.model`
+and `policy.review_model` routes. It does not inherit this profile preference.
 
 Registration returns a 32-character `lease_id`, a selector
 `temporary:LEASE_ID` and the corresponding `custom_LEASE_ID/MODEL_ID` FCC
@@ -435,7 +440,9 @@ only the intended model field, for example:
 ```
 
 This is a fragment, not a complete workflow file. It keeps the independent
-review on the specified normal route. Refer to [code workflows](CODE_WORKFLOWS.md)
+review on the specified normal route; omitting `review_model` would allow the
+active workspace preference to select that role too. Refer to
+[code workflows](CODE_WORKFLOWS.md)
 for the required task, checks, roots and budgets. If the lease ends during
 execution, the affected requests fail rather than moving the implementation
 to the review model or another provider.

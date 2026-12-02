@@ -493,7 +493,10 @@ blockers and observation failures remain visible.
 
 The host composes the notice from every attempt in the occurrence, preserving a
 problem first seen before a retry advanced the inventory snapshot. It deduplicates
-repeated facts and accounts for explicit resolution in a later attempt. Remote
+repeated facts and accounts for explicit resolution in a later attempt. A fresh
+action showing only CI waiting, or approval with an explicit empty blocker list,
+clears an earlier blocker notice for that same PR, even when the notification
+delta is empty. Missing, incomplete or unrelated evidence does not clear it. Remote
 text cannot supply arbitrary links: links are constructed from validated repository
 names and positive GitHub identifiers. Model prose, counters of old failures and
 unrelated successful runs are not included. Completion freezes the text in
