@@ -45,9 +45,15 @@ def job(conf=None):
 
 
 class SerialDomainTests(unittest.TestCase):
-    def test_canonical_default_policy_is_byte_exact_legacy(self):
+    def test_shared_policy_only_changes_the_annotation_guard(self):
         default = r.render(IMAGE)
         self.assertEqual(default, r.render(IMAGE, worker_serial_domain="nuc-kvm"))
+        self.assertEqual(hashlib.sha256(r.canonical(default).encode()).hexdigest(),
+                         "aa6afbe8473b26d4ce3d6758e9b12dc26dca7ef23510af092ca80f59e3800192")
+        validation = default["items"][0]["spec"]["validations"][1]
+        self.assertTrue(validation["expression"].startswith(r.pod_annotation_expression() + " && "))
+        legacy = "(!has(object.metadata.annotations) || size(object.metadata.annotations) == 0)"
+        validation["expression"] = legacy + validation["expression"].removeprefix(r.pod_annotation_expression())
         self.assertEqual(hashlib.sha256(r.canonical(default).encode()).hexdigest(),
                          "ddf29ef7cdafa67cea504334fbc881c4167898f4136efe4790fd8819f35cea4b")
 
@@ -326,6 +332,46 @@ class GuardTests(unittest.TestCase):
         self.reject(lambda p: p["spec"]["containers"][0]["securityContext"]["capabilities"].update(add=["SYS_ADMIN"]))
         self.reject(lambda p: p["spec"]["containers"][0]["securityContext"].update(readOnlyRootFilesystem=False))
 
+    def test_nuc_capacity_seal_lifecycle(self):
+        old = copy.deepcopy(self.pod)
+        old["metadata"]["uid"] = "c51b0cfb-f7df-44c7-b71f-e550723caf4d"
+        sealed = copy.deepcopy(old)
+        seal = {r.CAPACITY_SEAL: old["metadata"]["uid"]}
+        sealed["metadata"]["annotations"] = seal
+        worker = "system:node:nuc"
+
+        def allows(before, after, actor=worker, subresource="", operation="UPDATE"):
+            return r.accepts(after, IMAGE, operation=operation, old_pod=before,
+                             username=actor, subresource=subresource)
+
+        self.assertTrue(allows(None, old, operation="CREATE"))
+        self.assertTrue(allows(old, old, subresource="status"))
+        for actor in (r.CAPACITY_CONTROLLER, worker):
+            self.assertFalse(allows(None, sealed, actor, operation="CREATE"))
+        self.assertTrue(allows(old, sealed, r.CAPACITY_CONTROLLER))
+        self.assertFalse(allows(old, sealed, r.CAPACITY_CONTROLLER + "-other"))
+        for subresource in ("status", "ephemeralcontainers"):
+            self.assertFalse(allows(old, sealed, r.CAPACITY_CONTROLLER, subresource))
+        status = copy.deepcopy(sealed)
+        status["status"] = {"phase": "Running"}
+        for subresource in ("", "status", "ephemeralcontainers"):
+            self.assertTrue(allows(sealed, status, subresource=subresource))
+
+        for annotations in ({}, {r.CAPACITY_SEAL: "wrong"}, {**seal, "runtime/override": "1"}):
+            altered = copy.deepcopy(sealed)
+            altered["metadata"]["annotations"] = annotations
+            for actor in (r.CAPACITY_CONTROLLER, worker):
+                self.assertFalse(allows(sealed, altered, actor))
+        changed = copy.deepcopy(sealed)
+        changed["metadata"]["uid"] = "different-pod"
+        changed["metadata"]["annotations"] = {r.CAPACITY_SEAL: "different-pod"}
+        self.assertFalse(allows(old, changed, r.CAPACITY_CONTROLLER))
+        for mutate in (lambda p: p["spec"].update(activeDeadlineSeconds=999),
+                       lambda p: p["metadata"]["labels"].update({"job-name": "different"})):
+            changed = copy.deepcopy(sealed)
+            mutate(changed)
+            self.assertFalse(allows(old, changed, r.CAPACITY_CONTROLLER))
+
     def test_execution_hooks_and_extra_probes_rejected(self):
         for key in ("lifecycle", "livenessProbe", "readinessProbe"):
             self.reject(lambda p, key=key: p["spec"]["initContainers"][1].update({key: {"exec": {"command": ["sh"]}}}))
@@ -452,6 +498,19 @@ class QualificationTests(unittest.TestCase):
             patch = mock.patch.object(r, name, hashlib.sha256(data).hexdigest()); patch.start(); self.addCleanup(patch.stop)
         self.cm["data"]["admission.json"] = r.canonical({"authorized": False, "build_receipt_sha256": None,
             "contract_sha256": r.CONTRACT_SHA, "image": None, "runtime_smoke_receipt_sha256": None, "schema_version": 1, "task_id": self.task})
+
+    def test_seal_preserves_both_profiles_on_both_serial_domains(self):
+        for domain in ("nuc-kvm", "harness-pr-repair-nuc"):
+            for pod in r.templates(IMAGE, self.cm, domain):
+                with self.subTest(domain=domain, name=pod["metadata"].get("name")):
+                    pod["metadata"]["uid"] = "55a10e12-2a51-488b-9d70-c952833f3575"
+                    sealed = copy.deepcopy(pod)
+                    sealed["metadata"]["annotations"] = {r.CAPACITY_SEAL: pod["metadata"]["uid"]}
+                    self.assertTrue(r.accepts(sealed, IMAGE, self.cm, "UPDATE", domain,
+                                              old_pod=pod, username=r.CAPACITY_CONTROLLER))
+                    self.assertTrue(r.accepts(sealed, IMAGE, self.cm, "UPDATE", domain,
+                                              old_pod=sealed, username="system:node:nuc", subresource="status"))
+                    self.assertFalse(r.accepts(sealed, IMAGE, self.cm, worker_serial_domain=domain))
 
     def test_synthetic_profile_only_with_exact_immutable_programs(self):
         objects = r.render(IMAGE, qualification=self.cm, contract_sha256=r.CONTRACT_SHA)["items"]
