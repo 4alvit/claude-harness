@@ -270,7 +270,7 @@ def normalize_changes(changes):
     output = {"additions": [], "deletions": []}
     seen = set()
     total = 0
-    for kind in output:
+    for kind, value in output.items():
         for entry in changes[kind]:
             _need(isinstance(entry, dict) and set(entry) == ({"path", "contents"} if kind == "additions" else {"path"}), "Invalid file entry")
             path = _path(entry["path"])
@@ -285,8 +285,8 @@ def normalize_changes(changes):
                     raise RepairError("Invalid base64 file contents") from None
                 _need(base64.b64encode(data).decode() == encoded, "Noncanonical file contents")
                 total += len(data)
-            output[kind].append(dict(entry))
-        output[kind].sort(key=lambda x: x["path"])
+            value.append(dict(entry))
+        value.sort(key=lambda x: x["path"])
     _need(total <= MAX_CONTENT_BYTES, "Candidate byte limit exceeded")
     _need(not any(a != b and b.startswith(a + "/") for a in seen for b in seen), "Ancestor file collision")
     return output
@@ -664,7 +664,7 @@ class GitHubRepair:
         # batch. Completed runs must not consume outstanding slots.
         identities = {run_id: previous["head_sha"] for run_id, previous in known.items()}
         verified, result = {}, []
-        for run_id, previous in sorted(list(known.items())):
+        for run_id, previous in sorted(known.items()):
             row = verified_run(run_id, previous)
             if row["status"] == "completed":
                 result.append(row)
@@ -779,8 +779,8 @@ class GitHubRepair:
                   and current_diagnostic["target_sha"] == expected_target and current_diagnostic["ci_state"] == "failed"
                   and current_diagnostic.get("cancelled_failed_run_fingerprint") == expected_cancelled_failed_run_fingerprint,
                   "Cancelled failed-run evidence changed before publication")
-        self.require_renovate_claim(dict(repository=repository, pull_request=number, head_sha=expected_head,
-            head_ref=pull["head"]["ref"], target_sha=expected_target, eligible=True))
+        self.require_renovate_claim({"repository": repository, "pull_request": number, "head_sha": expected_head,
+            "head_ref": pull["head"]["ref"], "target_sha": expected_target, "eligible": True})
         try:
             response = self.client.request("graphql", method="POST", body=payload)
             _need(isinstance(response, dict) and not response.get("errors"), "Commit mutation rejected or uncertain")
@@ -1126,19 +1126,13 @@ def actionable_log_excerpt(text, limit, *, provenance=False):
         output, cursor = [header], 0
         for start, end in merged:
             if start > cursor:
-                output.append("[omitted input bytes %d:%d; lines %d:%d]\n" %
-                              (cursor, start, line_at(cursor),
-                               line_at(start)))
-            output.append("[input bytes %d:%d; lines %d:%d]\n" %
-                          (start, end, line_at(start),
-                           line_at(end)))
+                output.append(f"[omitted input bytes {cursor}:{start}; lines {line_at(cursor)}:{line_at(start)}]\n")
+            output.append(f"[input bytes {start}:{end}; lines {line_at(start)}:{line_at(end)}]\n")
             output.append(raw[start:end].decode("utf-8"))
             output.append("\n")
             cursor = end
         if cursor < len(raw):
-            output.append("[omitted input bytes %d:%d; lines %d:%d]\n" %
-                          (cursor, len(raw), line_at(cursor),
-                           newline_count + 1))
+            output.append(f"[omitted input bytes {cursor}:{len(raw)}; lines {line_at(cursor)}:{newline_count + 1}]\n")
         return "".join(output)
     if provenance and cost(header + text) <= limit:
         return header + text
@@ -1352,10 +1346,10 @@ def _ensure_renovate_claim(api, store, episode, config, observation, now, report
     _need(store.admission_available(), "State budget unavailable for Renovate claim")
     _need(api.client.request("user").get("login") == config["publisher_login"], "Authenticated claim actor differs")
     runs = api.renovate_writer_runs(state.get("writer"))
-    record = dict(schema_version=1, selector=selector, repository=repo, pull_request=number,
-                  writer_runs=[r for r in runs if r["status"] != "completed"],
-                  initial_head=observation["head_sha"], head_ref=observation["head_ref"], target_sha=observation["target_sha"], target_ref=state["target_ref"],
-                  policy_sha256=_policy_digest(config), created_at=now, status="confirmed" if state["present"] else "intent")
+    record = {"schema_version": 1, "selector": selector, "repository": repo, "pull_request": number,
+                  "writer_runs": [r for r in runs if r["status"] != "completed"],
+                  "initial_head": observation["head_sha"], "head_ref": observation["head_ref"], "target_sha": observation["target_sha"], "target_ref": state["target_ref"],
+                  "policy_sha256": _policy_digest(config), "created_at": now, "status": "confirmed" if state["present"] else "intent"}
     # reconcile() already holds the store's exclusive lock; this commit precedes POST.
     store.set_cursor(record, key)
     store.save(episode, now, "renovate_claim_intent")
@@ -1365,7 +1359,7 @@ def _ensure_renovate_claim(api, store, episode, config, observation, now, report
         if not final["present"]:
             try:
                 api.client.request(f"repos/{repo}/issues/{number}/labels", method="POST", body={"labels": [selector["label"]]})
-            except Exception:
+            except (GitHubError, OSError):
                 record["status"] = "uncertain"
                 store.set_cursor(record, key)
                 store.save(episode, now, "renovate_claim_uncertain")
@@ -1399,7 +1393,7 @@ def _try_retry(api, store, episode, config, observation, now, report):
         proposed["status"] = "rerun_uncertain"
         store.save(proposed, now, "rerun_uncertain")
         raise
-    except Exception:
+    except (GitHubError, OSError):
         # A failed final preflight consumes the reserved head allowance too.
         proposed.update(status="held", reason="retry_preflight_rejected")
         store.save(proposed, now, "rerun_preflight_rejected")
@@ -1417,7 +1411,7 @@ def _retire(dispatch, store, episode, now):
     store.save(episode, now, "retire_intent")
     try:
         dispatch.retire(episode["task"]["task_id"])
-    except Exception:
+    except (GitHubError, OSError):
         episode["retirement"] = "uncertain"
     else:
         episode["retirement"] = "complete"
@@ -1429,7 +1423,7 @@ def _cancel(dispatch, store, episode, now):
     store.save(episode, now, "cancel_intent")
     try:
         dispatch.cancel(episode["task"]["task_id"])
-    except Exception:
+    except (GitHubError, OSError):
         episode["status"] = "cancel_uncertain"
     else:
         # A DELETE acknowledgement is not a terminal/absence observation.
@@ -1522,7 +1516,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
             _retire(dispatch, store, episode, now)
             return True
         message = "Fix failing checks\n\nRepair-Id: " + task["task_id"] + "\nCandidate: " + candidate_digest(changes)
-        episode["intent"] = dict(expected_head=task["base_sha"], file_changes=changes, message=message)
+        episode["intent"] = {"expected_head": task["base_sha"], "file_changes": changes, "message": message}
         episode.update(status="publish_intent")
         store.save(episode, now, "publish_intent")
         try:
@@ -1553,7 +1547,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
             store.save(episode, now, "publication_preflight_rejected")
             _retire(dispatch, store, episode, now)
             raise
-        except Exception:
+        except (GitHubError, OSError):
             episode["status"] = "publish_uncertain"
             store.save(episode, now, "publish_uncertain")
             raise
