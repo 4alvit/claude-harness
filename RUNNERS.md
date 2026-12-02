@@ -33,7 +33,7 @@ A pod runs one job, not the entire workflow. Transfer data between jobs using ar
 
 Public repositories continue to use GitHub-hosted runners. Fork pull requests do not route to private infrastructure. Never give code-executing CI workers a Kubernetes service-account token, host Docker socket, production credentials or metadata-bot credentials.
 
-The fixture pool must include LibreOffice, Poppler, tmux, fonts and Chromium system libraries. On GitHub-hosted machines the workflow installs these packages; the restricted ARC image must provide them beforehand. Python 3.11/3.14.7 and Node 24 remain part of the test contract.
+The fixture pool must include LibreOffice, Poppler, tmux and fonts. On GitHub-hosted machines the workflow installs these packages; the restricted ARC image must provide them beforehand. Browser runtime libraries are different: on a self-hosted Linux worker the workflow installs them with passwordless sudo through `scripts/ci/install-browser-system-deps.sh` before any browser launches. Python 3.11/3.14.7 and Node 24 remain part of the test contract.
 
 ## Legacy runner retirement
 
