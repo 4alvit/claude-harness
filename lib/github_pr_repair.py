@@ -7,25 +7,43 @@ its JSON is evidence, not authority. This module never merges or changes policy.
 from __future__ import annotations
 
 import base64
-from contextlib import contextmanager
 import fcntl
 import fnmatch
 import hashlib
 import json
 import math
 import os
-from pathlib import Path, PurePosixPath
 import re
-import sqlite3
 import shutil
+import sqlite3
 import stat
 import time
+from contextlib import contextmanager
+from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
-from github_maintenance import GitHubError, GitHubBudgetError, MaintenanceError, SHA, _repo, discover_repositories
+from github_maintenance import (
+    SHA,
+    GitHubBudgetError,
+    GitHubError,
+    MaintenanceError,
+    _repo,
+    discover_repositories,
+)
+from pr_repair_actions import (
+    ActionsEvidenceError,
+    bind_optional_cancelled_checks,
+    live_actions_evidence,
+    validate_optional_metadata_contract,
+)
+from pr_repair_conditional import (
+    ConditionalEvidenceError,
+    bind_conditional_checks,
+    candidate_within_contract,
+    conditional_required_checks,
+    validate_contract,
+)
 from pr_repair_requirements import RequiredPolicyEvidenceError, live_required_checks
-from pr_repair_actions import ActionsEvidenceError, live_actions_evidence, validate_optional_metadata_contract, bind_optional_cancelled_checks
-from pr_repair_conditional import ConditionalEvidenceError, validate_contract, conditional_required_checks, bind_conditional_checks, candidate_within_contract
 
 MAX_FILES = 100
 MAX_CONTENT_BYTES = 2 * 1024 * 1024
@@ -1662,53 +1680,49 @@ def reconcile(github, store, dispatch, config, now=None):
             queue = [(active[0]["repository"], active[0]["pull_request"])]
         else:
             if not _read_due(store, "read:inventory", now):
-                report["status"] = "read_backoff"
-                return report
-            try:
-                repositories = api.inventory()
-            except GitHubBudgetError as error:
-                report.update(status="budget_exhausted")
-                report["errors"].append({"scope": "inventory", "reason": str(error)[:300]})
-                return report
-            except GitHubError as error:
-                _read_failed(store, "read:inventory", now, config, error, report)
-                return report
-            _read_succeeded(store, "read:inventory")
-            cursor = store.cursor() or ["", 0]
-            after = [r for r in repositories if r >= cursor[0]]
-            before = [r for r in repositories if r < cursor[0]]
-            queue = []
-            for repository in (after + before)[:config["max_prs_per_tick"]]:
-                key = "read:pulls:" + repository
-                if not _read_due(store, key, now):
-                    continue
+                # Inventory backoff active; build queue from known episodes only,
+                # skip fresh inventory scan to respect rate limits.
+                queue = [(e["repository"], e["pull_request"]) for e in store.episodes()
+                         if e.get("worker_open") or e["status"] in ACTIVE]
+            else:
                 try:
-                    pulls = api.client.pages(f"repos/{repository}/pulls?state=open", max_pages=10)
+                    repositories = api.inventory()
                 except GitHubBudgetError as error:
                     report.update(status="budget_exhausted")
-                    report["errors"].append({"scope": key, "reason": str(error)[:300]})
+                    report["errors"].append({"scope": "inventory", "reason": str(error)[:300]})
                     return report
                 except GitHubError as error:
-                    _read_failed(store, key, now, config, error, report)
-                    # Keep a failing repository from starving later owners.
-                    index = repositories.index(repository)
-                    store.set_cursor([repositories[(index+1) % len(repositories)], 0])
-                    continue
-                _read_succeeded(store, key)
-                numbers = sorted({p["number"] for p in pulls})
-                if repository == cursor[0]:
-                    numbers = [n for n in numbers if n > cursor[1]]
-                for number in numbers:
-                    queue.append((repository, number))
+                    _read_failed(store, "read:inventory", now, config, error, report)
+                    return report
+                _read_succeeded(store, "read:inventory")
+                cursor = store.cursor() or ["", 0]
+                after = [r for r in repositories if r >= cursor[0]]
+                before = [r for r in repositories if r < cursor[0]]
+                queue = []
+                for repository in (after + before)[:config["max_prs_per_tick"]]:
+                    key = "read:pulls:" + repository
+                    if not _read_due(store, key, now):
+                        continue
+                    try:
+                        pulls = api.client.pages(f"repos/{repository}/pulls?state=open", max_pages=10)
+                    except GitHubBudgetError as error:
+                        report.update(status="budget_exhausted")
+                        report["errors"].append({"scope": key, "reason": str(error)[:300]})
+                        return report
+                    except GitHubError as error:
+                        _read_failed(store, key, now, config, error, report)
+                        # Keep a failing repository from starving later owners.
+                        index = repositories.index(repository)
+                        store.set_cursor([repositories[(index+1) % len(repositories)], 0])
+                        continue
+                    _read_succeeded(store, key)
+                    numbers = sorted({p["number"] for p in pulls})
+                    if repository == cursor[0]:
+                        numbers = [n for n in numbers if n > cursor[1]]
+                    for number in numbers:
+                        queue.append((repository, number))
                     if len(queue) >= config["max_prs_per_tick"]:
                         break
-                if len(queue) >= config["max_prs_per_tick"]:
-                    break
-                # Empty/end-of-repo scans also advance, avoiding starvation in
-                # large fleets with most repositories having no open PRs.
-                if not queue:
-                    index = repositories.index(repository)
-                    store.set_cursor([repositories[(index+1) % len(repositories)], 0])
         for repository, number in queue:
             episode = store.get(repository, number)
             previous_cursor = store.cursor()
@@ -1754,7 +1768,7 @@ def reconcile(github, store, dispatch, config, now=None):
                     current["reason"] = "failed_workflow_retry_requires_review"
                     store.save(current, now, "expired_rerun_read_requires_review")
                 _read_failed(store, key, now, config, error, report)
-                return report
+                continue
             except (MaintenanceError, OSError, KeyError, TypeError, ValueError) as error:
                 current = store.get(repository, number)
                 if current and current["status"] not in ACTIVE:
