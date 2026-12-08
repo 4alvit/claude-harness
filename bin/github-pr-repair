@@ -19,8 +19,9 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 from github_maintenance import GitHubClient, GitHubError, GitHubBudgetError
-from github_pr_repair import GitHubRepair, RepairStore, reconcile, validate_config, actionable_log_excerpt
+from github_pr_repair import GitHubRepair, RepairStore, reconcile, validate_config, actionable_log_excerpt, publication_notice
 from pr_repair_kubernetes import BrokerServer, KubernetesDispatch, atomic_json, validate_image_pull_secrets, validate_worker_serial_domain, validate_worker_queue_timeout
+from telegram_delivery import DeliveryError, TelegramOutbox
 
 
 def redact_log(text):
@@ -159,10 +160,33 @@ def configuration(path):
     return policy, runtime
 
 
+def deliver_publications(result, store, state_dir, telegram_config):
+    """Enqueue idempotently per verified commit, then flush pending outbox rows.
+
+    Failures here never affect repair state; the outbox retains pending rows
+    for a later tick and never replays uncertain sends.
+    """
+    outbox = TelegramOutbox(state_dir / "telegram", telegram_config)
+    observations = {(o.get("repository"), o.get("pull_request")): o for o in result.get("observations", [])}
+    for action in result.get("actions", []):
+        if action.get("kind") not in {"published", "publication_reconciled"}:
+            continue
+        repository, number, commit = action.get("repository"), action.get("pull_request"), action.get("commit")
+        observation = observations.get((repository, number))
+        episode = store.get(repository, number) if repository and number else None
+        publication = (episode or {}).get("publication") or {}
+        if observation is None or publication.get("commit") != commit:
+            continue
+        key = f"pr-repair:{repository}/{number}:{commit}"
+        outbox.enqueue(key, publication_notice(observation, publication))
+    return outbox.flush(limit=5)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--state-dir", type=Path, required=True)
+    parser.add_argument("--telegram-config", type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check-config")
     commands.add_parser("once")
@@ -205,8 +229,14 @@ def main(argv=None):
                 client = RepairGitHubClient(deadline=time.time() + 900, max_requests=policy["max_requests"])
                 result = reconcile(GitHubRepair(client, policy), store, dispatch, policy, now=time.time())
                 atomic_json(args.state_dir / "latest.json", result)
+                telegram = []
+                if args.telegram_config:
+                    try:
+                        telegram = deliver_publications(result, store, args.state_dir, args.telegram_config)
+                    except (DeliveryError, OSError, ValueError) as error:
+                        print(json.dumps({"event": "telegram_failed", "type": type(error).__name__}), flush=True)
                 # The detailed private report remains on the controller volume.
-                print(json.dumps({"event": "reconciled", "at": time.time(), "apply": policy["apply"]}), flush=True)
+                print(json.dumps({"event": "reconciled", "at": time.time(), "apply": policy["apply"], "telegram": telegram}, ensure_ascii=False), flush=True)
             except Exception as error:
                 atomic_json(args.state_dir / "latest-error.json", {"at": time.time(), "type": type(error).__name__})
                 print(json.dumps({"event": "reconciliation_failed", "type": type(error).__name__}), flush=True)
