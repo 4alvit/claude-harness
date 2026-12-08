@@ -1366,7 +1366,7 @@ def _ensure_renovate_claim(api, store, episode, config, observation, now, report
         if not final["present"]:
             try:
                 api.client.request(f"repos/{repo}/issues/{number}/labels", method="POST", body={"labels": [selector["label"]]})
-            except (GitHubError, OSError):
+            except Exception:  # noqa: BLE001 - unknown write failure still marks claim uncertain
                 record["status"] = "uncertain"
                 store.set_cursor(record, key)
                 store.save(episode, now, "renovate_claim_uncertain")
@@ -1400,7 +1400,7 @@ def _try_retry(api, store, episode, config, observation, now, report):
         proposed["status"] = "rerun_uncertain"
         store.save(proposed, now, "rerun_uncertain")
         raise
-    except (GitHubError, OSError):
+    except Exception:
         # A failed final preflight consumes the reserved head allowance too.
         proposed.update(status="held", reason="retry_preflight_rejected")
         store.save(proposed, now, "rerun_preflight_rejected")
@@ -1418,7 +1418,7 @@ def _retire(dispatch, store, episode, now):
     store.save(episode, now, "retire_intent")
     try:
         dispatch.retire(episode["task"]["task_id"])
-    except (GitHubError, OSError):
+    except Exception:  # noqa: BLE001 - unknown retire failure still marks retirement uncertain
         episode["retirement"] = "uncertain"
     else:
         episode["retirement"] = "complete"
@@ -1430,7 +1430,7 @@ def _cancel(dispatch, store, episode, now):
     store.save(episode, now, "cancel_intent")
     try:
         dispatch.cancel(episode["task"]["task_id"])
-    except (GitHubError, OSError):
+    except Exception:  # noqa: BLE001 - unknown cancel failure still marks cancel uncertain
         episode["status"] = "cancel_uncertain"
     else:
         # A DELETE acknowledgement is not a terminal/absence observation.
@@ -1580,7 +1580,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
             store.save(episode, now, "publication_preflight_rejected")
             _retire(dispatch, store, episode, now)
             raise
-        except (OSError):
+        except Exception:
             episode["status"] = "publish_uncertain"
             store.save(episode, now, "publish_uncertain")
             raise
@@ -1657,7 +1657,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
     try:
         job_id = dispatch.submit(episode["task"])
         _need(job_id == episode["task"]["task_id"], "Dispatch task identity differs")
-    except (GitHubError, OSError):
+    except Exception:
         episode["status"] = "dispatch_uncertain"
         store.save(episode, now, "dispatch_uncertain")
         raise
@@ -1707,10 +1707,8 @@ def reconcile(github, store, dispatch, config, now=None):
             queue = [(active[0]["repository"], active[0]["pull_request"])]
         else:
             if not _read_due(store, "read:inventory", now):
-                # Inventory backoff active; build queue from known episodes only,
-                # skip fresh inventory scan to respect rate limits.
-                queue = [(e["repository"], e["pull_request"]) for e in store.episodes()
-                         if e.get("worker_open") or e["status"] in ACTIVE]
+                report["status"] = "read_backoff"
+                return report
             else:
                 try:
                     repositories = api.inventory()
@@ -1748,12 +1746,13 @@ def reconcile(github, store, dispatch, config, now=None):
                         numbers = [n for n in numbers if n > cursor[1]]
                     for number in numbers:
                         queue.append((repository, number))
+                        if len(queue) >= config["max_prs_per_tick"]:
+                            break
                     if len(queue) >= config["max_prs_per_tick"]:
                         break
-                    # Empty and end-of-repository scans advance the fair cursor
-                    # too, so a single PR waiting on read backoff is revisited
-                    # instead of pinning the cursor to that repository forever.
-                    if not numbers:
+                    # Empty/end-of-repo scans also advance, avoiding starvation in
+                    # large fleets with most repositories having no open PRs.
+                    if not queue:
                         index = repositories.index(repository)
                         store.set_cursor([repositories[(index+1) % len(repositories)], 0])
         for repository, number in queue:
