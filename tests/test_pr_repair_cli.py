@@ -2,11 +2,11 @@
 import importlib.machinery
 import importlib.util
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -192,9 +192,69 @@ class TerminalLogTests(unittest.TestCase):
             result = original(text)
             elapsed[0] = 31
             return result
-        with mock.patch.object(cli, "strip_terminal_controls", side_effect=late):
-            with self.assertRaisesRegex(cli.GitHubError, "deadline"):
-                self.capture("b'finished'", clock=lambda: elapsed[0])
+        with mock.patch.object(cli, "strip_terminal_controls", side_effect=late), \
+                self.assertRaisesRegex(cli.GitHubError, "deadline"):
+            self.capture("b'finished'", clock=lambda: elapsed[0])
+
+
+class TelegramPublicationTests(unittest.TestCase):
+    def test_deliver_publications_enqueues_verified_commit_and_flushes(self):
+        commit = "d" * 40
+        enqueued = []
+
+        class FakeOutbox:
+            def __init__(self, root, config):
+                self.root = root
+
+            def enqueue(self, key, text):
+                enqueued.append((key, text))
+
+            def flush(self, limit=5):
+                return [{"key": key, "state": "sent"} for key, _ in enqueued]
+
+        class Store:
+            def get(self, repository, number):
+                return {"publication": {"commit": commit, "files": 1}}
+
+        result = {
+            "actions": [{"kind": "published", "repository": "owner/repo", "pull_request": 7, "commit": commit}],
+            "observations": [{"repository": "owner/repo", "pull_request": 7, "title": "Fix tests",
+                              "checks": [{"name": "unit", "conclusion": "failure"}]}],
+        }
+        with mock.patch.object(cli, "TelegramOutbox", FakeOutbox):
+            receipts = cli.deliver_publications(result, Store(), Path("/state"), Path("/telegram.json"))
+        self.assertEqual(len(enqueued), 1)
+        key, text = enqueued[0]
+        self.assertEqual(key, f"pr-repair:owner/repo/7:{commit}")
+        self.assertIn("Fix tests", text)
+        self.assertIn("https://github.com/owner/repo/pull/7", text)
+        self.assertIn(f"https://github.com/owner/repo/commit/{commit}", text)
+        self.assertEqual(receipts[0]["state"], "sent")
+
+    def test_deliver_publications_skips_unverified_commit_but_still_flushes(self):
+        enqueued = []
+
+        class FakeOutbox:
+            def __init__(self, root, config):
+                pass
+
+            def enqueue(self, key, text):
+                enqueued.append((key, text))
+
+            def flush(self, limit=5):
+                return []
+
+        class Store:
+            def get(self, repository, number):
+                return {"publication": {"commit": "e" * 40, "files": 1}}
+
+        result = {
+            "actions": [{"kind": "publication_reconciled", "repository": "owner/repo", "pull_request": 7, "commit": "d" * 40}],
+            "observations": [{"repository": "owner/repo", "pull_request": 7, "title": "Fix tests", "checks": []}],
+        }
+        with mock.patch.object(cli, "TelegramOutbox", FakeOutbox):
+            self.assertEqual(cli.deliver_publications(result, Store(), Path("/state"), Path("/telegram.json")), [])
+        self.assertEqual(enqueued, [])
 
 
 if __name__ == "__main__":
