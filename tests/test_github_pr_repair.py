@@ -3,13 +3,11 @@ import copy
 import hashlib
 import io
 import json
-import os
-from pathlib import Path
-import sqlite3
 import sys
 import tarfile
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
@@ -27,7 +25,7 @@ def config(**extra):
 
 
 def pull(head=HEAD, number=1):
-    return {'number': number, 'state': 'open', 'draft': False, 'merged': False, 'head': {'sha': head, 'ref': 'fix/test', 'repo': {'full_name': REPO}}, 'base': {'sha': TARGET, 'ref': 'main', 'repo': {'full_name': REPO}}, 'merge_commit_sha': None}
+    return {'number': number, 'title': 'Fix failing tests', 'state': 'open', 'draft': False, 'merged': False, 'head': {'sha': head, 'ref': 'fix/test', 'repo': {'full_name': REPO}}, 'base': {'sha': TARGET, 'ref': 'main', 'repo': {'full_name': REPO}}, 'merge_commit_sha': None}
 
 
 def check(state='failure', **extra):
@@ -39,7 +37,7 @@ def changes(contents=b'fixed\n'):
 
 
 def observation(number=1, **extra):
-    return dict({'repository': REPO, 'pull_request': number, 'head_sha': HEAD, 'head_ref': 'fix/test', 'target_sha': TARGET, 'eligible': True, 'ci_state': 'failed', 'checks': [], 'runs': [], 'reasons': [], 'failures': [{'run_id': 100, 'run_attempt': 1, 'job_id': 200, 'url': f'https://github.com/{REPO}/actions/runs/100/job/200', 'name': 'unit'}]}, **extra)
+    return dict({'repository': REPO, 'pull_request': number, 'title': 'Fix failing tests', 'head_sha': HEAD, 'head_ref': 'fix/test', 'target_sha': TARGET, 'eligible': True, 'ci_state': 'failed', 'checks': [], 'runs': [], 'reasons': [], 'failures': [{'run_id': 100, 'run_attempt': 1, 'job_id': 200, 'url': f'https://github.com/{REPO}/actions/runs/100/job/200', 'name': 'unit'}]}, **extra)
 
 
 def result(task, **extra):
@@ -662,6 +660,27 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(self.api.reconcile_publish(REPO,1,intent),NEW)
         self.assertTrue(all(c[1]=='GET' for c in self.client.calls))
 
+    def test_publication_notice_contains_title_links_and_failures(self):
+        observed = self.api.observe(REPO, 1)
+        self.assertEqual(observed['title'], 'Fix failing tests')
+        text = repair.publication_notice(observed, {'commit': NEW, 'files': 2})
+        self.assertIn('Fix failing tests', text)
+        self.assertIn(f'https://github.com/{REPO}/pull/1', text)
+        self.assertIn(f'https://github.com/{REPO}/commit/{NEW}', text)
+        self.assertIn('Fixed 2 file(s)', text)
+        self.assertIn('unit', text)
+
+    def test_confirmed_publication_records_file_count(self):
+        episode = {'intent': {'expected_head': HEAD,
+                              'file_changes': {'additions': [{'path': 'a.py', 'contents': 'eA=='}],
+                                               'deletions': [{'path': 'b.py'}]},
+                              'message': 'fix'},
+                   'task': {'target_sha': TARGET}}
+        repair._confirmed_publication(episode, NEW)
+        self.assertEqual(episode['publication']['files'], 2)
+        self.assertEqual(episode['status'], 'waiting_ci')
+        self.assertNotIn('intent', episode)
+
     def test_rerun_bound_to_failure_attempt_and_head(self):
         endpoint=f'repos/{REPO}/actions/runs/100/rerun'
         self.client.responses[endpoint]={}
@@ -750,6 +769,7 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(self.dispatch.retired,[task['task_id']])
         saved=self.store.get(REPO,1)
         self.assertEqual(saved['round'],1);self.assertEqual(saved['current_head'],NEW);self.assertFalse(saved['worker_open'])
+        self.assertEqual(saved['publication']['files'],1);self.assertEqual(saved['publication']['commit'],NEW)
         events=[x[0] for x in self.store.db.execute('SELECT event FROM journal')]
         self.assertLess(events.index('publish_intent'),events.index('published'))
 
@@ -771,7 +791,8 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(len(self.api.published),1);self.assertEqual(len(self.api.reconciliations),1)
         self.api.reconciled=NEW
         self.api.states[(REPO,1)]['head_sha']=NEW
-        self.tick(1360)
+        outcome=self.tick(1360)
+        self.assertEqual(outcome['actions'],[{'kind':'publication_reconciled','repository':REPO,'pull_request':1,'commit':NEW}])
         self.assertEqual(self.store.get(REPO,1)['status'],'waiting_ci')
         self.assertEqual(len(self.api.published),1)
 
@@ -849,7 +870,7 @@ class ReconcileTests(unittest.TestCase):
             self.assertEqual(self.store.get(REPO,1)['status'],'held')
 
     def test_fair_cursor_covers_later_repositories_and_pages_of_prs(self):
-        repos=['owner/r%03d'%n for n in range(23)]
+        repos=[f'owner/r{n:03d}' for n in range(23)]
         self.api=StubRepair(policy=config(max_prs_per_tick=3),repositories=repos)
         for state in self.api.states.values():state['ci_state']='green'
         seen=set()
@@ -865,7 +886,7 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(seen,set(range(1,13)))
 
     def test_empty_repositories_do_not_starve_later_failure(self):
-        repos=['owner/r%03d'%n for n in range(25)]
+        repos=[f'owner/r{n:03d}' for n in range(25)]
         self.api=StubRepair(policy=config(max_prs_per_tick=2),repositories=repos)
         for repo in repos[:-1]:self.api.client.page_responses[f'repos/{repo}/pulls?state=open']=[]
         for i in range(14):self.tick(1000+i*120)
@@ -1085,8 +1106,14 @@ class ReconcileTests(unittest.TestCase):
     def test_store_private_paths_lock_and_snapshot(self):
         self.tick()
         self.assertEqual(len(self.store.list()),1)
-        with self.store.locked(), self.assertRaises(repair.RepairError):
-            with self.store.locked():pass
+        with self.store.locked():
+            try:
+                with self.store.locked():
+                    pass
+            except repair.RepairError:
+                pass
+            else:
+                self.fail('nested lock unexpectedly acquired')
         link=Path(self.temp.name)/'linked.sqlite3';link.symlink_to(self.store.path)
         with self.assertRaises(repair.RepairError):repair.RepairStore(link)
         self.assertEqual(self.store.path.stat().st_mode & 0o777,0o600)
@@ -1249,7 +1276,7 @@ class ActionableLogEvidenceTests(unittest.TestCase):
         class CountedText(str):
             def encode(self, *args, **kwargs):
                 return CountedBytes(super().encode(*args, **kwargs))
-        text = CountedText(''.join('E   AssertionError: failure_%d\n'%i + 'cleanup\n'*1000
+        text = CountedText(''.join(f'E   AssertionError: failure_{i}\n' + 'cleanup\n'*1000
                                    for i in range(100)))
         value = repair.actionable_log_excerpt(text, 96000)
         self.assertIn('failure_0', value)
