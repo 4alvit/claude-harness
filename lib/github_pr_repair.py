@@ -361,7 +361,7 @@ class GitHubRepair:
     def observe(self, repository, number, *, _optional_authority_only=False):
         pull = self._pull(repository, number)
         head, base = pull.get("head") or {}, pull.get("base") or {}
-        state = {"repository": repository, "pull_request": number, "head_sha": head.get("sha"), "head_ref": head.get("ref"), "target_sha": base.get("sha"), "eligible": self._identity(repository, pull), "ci_state": "unknown", "checks": [], "runs": [], "failures": [], "reasons": []}
+        state = {"repository": repository, "pull_request": number, "head_sha": head.get("sha"), "head_ref": head.get("ref"), "target_sha": base.get("sha"), "title": pull.get("title"), "eligible": self._identity(repository, pull), "ci_state": "unknown", "checks": [], "runs": [], "failures": [], "reasons": []}
         hold = self.config["holds"].get(f"{repository}#{number}", self.config["holds"].get(repository))
         hold = hold or any(fnmatch.fnmatchcase(head.get("ref", ""), pattern) for pattern in _policy(self.config, "held_head_refs", repository))
         if hold or not state["eligible"]:
@@ -1438,6 +1438,31 @@ def _cancel(dispatch, store, episode, now):
     store.save(episode, now, "cancel_recorded")
 
 
+def publication_notice(observation, publication):
+    """Build host-constructed notification text from verified facts only."""
+    repo = observation["repository"]
+    number = observation["pull_request"]
+    title = " ".join(str(observation.get("title") or "").split())
+    commit = publication["commit"]
+    files = publication.get("files", 0)
+    pr_url = f"https://github.com/{repo}/pull/{number}"
+    commit_url = f"https://github.com/{repo}/commit/{commit}"
+    check_names = {" ".join(str(c.get("name", "")).split()) for c in observation.get("checks", [])
+                   if c.get("conclusion") == "failure" and c.get("name")}
+    failures = ", ".join(sorted(check_names)) if check_names else "none"
+    reason = f"Fixed {files} file(s); failing checks: {failures}"
+    text = (
+        f"PR Repair Completed\n"
+        f"{title}\n"
+        f"{pr_url}\n"
+        f"Commit: {commit_url}\n"
+        f"{reason}"
+    )
+    while len(text.encode("utf-16-le")) // 2 > 4000:
+        text = text[:-2] + "…"
+    return text
+
+
 def _confirmed_publication(episode, oid):
     """Only after exact signed commit/parent/file-byte verification succeeded."""
     intent = episode["intent"]
@@ -1447,6 +1472,7 @@ def _confirmed_publication(episode, oid):
         "candidate_sha256": candidate_digest(intent["file_changes"]),
         "intent_sha256": _digest(intent),
         "message_sha256": hashlib.sha256(intent["message"].encode()).hexdigest(),
+        "files": len(intent["file_changes"]["additions"]) + len(intent["file_changes"]["deletions"]),
     }
     episode.pop("intent")
     episode.update(status="waiting_ci", current_head=oid)
@@ -1462,7 +1488,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
             _confirmed_publication(episode, oid)
             store.save(episode, now, "publication_reconciled")
             _retire(dispatch, store, episode, now)
-            report.update(status="advanced", actions=[{"kind": "publication_reconciled", "commit": oid}])
+            report.update(status="advanced", actions=[{"kind": "publication_reconciled", "repository": repository, "pull_request": number, "commit": oid}])
         else:
             episode["status"] = "publish_uncertain"
             store.save(episode, now, "publication_still_uncertain")

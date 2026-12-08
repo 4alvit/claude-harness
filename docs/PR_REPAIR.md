@@ -132,6 +132,27 @@ GitHub acceptance. The controller command is:
 python3 /opt/harness/bin/github-pr-repair --config /etc/harness-pr-repair/config.json --state-dir /var/lib/harness-pr-repair serve --port 8080
 ```
 
+## Telegram publication notices
+
+Pass `--telegram-config <path>` with a private
+[Telegram](TELEGRAM.md) configuration to notify the configured chat when a
+repair is published. The flag is separate from the policy configuration and
+does not change the policy digest; omitting it disables notices and preserves
+prior behavior exactly.
+
+After each reconciliation tick, the controller looks at `published` and
+`publication_reconciled` actions. Only an action whose commit matches the
+episode's stored verified publication produces a notice, enqueued under the
+idempotency key `pr-repair:{repository}/{number}:{commit}` so a restarted
+controller cannot double-notify for the same commit. The text is built by the
+host from verified facts only (`publication_notice` in
+`lib/github_pr_repair.py`): PR title and link, fix commit link, changed file
+count and the names of the checks observed failing. Worker prose and raw
+transcripts are never included. The outbox is flushed after enqueueing (and
+pending rows are drained each tick); a delivery failure is logged as
+`telegram_failed` and never affects repair state. Uncertain sends follow the
+outbox contract and are never automatically replayed.
+
 ## Scope and admission
 
 Keep the live owner/repository allowlist in operator configuration. The example
