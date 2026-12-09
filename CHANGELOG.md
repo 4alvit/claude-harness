@@ -6,6 +6,17 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — update behind PR branches without repair dispatch
+
+- When an eligible open PR is behind its base branch, the repair controller
+  now asks GitHub to update the branch instead of starting a repair episode.
+  The update restarts CI against the current base; a red result on the merged
+  head then engages the existing bounded repair flow. Held, ineligible,
+  Renovate-owned and actively-repaired PRs are skipped, `apply: false` never
+  updates, repeats are throttled by `backoff_seconds`, and failures are
+  recorded without breaking the tick scan. See
+  [Branch updates for behind PRs](docs/PR_REPAIR.md#branch-updates-for-behind-prs).
+
 ## Unreleased — optional saved research scenarios
 
 - Add explicit `kronos` and `kronos-forecast` profiles for the existing SSH
