@@ -172,7 +172,8 @@ Rules:
 
 - Only `eligible` observations qualify — open, non-draft, same-repository PRs
   that are not operator-held. Fork, draft, closed and held PRs are skipped.
-- `renovate/` branches are skipped; Renovate manages its own rebases.
+- Renovate branches are updated too when behind; some Renovate configurations
+  do not rebase on their own, and the normal claim flow still governs repair.
 - PRs with an active or uncertain episode/worker are never updated underneath
   the worker.
 - `apply: false` (observe-only) never issues the update.
@@ -772,7 +773,7 @@ credential store into either image.
 
 The full FCC installation is currently reviewed on Apple Silicon macOS. Linux
 synthetic fixtures do not establish a working Linux FCC worker. Its image must
-verify the pinned Python 3.14.7, FCC source fingerprint, Claude CLI and loopback
+verify the pinned Python 3.14.10, FCC source fingerprint, Claude CLI and loopback
 launch contract, then run a bounded real qualification before live repair is
 enabled. See the image's own build instructions and
 [installation](INSTALLATION.md#supported-and-reviewed-fcc-environment).

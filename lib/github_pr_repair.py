@@ -1419,8 +1419,6 @@ def _try_update_branch(api, store, config, observation, episode, now, report):
         return False
     if episode and (episode.get("worker_open") or episode["status"] in ACTIVE):
         return False
-    if str(observation.get("head_ref") or "").startswith("renovate/"):
-        return False
     repository, number = observation["repository"], observation["pull_request"]
     key = f"update:{repository}#{number}"
     if not _read_due(store, key, now):

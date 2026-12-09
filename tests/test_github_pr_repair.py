@@ -817,6 +817,14 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(outcome['errors'][0]['reason'], 'merge conflict')
         self.assertEqual(self.dispatch.tasks, [])
 
+    def test_renovate_behind_branch_updated(self):
+        self.api.states[(REPO, 1)].update(behind=True, ci_state='pending',
+                                          head_ref='renovate/application-dependencies')
+        self.api.client.responses[f'repos/{REPO}/pulls/1/update-branch'] = {}
+        self.tick()
+        self.assertEqual(len(self.update_calls()), 1)
+        self.assertEqual(self.dispatch.tasks, [])
+
     def test_ineligible_behind_pr_not_updated(self):
         self.api.states[(REPO, 1)].update(behind=True, eligible=False)
         self.api.client.responses[f'repos/{REPO}/pulls/1/update-branch'] = {}
