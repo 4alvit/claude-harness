@@ -773,6 +773,48 @@ class ReconcileTests(unittest.TestCase):
         events=[x[0] for x in self.store.db.execute('SELECT event FROM journal')]
         self.assertLess(events.index('publish_intent'),events.index('published'))
 
+    def behind_tick(self, now=1000):
+        self.api.states[(REPO, 1)].update(behind=True, ci_state='pending')
+        self.api.client.responses[f'repos/{REPO}/pulls/1/update-branch'] = {}
+        return self.tick(now)
+
+    def update_calls(self):
+        return [c for c in self.api.client.calls if c[0] == f'repos/{REPO}/pulls/1/update-branch']
+
+    def test_behind_branch_updated_without_dispatch_or_episode(self):
+        outcome = self.behind_tick()
+        self.assertEqual(outcome['actions'], [{'kind': 'branch_updated', 'repository': REPO, 'pull_request': 1, 'head_sha': HEAD}])
+        self.assertEqual(self.update_calls(), [(f'repos/{REPO}/pulls/1/update-branch', 'PUT', None)])
+        self.assertEqual(self.dispatch.tasks, [])
+        self.assertIsNone(self.store.get(REPO, 1))
+
+    def test_behind_branch_update_throttled_by_backoff(self):
+        self.behind_tick()
+        self.tick(1001); self.tick(1002)
+        self.assertEqual(len(self.update_calls()), 1)
+        self.tick(1122); self.tick(1123)
+        self.assertEqual(len(self.update_calls()), 2)
+
+    def test_behind_branch_not_updated_when_apply_disabled(self):
+        self.api.config['apply'] = False
+        self.behind_tick()
+        self.assertEqual(self.update_calls(), [])
+        self.assertEqual(self.dispatch.tasks, [])
+
+    def test_behind_branch_update_error_is_nonfatal(self):
+        self.api.states[(REPO, 1)].update(behind=True, ci_state='pending')
+        self.api.client.responses[f'repos/{REPO}/pulls/1/update-branch'] = GitHubError('merge conflict')
+        outcome = self.tick()
+        self.assertEqual(outcome['actions'], [])
+        self.assertEqual(outcome['errors'][0]['reason'], 'merge conflict')
+        self.assertEqual(self.dispatch.tasks, [])
+
+    def test_ineligible_behind_pr_not_updated(self):
+        self.api.states[(REPO, 1)].update(behind=True, eligible=False)
+        self.api.client.responses[f'repos/{REPO}/pulls/1/update-branch'] = {}
+        self.tick()
+        self.assertEqual(self.update_calls(), [])
+
     def test_global_one_worker_during_backoff_and_uncertain_dispatch(self):
         self.api=StubRepair(repositories=[REPO,'owner/second'])
         self.dispatch.submit_error=True

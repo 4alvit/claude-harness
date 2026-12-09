@@ -361,7 +361,7 @@ class GitHubRepair:
     def observe(self, repository, number, *, _optional_authority_only=False):
         pull = self._pull(repository, number)
         head, base = pull.get("head") or {}, pull.get("base") or {}
-        state = {"repository": repository, "pull_request": number, "head_sha": head.get("sha"), "head_ref": head.get("ref"), "target_sha": base.get("sha"), "title": pull.get("title"), "eligible": self._identity(repository, pull), "ci_state": "unknown", "checks": [], "runs": [], "failures": [], "reasons": []}
+        state = {"repository": repository, "pull_request": number, "head_sha": head.get("sha"), "head_ref": head.get("ref"), "target_sha": base.get("sha"), "title": pull.get("title"), "behind": str(pull.get("mergeable_state") or "").lower() == "behind", "eligible": self._identity(repository, pull), "ci_state": "unknown", "checks": [], "runs": [], "failures": [], "reasons": []}
         hold = self.config["holds"].get(f"{repository}#{number}", self.config["holds"].get(repository))
         hold = hold or any(fnmatch.fnmatchcase(head.get("ref", ""), pattern) for pattern in _policy(self.config, "held_head_refs", repository))
         if hold or not state["eligible"]:
@@ -571,6 +571,7 @@ class GitHubRepair:
         # A final PR read makes a stale observation unusable without pretending
         # that multiple GitHub endpoints form an atomic snapshot.
         fresh = self._pull(repository, number)
+        state["behind"] = str(fresh.get("mergeable_state") or "").lower() == "behind"
         final_target = self._target(repository, base["ref"])
         if (fresh.get("head", {}).get("sha") != head["sha"]
                 or fresh.get("head", {}).get("ref") != head["ref"]
@@ -1412,6 +1413,34 @@ def _try_retry(api, store, episode, config, observation, now, report):
     return True
 
 
+def _try_update_branch(api, store, config, observation, episode, now, report):
+    """Merge the current base into a behind branch; never dispatches repair."""
+    if not config["apply"] or not observation.get("eligible") or not observation.get("behind"):
+        return False
+    if episode and (episode.get("worker_open") or episode["status"] in ACTIVE):
+        return False
+    if str(observation.get("head_ref") or "").startswith("renovate/"):
+        return False
+    repository, number = observation["repository"], observation["pull_request"]
+    key = f"update:{repository}#{number}"
+    if not _read_due(store, key, now):
+        return False
+    try:
+        api.client.request(f"repos/{repository}/pulls/{number}/update-branch", method="PUT")
+    except GitHubBudgetError:
+        store.set_cursor({"next_at": now + config["backoff_seconds"]}, key)
+        raise
+    except Exception as error:  # noqa: BLE001 - a failed update must not break the scan
+        store.set_cursor({"next_at": now + config["backoff_seconds"], "reason": str(error)[:300]}, key)
+        report["errors"].append({"repository": repository, "pull_request": number, "reason": str(error)[:300]})
+        return False
+    store.set_cursor({"next_at": now + config["backoff_seconds"]}, key)
+    report["actions"].append({"kind": "branch_updated", "repository": repository, "pull_request": number, "head_sha": observation["head_sha"]})
+    if report["status"] == "idle":
+        report["status"] = "advanced"
+    return True
+
+
 def _retire(dispatch, store, episode, now):
     """Called only after trusted terminal status; failure retains recovery data."""
     episode.update(worker_open=False, retirement="intent")
@@ -1774,6 +1803,9 @@ def reconcile(github, store, dispatch, config, now=None):
                     return report
                 observation = api.observe(repository, number)
                 report["observations"].append(observation)
+                if _try_update_branch(api, store, config, observation, episode, now, report):
+                    _read_succeeded(store, key)
+                    continue
                 advanced = _advance(api, store, dispatch, config, observation, episode, now, report)
                 _read_succeeded(store, key)
                 if advanced:
