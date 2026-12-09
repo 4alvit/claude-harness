@@ -163,7 +163,11 @@ the refreshed checks go red, the normal bounded repair flow engages on the new
 merge head.
 
 This is not a repair dispatch: no episode is created, no worker runs, and the
-tick continues with the next queued PR. An issued update is reported as a
+tick continues with the next queued PR. Updates are attempted twice per tick:
+a cheap sweep during inventory (one pull read per open PR in scanned
+repositories — enough to decide eligibility and behind state without a full
+observation) fires updates for behind PRs in repositories the scan reaches
+that tick, and the deep-observation path still checks queued PRs. An issued update is reported as a
 `branch_updated` action carrying the pre-update head SHA. When Telegram
 delivery is configured, an issued update also enqueues one idempotent
 notification (keyed by the pre-update head SHA) with the PR title, link and

@@ -825,6 +825,19 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(len(self.update_calls()), 1)
         self.assertEqual(self.dispatch.tasks, [])
 
+    def test_behind_pr_updated_during_inventory_sweep(self):
+        # The cheap inventory pull says behind even though the deep
+        # observation would not be reached this tick; the sweep updates the
+        # branch in inventory without consuming a dispatch.
+        rest_pull = pull()
+        rest_pull['mergeable_state'] = 'behind'
+        self.api.client.responses[f'repos/{REPO}/pulls/1'] = rest_pull
+        self.api.client.responses[f'repos/{REPO}/pulls/1/update-branch'] = {}
+        outcome = self.tick()
+        self.assertEqual([a['kind'] for a in outcome['actions']], ['branch_updated'])
+        self.assertEqual(len(self.update_calls()), 1)
+        self.assertEqual(self.dispatch.tasks, [])
+
     def test_ineligible_behind_pr_not_updated(self):
         self.api.states[(REPO, 1)].update(behind=True, eligible=False)
         self.api.client.responses[f'repos/{REPO}/pulls/1/update-branch'] = {}
