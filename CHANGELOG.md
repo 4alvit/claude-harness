@@ -6,6 +6,16 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — FCC 6.19.72 compatibility
+
+- Pin FCC to reviewed commit `c75de5aef096828c8f7bf93b3155c9942cb279a0`
+  (upstream tag `v6.19.72`) with a verified archive checksum and Python
+  3.14.10. Adapt the harness adapters to the upstream provider runtime:
+  history-cache-aware runtime/provider factories, the four-argument
+  OpenRouter provider loader, `ApiServices.integrations`, per-provider
+  settings, retry-delay relocation, and transport-level endpoint context for
+  temporary models. Refresh the vision converter pins and web helper hashes.
+
 ## Unreleased — Telegram notice for behind-branch updates
 
 - An issued branch update (rebase onto the latest base) now also enqueues a
@@ -13,6 +23,13 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   branch, keyed idempotently by the pre-update head SHA and only sent when the
   tick observation matches the action. Repair-completion notices are
   unchanged.
+
+## Unreleased — update behind Renovate branches too
+
+- Behind-branch updates no longer skip `renovate/` branches: a dependency PR
+  whose Renovate configuration does not rebase on its own now gets the same
+  base update and CI rerun as any other eligible PR, with the usual Telegram
+  notice.
 
 ## Unreleased — update behind PR branches without repair dispatch
 
