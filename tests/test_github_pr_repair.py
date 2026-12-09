@@ -673,10 +673,14 @@ class PublicationTests(unittest.TestCase):
     def test_branch_update_notice_contains_title_link_and_head_ref(self):
         observed = self.api.observe(REPO, 1)
         text = repair.branch_update_notice(observed)
+        lines = text.split("\n")
+        self.assertEqual(lines[0], "PR Branch Updated")
+        self.assertEqual(lines[1], observed["head_ref"])
         self.assertIn('Fix failing tests', text)
         self.assertIn(f'https://github.com/{REPO}/pull/1', text)
         self.assertIn(observed['head_ref'], text)
-        self.assertIn('CI rerunning', text)
+        self.assertNotIn('CI rerunning', text)
+        self.assertNotIn('Harness repair engages', text)
 
     def test_repair_attempt_notices_contain_verified_facts(self):
         observed = self.api.observe(REPO, 1)
