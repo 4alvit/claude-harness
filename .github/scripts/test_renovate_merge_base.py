@@ -1,4 +1,4 @@
-"""Execute the merger from the Toolkit revision the caller pins; never call GitHub's API."""
+"""Execute the vendored merger the caller runs and hold it to the workflow lock."""
 
 import copy
 import hashlib
@@ -10,23 +10,21 @@ import textwrap
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from urllib.request import Request, urlopen
 
 TOOLKIT = "victron-venus/venus-os-ci-toolkit"
 SOURCE_PATH = ".github/workflows/auto-merge.yml"
+CALLER_PATH = ".github/workflows/auto-merge.yml"
+TASK = "auto-merge"
+BUNDLE_PREFIX = ".github/workflows/toolkit-"
 ROOT = Path(__file__).resolve().parents[2]
-CALLER = ROOT / ".github/workflows/auto-merge.yml"
-CALLER_USES = re.compile(
-    r"^[ \t]*uses:[ \t]*"
-    + re.escape(f"{TOOLKIT}/{SOURCE_PATH}")
-    + r"@([0-9a-f]{40})[ \t]*(?:#.*)?$",
+CALLER = ROOT / CALLER_PATH
+LOCK = ROOT / ".github/ci-toolkit-workflows.lock.json"
+VENDORED = re.compile(
+    r"^[ \t]*uses:[ \t]*\./(\.github/workflows/toolkit-[A-Za-z0-9_-]+\.ya?ml)"
+    r"[ \t]*(?:#.*)?$",
     re.MULTILINE,
 )
-PINNED_SOURCE_HASHES = {
-    "07545885900bbf964a1e059cd8e8082f395cd146": (
-        "8aca72b2a5d3e1a3ccdd59a9ae804349cb53332f6b8ed67cb0128486981cdd19"
-    ),
-}
+PINNED = re.compile(re.escape(f"{TOOLKIT}/{SOURCE_PATH}@") + r"([0-9a-f]{40})")
 MARKER = "          TOOLKIT_AUTO_MERGE_SOURCE: |\n"
 RUNNER = (
     "        run: |\n"
@@ -38,35 +36,50 @@ RUNNER = (
 )
 
 
+def read_lock():
+    """The reviewed map of callers to upstream revisions and generated bundle hashes."""
+    return json.loads(LOCK.read_text())
+
+
+def caller_bundle(path=None):
+    """The single vendored bundle the caller workflow actually runs."""
+    references = VENDORED.findall((path or CALLER).read_text())
+    if len(references) != 1:
+        raise ValueError("Caller must reference exactly one Toolkit auto-merge workflow")
+    return references[0]
+
+
 def caller_pin(path=None):
-    """Derive the tested revision from the caller workflow that actually runs it."""
-    pins = CALLER_USES.findall((path or CALLER).read_text())
-    if len(pins) != 1:
+    """Cross-check the vendored reference against the one upstream revision in the lock."""
+    reference = caller_bundle(path)
+    calls = read_lock().get("calls", {}).get(CALLER_PATH, {})
+    pins = {match.group(1) for source in calls.values()
+            for match in [PINNED.fullmatch(source)] if match}
+    if len(calls) != 1 or len(pins) != 1:
         raise ValueError("Caller must pin exactly one Toolkit auto-merge workflow")
-    return pins[0]
+    pin = pins.pop()
+    if reference != f"{BUNDLE_PREFIX}{TASK}-{pin}.yml":
+        raise ValueError("Caller must pin exactly one Toolkit auto-merge workflow")
+    return pin
 
 
 def expected_digest(pin):
-    """Return the reviewed hash for the pinned revision and refuse unrecorded ones."""
+    """Return the reviewed hash for the generated bundle and refuse unrecorded ones."""
+    relative = f"{BUNDLE_PREFIX}{TASK}-{pin}.yml"
     try:
-        return PINNED_SOURCE_HASHES[pin]
+        return read_lock()["files"][relative]["sha256"]
     except KeyError:
         raise ValueError(f"No recorded Toolkit workflow hash for revision {pin}") from None
 
 
 PIN = caller_pin()
-URL = f"https://raw.githubusercontent.com/{TOOLKIT}/{PIN}/{SOURCE_PATH}"
+BUNDLE = ROOT / f"{BUNDLE_PREFIX}{TASK}-{PIN}.yml"
 SOURCE_SHA256 = expected_digest(PIN)
 
 
 def read_workflow():
-    """Read the pinned workflow: local override for offline runs, HTTPS otherwise."""
-    local = os.environ.get("TOOLKIT_AUTO_MERGE_WORKFLOW")
-    if local:
-        return Path(local).read_bytes()
-    request = Request(URL, headers={"User-Agent": "auto-merge-regression-test"})
-    with urlopen(request, timeout=30) as response:  # noqa: S310 - fixed HTTPS URL
-        return response.read()
+    """Read the committed bundle that the caller executes."""
+    return BUNDLE.read_bytes()
 
 
 def validate_workflow(text):
@@ -111,10 +124,10 @@ class PinnedSourceTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(read_workflow()).hexdigest(), SOURCE_SHA256)
 
     def test_mutable_missing_or_ambiguous_caller_reference_is_refused(self):
-        good = f"    uses: {TOOLKIT}/{SOURCE_PATH}@{PIN}\n"
+        good = f"    uses: ./.github/workflows/toolkit-auto-merge-{PIN}.yml\n"
         for lines in (
             ("    uses: " + f"{TOOLKIT}/{SOURCE_PATH}@main\n",),
-            ("    uses: ./" + f".github/workflows/toolkit-auto-merge-{PIN}.yml\n",),
+            ("    uses: ./.github/workflows/toolkit-auto-merge-" + "0" * 40 + ".yml\n",),
             (),
             (good, good),
         ):
