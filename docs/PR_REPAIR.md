@@ -136,7 +136,8 @@ python3 /opt/harness/bin/github-pr-repair --config /etc/harness-pr-repair/config
 
 Pass `--telegram-config <path>` with a private
 [Telegram](TELEGRAM.md) configuration to notify the configured chat when a
-repair is published. The flag is separate from the policy configuration and
+repair attempt starts, is published, updates a behind branch, or stops
+without publishing. The flag is separate from the policy configuration and
 does not change the policy digest; omitting it disables notices and preserves
 prior behavior exactly.
 
@@ -152,6 +153,19 @@ transcripts are never included. The outbox is flushed after enqueueing (and
 pending rows are drained each tick); a delivery failure is logged as
 `telegram_failed` and never affects repair state. Uncertain sends follow the
 outbox contract and are never automatically replayed.
+
+Repair attempts have their own notices. A `dispatched` action enqueues
+`PR Repair Started` (attempt number and failing check names) under
+`pr-repair-start:{repository}/{number}:{head_sha}:{round}`, only when the
+tick observation still matches the dispatched head. When an attempt
+terminates without publication — worker result rejected or failed, evidence
+changed, CI changed before publication, publication preflight rejected,
+cancelled stale task, or the round limit exhausted — the controller emits a
+`repair_stopped` action and enqueues `PR Repair Stopped` (attempt number,
+terminal status and the host reason code) under
+`pr-repair-stopped:{repository}/{number}:{head_sha}:{round}:{status}`, only
+when the stored episode still matches that terminal status and round. Worker
+prose is never included in either notice.
 
 ## Branch updates for behind PRs
 

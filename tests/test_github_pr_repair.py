@@ -678,6 +678,18 @@ class PublicationTests(unittest.TestCase):
         self.assertIn(observed['head_ref'], text)
         self.assertIn('CI rerunning', text)
 
+    def test_repair_attempt_notices_contain_verified_facts(self):
+        observed = self.api.observe(REPO, 1)
+        started = repair.repair_dispatch_notice(observed, 2)
+        self.assertIn('PR Repair Started', started)
+        self.assertIn('Attempt 2 dispatched', started)
+        self.assertIn('unit', started)
+        stopped = repair.repair_stopped_notice(observed, {'round': 2, 'status': 'held',
+                                                          'reason': 'worker_result_not_accepted'})
+        self.assertIn('PR Repair Stopped', stopped)
+        self.assertIn('Attempt 2 stopped (held)', stopped)
+        self.assertIn('worker_result_not_accepted', stopped)
+
     def test_confirmed_publication_records_file_count(self):
         episode = {'intent': {'expected_head': HEAD,
                               'file_changes': {'additions': [{'path': 'a.py', 'contents': 'eA=='}],
@@ -751,7 +763,10 @@ class ReconcileTests(unittest.TestCase):
     def tick(self,now=1000):return repair.reconcile(self.api,self.store,self.dispatch,self.api.config,now)
 
     def test_dispatched_task_assigns_implementation_only_and_preserves_host_checks(self):
-        self.assertEqual(self.tick()['actions'][0]['kind'], 'dispatched')
+        action = self.tick()['actions'][0]
+        self.assertEqual(action['kind'], 'dispatched')
+        self.assertEqual((action['repository'], action['pull_request'], action['round'], action['head_sha']),
+                         (REPO, 1, 1, HEAD))
         task = self.dispatch.tasks[0]
         self.assertIn('Your role is implementation only.', task['task'])
         self.assertIn('The host will run every trusted check on the frozen candidate', task['task'])
@@ -788,6 +803,32 @@ class ReconcileTests(unittest.TestCase):
 
     def update_calls(self):
         return [c for c in self.api.client.calls if c[0] == f'repos/{REPO}/pulls/1/update-branch']
+
+    def test_worker_failure_emits_repair_stopped(self):
+        self.tick()
+        task_id = self.dispatch.tasks[0]['task_id']
+        self.dispatch.replies[task_id] = {'status': 'failed'}
+        outcome = self.tick(1120)
+        stopped = [a for a in outcome['actions'] if a['kind'] == 'repair_stopped']
+        self.assertEqual(len(stopped), 1)
+        self.assertEqual(stopped[0]['status'], 'held')
+        self.assertEqual(stopped[0]['reason'], 'worker_result_not_accepted')
+        self.assertEqual(stopped[0]['round'], 1)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'held')
+
+    def test_round_limit_emits_repair_stopped_exhausted(self):
+        self.tick()
+        episode = self.store.get(REPO, 1)
+        episode.update(round=3, status='observed', worker_open=False, next_at=0)
+        self.store.save(episode, 1001, 'test_round_limit')
+        self.tick(1001)  # cursor wrap tick: PR not yet re-queued
+        outcome = self.tick(1002)
+        stopped = [a for a in outcome['actions'] if a['kind'] == 'repair_stopped']
+        self.assertEqual(len(stopped), 1)
+        self.assertEqual(stopped[0]['status'], 'exhausted')
+        self.assertEqual(stopped[0]['reason'], 'round_limit')
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'exhausted')
+        self.assertEqual(len(self.dispatch.tasks), 1)
 
     def test_behind_branch_updated_without_dispatch_or_episode(self):
         outcome = self.behind_tick()
