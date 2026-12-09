@@ -153,6 +153,31 @@ pending rows are drained each tick); a delivery failure is logged as
 `telegram_failed` and never affects repair state. Uncertain sends follow the
 outbox contract and are never automatically replayed.
 
+## Branch updates for behind PRs
+
+When an observed open PR is behind its base branch (`mergeable_state` is
+`behind` on the freshest pull read), the controller asks GitHub to update the
+branch (`PUT /repos/{owner}/{repo}/pulls/{number}/update-branch`) instead of
+starting a repair episode. Updating restarts CI against the current base; if
+the refreshed checks go red, the normal bounded repair flow engages on the new
+merge head.
+
+This is not a repair dispatch: no episode is created, no worker runs, and the
+tick continues with the next queued PR. An issued update is reported as a
+`branch_updated` action carrying the pre-update head SHA. Rules:
+
+- Only `eligible` observations qualify — open, non-draft, same-repository PRs
+  that are not operator-held. Fork, draft, closed and held PRs are skipped.
+- `renovate/` branches are skipped; Renovate manages its own rebases.
+- PRs with an active or uncertain episode/worker are never updated underneath
+  the worker.
+- `apply: false` (observe-only) never issues the update.
+- Repeat updates for one PR are throttled by `backoff_seconds` via a durable
+  store cursor, so an in-flight GitHub update is not reissued every tick.
+- An update failure (for example a merge conflict) is recorded in the tick
+  report errors and never breaks the scan. Budget exhaustion still aborts the
+  tick as `budget_exhausted`.
+
 ## Scope and admission
 
 Keep the live owner/repository allowlist in operator configuration. The example
