@@ -369,6 +369,23 @@ class TelegramPublicationTests(unittest.TestCase):
         # A non-terminal stored episode must not produce the stopped notice.
         self.assertEqual(self._deliver(result, {"status": "running", "round": 1}), [])
 
+    def test_deliver_red_detected_enqueues_notice(self):
+        head = "a" * 40
+        result = {
+            "actions": [{"kind": "repair_red_detected", "repository": "owner/repo", "pull_request": 7,
+                         "head_sha": head, "checks": ["unit"]}],
+            "observations": [{"repository": "owner/repo", "pull_request": 7, "title": "Fix tests",
+                              "head_sha": head, "checks": [{"name": "unit", "conclusion": "failure"}]}],
+        }
+        enqueued = self._deliver(result, None)
+        self.assertEqual(len(enqueued), 1)
+        key, text = enqueued[0]
+        self.assertEqual(key, f"pr-repair-red:owner/repo/7:{head}")
+        self.assertIn("PR Repair: Required checks failing", text)
+        self.assertIn("Fix the failing required checks", text)
+        self.assertIn("https://github.com/owner/repo/pull/7", text)
+        self.assertIn("unit", text)
+
 
 if __name__ == "__main__":
     unittest.main()

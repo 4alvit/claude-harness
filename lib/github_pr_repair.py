@@ -1531,6 +1531,12 @@ def repair_stopped_notice(observation, stopped):
                         f"Attempt {stopped.get('round', 0)} stopped ({stopped.get('status')}): {reason}")
 
 
+def repair_red_detected_notice(observation):
+    """Build host-constructed notification text when an eligible PR is observed red."""
+    return _notice_text(observation, "PR Repair: Required checks failing",
+                        "Fix the failing required checks.\n" + _failing_check_names(observation))
+
+
 def _confirmed_publication(episode, oid):
     """Only after exact signed commit/parent/file-byte verification succeeded."""
     intent = episode["intent"]
@@ -1691,6 +1697,11 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
     if observation["ci_state"] != "failed" or episode["status"] in {"held", "exhausted"}:
         store.save(episode, now, "observed_pending_or_held")
         return False
+    if not (episode and (episode.get("worker_open") or episode["status"] in ACTIVE)):
+        report["actions"].append({"kind": "repair_red_detected", "repository": repository,
+                                  "pull_request": number, "head_sha": observation["head_sha"],
+                                  "checks": [c.get("name") for c in observation.get("checks", [])
+                                             if c.get("conclusion") == "failure" and c.get("name")]})
     if not _ensure_renovate_claim(api, store, episode, config, observation, now, report):
         return True
     if _try_retry(api, store, episode, config, observation, now, report):
