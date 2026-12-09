@@ -670,6 +670,14 @@ class PublicationTests(unittest.TestCase):
         self.assertIn('Fixed 2 file(s)', text)
         self.assertIn('unit', text)
 
+    def test_branch_update_notice_contains_title_link_and_head_ref(self):
+        observed = self.api.observe(REPO, 1)
+        text = repair.branch_update_notice(observed)
+        self.assertIn('Fix failing tests', text)
+        self.assertIn(f'https://github.com/{REPO}/pull/1', text)
+        self.assertIn(observed['head_ref'], text)
+        self.assertIn('CI rerunning', text)
+
     def test_confirmed_publication_records_file_count(self):
         episode = {'intent': {'expected_head': HEAD,
                               'file_changes': {'additions': [{'path': 'a.py', 'contents': 'eA=='}],

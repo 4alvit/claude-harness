@@ -1492,6 +1492,25 @@ def publication_notice(observation, publication):
     return text
 
 
+def branch_update_notice(observation):
+    """Build host-constructed notification text for a behind-branch update."""
+    repo = observation["repository"]
+    number = observation["pull_request"]
+    title = " ".join(str(observation.get("title") or "").split())
+    head_ref = " ".join(str(observation.get("head_ref") or "branch").split())
+    pr_url = f"https://github.com/{repo}/pull/{number}"
+    text = (
+        f"PR Branch Updated\n"
+        f"{title}\n"
+        f"{pr_url}\n"
+        f"Updated {head_ref} with the latest base; CI rerunning. "
+        f"Harness repair engages only if CI fails."
+    )
+    while len(text.encode("utf-16-le")) // 2 > 4000:
+        text = text[:-2] + "…"
+    return text
+
+
 def _confirmed_publication(episode, oid):
     """Only after exact signed commit/parent/file-byte verification succeeded."""
     intent = episode["intent"]
