@@ -14,7 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import fcc_vision
 from free_claude_code.core.anthropic.conversion import AnthropicToOpenAIConverter, OpenAIConversionError, ReasoningReplayMode
-from free_claude_code.core.openai_chat import IMAGE_TOOL_RESULT_MARKER, is_synthetic_chat_tool_turn_boundary
+from free_claude_code.core.openai_chat import IMAGE_TOOL_RESULT_MARKER
 
 # Other fixture classes may install the process-local overlay. Keep native
 # conversion independently callable so these regressions prove upstream behavior.
@@ -74,7 +74,7 @@ class VisionTests(unittest.TestCase):
         self.assertEqual([row["role"] for row in converted], ["assistant", "tool", "tool", "assistant", "user"])
         self.assertEqual([row["tool_call_id"] for row in converted if row["role"] == "tool"], ["a", "b"])
         self.assertEqual([image["image_url"]["url"] for image in images(converted)], ["data:image/png;base64,YQ==", "data:image/png;base64,Yg=="])
-        self.assertEqual(sum(is_synthetic_chat_tool_turn_boundary(row) for row in converted), 1)
+        self.assertEqual(converted[3], {"role": "assistant", "content": " "})
 
     def test_multiple_rounds_keep_each_image_with_its_own_tool_id(self):
         history = [request("a"), Message(role="user", content=[result("a", picture())]), request("b"), Message(role="user", content=[result("b", picture("Yg=="))])]
@@ -174,8 +174,8 @@ class VisionTests(unittest.TestCase):
         history = [request("a", "b"), Message(role="user", content=[result("b", picture("Yg=="))]), Message(role="user", content=[result("a", picture())])]
         original = NATIVE_CONVERT(history)
         adapted = fcc_vision.normalize_assistant_placeholders(original)
-        self.assertTrue(is_synthetic_chat_tool_turn_boundary(original[3]))
-        self.assertTrue(is_synthetic_chat_tool_turn_boundary(adapted[3]))
+        self.assertEqual(original[3]["content"], " ")
+        self.assertEqual(adapted[3]["role"], "assistant")
         self.assertEqual(adapted[3]["content"], fcc_vision.ASSISTANT_PLACEHOLDER)
         self.assertEqual([row["tool_call_id"] for row in adapted if row["role"] == "tool"], ["a", "b"])
         self.assertEqual(images(adapted), images(original))
@@ -199,7 +199,7 @@ class VisionTests(unittest.TestCase):
             converted = installed(history, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT)
             self.assertEqual(len(images(converted)), 1)
             self.assertEqual(converted[2]["content"], fcc_vision.ASSISTANT_PLACEHOLDER)
-            self.assertTrue(is_synthetic_chat_tool_turn_boundary(converted[2]))
+            self.assertEqual(converted[2]["role"], "assistant")
             self.assertEqual(inspect.unwrap(installed), NATIVE_CONVERT)
             fcc_vision.install()
             self.assertIs(AnthropicToOpenAIConverter.convert_messages, installed)
@@ -208,45 +208,59 @@ class VisionTests(unittest.TestCase):
 
 
 class NativeToolIdentityTests(unittest.TestCase):
-    """Exercise the target's actual SSE assembler, without a local ID workaround."""
+    """Exercise the target's actual ChatToolCallBuffer identity resolution."""
 
-    def assembler(self, reserved=()):
-        from free_claude_code.providers.openai_chat.stream_output import AnthropicChatStreamOutput
-        from free_claude_code.providers.openai_chat.tool_calls import OpenAIToolCallAssembler
-        output = AnthropicChatStreamOutput(message_id="fixture", model="fixture", input_tokens=0)
-        return OpenAIToolCallAssembler(reserved_tool_ids=reserved), output
+    def buffer(self, reserved=()):
+        from free_claude_code.core.chat_completions.tool_calls import ChatToolCallBuffer
+        return ChatToolCallBuffer(), set(reserved)
 
-    def feed(self, assembler, output, index, identity, argument, name="see"):
-        return list(assembler.process_tool_call({"index": index, "id": identity, "function": {"name": name, "arguments": argument}}, output))
+    def feed(self, buffer, index, identity, argument, name="see"):
+        fragment = {"index": index, "function": {"arguments": argument}}
+        if identity is not None:
+            fragment["id"] = identity
+        if name is not None:
+            fragment["function"]["name"] = name
+        payload = {"id": "fixture", "object": "chat.completion.chunk", "created": 0, "model": "fixture",
+                   "choices": [{"index": 0, "delta": {"tool_calls": [fragment]}, "finish_reason": None}]}
+        from free_claude_code.core.chat_completions.tool_calls import CompletedChatCall
+        return [item for item in buffer.feed(payload) if isinstance(item, CompletedChatCall)]
+
+    def finish(self, buffer, reserved):
+        from free_claude_code.core.chat_completions.tool_calls import CompletedChatCall, finalize_chat_call
+        from free_claude_code.core.openai_tool_names import OpenAIToolNameCodec
+        payload = {"id": "fixture", "object": "chat.completion.chunk", "created": 0, "model": "fixture",
+                   "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}
+        codec = OpenAIToolNameCodec.from_names(["see"])
+        completed = [item for item in buffer.feed(payload) if isinstance(item, CompletedChatCall)]
+        return [finalize_chat_call(item, codec=codec, aliases={}, reserved_ids=reserved) for item in completed]
 
     def test_reused_indexes_keep_parallel_fragments_separate(self):
-        assembler, output = self.assembler()
-        events = []
+        buffer, reserved = self.buffer()
         for values in ((0, "a", '{"path":'), (0, "b", '{"path":'), (0, "b", '"b"}', None), (0, "a", '"a"}', None)):
-            events.extend(self.feed(assembler, output, *values))
-        self.assertEqual({state.tool_id: json.loads(state.content) for state in output.tool_states.values()}, {"a": {"path": "a"}, "b": {"path": "b"}})
-        self.assertEqual(sum('event: content_block_start' in event for event in events), 2)
+            self.feed(buffer, *values)
+        finalized = self.finish(buffer, reserved)
+        self.assertEqual({call.body["id"]: json.loads(call.body["function"]["arguments"]) for call in finalized}, {"a": {"path": "a"}, "b": {"path": "b"}})
+        self.assertEqual(len(finalized), 2)
 
     def test_reused_ids_are_replaced_without_changing_fragment_ownership(self):
-        assembler, output = self.assembler(reserved=("prior",))
-        events = []
+        buffer, reserved = self.buffer(reserved=("prior",))
         for values in ((0, "prior", '{"n":'), (1, "prior", '{"n":'), (0, "prior", '1}', None), (1, "prior", '2}', None)):
-            events.extend(self.feed(assembler, output, *values))
-        states = list(output.tool_states.values())
-        self.assertEqual(len({state.tool_id for state in states}), 2)
-        self.assertNotIn("prior", {state.tool_id for state in states})
-        self.assertEqual([json.loads(state.content) for state in states], [{"n": 1}, {"n": 2}])
-        self.assertEqual(sum('event: content_block_start' in event for event in events), 2)
+            self.feed(buffer, *values)
+        finalized = self.finish(buffer, reserved)
+        self.assertEqual(len({call.body["id"] for call in finalized}), 2)
+        self.assertNotIn("prior", {call.body["id"] for call in finalized})
+        self.assertEqual([json.loads(call.body["function"]["arguments"]) for call in finalized], [{"n": 1}, {"n": 2}])
+        self.assertEqual(len(finalized), 2)
 
     def test_ambiguous_fragment_fails_before_modifying_other_call(self):
-        from free_claude_code.providers.failure_policy import RetryableToolProtocolError
-        assembler, output = self.assembler()
-        self.feed(assembler, output, 0, "a", "{}")
-        self.feed(assembler, output, 0, "b", "{}")
-        before = deepcopy(output.tool_states)
-        with self.assertRaises(RetryableToolProtocolError):
-            self.feed(assembler, output, 0, None, "unassignable", None)
-        self.assertEqual(output.tool_states, before)
+        from free_claude_code.core.chat_completions.tool_calls import AmbiguousToolCallIdentityError
+        buffer, reserved = self.buffer()
+        self.feed(buffer, 0, "a", "{}")
+        self.feed(buffer, 0, "b", "{}")
+        with self.assertRaises(AmbiguousToolCallIdentityError):
+            self.feed(buffer, 0, None, "unassignable", None)
+        finalized = self.finish(buffer, reserved)
+        self.assertEqual({call.body["id"]: json.loads(call.body["function"]["arguments"]) for call in finalized}, {"a": {}, "b": {}})
 
 
 if __name__ == "__main__":
