@@ -694,6 +694,17 @@ class PublicationTests(unittest.TestCase):
         self.assertIn('Attempt 2 stopped (held)', stopped)
         self.assertIn('worker_result_not_accepted', stopped)
 
+    def test_repair_red_detected_notice_contains_required_checks_and_link(self):
+        observed = self.api.observe(REPO, 1)
+        observed['ci_state'] = 'failed'
+        observed['checks'] = [{'name': 'unit', 'conclusion': 'failure'}, {'name': 'lint', 'conclusion': 'success'}]
+        text = repair.repair_red_detected_notice(observed)
+        self.assertIn('PR Repair: Required checks failing', text)
+        self.assertIn(f'https://github.com/{REPO}/pull/1', text)
+        self.assertIn('Fix the failing required checks', text)
+        self.assertIn('unit', text)
+        self.assertNotIn('lint', text)
+
     def test_confirmed_publication_records_file_count(self):
         episode = {'intent': {'expected_head': HEAD,
                               'file_changes': {'additions': [{'path': 'a.py', 'contents': 'eA=='}],
@@ -807,6 +818,21 @@ class ReconcileTests(unittest.TestCase):
 
     def update_calls(self):
         return [c for c in self.api.client.calls if c[0] == f'repos/{REPO}/pulls/1/update-branch']
+
+    def test_red_detected_emitted_when_ci_failed(self):
+        self.api.states[(REPO, 1)].update(behind=False, ci_state='failed')
+        outcome = self.tick()
+        red = [a for a in outcome['actions'] if a['kind'] == 'repair_red_detected']
+        self.assertEqual(len(red), 1)
+        self.assertEqual(red[0]['head_sha'], HEAD)
+        self.assertEqual(red[0]['repository'], REPO)
+        self.assertEqual(red[0]['pull_request'], 1)
+        self.assertEqual(red[0]['checks'], ['unit'])
+
+    def test_red_detected_not_emitted_when_ci_not_failed(self):
+        self.api.states[(REPO, 1)].update(behind=False, ci_state='pending')
+        outcome = self.tick()
+        self.assertEqual([a for a in outcome['actions'] if a['kind'] == 'repair_red_detected'], [])
 
     def test_worker_failure_emits_repair_stopped(self):
         self.tick()
