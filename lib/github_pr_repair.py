@@ -1791,6 +1791,37 @@ def reconcile(github, store, dispatch, config, now=None):
                     if repository == cursor[0]:
                         numbers = [n for n in numbers if n > cursor[1]]
                     for number in numbers:
+                        # Cheap behind sweep: one pull read decides the branch
+                        # update without a full observe, so behind PRs in
+                        # scanned repositories update this tick instead of
+                        # waiting for a deep-observation slot.
+                        if config["apply"] and _read_due(store, f"update:{repository}#{number}", now):
+                            try:
+                                pull = api._pull(repository, number)
+                            except GitHubBudgetError as error:
+                                report.update(status="budget_exhausted")
+                                report["errors"].append({"scope": key, "reason": str(error)[:300]})
+                                return report
+                            except Exception:  # noqa: BLE001 - deep path retries and reports as before
+                                pull = None
+                            if pull is not None and str(pull.get("mergeable_state") or "").lower() == "behind":
+                                head = pull.get("head") or {}
+                                hold = config["holds"].get(f"{repository}#{number}", config["holds"].get(repository))
+                                hold = hold or any(fnmatch.fnmatchcase(head.get("ref", ""), pattern)
+                                                   for pattern in _policy(config, "held_head_refs", repository))
+                                minimal = {"repository": repository, "pull_request": number,
+                                           "eligible": GitHubRepair._identity(repository, pull) and not hold,
+                                           "behind": True, "head_ref": head.get("ref"),
+                                           "head_sha": head.get("sha"), "title": pull.get("title")}
+                                try:
+                                    updated = _try_update_branch(api, store, config, minimal, store.get(repository, number), now, report)
+                                except GitHubBudgetError as error:
+                                    report.update(status="budget_exhausted")
+                                    report["errors"].append({"scope": key, "reason": str(error)[:300]})
+                                    return report
+                                if updated:
+                                    report["observations"].append(minimal)
+                                    continue
                         queue.append((repository, number))
                         if len(queue) >= config["max_prs_per_tick"]:
                             break
