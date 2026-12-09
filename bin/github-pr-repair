@@ -19,7 +19,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 from github_maintenance import GitHubClient, GitHubError, GitHubBudgetError
-from github_pr_repair import GitHubRepair, RepairStore, reconcile, validate_config, actionable_log_excerpt, publication_notice, branch_update_notice
+from github_pr_repair import GitHubRepair, RepairStore, reconcile, validate_config, actionable_log_excerpt, publication_notice, branch_update_notice, repair_dispatch_notice, repair_stopped_notice
 from pr_repair_kubernetes import BrokerServer, KubernetesDispatch, atomic_json, validate_image_pull_secrets, validate_worker_serial_domain, validate_worker_queue_timeout
 from telegram_delivery import DeliveryError, TelegramOutbox
 
@@ -169,6 +169,31 @@ def deliver_publications(result, store, state_dir, telegram_config):
     outbox = TelegramOutbox(state_dir / "telegram", telegram_config)
     observations = {(o.get("repository"), o.get("pull_request")): o for o in result.get("observations", [])}
     for action in result.get("actions", []):
+        if action.get("kind") == "dispatched":
+            repository, number = action.get("repository"), action.get("pull_request")
+            observation = observations.get((repository, number))
+            if observation is None or not action.get("head_sha") or observation.get("head_sha") != action.get("head_sha"):
+                continue
+            key = f"pr-repair-start:{repository}/{number}:{action.get('head_sha')}:{action.get('round')}"
+            try:
+                outbox.enqueue(key, repair_dispatch_notice(observation, action.get("round", 0)))
+            except (DeliveryError, OSError, ValueError):
+                continue
+            continue
+        if action.get("kind") == "repair_stopped":
+            repository, number = action.get("repository"), action.get("pull_request")
+            observation = observations.get((repository, number))
+            episode = store.get(repository, number) if repository and number else None
+            if observation is None or not action.get("head_sha") or observation.get("head_sha") != action.get("head_sha"):
+                continue
+            if episode is None or episode.get("status") != action.get("status") or episode.get("round") != action.get("round"):
+                continue
+            key = f"pr-repair-stopped:{repository}/{number}:{action.get('head_sha')}:{action.get('round')}:{action.get('status')}"
+            try:
+                outbox.enqueue(key, repair_stopped_notice(observation, action))
+            except (DeliveryError, OSError, ValueError):
+                continue
+            continue
         if action.get("kind") == "branch_updated":
             repository, number = action.get("repository"), action.get("pull_request")
             observation = observations.get((repository, number))

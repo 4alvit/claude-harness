@@ -24,6 +24,18 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   tick observation matches the action. Repair-completion notices are
   unchanged.
 
+## Unreleased — Telegram notices for started and stopped repair attempts
+
+- Telegram delivery now also reports repair attempts that do not publish:
+  `PR Repair Started` on each dispatch (attempt number, failing checks) and
+  `PR Repair Stopped` when an attempt terminates without publication
+  (worker rejected/failed, evidence or CI changed, preflight rejected,
+  cancelled stale task, round limit exhausted), with the terminal status and
+  host reason code. Both are idempotent per head/round and cross-checked
+  against the tick observation and stored episode; worker prose is never
+  included. Previously only successful publications and branch updates
+  notified, so failed attempts were invisible in the chat.
+
 ## Unreleased — behind-branch updates sweep during inventory
 
 - The repair tick now attempts behind-branch updates during the inventory
