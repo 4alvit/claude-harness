@@ -200,7 +200,7 @@ class GatewaySettingsTests(GatewayFixture, unittest.TestCase):
         from free_claude_code.application.routing import ModelRouter
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": SECRET, "MODEL_FALLBACKS": "open_router/paid", "ANTHROPIC_AUTH_TOKEN": "other"}):
             settings = runtime.gateway_settings(self.config)
-        self.assertEqual(settings.open_router_api_keys, ())
+        self.assertEqual(settings.providers["open_router"].api_keys, ())
         self.assertEqual(settings.custom_providers[0].api_keys, ())
         self.assertEqual(len(settings.custom_providers), 1)
         self.assertEqual(settings.proxy_auth_token, "freecc")

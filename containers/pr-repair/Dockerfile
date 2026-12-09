@@ -11,11 +11,11 @@ ARG GH_VERSION
 ARG GH_ARCH
 ARG GH_SHA256
 USER root
-RUN python3 -c 'import os,platform,re; assert platform.python_version()=="3.14.7"; assert re.fullmatch(r"[^ ]+@sha256:[0-9a-f]{64}",os.environ["PYTHON_BASE"])'
+RUN python3 -c 'import os,platform,re; assert platform.python_version()=="3.14.10"; assert re.fullmatch(r"[^ ]+@sha256:[0-9a-f]{64}",os.environ["PYTHON_BASE"])'
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git procps bash xz-utils && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt/harness
 COPY containers/pr-repair/requirements-runtime.txt /opt/harness/requirements-runtime.txt
-RUN python3 -m venv /opt/runtime && SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0 /opt/runtime/bin/pip install --no-cache-dir -r requirements-runtime.txt
+RUN python3 -m venv /opt/runtime && SETUPTOOLS_SCM_PRETEND_VERSION=6.19.72 /opt/runtime/bin/pip install --no-cache-dir -r requirements-runtime.txt
 RUN python3 -c 'import os,re; assert os.environ["CLAUDE_ARCH"] in ("x64","arm64"); assert re.fullmatch(r"[0-9a-f]{128}",os.environ["CLAUDE_PACKAGE_SHA512"])'
 # Official platform package: verify its registry integrity, then install only
 # the native executable. No mutable installer or package lifecycle is executed.

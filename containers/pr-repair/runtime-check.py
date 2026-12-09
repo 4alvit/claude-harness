@@ -17,8 +17,8 @@ FCC_CHECK_SECONDS = 120
 def main():
     deadline = time.monotonic() + SMOKE_SECONDS
     root = Path('/opt/harness')
-    if platform.system() != 'Linux' or platform.python_version() != '3.14.7':
-        raise SystemExit('Requires Linux and exact Python3.14.7')
+    if platform.system() != 'Linux' or platform.python_version() != '3.14.10':
+        raise SystemExit('Requires Linux and exact Python3.14.10')
     if os.getuid() != 1000 or os.getgid() != 1000:
         raise SystemExit('Requires nonroot UID/GID1000')
     def command(stage, argv, seconds=PROBE_SECONDS):

@@ -55,8 +55,8 @@ For the existing reviewed installation:
 bash scripts/test.sh -v
 ```
 
-Set `FCC_PYTHON` to the reviewed FCC interpreter. FCC 6.16.0 requires Python
-exactly 3.14.7. `requirements-test.txt` pins its upstream commit and archive
+Set `FCC_PYTHON` to the reviewed FCC interpreter. FCC 6.19.72 requires Python
+exactly 3.14.10. `requirements-test.txt` pins its upstream commit and archive
 SHA-256; converter fingerprints and launcher contract checks remain active. The build-only
 version assignment supplies metadata absent from GitHub archives, without
 relaxing source verification. The requirements also pin the artifact test
@@ -64,9 +64,9 @@ libraries. Transitive dependencies are resolved during installation, so this is
 not a complete environment lock. Install only in an isolated environment:
 
 ```bash
-uv python install 3.14.7
-uv venv --python 3.14.7 .venv
-SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0 \
+uv python install 3.14.10
+uv venv --python 3.14.10 .venv
+SETUPTOOLS_SCM_PRETEND_VERSION=6.19.72 \
   uv pip install --python .venv/bin/python -r requirements-test.txt
 FCC_PYTHON="$PWD/.venv/bin/python" \
   HARNESS_ARTIFACT_PYTHON="$PWD/.venv/bin/python" bash scripts/test.sh -v

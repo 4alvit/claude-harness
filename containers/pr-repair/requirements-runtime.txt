@@ -1,4 +1,4 @@
-# FCC 6.16.0, with its declared platform-specific runtime dependencies.
+# FCC 6.19.72, with its declared platform-specific runtime dependencies.
 # Keep this exact reviewed archive/hash aligned with requirements-test.txt.
-# GitHub archives need build-only SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0.
-free-claude-code @ https://github.com/Alishahryar1/free-claude-code/archive/4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b.zip#sha256=f9dc2095e57afe1e05f07c5b4868e442d4625c091e4db6c32798ffcf1c56f5ef
+# GitHub archives need build-only SETUPTOOLS_SCM_PRETEND_VERSION=6.19.72.
+free-claude-code @ https://github.com/Alishahryar1/free-claude-code/archive/c75de5aef096828c8f7bf93b3155c9942cb279a0.zip#sha256=facdffdc077df57084e2f5dc755b6a4f8ae4e29bacc146b5125da0c115af6210
