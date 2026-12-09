@@ -89,6 +89,13 @@ class TargetMetadataTests(unittest.TestCase):
         self.assertEqual([x['name'] for x in state['failures']], ['unit'])
         self.assertEqual(len(state['checks']), 3)
 
+    def test_lagging_pull_base_sha_still_binds(self):
+        # REST pull.base.sha lags the live default-branch tip for behind PRs;
+        # binding must not require equality with the live target.
+        client, _, rule = target_fixture()
+        client.responses[PREFIX + '/pulls/1']['base']['sha'] = NEW
+        self.assertTrue(self.bind(client, rule)['known'])
+
     def test_no_successor_or_latest_cancelled_never_admitted(self):
         client, _, rule = target_fixture(False)
         self.assert_closed(client, rule)
@@ -174,12 +181,11 @@ class TargetMetadataTests(unittest.TestCase):
                 self.assert_closed(client, rule)
 
     def test_direct_pr_must_be_current_open_same_repo_and_branch(self):
-        for mutation in ('head', 'head_ref', 'base', 'base_ref', 'fork', 'missing_repo', 'number', 'closed'):
+        for mutation in ('head', 'head_ref', 'base_ref', 'fork', 'missing_repo', 'number', 'closed'):
             with self.subTest(mutation=mutation):
                 client, _, rule = target_fixture(); p = client.responses[PREFIX + '/pulls/1']
                 if mutation == 'head': p['head']['sha'] = NEW
                 elif mutation == 'head_ref': p['head']['ref'] = 'other'
-                elif mutation == 'base': p['base']['sha'] = NEW
                 elif mutation == 'base_ref': p['base']['ref'] = 'other'
                 elif mutation == 'fork': p['head']['repo']['id'] = 43
                 elif mutation == 'missing_repo': p['head'].pop('repo')

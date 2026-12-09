@@ -24,6 +24,15 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   tick observation matches the action. Repair-completion notices are
   unchanged.
 
+## Unreleased — behind PRs no longer fail actions-evidence binding
+
+- Optional actions evidence required `pull.base.sha` to equal the live base
+  target. GitHub's REST `base.sha` lags the live tip exactly for behind PRs,
+  so `observe()` raised on every attempt, the PR sat in permanent read
+  backoff, and the behind-branch update never fired. The pull binding now
+  requires only a well-formed base SHA; the live target stays bound by the
+  default-ref snapshot and merge-parent checks.
+
 ## Unreleased — update behind Renovate branches too
 
 - Behind-branch updates no longer skip `renovate/` branches: a dependency PR
