@@ -1,23 +1,33 @@
 name: Fetch pinned toolkit generator
-description: Clone the toolkit at the commit the workflow lock pins, so the pin contract tests read the real generator.
+description: Clone the toolkit at every commit the workflow lock pins, so the pin contract tests read the real generator.
 runs:
   using: composite
   steps:
-    - name: Fetch the pinned commit
+    - name: Fetch the pinned commits
       shell: bash
       run: |
         set -euo pipefail
-        pin="$(python - <<'PY'
+        pins="$(python - <<'PY'
         import json
         lock = json.load(open('.github/ci-toolkit-workflows.lock.json'))
-        pins = {source.rsplit('@', 1)[1] for calls in lock['calls'].values() for source in calls.values()}
-        assert len(pins) == 1, pins
-        print(pins.pop())
+        pins = sorted({source.rsplit('@', 1)[1] for calls in lock['calls'].values() for source in calls.values()})
+        assert pins, 'the lock pins no toolkit commit'
+        print('\n'.join(pins))
+        PY
+        )"
+        generator_pin="$(python - <<'PY'
+        import json
+        lock = json.load(open('.github/ci-toolkit-workflows.lock.json'))
+        call = lock['calls']['.github/workflows/tests.yml']['browser-compatibility']
+        print(call.rsplit('@', 1)[1])
         PY
         )"
         toolkit="$RUNNER_TEMP/toolkit-pin"
         git init -q "$toolkit"
         GIT_TERMINAL_PROMPT=0 git -C "$toolkit" remote add origin https://github.com/victron-venus/venus-os-ci-toolkit
-        GIT_TERMINAL_PROMPT=0 git -C "$toolkit" fetch -q --depth 1 --no-tags origin "$pin"
-        git -C "$toolkit" checkout -q FETCH_HEAD
+        while read -r pin; do
+          [[ -n "$pin" ]] || continue
+          GIT_TERMINAL_PROMPT=0 git -C "$toolkit" fetch -q --depth 1 --no-tags origin "$pin"
+        done <<<"$pins"
+        git -C "$toolkit" checkout -q "$generator_pin"
         printf 'CI_TOOLKIT_REPOSITORY=%s\n' "$toolkit" >> "$GITHUB_ENV"
