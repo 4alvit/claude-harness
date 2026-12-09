@@ -96,7 +96,7 @@ class LocalSettingsTests(unittest.TestCase):
         route = ModelRouter(settings).resolve(selected["fcc_model"])
         self.assertEqual(route.primary.provider_model_ref, selected["fcc_model"])
         self.assertEqual(settings.model, "open_router/openrouter/free")
-        context = LaunchContext("/synthetic/claude", settings, "http://127.0.0.1:8082", "synthetic", {}, None)
+        context = LaunchContext("/synthetic/claude", settings, "http://127.0.0.1:8082", "synthetic", {"CLAUDE_CONFIG_DIR": "/synthetic/claude-config"}, None)
         arguments = ["--model", selected["fcc_model"]]
         prepared = _configure(context, arguments, None)
         self.assertEqual(prepared.command, ["/synthetic/claude", *arguments])
@@ -150,11 +150,11 @@ class LocalSettingsTests(unittest.TestCase):
         selected = selection()
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": "synthetic-secret", "OLLAMA_BASE_URL": "https://example.invalid", "MODEL_FALLBACKS": "open_router/openrouter/free", "ANTHROPIC_AUTH_TOKEN": "synthetic-other"}):
             settings = local_harness_settings(selected)
-        self.assertEqual(settings.open_router_api_keys, ())
+        self.assertEqual(settings.providers["open_router"].api_keys, ())
         self.assertEqual(settings.custom_providers, ())
         self.assertEqual(settings.proxy_auth_token, "freecc")
         self.assertTrue(settings.proxy_auth_enabled)
-        self.assertEqual(settings.ollama_base_url, selected["local_runtime"]["base_url"])
+        self.assertEqual(settings.providers["ollama"].base_url, selected["local_runtime"]["base_url"])
         for alias in ("haiku", "sonnet", "opus", "fable", "title-generation"):
             route = ModelRouter(settings).resolve(alias)
             self.assertEqual(route.primary.provider_model_ref, selected["fcc_model"])

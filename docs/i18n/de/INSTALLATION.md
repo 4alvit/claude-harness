@@ -17,7 +17,7 @@ Node oder grafische Oberfläche. Claude koordiniert weitere Claude-Prozesse
 auf demselben Rechner; Kontolimits gelten für alle gemeinsam.
 
 Die vollständige geprüfte **FCC**-Umgebung ist Apple Silicon macOS, Python exakt
-3.14.7, FCC 6.16.0, Claude Code 2.1.267 und optional Peekaboo 4.5.0. Nutzen Sie
+3.14.10, FCC 6.19.72, Claude Code 2.1.267 und optional Peekaboo 4.5.0. Nutzen Sie
 [die vollständige Anleitung](../../INSTALLATION.md), einschließlich der
 Quellcode-Fingerabdrücke. Ein Versionsname allein beweist keine Kompatibilität.
 Native `research`/`full`-Profile sind wegen FCC-Abhängigkeiten nicht verfügbar;

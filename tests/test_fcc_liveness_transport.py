@@ -530,13 +530,14 @@ class RealFCCOpenRouterTests(unittest.IsolatedAsyncioTestCase):
                 return pool
             settings = harness_settings(Settings.model_validate({"OPENROUTER_API_KEY": ["synthetic-key"],
                        "PROXY_AUTH_ENABLED": True, "ANTHROPIC_AUTH_TOKEN": "freecc", "MESSAGING_PLATFORM": "none"}))
-            def synthetic_retry_delay(controller, _error, attempt):
+            from free_claude_code.providers.admission import PROVIDER_MAX_ATTEMPTS_DEFAULT
+            def synthetic_retry_delay(attempt, _retry_after, _timing, *, _noise):
                 # Keep intermediate probes fast without racing a one-second
                 # terminal cooldown on a slower CI worker.
-                return 30 if attempt >= controller._max_attempts else 0
+                return 30 if attempt >= PROVIDER_MAX_ATTEMPTS_DEFAULT else 0
             with patch.object(model_policy, "load_catalog", return_value=catalog), \
                     patch("httpx2._client.AsyncHTTPTransport", side_effect=factory), patch(
-                    "free_claude_code.providers.admission.ProviderAdmissionController._retry_delay",
+                    "free_claude_code.providers.recovery_policy.decision.retry_delay",
                     new=synthetic_retry_delay):
                 runtime = functools.partial(temporary_model_runtime.runtime_factory, leases=[],
                                             provider_constructor=owned.create_provider)
