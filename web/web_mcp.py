@@ -17,11 +17,11 @@ import threading
 import types
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit, urlunsplit
 
-# FCC 4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b moved these helpers into
+# FCC c75de5aef096828c8f7bf93b3155c9942cb279a0 moved these helpers into
 # runtime and extracted their neutral result/policy types. Check both layers.
 SOURCE_HASHES = {
-    "runtime/web_tools/egress.py": "ed4125a729cdcac1bdcef849d6d0cab9708ff8b0c555ec41c28877400ea50df3",
-    "runtime/web_tools/parsers.py": "c6c1ff8a87b4dab18316d6998851980b16875df2c958b26c40831baacac947b0",
+    "runtime/web_tools/egress.py": "5e95851aacd600e1d5c837f3aba3203bb5e0852e2346cf6534e0de45673a43ca",
+    "runtime/web_tools/parsers.py": "44ed8f1bcdcaa627bb74429c32f21d5044c7a4f5064c1129f30386f07da5c730",
     "application/web_tools/ports.py": "c87110c7f347a684bea3e9c14119cf95d0a5e6c3671e8b4f074f679255022e16",
     "core/web_tools.py": "fc2a036472e2603b05fff302df1f20224cc203cd03816d2d63051992eb44f455",
 }

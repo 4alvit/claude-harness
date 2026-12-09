@@ -56,8 +56,8 @@ Linux CI runs synthetic fixtures; it does not establish Linux desktop support.
 The coordinator uses POSIX process/file-lock behavior and is not a supported
 Windows service or remote, multi-host scheduler.
 
-The reviewed components are Claude Code **2.1.267**, FCC **6.16.0**, and Peekaboo
-**4.5.0**. This FCC revision requires **Python exactly 3.14.7**, not any 3.14
+The reviewed components are Claude Code **2.1.267**, FCC **6.19.72**, and Peekaboo
+**4.5.0**. This FCC revision requires **Python exactly 3.14.10**, not any 3.14
 release. The [FCC upgrade guide](FCC_UPGRADE_2026_10.md) describes the pinned
 source, adapter changes, installation boundary and rollback. Git and an
 authorized SSH identity are needed to clone this private repository. Node.js is
@@ -120,7 +120,7 @@ for the verified revision and limits of that deployment.
 
 ## 2. Provision Python, FCC and Claude Code
 
-If an installation already has the exact reviewed FCC source and Python 3.14.7,
+If an installation already has the exact reviewed FCC source and Python 3.14.10,
 check its installed dependency versions before reusing its interpreter. A source
 checkout with updated requirements does not update an existing environment.
 The old FCC 5.15.2 environment is not compatible with the
@@ -137,9 +137,9 @@ recipe from the checkout. Use an unused `.venv` path; do not replace the Python
 environment of live workers:
 
 ```bash
-uv python install 3.14.7
-uv venv --python 3.14.7 .venv
-SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0 \
+uv python install 3.14.10
+uv venv --python 3.14.10 .venv
+SETUPTOOLS_SCM_PRETEND_VERSION=6.19.72 \
   uv pip install --python .venv/bin/python -r requirements-test.txt
 export FCC_PYTHON="$PWD/.venv/bin/python"
 export HARNESS_ARTIFACT_PYTHON="$FCC_PYTHON"
@@ -149,7 +149,7 @@ export PATH="$PWD/.venv/bin:$HOME/.local/bin:/opt/homebrew/bin:$PATH"
 The build-only `SETUPTOOLS_SCM_PRETEND_VERSION` value supplies the version
 metadata absent from GitHub source archives. It does not bypass the archive
 SHA-256 or runtime source checks. Do not export it globally. A standard venv
-created with Python 3.14.7 can use the same temporary assignment before
+created with Python 3.14.10 can use the same temporary assignment before
 `.venv/bin/python -m pip install -r requirements-test.txt` instead.
 
 This installs the pinned FCC package and artifact libraries; it does not create
@@ -177,7 +177,7 @@ local FCC adapter; the parent's account is not copied into workers.
 Configure OpenRouter access in FCC's own trusted local configuration workflow.
 For a new pip environment, `.venv/bin/fcc-server` starts FCC's normal server and
 Admin UI; reuse the existing FCC application if one is already running. Follow
-the reviewed upstream [provider setup](https://github.com/Alishahryar1/free-claude-code/blob/4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b/README.md#choose-a-provider):
+the reviewed upstream [provider setup](https://github.com/Alishahryar1/free-claude-code/blob/c75de5aef096828c8f7bf93b3155c9942cb279a0/README.md#choose-a-provider):
 configure `OPENROUTER_API_KEY`. On a **new** FCC installation, also select an
 eligible reviewed OpenRouter model (for example,
 `open_router/cohere/north-mini-code:free`) before Validate/Apply; the fresh FCC
@@ -686,7 +686,7 @@ upgrade moved from the merged coordinator feature branch to `main` this way.
 
 ### Step 4: prepare dependencies and restart services
 
-Review changed requirements. FCC 6.16.0 requires a separate Python 3.14.7
+Review changed requirements. FCC 6.19.72 requires a separate Python 3.14.10
 environment and the build-only version metadata shown in Step 2 above. Read the
 [FCC upgrade guide](FCC_UPGRADE_2026_10.md) before switching from FCC 5.15.2.
 Preserve the coordinator's interpreter identity.

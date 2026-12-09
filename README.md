@@ -109,7 +109,7 @@ No free access or automatic offline fallback is implied. Workspace jobs need no
 Node, browser or graphical desktop. [Full native guide](docs/NATIVE_CLAUDE.md).
 
 **`fcc`** runs Claude through the harness-owned FCC proxy. The reviewed full
-environment is Apple Silicon macOS, Python **3.14.7**, FCC **6.16.0** and Claude
+environment is Apple Silicon macOS, Python **3.14.10**, FCC **6.19.72** and Claude
 Code **2.1.267**. Optional desktop tools use Peekaboo **4.5.0**. Source fingerprints,
 not just version strings, are checked. Named cloud routes must pass current
 free-price and capability checks. Inspect availability before a real task.
