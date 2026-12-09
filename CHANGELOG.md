@@ -24,6 +24,15 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   tick observation matches the action. Repair-completion notices are
   unchanged.
 
+## Unreleased — behind-branch updates sweep during inventory
+
+- The repair tick now attempts behind-branch updates during the inventory
+  scan: each open PR in a scanned repository gets one cheap pull read, and
+  eligible behind PRs are updated immediately without consuming a
+  deep-observation slot. The deep path still checks queued PRs, so a behind
+  PR updates in the first tick whose scan reaches its repository instead of
+  waiting for its turn in the bounded observation queue.
+
 ## Unreleased — behind PRs no longer fail actions-evidence binding
 
 - Optional actions evidence required `pull.base.sha` to equal the live base
