@@ -91,7 +91,7 @@ jobs:
     if: ${{ needs.scope.outputs.run != 'false' || needs.scope.outputs.reason != 'documentation-only' }}
     runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
     # Keep setup and cleanup outside the full headless/REA fixture budget.
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       npm_config_proxy: ''
       npm_config_https_proxy: ''
@@ -154,7 +154,7 @@ jobs:
         # is bounded and the step fails when its own budget expires. The bounds
         # must also fit inside this step's budget; tests/test_browser_ci_gate.py
         # recomputes that arithmetic and fails when a bound is dropped.
-        timeout-minutes: 18
+        timeout-minutes: 24
         run: |
           unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
           export NO_PROXY='*' no_proxy='*'
@@ -163,8 +163,8 @@ jobs:
           if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
             timeout --kill-after=60s 4m npx --no-install playwright install --with-deps chromium --only-shell
           else
+            timeout --kill-after=60s 4m bash ../scripts/ci/install-browser-system-deps.sh chromium
             timeout --kill-after=60s 4m npx --no-install playwright install chromium --only-shell
-            bash ../scripts/ci/install-browser-system-deps.sh chromium
           fi
           # A packaged browser is not readiness. The self-hosted worker image is
           # outside this repository's reviewed runtime, so prove the pinned shell
