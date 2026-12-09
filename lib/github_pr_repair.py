@@ -1413,6 +1413,15 @@ def _try_retry(api, store, episode, config, observation, now, report):
     return True
 
 
+def _repair_stopped(report, episode, observation):
+    status = episode.get("status")
+    report["actions"].append({"kind": "repair_stopped", "repository": episode["repository"],
+                              "pull_request": episode["pull_request"], "round": episode.get("round", 0),
+                              "head_sha": observation.get("head_sha") or episode.get("current_head"),
+                              "status": status,
+                              "reason": episode.get("reason") or ("round_limit" if status == "exhausted" else status)})
+
+
 def _try_update_branch(api, store, config, observation, episode, now, report):
     """Merge the current base into a behind branch; never dispatches repair."""
     if not config["apply"] or not observation.get("eligible") or not observation.get("behind"):
@@ -1465,29 +1474,30 @@ def _cancel(dispatch, store, episode, now):
     store.save(episode, now, "cancel_recorded")
 
 
-def publication_notice(observation, publication):
-    """Build host-constructed notification text from verified facts only."""
+def _failing_check_names(observation):
+    names = {" ".join(str(c.get("name", "")).split()) for c in observation.get("checks", [])
+             if c.get("conclusion") == "failure" and c.get("name")}
+    return ", ".join(sorted(names)) if names else "none"
+
+
+def _notice_text(observation, headline, detail):
     repo = observation["repository"]
     number = observation["pull_request"]
     title = " ".join(str(observation.get("title") or "").split())
-    commit = publication["commit"]
-    files = publication.get("files", 0)
     pr_url = f"https://github.com/{repo}/pull/{number}"
-    commit_url = f"https://github.com/{repo}/commit/{commit}"
-    check_names = {" ".join(str(c.get("name", "")).split()) for c in observation.get("checks", [])
-                   if c.get("conclusion") == "failure" and c.get("name")}
-    failures = ", ".join(sorted(check_names)) if check_names else "none"
-    reason = f"Fixed {files} file(s); failing checks: {failures}"
-    text = (
-        f"PR Repair Completed\n"
-        f"{title}\n"
-        f"{pr_url}\n"
-        f"Commit: {commit_url}\n"
-        f"{reason}"
-    )
+    text = f"{headline}\n{title}\n{pr_url}\n{detail}"
     while len(text.encode("utf-16-le")) // 2 > 4000:
         text = text[:-2] + "…"
     return text
+
+
+def publication_notice(observation, publication):
+    """Build host-constructed notification text from verified facts only."""
+    commit = publication["commit"]
+    files = publication.get("files", 0)
+    commit_url = f"https://github.com/{observation['repository']}/commit/{commit}"
+    return _notice_text(observation, "PR Repair Completed",
+                        f"Commit: {commit_url}\nFixed {files} file(s); failing checks: {_failing_check_names(observation)}")
 
 
 def branch_update_notice(observation):
@@ -1507,6 +1517,19 @@ def branch_update_notice(observation):
     while len(text.encode("utf-16-le")) // 2 > 4000:
         text = text[:-2] + "…"
     return text
+
+
+def repair_dispatch_notice(observation, round_):
+    """Build host-constructed notification text for a dispatched attempt."""
+    return _notice_text(observation, "PR Repair Started",
+                        f"Attempt {round_} dispatched; failing checks: {_failing_check_names(observation)}")
+
+
+def repair_stopped_notice(observation, stopped):
+    """Build host-constructed notification text for a terminated attempt."""
+    reason = " ".join(str(stopped.get("reason") or stopped.get("status") or "stopped").split())
+    return _notice_text(observation, "PR Repair Stopped",
+                        f"Attempt {stopped.get('round', 0)} stopped ({stopped.get('status')}): {reason}")
 
 
 def _confirmed_publication(episode, oid):
@@ -1546,6 +1569,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
             if reply.get("status") in {"failed", "completed", "cancelled"}:
                 episode.update(status="held", reason="cancelled_stale_or_disabled_task")
                 store.save(episode, now, "cancel_terminal")
+                _repair_stopped(report, episode, observation)
                 _retire(dispatch, store, episode, now)
             else:
                 store.save(episode, now, "cancel_still_pending")
@@ -1562,6 +1586,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
                 _need(reply.get("status") in {"completed", "failed"}, "Worker outcome unknown")
                 episode.update(status="held", reason="cancelled_failed_run_evidence_changed" if observation.get("cancelled_failed_run_fingerprint") != episode.get("cancelled_failed_run_fingerprint") else "optional_metadata_changed" if observation.get("optional_cancelled_metadata_fingerprint") != episode.get("optional_cancelled_metadata_fingerprint") else "conditional_required_policy_changed" if "conditional_required_policy_fingerprint" in observation else "live_actions_changed" if observation.get("live_actions_fingerprint") != episode.get("live_actions_fingerprint") else "live_required_policy_changed")
                 store.save(episode, now, episode["reason"])
+                _repair_stopped(report, episode, observation)
                 _retire(dispatch, store, episode, now)
             return True
         if reply.get("status") == "pending":
@@ -1578,6 +1603,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         except (MaintenanceError, KeyError, TypeError, ValueError):
             episode.update(status="held", reason="worker_result_not_accepted")
             store.save(episode, now, "worker_rejected")
+            _repair_stopped(report, episode, observation)
             _retire(dispatch, store, episode, now)
             raise
         # Recheck source and CI after the worker; publish() then checks the head
@@ -1586,12 +1612,14 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         if any(fresh.get(key) != episode.get(key) for key in ("live_required_policy_fingerprint", "conditional_required_policy_fingerprint", "live_actions_fingerprint", "optional_cancelled_metadata_fingerprint", "cancelled_failed_run_fingerprint")):
             episode.update(status="held", reason="cancelled_failed_run_evidence_changed" if fresh.get("cancelled_failed_run_fingerprint") != episode.get("cancelled_failed_run_fingerprint") else "optional_metadata_changed" if fresh.get("optional_cancelled_metadata_fingerprint") != episode.get("optional_cancelled_metadata_fingerprint") else "conditional_required_policy_changed" if "conditional_required_policy_fingerprint" in fresh else "live_actions_changed" if fresh.get("live_actions_fingerprint") != episode.get("live_actions_fingerprint") else "live_required_policy_changed")
             store.save(episode, now, episode["reason"])
+            _repair_stopped(report, episode, fresh)
             _retire(dispatch, store, episode, now)
             return True
         _need(fresh["eligible"] and fresh["head_sha"] == task["base_sha"] and fresh["target_sha"] == task["target_sha"], "Source changed before publication")
         if fresh["ci_state"] != "failed":
             episode.update(status="held", reason="ci_changed_before_publication")
             store.save(episode, now, "ci_changed")
+            _repair_stopped(report, episode, fresh)
             _retire(dispatch, store, episode, now)
             return True
         message = "Fix failing checks\n\nRepair-Id: " + task["task_id"] + "\nCandidate: " + candidate_digest(changes)
@@ -1624,6 +1652,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
             episode.pop("intent")
             episode.update(status="held", reason="publication_preflight_rejected")
             store.save(episode, now, "publication_preflight_rejected")
+            _repair_stopped(report, episode, observation)
             _retire(dispatch, store, episode, now)
             raise
         except Exception:
@@ -1670,6 +1699,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
     if episode["round"] >= config["max_rounds"]:
         episode["status"] = "exhausted"
         store.save(episode, now, "round_limit")
+        _repair_stopped(report, episode, observation)
         return False
     if not config["apply"]:
         report["status"] = "observe_only"
@@ -1709,7 +1739,9 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         raise
     episode.update(status="running", job_id=job_id)
     store.save(episode, now, "dispatched")
-    report.update(status="advanced", actions=[{"kind": "dispatched", "task_id": job_id}])
+    report.update(status="advanced", actions=[{"kind": "dispatched", "task_id": job_id,
+                                                "repository": repository, "pull_request": number,
+                                                "round": episode["round"], "head_sha": observation["head_sha"]}])
     return True
 
 
