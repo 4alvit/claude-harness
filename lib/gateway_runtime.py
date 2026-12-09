@@ -67,7 +67,10 @@ def preview_request(payload, selection):
     request = MessagesRequest.model_validate(payload)
     request = request.model_copy(update={"model": selection["gateway_runtime"]["model"], "thinking": None,
         "output_config": {key: value for key, value in (request.output_config or {}).items() if key != "effort"}})
-    profile = OpenAIChatProfile(OpenAIChatRequestPolicy(policy.CUSTOM_PROVIDER_ID, ReasoningReplayMode("disabled")),
+    # FCC 6.19+ removed the "disabled" replay mode; for openai_chat it coerces
+    # reasoning_history_format "disabled" to reasoning_content (see
+    # config/custom_providers.py), so mirror that coercion here.
+    profile = OpenAIChatProfile(OpenAIChatRequestPolicy(policy.CUSTOM_PROVIDER_ID, ReasoningReplayMode.REASONING_CONTENT),
                                NO_REASONING, reasoning_delta_fallback_field="reasoning")
     return OpenAIChatBehavior(profile).build_messages_body(request, reasoning=DEFAULT_REASONING_POLICY)
 
@@ -177,7 +180,7 @@ def runtime_factory(config):
     from free_claude_code.providers.runtime.config import build_custom_provider_config
     from free_claude_code.providers.runtime.runtime import ProviderRuntime
 
-    async def constructor(provider_id, settings, registry, api_key_number):
+    async def constructor(provider_id, settings, registry, api_key_number, history_cache=None):
         if provider_id != policy.CUSTOM_PROVIDER_ID or api_key_number != 1:
             raise policy.GatewayPolicyError("Gateway runtime allows only its one configured provider")
         definition = settings.custom_provider(provider_id)
@@ -185,6 +188,6 @@ def runtime_factory(config):
         return CustomProvider(provider_config, definition=definition, admission=registry.get(provider_id),
                               openai_transport=GatewayTransport(config))
 
-    def factory(settings, registry):
-        return ProviderRuntime(settings, registry, provider_constructor=constructor)
+    def factory(settings, registry, history_cache=None):
+        return ProviderRuntime(settings, registry, history_cache, provider_constructor=constructor)
     return factory

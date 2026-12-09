@@ -100,7 +100,7 @@ no requieren Node, navegador ni escritorio gráfico. No hay sustitución automá
 por una ruta gratuita o local cuando falla internet.
 
 **`fcc`** utiliza un proxy propio. El entorno completo verificado es Apple Silicon
-macOS, Python **3.14.7**, FCC **6.16.0**, Claude Code **2.1.267** y, para el escritorio,
+macOS, Python **3.14.10**, FCC **6.19.72**, Claude Code **2.1.267** y, para el escritorio,
 Peekaboo **4.5.0**. Se verifican huellas del código además de versiones. Las rutas
 deben superar las comprobaciones actuales de precio cero y capacidades.
 [Política de modelos](docs/MODELS.md).

@@ -669,7 +669,7 @@ def build_inference_app(settings, *, log_file=None, runtime_factory=None):
         configure_logging(log_file, level=settings.log_level, verbose_third_party=False)
 
     manager = ProviderRuntimeManager(settings, **({"runtime_factory": runtime_factory} if runtime_factory is not None else {}))
-    app = create_app(ApiServices(requests=manager, admin=None, tasks=None, web_tools=None))
+    app = create_app(ApiServices(requests=manager, admin=None, tasks=None, web_tools=None, integrations=None))
     allowed = {"/health", "/v1/messages", "/v1/messages/count_tokens"}
     # FastAPI may defer included routers, so filter the upstream endpoint
     # router itself rather than assuming the assembled app has flat routes.
