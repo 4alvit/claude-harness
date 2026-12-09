@@ -61,12 +61,12 @@ class CoordinatorLifetimeTests(unittest.TestCase):
         self.cli.chmod(0o700)
         launcher = self.root / "fcc-fixture"
         launcher.write_text("#!" + sys.executable + "\n" + "\n".join([
-            "import sys", "from types import SimpleNamespace",
+            "import os, sys", "os.environ['CLAUDE_CONFIG_DIR']=" + repr(str(self.root / "claude-config")), "from types import SimpleNamespace",
             "sys.path.insert(0, " + repr(str(self.root / "lib")) + ")",
             "import fcc_harness_client as client",
             "from free_claude_code.cli.launchers import runner",
             "client.read_settings=lambda: SimpleNamespace(host='127.0.0.1',port=18082,proxy_auth_token='inert-fixture')",
-            "runner.preflight_proxy=lambda root: None",
+            "runner.ensure_proxy_available=lambda *args, **kwargs: None",
             "runner.resolve_client_binary=lambda **kwargs: " + repr(str(self.cli)),
             "raise SystemExit(client.main())", ""]))
         launcher.chmod(0o700)

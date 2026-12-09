@@ -487,14 +487,14 @@ def openrouter_loader():
     from free_claude_code.core.failures import ExecutionFailure, FailureKind
 
     class ObservedOpenRouter(OpenRouterProvider):
-        def __init__(self, config, admission):
+        def __init__(self, config, admission, history_cache=None):
             timeout = httpx2.Timeout(config.http_read_timeout, connect=config.http_connect_timeout,
                                     read=config.http_read_timeout, write=config.http_write_timeout)
             client = AsyncOpenAI(api_key=config.api_key, base_url=_PROFILE.base_url(config.base_url).rstrip("/"),
                                  max_retries=0, timeout=timeout,
                                  http_client=DefaultAsyncHttpx2Client(transport=ObservedTransport(proxy=config.proxy), timeout=timeout))
             OpenAIChatProvider.__init__(self, config, behavior=HarnessFreeRouteBehavior(_PROFILE),
-                                        admission=admission, client=client)
+                                        admission=admission, client=client, history_cache=history_cache)
 
         async def cleanup(self):
             await self._client.close()
@@ -510,10 +510,10 @@ def openrouter_loader():
                                         False)
             return super().failure_override(error)
 
-    return lambda config, settings, admission: ObservedOpenRouter(config, admission)
+    return lambda config, settings, admission, history_cache=None: ObservedOpenRouter(config, admission, history_cache)
 
 
-async def create_provider(provider_id, settings, registry, api_key_number=1):
+async def create_provider(provider_id, settings, registry, api_key_number=1, history_cache=None):
     from free_claude_code.providers.runtime.runtime import create_provider as original
-    return await original(provider_id, settings, registry, api_key_number,
+    return await original(provider_id, settings, registry, api_key_number, history_cache,
                           provider_loaders={"open_router": openrouter_loader})

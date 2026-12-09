@@ -16,7 +16,7 @@ Claude coordina otros procesos Claude en la misma máquina; comparten los límit
 de la cuenta.
 
 El entorno completo **FCC** verificado es Apple Silicon macOS, Python exactamente
-3.14.7, FCC 6.16.0, Claude Code 2.1.267 y Peekaboo 4.5.0 opcional. Sigue la
+3.14.10, FCC 6.19.72, Claude Code 2.1.267 y Peekaboo 4.5.0 opcional. Sigue la
 [guía completa](../../INSTALLATION.md), incluidas las huellas de código.
 Un número de versión no prueba compatibilidad. Los perfiles nativos `research`/`full`
 no están disponibles por dependencias FCC; automatizar macOS no implica soporte
