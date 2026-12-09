@@ -19,7 +19,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 from github_maintenance import GitHubClient, GitHubError, GitHubBudgetError
-from github_pr_repair import GitHubRepair, RepairStore, reconcile, validate_config, actionable_log_excerpt, publication_notice, branch_update_notice, repair_dispatch_notice, repair_stopped_notice
+from github_pr_repair import GitHubRepair, RepairStore, reconcile, validate_config, actionable_log_excerpt, publication_notice, branch_update_notice, repair_dispatch_notice, repair_stopped_notice, repair_red_detected_notice
 from pr_repair_kubernetes import BrokerServer, KubernetesDispatch, atomic_json, validate_image_pull_secrets, validate_worker_serial_domain, validate_worker_queue_timeout
 from telegram_delivery import DeliveryError, TelegramOutbox
 
@@ -160,6 +160,11 @@ def configuration(path):
     return policy, runtime
 
 
+def log_time():
+    """Human-readable UTC timestamp for controller log lines (no epoch ms)."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
 def deliver_publications(result, store, state_dir, telegram_config):
     """Enqueue idempotently per verified commit, then flush pending outbox rows.
 
@@ -191,6 +196,17 @@ def deliver_publications(result, store, state_dir, telegram_config):
             key = f"pr-repair-stopped:{repository}/{number}:{action.get('head_sha')}:{action.get('round')}:{action.get('status')}"
             try:
                 outbox.enqueue(key, repair_stopped_notice(observation, action))
+            except (DeliveryError, OSError, ValueError):
+                continue
+            continue
+        if action.get("kind") == "repair_red_detected":
+            repository, number = action.get("repository"), action.get("pull_request")
+            observation = observations.get((repository, number))
+            if observation is None or not action.get("head_sha") or observation.get("head_sha") != action.get("head_sha"):
+                continue
+            key = f"pr-repair-red:{repository}/{number}:{action.get('head_sha')}"
+            try:
+                outbox.enqueue(key, repair_red_detected_notice(observation))
             except (DeliveryError, OSError, ValueError):
                 continue
             continue
@@ -275,9 +291,9 @@ def main(argv=None):
                     except (DeliveryError, OSError, ValueError) as error:
                         print(json.dumps({"event": "telegram_failed", "type": type(error).__name__}), flush=True)
                 # The detailed private report remains on the controller volume.
-                print(json.dumps({"event": "reconciled", "at": time.time(), "apply": policy["apply"], "telegram": telegram}, ensure_ascii=False), flush=True)
+                print(json.dumps({"event": "reconciled", "at": log_time(), "apply": policy["apply"], "telegram": telegram}, ensure_ascii=False), flush=True)
             except Exception as error:
-                atomic_json(args.state_dir / "latest-error.json", {"at": time.time(), "type": type(error).__name__})
+                atomic_json(args.state_dir / "latest-error.json", {"at": log_time(), "type": type(error).__name__})
                 print(json.dumps({"event": "reconciliation_failed", "type": type(error).__name__}), flush=True)
                 if args.command == "once":
                     raise
