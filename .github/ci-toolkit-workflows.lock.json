@@ -1,5 +1,8 @@
 {
   "calls": {
+    ".github/workflows/auto-merge.yml": {
+      "auto-merge": "victron-venus/venus-os-ci-toolkit/.github/workflows/auto-merge.yml@07545885900bbf964a1e059cd8e8082f395cd146"
+    },
     ".github/workflows/tests.yml": {
       "browser-compatibility": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@10a0c4d62d3e97d943ac1398ce1e1053a8ac393c",
       "scope": "victron-venus/venus-os-ci-toolkit/.github/workflows/change-scope.yml@10a0c4d62d3e97d943ac1398ce1e1053a8ac393c",
@@ -7,6 +10,11 @@
     }
   },
   "files": {
+    ".github/workflows/toolkit-auto-merge-07545885900bbf964a1e059cd8e8082f395cd146.yml": {
+      "sha256": "631be26464d238c69656dec27bc5841720208fdfa9d9ce8f9a33c860da48524b",
+      "source_path": ".github/workflows/auto-merge.yml",
+      "source_sha": "07545885900bbf964a1e059cd8e8082f395cd146"
+    },
     ".github/workflows/toolkit-change-scope-10a0c4d62d3e97d943ac1398ce1e1053a8ac393c.yml": {
       "sha256": "0c077d68a2a72b65c3ac3da0e8d3b3a1d644b2d101d09b735e5518d23fbe6f0d",
       "source_path": ".github/workflows/change-scope.yml",
@@ -21,9 +29,6 @@
   "local": {
     ".github/workflows/auto-approve.yml": {
       "auto-approve": ".github/workflows/toolkit-auto-approve-reusable-de4848ae46c03248095a31edc937cddd523d7ac0.yml"
-    },
-    ".github/workflows/auto-merge.yml": {
-      "auto-merge": ".github/workflows/toolkit-auto-merge-413248b9fdb724e787097c5c56802412a49e9467.yml"
     }
   },
   "schema": 1,

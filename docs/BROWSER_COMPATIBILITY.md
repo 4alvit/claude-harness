@@ -80,12 +80,13 @@ being skipped for a missing package. The offline suites themselves keep no
 network access and no extra package.
 
 `scripts/check-toolkit-pin.sh` runs that check without a CI runner. It reads
-`upstream` and the single pinned commit from the lock, fetches the commit
-anonymously and shallowly into a temporary directory, and runs
+`upstream` and every pinned commit from the lock, fetches each anonymously and
+shallowly into a temporary directory, checks out the generator commit, and runs
 `tests/test_toolkit_pin.py` against that checkout with `GITHUB_ACTIONS=true`, so a
 clone that cannot answer fails instead of skipping. That module then runs the
-generator from the same clone, so a pin whose generator would render different
-bundles fails here instead of during regeneration. The interpreter is
+generator from the same clone, reading any older pinned sources from the commits
+already fetched, so a pin whose generator would render different bundles fails
+here instead of during regeneration. The interpreter is
 `HARNESS_GENERATOR_PYTHON`, or an interpreter with `ruamel.yaml` already, or a
 temporary environment filled by the same installer the suite jobs use. The
 directory, including that environment, is removed on exit and the working tree is
