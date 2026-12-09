@@ -6,6 +6,14 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — Telegram notice for behind-branch updates
+
+- An issued branch update (rebase onto the latest base) now also enqueues a
+  Telegram notification when delivery is configured: PR title, link and head
+  branch, keyed idempotently by the pre-update head SHA and only sent when the
+  tick observation matches the action. Repair-completion notices are
+  unchanged.
+
 ## Unreleased — update behind PR branches without repair dispatch
 
 - When an eligible open PR is behind its base branch, the repair controller

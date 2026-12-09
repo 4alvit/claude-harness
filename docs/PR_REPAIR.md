@@ -164,7 +164,11 @@ merge head.
 
 This is not a repair dispatch: no episode is created, no worker runs, and the
 tick continues with the next queued PR. An issued update is reported as a
-`branch_updated` action carrying the pre-update head SHA. Rules:
+`branch_updated` action carrying the pre-update head SHA. When Telegram
+delivery is configured, an issued update also enqueues one idempotent
+notification (keyed by the pre-update head SHA) with the PR title, link and
+head branch; the observation head must still match the action before sending.
+Rules:
 
 - Only `eligible` observations qualify — open, non-draft, same-repository PRs
   that are not operator-held. Fork, draft, closed and held PRs are skipped.
