@@ -385,6 +385,8 @@ def bind_optional_cancelled_checks(client, repository, number, head, target, bra
                 and ('name' not in row or row['name'] == repository.rsplit('/', 1)[-1])
                 and ('url' not in row or row['url'] == 'https://api.github.com/' + prefix))
     def target_pull_facts(pull):
+        # pull.base.sha lags the live target for behind PRs; the live target is
+        # bound via the default-ref snapshot and merge-parent checks instead.
         if not isinstance(pull, dict):
             return None
         h, b = pull.get('head'), pull.get('base')
@@ -393,7 +395,7 @@ def bind_optional_cancelled_checks(client, repository, number, head, target, bra
                 and pull.get('state') == 'open' and pull.get('draft') is False
                 and pull.get('merged') is False
                 and h.get('sha') == head and h.get('ref') == head_ref
-                and b.get('sha') == target and b.get('ref') == branch
+                and isinstance(b.get('sha'), str) and SHA.fullmatch(b.get('sha')) and b.get('ref') == branch
                 and same_repository(h.get('repo')) and same_repository(b.get('repo'))):
             return None
         return {'number': number, 'head': head, 'head_ref': head_ref,
