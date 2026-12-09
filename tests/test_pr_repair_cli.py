@@ -316,5 +316,59 @@ class TelegramPublicationTests(unittest.TestCase):
         self.assertEqual(enqueued, [])
 
 
+    def _deliver(self, result, episode):
+        enqueued = []
+
+        class FakeOutbox:
+            def __init__(self, root, config):
+                pass
+
+            def enqueue(self, key, text):
+                enqueued.append((key, text))
+
+            def flush(self, limit=5):
+                return [{"key": key, "state": "sent"} for key, _ in enqueued]
+
+        class Store:
+            def get(self, repository, number):
+                return episode
+
+        with mock.patch.object(cli, "TelegramOutbox", FakeOutbox):
+            cli.deliver_publications(result, Store(), Path("/state"), Path("/telegram.json"))
+        return enqueued
+
+    def test_deliver_dispatched_enqueues_attempt_notice(self):
+        head = "a" * 40
+        result = {
+            "actions": [{"kind": "dispatched", "repository": "owner/repo", "pull_request": 7,
+                         "round": 2, "head_sha": head, "task_id": "t1"}],
+            "observations": [{"repository": "owner/repo", "pull_request": 7, "title": "Fix tests",
+                              "head_sha": head, "checks": [{"name": "unit", "conclusion": "failure"}]}],
+        }
+        enqueued = self._deliver(result, None)
+        self.assertEqual(len(enqueued), 1)
+        key, text = enqueued[0]
+        self.assertEqual(key, f"pr-repair-start:owner/repo/7:{head}:2")
+        self.assertIn("Attempt 2 dispatched", text)
+        self.assertIn("unit", text)
+
+    def test_deliver_repair_stopped_enqueues_terminal_notice(self):
+        head = "a" * 40
+        result = {
+            "actions": [{"kind": "repair_stopped", "repository": "owner/repo", "pull_request": 7,
+                         "round": 1, "head_sha": head, "status": "held",
+                         "reason": "worker_result_not_accepted"}],
+            "observations": [{"repository": "owner/repo", "pull_request": 7, "title": "Fix tests",
+                              "head_sha": head, "checks": []}],
+        }
+        enqueued = self._deliver(result, {"status": "held", "round": 1})
+        self.assertEqual(len(enqueued), 1)
+        key, text = enqueued[0]
+        self.assertEqual(key, f"pr-repair-stopped:owner/repo/7:{head}:1:held")
+        self.assertIn("worker_result_not_accepted", text)
+        # A non-terminal stored episode must not produce the stopped notice.
+        self.assertEqual(self._deliver(result, {"status": "running", "round": 1}), [])
+
+
 if __name__ == "__main__":
     unittest.main()
