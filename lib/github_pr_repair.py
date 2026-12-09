@@ -1509,10 +1509,9 @@ def branch_update_notice(observation):
     pr_url = f"https://github.com/{repo}/pull/{number}"
     text = (
         f"PR Branch Updated\n"
+        f"{head_ref}\n"
         f"{title}\n"
-        f"{pr_url}\n"
-        f"Updated {head_ref} with the latest base; CI rerunning. "
-        f"Harness repair engages only if CI fails."
+        f"{pr_url}"
     )
     while len(text.encode("utf-16-le")) // 2 > 4000:
         text = text[:-2] + "…"
