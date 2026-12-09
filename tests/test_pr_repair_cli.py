@@ -256,6 +256,65 @@ class TelegramPublicationTests(unittest.TestCase):
             self.assertEqual(cli.deliver_publications(result, Store(), Path("/state"), Path("/telegram.json")), [])
         self.assertEqual(enqueued, [])
 
+    def test_deliver_branch_update_enqueues_on_matching_head(self):
+        head = "a" * 40
+        enqueued = []
+
+        class FakeOutbox:
+            def __init__(self, root, config):
+                pass
+
+            def enqueue(self, key, text):
+                enqueued.append((key, text))
+
+            def flush(self, limit=5):
+                return [{"key": key, "state": "sent"} for key, _ in enqueued]
+
+        class Store:
+            def get(self, repository, number):
+                return None
+
+        result = {
+            "actions": [{"kind": "branch_updated", "repository": "owner/repo", "pull_request": 7, "head_sha": head}],
+            "observations": [{"repository": "owner/repo", "pull_request": 7, "title": "Fix tests",
+                              "head_sha": head, "head_ref": "feat/x"}],
+        }
+        with mock.patch.object(cli, "TelegramOutbox", FakeOutbox):
+            receipts = cli.deliver_publications(result, Store(), Path("/state"), Path("/telegram.json"))
+        self.assertEqual(len(enqueued), 1)
+        key, text = enqueued[0]
+        self.assertEqual(key, f"pr-branch-update:owner/repo/7:{head}")
+        self.assertIn("Fix tests", text)
+        self.assertIn("https://github.com/owner/repo/pull/7", text)
+        self.assertIn("feat/x", text)
+        self.assertEqual(receipts[0]["state"], "sent")
+
+    def test_deliver_branch_update_skips_mismatched_head(self):
+        enqueued = []
+
+        class FakeOutbox:
+            def __init__(self, root, config):
+                pass
+
+            def enqueue(self, key, text):
+                enqueued.append((key, text))
+
+            def flush(self, limit=5):
+                return []
+
+        class Store:
+            def get(self, repository, number):
+                return None
+
+        result = {
+            "actions": [{"kind": "branch_updated", "repository": "owner/repo", "pull_request": 7, "head_sha": "a" * 40}],
+            "observations": [{"repository": "owner/repo", "pull_request": 7, "title": "Fix tests",
+                              "head_sha": "b" * 40, "head_ref": "feat/x"}],
+        }
+        with mock.patch.object(cli, "TelegramOutbox", FakeOutbox):
+            self.assertEqual(cli.deliver_publications(result, Store(), Path("/state"), Path("/telegram.json")), [])
+        self.assertEqual(enqueued, [])
+
 
 if __name__ == "__main__":
     unittest.main()
