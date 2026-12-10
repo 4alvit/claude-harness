@@ -19,8 +19,9 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 from github_maintenance import GitHubClient, GitHubError, GitHubBudgetError
-from github_pr_repair import GitHubRepair, RepairStore, reconcile, validate_config
-from pr_repair_kubernetes import BrokerServer, KubernetesDispatch, atomic_json, validate_image_pull_secrets, validate_worker_serial_domain
+from github_pr_repair import GitHubRepair, RepairStore, reconcile, validate_config, actionable_log_excerpt, publication_notice, branch_update_notice, repair_dispatch_notice, repair_stopped_notice, repair_red_detected_notice
+from pr_repair_kubernetes import BrokerServer, KubernetesDispatch, atomic_json, validate_image_pull_secrets, validate_worker_serial_domain, validate_worker_queue_timeout
+from telegram_delivery import DeliveryError, TelegramOutbox
 
 
 def redact_log(text):
@@ -121,9 +122,12 @@ class RepairGitHubClient(GitHubClient):
         safe = redact_log(strip_terminal_controls(raw.decode("utf-8", errors="surrogateescape"))).encode("utf-8")
         if time.monotonic() >= end:
             raise GitHubError("Job log read deadline")
-        # Keep a bounded diagnostic tail; it is not an exhaustive log assertion.
-        text = safe[-96000:].decode("utf-8", errors="ignore")
-        return ("[Earlier log bytes omitted]\n" if max(len(raw), len(safe)) > 96000 else "") + text
+        # Select before either evidence cap can discard the failure amid cleanup.
+        # Hash only the fully sanitized input, never raw credentials/control data.
+        text = actionable_log_excerpt(safe.decode("utf-8"), 96000, provenance=True)
+        if time.monotonic() >= end:
+            raise GitHubError("Job log read deadline")
+        return text
 
 
 def configuration(path):
@@ -142,10 +146,11 @@ def configuration(path):
     policy = validate_config(config["policy"])
     runtime = config["runtime"]
     required = {"namespace", "worker_image", "proxy_credentials_secret", "broker_url"}
-    if not isinstance(runtime, dict) or not required <= set(runtime) or set(runtime) - required - {"worker_node_selector", "worker_runtime_class", "worker_image_pull_secrets", "worker_serial_domain"}:
+    if not isinstance(runtime, dict) or not required <= set(runtime) or set(runtime) - required - {"worker_node_selector", "worker_runtime_class", "worker_image_pull_secrets", "worker_serial_domain", "worker_queue_timeout_seconds"}:
         raise ValueError("Invalid runtime configuration")
     validate_image_pull_secrets(runtime.get("worker_image_pull_secrets", []))
     validate_worker_serial_domain(runtime)
+    validate_worker_queue_timeout(runtime)
     runtime_class = runtime.get("worker_runtime_class")
     if runtime_class is not None and (not isinstance(runtime_class, str) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,62}", runtime_class)):
         raise ValueError("Invalid worker runtime class")
@@ -155,10 +160,88 @@ def configuration(path):
     return policy, runtime
 
 
+def log_time():
+    """Human-readable UTC timestamp for controller log lines (no epoch ms)."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def deliver_publications(result, store, state_dir, telegram_config):
+    """Enqueue idempotently per verified commit, then flush pending outbox rows.
+
+    Failures here never affect repair state; the outbox retains pending rows
+    for a later tick and never replays uncertain sends.
+    """
+    outbox = TelegramOutbox(state_dir / "telegram", telegram_config)
+    observations = {(o.get("repository"), o.get("pull_request")): o for o in result.get("observations", [])}
+    for action in result.get("actions", []):
+        if action.get("kind") == "dispatched":
+            repository, number = action.get("repository"), action.get("pull_request")
+            observation = observations.get((repository, number))
+            if observation is None or not action.get("head_sha") or observation.get("head_sha") != action.get("head_sha"):
+                continue
+            key = f"pr-repair-start:{repository}/{number}:{action.get('head_sha')}:{action.get('round')}"
+            try:
+                outbox.enqueue(key, repair_dispatch_notice(observation, action.get("round", 0)))
+            except (DeliveryError, OSError, ValueError):
+                continue
+            continue
+        if action.get("kind") == "repair_stopped":
+            repository, number = action.get("repository"), action.get("pull_request")
+            observation = observations.get((repository, number))
+            episode = store.get(repository, number) if repository and number else None
+            if observation is None or not action.get("head_sha") or observation.get("head_sha") != action.get("head_sha"):
+                continue
+            if episode is None or episode.get("status") != action.get("status") or episode.get("round") != action.get("round"):
+                continue
+            key = f"pr-repair-stopped:{repository}/{number}:{action.get('head_sha')}:{action.get('round')}:{action.get('status')}"
+            try:
+                outbox.enqueue(key, repair_stopped_notice(observation, action))
+            except (DeliveryError, OSError, ValueError):
+                continue
+            continue
+        if action.get("kind") == "repair_red_detected":
+            repository, number = action.get("repository"), action.get("pull_request")
+            observation = observations.get((repository, number))
+            if observation is None or not action.get("head_sha") or observation.get("head_sha") != action.get("head_sha"):
+                continue
+            key = f"pr-repair-red:{repository}/{number}:{action.get('head_sha')}"
+            try:
+                outbox.enqueue(key, repair_red_detected_notice(observation))
+            except (DeliveryError, OSError, ValueError):
+                continue
+            continue
+        if action.get("kind") == "branch_updated":
+            repository, number = action.get("repository"), action.get("pull_request")
+            observation = observations.get((repository, number))
+            if observation is None or not action.get("head_sha") or observation.get("head_sha") != action.get("head_sha"):
+                continue
+            key = f"pr-branch-update:{repository}/{number}:{action.get('head_sha')}"
+            try:
+                outbox.enqueue(key, branch_update_notice(observation))
+            except (DeliveryError, OSError, ValueError):
+                continue
+            continue
+        if action.get("kind") not in {"published", "publication_reconciled"}:
+            continue
+        repository, number, commit = action.get("repository"), action.get("pull_request"), action.get("commit")
+        observation = observations.get((repository, number))
+        episode = store.get(repository, number) if repository and number else None
+        publication = (episode or {}).get("publication") or {}
+        if observation is None or publication.get("commit") != commit:
+            continue
+        key = f"pr-repair:{repository}/{number}:{commit}"
+        try:
+            outbox.enqueue(key, publication_notice(observation, publication))
+        except (DeliveryError, OSError, ValueError):
+            continue
+    return outbox.flush(limit=5)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--state-dir", type=Path, required=True)
+    parser.add_argument("--telegram-config", type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check-config")
     commands.add_parser("once")
@@ -201,10 +284,16 @@ def main(argv=None):
                 client = RepairGitHubClient(deadline=time.time() + 900, max_requests=policy["max_requests"])
                 result = reconcile(GitHubRepair(client, policy), store, dispatch, policy, now=time.time())
                 atomic_json(args.state_dir / "latest.json", result)
+                telegram = []
+                if args.telegram_config:
+                    try:
+                        telegram = deliver_publications(result, store, args.state_dir, args.telegram_config)
+                    except (DeliveryError, OSError, ValueError) as error:
+                        print(json.dumps({"event": "telegram_failed", "type": type(error).__name__}), flush=True)
                 # The detailed private report remains on the controller volume.
-                print(json.dumps({"event": "reconciled", "at": time.time(), "apply": policy["apply"]}), flush=True)
+                print(json.dumps({"event": "reconciled", "at": log_time(), "apply": policy["apply"], "telegram": telegram}, ensure_ascii=False), flush=True)
             except Exception as error:
-                atomic_json(args.state_dir / "latest-error.json", {"at": time.time(), "type": type(error).__name__})
+                atomic_json(args.state_dir / "latest-error.json", {"at": log_time(), "type": type(error).__name__})
                 print(json.dumps({"event": "reconciliation_failed", "type": type(error).__name__}), flush=True)
                 if args.command == "once":
                     raise

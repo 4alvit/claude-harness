@@ -51,6 +51,7 @@
     "broker_url": "http://harness-pr-repair:8080",
     "worker_image": "ghcr.io/example/harness-pr-repair@sha256:0000000000000000000000000000000000000000000000000000000000000000",
     "proxy_credentials_secret": "harness-pr-repair-provider",
+    "worker_queue_timeout_seconds": 1800,
     "worker_node_selector": {
       "harness-pr-repair-enabled": "true"
     }

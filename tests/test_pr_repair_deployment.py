@@ -51,7 +51,7 @@ class RuntimeCheckTests(unittest.TestCase):
             return self.outputs[index]
         self.stdout, self.stderr = io.StringIO(), io.StringIO()
         with mock.patch.object(self.runtime.platform, "system", return_value="Linux"), \
-             mock.patch.object(self.runtime.platform, "python_version", return_value="3.14.7"), \
+             mock.patch.object(self.runtime.platform, "python_version", return_value="3.14.10"), \
              mock.patch.object(self.runtime.os, "getuid", return_value=1000), \
              mock.patch.object(self.runtime.os, "getgid", return_value=1000), \
              mock.patch.dict(self.runtime.os.environ, {"PR_REPAIR_NODE_VERSION": "24.22.2",
@@ -247,8 +247,10 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(job["metadata"]["namespace"], read("kustomization.yaml")["namespace"])
         spec = job["spec"]
         self.assertEqual(spec["backoffLimit"], 0)
-        self.assertEqual(spec["activeDeadlineSeconds"], 1920)
+        self.assertEqual(runtime["worker_queue_timeout_seconds"], 1800)
+        self.assertEqual(spec["activeDeadlineSeconds"], 3720)
         pod = spec["template"]["spec"]
+        self.assertEqual(pod["activeDeadlineSeconds"], 1920)
         self.assertIs(pod["automountServiceAccountToken"], False)
         self.assertEqual(pod["nodeSelector"], self.pod["nodeSelector"])
         self.assertFalse(pod.get("shareProcessNamespace", False))
@@ -348,7 +350,7 @@ class DeploymentTests(unittest.TestCase):
                       dockerfile)
         installs = [line for line in dockerfile if "/opt/runtime/bin/pip install" in line]
         self.assertEqual(installs, ["RUN python3 -m venv /opt/runtime && "
-            "SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0 /opt/runtime/bin/pip install "
+            "SETUPTOOLS_SCM_PRETEND_VERSION=6.19.72 /opt/runtime/bin/pip install "
             "--no-cache-dir -r requirements-runtime.txt"])
         self.assertFalse(any(name in line for line in dockerfile
                              for name in ("requirements-test.txt", "requirements-tokenizers.txt", "--no-deps", "--no-compile")))

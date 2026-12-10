@@ -98,7 +98,7 @@ ni navigateur, ni bureau graphique. Aucune route gratuite ou locale ne remplace
 automatiquement le service en cas de panne réseau.
 
 **`fcc`** passe par un proxy dédié. L'environnement complet vérifié est Apple
-Silicon macOS, Python **3.14.7**, FCC **6.16.0**, Claude Code **2.1.267** et,
+Silicon macOS, Python **3.14.10**, FCC **6.19.72**, Claude Code **2.1.267** et,
 pour le bureau, Peekaboo **4.5.0**. Les empreintes du code sont contrôlées en plus
 des versions. Les routes doivent satisfaire les contrôles actuels de gratuité
 et de capacités. [Politique des modèles](docs/MODELS.md).
@@ -318,3 +318,9 @@ Voir [RUNNERS.md](RUNNERS.md) pour basculer entre GitHub-hosted et les runners s
 
 - [Tâches périodiques, changement de modèle et envoi Telegram](docs/RECURRING_TASKS.md)
 - [Audit de fichiers sélectionnés et seconde vérification indépendante](docs/SOURCE_AUDITS.md) — guide en anglais.
+
+## Licence
+
+Les contenus propres au projet sont distribués sous [licence MIT](LICENSE).
+Les [licences tierces](THIRD_PARTY_LICENSES.md) décrivent les éléments inclus
+soumis à leurs propres conditions et les mentions à conserver.

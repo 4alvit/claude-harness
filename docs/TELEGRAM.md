@@ -70,6 +70,17 @@ Outbox enqueue is separate from Telegram acknowledgement: normal uncertain-send
 reconciliation still applies, and clearing the grouping window is not a reason
 to resend an uncertain message.
 
+## PR repair publication notices
+
+The bounded PR repair controller (`bin/github-pr-repair`, see
+[PR_REPAIR.md](PR_REPAIR.md)) uses the same outbox: pass
+`--telegram-config <path>` and, after a fix commit is verified and published,
+the controller enqueues a host-built notice (PR title/link, commit link,
+changed file count, failing check names) under the idempotency key
+`pr-repair:{repository}/{number}:{commit}` and flushes pending rows each tick.
+Delivery failures are logged as `telegram_failed` and never affect repair
+state; omitting the flag disables notices.
+
 ## Set up destinations
 
 1. Create a bot with Telegram's official [@BotFather](https://t.me/BotFather),

@@ -50,7 +50,7 @@ Peekaboo, office software or Workbench. Claude CLI compatibility is checked by
 `doctor`; the locally exercised CLI version is recorded in [VALIDATION.md](VALIDATION.md).
 The Python build must expose `os.waitid`, `P_PID`, `WEXITED`, `WNOHANG` and
 `WNOWAIT` for safe child-process cleanup. Setup and doctor check these features;
-Python 3.14.7 is the locally tested macOS interpreter. Python added macOS
+Python 3.14.10 is the locally tested macOS interpreter. Python added macOS
 `waitid` support in [version 3.13](https://docs.python.org/3.13/library/os.html#os.waitid).
 
 The primary entry point is the parent Claude CLI. A direct terminal command
@@ -100,7 +100,7 @@ Linux host. A terminal reached over SSH can host the parent, but SSH is not a
 distributed worker protocol. Preserve the terminal/process lifecycle when
 disconnecting and follow the normal job/uncertainty recovery procedure.
 
-The native-core CI jobs select Python 3.11 and 3.14.7 on the approved private
+The native-core CI jobs select Python 3.11 and 3.14.10 on the approved private
 Linux runner pool, with a fresh virtual environment per job and no FCC or other
 provider packages. They check that FCC cannot be imported and exercise
 installation, runner/coordinator, recovery and policy fixtures. The
@@ -550,6 +550,14 @@ there is no hidden FCC installation to make them work.
 Use [research-public](PUBLIC_RESEARCH.md) for bounded web/GitHub/YouTube research
 without the FCC web runtime; it requires the separately installed reviewed
 Agent Reach release and does not grant browser or account-management tools.
+
+The optional [Kronos profiles](KRONOS.md) connect native Claude workers to the
+existing SSH MCP research service. `kronos` reads saved scenarios; the separate
+`kronos-forecast` profile additionally permits explicitly requested inference
+when capacity is available. Neither requires FCC, OpenCode, agy or a new scheduler.
+Use the separate host observations for exact source figures; model reports remain
+unverified interpretations until checked. Native and FCC use the same read/action
+boundary, conditional instructions and retained-source projection.
 
 For `artifacts`, [select the qualified Python command](INSTALLATION.md#artifacts-research-and-services)
 in `mcp.artifacts.json`; the FCC wrapper's `HARNESS_ARTIFACT_PYTHON` setting does

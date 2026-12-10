@@ -16,7 +16,9 @@ import urllib.request
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'lib'))
 sys.path.insert(0, str(ROOT / 'reverse'))
+import worker_config
 import service_profiles
+import kronos_profile
 import execution_backend
 from acestream_profile import ALLOWED_TOOLS as ACESTREAM_REA_TOOLS
 VERSION = '4.5.0'
@@ -98,8 +100,11 @@ def configurations(backend):
         'mcp.observe.json': {'peekaboo': observe},
         'mcp.json': {'peekaboo': desktop},
         'mcp.workspace.json': {},
+        'mcp.kronos.json': {'kronos': kronos_profile.server_config()},
+        'mcp.kronos-forecast.json': {'kronos': kronos_profile.server_config()},
         'mcp.browser.json': {'chrome': chrome},
         'mcp.browsentic.json': {'browsentic': browsentic},
+        'mcp.graphify.json': {'graphify': dict(worker_config.GRAPHIFY_SERVER)},
         'mcp.semantic.json': {'semantic': semantic},
         'mcp.evidence.json': {'evidence': evidence},
         'mcp.reverse.json': {'rea': rea},
@@ -119,11 +124,11 @@ def configurations(backend):
 
 PROFILE_CONFIGS = {
     'observe': 'mcp.observe.json', 'desktop': 'mcp.json', 'workspace': 'mcp.workspace.json',
-    **{name: f'mcp.{name}.json' for name in ('browser', 'browsentic', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'acestream-study',
+    **{name: f'mcp.{name}.json' for name in ('kronos', 'kronos-forecast', 'browser', 'browsentic', 'graphify', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'acestream-study',
         'headless', 'research', 'research-public', 'artifacts', 'services', 'services-write', 'full', 'mobile', 'mobile-observe')},
 }
 DEFAULT_PROFILES = tuple(name for name in PROFILE_CONFIGS if name not in {
-    'mobile', 'mobile-observe', 'browsentic', 'acestream-study', 'research-public'})
+    'kronos', 'kronos-forecast', 'graphify', 'mobile', 'mobile-observe', 'browsentic', 'acestream-study', 'research-public'})
 
 
 def write_private_json(path, data):
@@ -138,7 +143,7 @@ def main():
     parser.add_argument('--backend', choices=('fcc', 'claude-native'), help='default: saved installation, otherwise fcc')
     parser.add_argument('--auth', choices=('subscription', 'api'), help='native authentication mode; default subscription')
     parser.add_argument('--profile', action='append', choices=tuple(PROFILE_CONFIGS),
-                        help='configure an optional profile; repeatable (native default: workspace; FCC default excludes mobile, browsentic, acestream-study and research-public)')
+                        help='configure an optional profile; repeatable (native default: workspace; FCC default excludes graphify, mobile, browsentic, acestream-study, research-public and kronos profiles)')
     args = parser.parse_args()
     settings = execution_backend.resolve_settings(ROOT, backend=args.backend, auth=args.auth)
     native = settings['backend'] == 'claude-native'

@@ -90,6 +90,8 @@ if __name__ == '__main__':
     try:
         result = main()
         print(json.dumps(result, indent=2, ensure_ascii=False))
+        if result.get('login_exit_code', 0) != 0:
+            sys.exit(1)
         if result.get('compatible') is False:
             sys.exit(2)
         if result.get('probe_requested') and not result.get('authentication_verified'):

@@ -130,7 +130,7 @@ and [step-by-step measurement example](examples/post-upgrade/README.md).
 
 `lib/token_accounting.py` measures the complete canonical, image-redacted JSON
 strings already used by admission: incoming Anthropic request and, when present,
-the installed FCC OpenRouter projection. It uses `tokenizers==0.22.2` and official
+the installed FCC OpenRouter projection. It uses `tokenizers==0.23.3` and official
 North/Nemotron tokenizer JSON pinned by immutable revision, exact byte length and
 SHA-256. The live catalog's Hugging Face model identity must match the reviewed
 mapping. A route/model echo alone does not identify the actual serving checkpoint.
