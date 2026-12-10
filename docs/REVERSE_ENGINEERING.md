@@ -4,7 +4,7 @@ For the broader upstream catalog, including native binaries, APKs and runtime
 workflows, see the separate opt-in [reverse-extended profile](REA_EXTENDED.md).
 This static profile retains its captured-input boundary and four-tool catalog.
 
-The optional `reverse` profile connects harness workers to **REA 6.8.0** for static
+The optional `reverse` profile connects harness workers to **REA 6.9.0** for static
 JavaScript/Electron directory and ASAR analysis. Four reviewed operations
 analyze captured inputs, inspect saved results, trace features and compare
 versions. It does not launch applications, browsers, native decompilers,
@@ -20,7 +20,7 @@ needed. The same evidence and static-analysis limits apply.
 
 Use a reviewed checkout on macOS or Linux with Node.js **22.23.4 or newer in
 the 22.x line, 24.22.1 or newer in the 24.x line, or 26.12.1+**, and npm. REA
-6.8.0 rejects versions outside those ranges. To select an absolute
+6.9.0 rejects versions outside those ranges. To select an absolute
 Node executable for both npm installation and REA runtime, configure it first:
 
 ```bash
@@ -59,10 +59,10 @@ bin/harness profiles
 
 The adapter check establishes package/version, lock and Node compatibility,
 not live model acceptance or an audit of every installed file. npm verifies
-package integrity during installation. The expected REA 6.8.0 tarball integrity is
-`sha512-9QDeRnGqEDzABZyr04eLnBXBv/c6I9/TWu/6M0MD4pEfkySI/BIgwTODIbAReX3C1x6hjw9+Jlx4A2yUSPZ9ww==`.
-REA is MIT-licensed; external tools and dependencies retain their own licenses.
-See the [reviewed release](https://github.com/morluto/rea/releases/tag/rea-agents-6.8.0).
+package integrity during installation. REA 6.9.0 is pinned in the checked-in
+package lock; verify the tarball integrity against the published release before
+pinning. REA is MIT-licensed; external tools and dependencies retain their own licenses.
+See the [reviewed release](https://github.com/morluto/rea/releases/tag/rea-agents-6.9.0).
 
 ## Architecture and limits
 

@@ -4,7 +4,7 @@ The optional `reverse-extended` profile makes the pinned REA operation catalog
 available to FCC and native Claude workers when a task needs it. It supports
 discovery for native binaries, JavaScript/Electron, Android/managed artifacts,
 firmware and runtime investigation through the operations actually present in
-REA **6.8.0**. It does not install every analysis engine or prove that every
+REA **6.9.0**. It does not install every analysis engine or prove that every
 operation works on the current host.
 
 The maintained [reverse-engineer-anything skill](../skills/reverse-engineer-anything/SKILL.md)
@@ -12,7 +12,7 @@ is a short entry point. The bundled upstream skill is version **49**, matched
 to the pinned package. The upstream repository's moving `main` may describe
 newer operations. A skill is guidance; executable capabilities come from the
 installed catalog and engine dependencies, not from copying a Markdown file.
-The reviewed contract pins 229 operation names, the complete catalog hash and
+The reviewed contract pins 255 operation names, the complete catalog hash and
 eight bundled guide hashes, six prompt names and the prompt catalog/source hashes in `reverse/extended-contract.json`; the large
 upstream schemas are retrieved from the installed package on demand.
 
@@ -25,7 +25,7 @@ filesystem or network sandbox.
 
 The optional runtime explicitly overrides Zod to **4.6.7** to address
 [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5).
-REA is pinned to 6.8.0. Its pinned catalog remains unchanged: nullable primitive
+REA is pinned to 6.9.0. Its pinned catalog remains unchanged: nullable primitive
 unions use JSON Schema type arrays, and affected timestamps require seconds.
 When supplying `compare_web_captures` inputs, use an observed timestamp such as
 `2026-10-25T12:30:00Z` or `2026-10-25T12:30:00.123Z`; a minute-only value such as
@@ -40,7 +40,7 @@ For bounded static JavaScript/Electron work, keep using
 has four static operations over captured inputs. Neither REA profile is added
 to `full`, workspace tasks, or the parent's default MCP catalog.
 
-Renovate keeps `rea-agents` below `6.9.0` pending the [reviewed migration](https://github.com/4alvit/claude-harness/issues/108). Eligible 6.8 patch updates remain available; a security fix available only in 6.9 or later requires explicit manual review. REA 6.9 adds 26 unreviewed operations and retains bundled Zod 4.6.6 despite the declared 4.6.7 override. Zod 4.6.6 is outside the advisory's affected range; the stricter override and expanded capability surface still require review. Keep the existing catalog and allowlists until that review is complete.
+Renovate no longer constrains `rea-agents` below `6.9.0` following the reviewed migration in #108. Eligible 6.8 patch updates remain available; a security fix available only in 6.9 or later requires explicit manual review. REA 6.9 adds 26 new operations and retains bundled Zod 4.6.6 despite the declared 4.6.7 override. Zod 4.6.6 is outside the advisory's affected range; the stricter override and expanded capability surface were reviewed during migration. Catalog and allowlists updated for 6.9.0.
 
 ## Install and check
 
@@ -57,7 +57,7 @@ python3 bin/doctor --profile reverse-extended
 registry. Installation remains pinned by the checked-in package lock. When a
 private Node runtime is configured with `bin/rea-engines configure --node-path`,
 the setup helper prepends that executable's directory to `PATH` before
-invoking npm. REA 6.8.0 accepts Node `^22.23.4`, `^24.22.1` or `>=26.12.1`;
+invoking npm. REA 6.9.0 accepts Node `^22.23.4`, `^24.22.1` or `>=26.12.1`;
 versions outside those ranges are rejected. Setup
 generates the private `mcp.reverse-extended.json`; it does not download engines,
 open targets, register another MCP server in personal clients or switch an
@@ -71,7 +71,7 @@ python3 bin/setup --backend claude-native --profile reverse-extended
 python3 bin/doctor --backend claude-native --profile reverse-extended
 ```
 
-`npm ci` intentionally uses `--ignore-scripts`. REA 6.8 declares Frida as an
+`npm ci` intentionally uses `--ignore-scripts`. REA 6.9 declares Frida as an
 optional dependency, but this setup does not run its native
 `frida_binding.node` install step. Frida-backed REA operations therefore
 remain unavailable until an operator separately reviews and provisions that
@@ -267,14 +267,14 @@ upstream key, for example
 
 | Provider | Configuration | Boundaries |
 | --- | --- | --- |
-| **Ghidra** | `GHIDRA_INSTALL_DIR` is the extracted release root; `JAVA_HOME` is the full JDK root. Set optional controls with `--ghidra-timeout-ms`, `--ghidra-heap`, `--ghidra-disabled-analyzers`, `--ghidra-language-id`, `--ghidra-compiler-spec-id`, `--ghidra-seed-file`, and `--ghidra-nativeaot-jar`. | This package pins REA **6.8.0**, whose Ghidra gate accepts 12.1.x and rejects 12.2. Upstream PR [#6924](https://github.com/morluto/rea/pull/6924) merged after 6.8.0 was released; that change is not present in this pinned package. PR [#7239](https://github.com/morluto/rea/pull/7239) remains a separate proposed compatibility change. Do not bypass the version gate. The verified local pairing is Ghidra 12.1.4 + JDK 21. The official Ghidra 12.1.4 macOS archive does not include the native decompiler binary; this Mac's arm64 `decompile` binary was built from the matching official source using `make ghidra_opt ARCH_TYPE="-arch arm64" OSDIR=mac_arm_64`. REA successfully analyzed a synthetic arm64 Mach-O with this build. Check `bin/rea-engines status` on each host: the presence of `ghidraRun` alone does not establish decompiler readiness. NativeAOT recovery is verified only on Linux; leave its JAR unset on macOS and for ordinary native analysis. Compiler-spec overrides require a language ID; REA may reject a global language override for target types with pinned import profiles. See [REA's Ghidra installation requirements](https://github.com/morluto/rea/blob/main/docs/installation.md), [REA Ghidra provider guidance](https://github.com/morluto/rea/blob/main/docs/ghidra-provider.md), and [Ghidra releases](https://github.com/NationalSecurityAgency/ghidra/releases). |
+| **Ghidra** | `GHIDRA_INSTALL_DIR` is the extracted release root; `JAVA_HOME` is the full JDK root. Set optional controls with `--ghidra-timeout-ms`, `--ghidra-heap`, `--ghidra-disabled-analyzers`, `--ghidra-language-id`, `--ghidra-compiler-spec-id`, `--ghidra-seed-file`, and `--ghidra-nativeaot-jar`. | This package pins REA **6.9.0**, whose Ghidra gate accepts 12.1.x and rejects 12.2. Upstream PR [#6924](https://github.com/morluto/rea/pull/6924) merged after 6.8.0 was released; that change is not present in this pinned package. PR [#7239](https://github.com/morluto/rea/pull/7239) remains a separate proposed compatibility change. Do not bypass the version gate. The verified local pairing is Ghidra 12.1.4 + JDK 21. The official Ghidra 12.1.4 macOS archive does not include the native decompiler binary; this Mac's arm64 `decompile` binary was built from the matching official source using `make ghidra_opt ARCH_TYPE="-arch arm64" OSDIR=mac_arm_64`. REA successfully analyzed a synthetic arm64 Mach-O with this build. Check `bin/rea-engines status` on each host: the presence of `ghidraRun` alone does not establish decompiler readiness. NativeAOT recovery is verified only on Linux; leave its JAR unset on macOS and for ordinary native analysis. Compiler-spec overrides require a language ID; REA may reject a global language override for target types with pinned import profiles. See [REA's Ghidra installation requirements](https://github.com/morluto/rea/blob/main/docs/installation.md), [REA Ghidra provider guidance](https://github.com/morluto/rea/blob/main/docs/ghidra-provider.md), and [Ghidra releases](https://github.com/NationalSecurityAgency/ghidra/releases). |
 | **Hopper** | `HOPPER_LAUNCHER_PATH` must be the executable inside the official app bundle; optionally set `REA_HOPPER_STARTUP_TIMEOUT_MS`. | The private REA child `HOME` prevents ordinary per-user app discovery, so configure an explicit launcher path. Demo use is time-limited and disables save/export and debugger features; consult [Hopper's current terms and download page](https://www.hopperapp.com/download). A valid path does not prove license or unattended-analysis readiness. |
 | **IDA** | `REA_IDA_MCP_CONFIG` points to a local JSON registration for `ida-pro-mcp` (stdio or loopback HTTP). | The file must be at most 64 KiB and owner-private (`chmod 600`); it may contain command environment values or HTTP headers and is never printed. REA doctor validates the registration but does not start it or prove IDA is open. The pinned `ida-pro-mcp` requires a licensed compatible **IDA Pro** installation; **IDA Free is unsupported** by that bridge. See [the adapter prerequisites](https://github.com/mrexodia/ida-pro-mcp#prerequisites) and [Hex-Rays license matrix](https://hex-rays.com/ida-free). |
-| **Kuna** | `REA_KUNA_COMMAND` is an absolute executable path. Optional bounded controls: `REA_KUNA_CACHE_DIR`, `REA_KUNA_CACHE_MAX_BYTES` (minimum 1 MiB; default 4 GiB), project/function timeouts, and `REA_KUNA_JOBS` (1–32; default 1). | `bin/rea-kuna` installs the pinned official **1.833** build and verifies its archive hash. REA 6.8.0 records its upstream real-provider verification on Linux; the local macOS doctor reports the installed provider as available but `version_unverified`, because that upstream real-provider check is host-specific. Kuna is a static provider: it analyzes the selected image without executing it. Keep the default single job unless memory and output behavior are measured on the host. See the [official Kuna project](https://github.com/Noelo-Lab/kuna) and its [1.833 release](https://github.com/Noelo-Lab/kuna/releases/tag/v1.833). |
+| **Kuna** | `REA_KUNA_COMMAND` is an absolute executable path. Optional bounded controls: `REA_KUNA_CACHE_DIR`, `REA_KUNA_CACHE_MAX_BYTES` (minimum 1 MiB; default 4 GiB), project/function timeouts, and `REA_KUNA_JOBS` (1–32; default 1). | `bin/rea-kuna` installs the pinned official **1.833** build and verifies its archive hash. REA 6.9.0 records its upstream real-provider verification on Linux; the local macOS doctor reports the installed provider as available but `version_unverified`, because that upstream real-provider check is host-specific. Kuna is a static provider: it analyzes the selected image without executing it. Keep the default single job unless memory and output behavior are measured on the host. See the [official Kuna project](https://github.com/Noelo-Lab/kuna) and its [1.833 release](https://github.com/Noelo-Lab/kuna/releases/tag/v1.833). |
 
 ### Host readiness checked 2026-10-29
 
-On this Apple Silicon Mac, the pinned and installed package is REA **6.8.0**.
+On this Apple Silicon Mac, the pinned and installed package is REA **6.9.0**.
 The private application-data runtimes are Node **26.12.1**, Eclipse Temurin
 JDK **21.0.13+9**, and Ghidra **12.1.4**. Their paths are saved privately in
 `.state/rea-extended.json`; the file is not committed. The official Node,
@@ -289,7 +289,7 @@ Temurin and Ghidra archives were checked against these SHA-256 digests:
 The Ghidra arm64 native decompiler was built from the matching source.
 `bin/rea-engines status` reports Ghidra 12.1.4 configured and available; a
 synthetic arm64 Mach-O was opened and its `_multiply` function was decompiled
-through REA 6.8.0. This is a focused functionality check, not validation of
+through REA 6.9.0. This is a focused functionality check, not validation of
 every binary format or analysis operation. Kuna 1.833 is installed and
 available, but its version remains `version_unverified` on macOS. Hopper and
 IDA are not installed, so the overall provider matrix is not fully ready.
@@ -521,7 +521,7 @@ passing an analysis call does not validate a replacement feature.
   as read-only.
 - **Large output:** inspect relevant JSON Pointer pages through `rea_result`;
   retain the omitted scope in the report instead of claiming complete review.
-- **Task needs tools only in newer upstream documentation:** the pinned 6.8.0
+- **Task needs tools only in newer upstream documentation:** the pinned 6.9.0
   catalog is authoritative. Report the unavailable operation and review an
   explicit dependency upgrade separately.
 
