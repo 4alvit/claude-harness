@@ -66,6 +66,21 @@ class ClientEnvironmentTests(unittest.TestCase):
         with self.assertRaises(ModelPolicyError):
             build_harness_env(proxy_root_url="http://127.0.0.1:18082", auth_token="synthetic", base_env=base)
 
+    def test_explicit_output_token_budget_overrides_inherited_cli_value(self):
+        base = {"CLAUDE_HARNESS_MODEL": "open_router/cohere/north-mini-code:free",
+                "CLAUDE_HARNESS_CURRENT_RUN_ID": "run-test",
+                "CLAUDE_HARNESS_OUTPUT_TOKEN_BUDGET": "32768",
+                "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "65536"}
+        built = build_harness_env(proxy_root_url="http://127.0.0.1:18082",
+                                  auth_token="synthetic", base_env=base)
+        self.assertEqual(built["CLAUDE_CODE_MAX_OUTPUT_TOKENS"], "32768")
+        self.assertNotIn("CLAUDE_HARNESS_OUTPUT_TOKEN_BUDGET", built)
+        for value in ("1023", "81921", "32k", "32768\nX-Harness-Model: paid"):
+            with self.subTest(value=value), self.assertRaises(ModelPolicyError):
+                build_harness_env(proxy_root_url="http://127.0.0.1:18082",
+                                  auth_token="synthetic", base_env={**base,
+                                      "CLAUDE_HARNESS_OUTPUT_TOKEN_BUDGET": value})
+
     def test_local_proxy_bypass_is_preserved_without_enabling_model_discovery(self):
         base = {"CLAUDE_HARNESS_MODEL": "open_router/cohere/north-mini-code:free", "CLAUDE_HARNESS_CURRENT_RUN_ID": "run-test",
                 "HTTPS_PROXY": "http://proxy.invalid:8080", "NO_PROXY": "example.invalid",
@@ -119,6 +134,7 @@ class NativeRunnerLaunchTests(unittest.TestCase):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
         self.stack.enter_context(mock.patch.dict(os.environ, {
+            "CLAUDE_CONFIG_DIR": "/synthetic/claude-config",
             "PATH": os.environ.get("PATH", ""),
             "CLAUDE_HARNESS_MODEL": "open_router/cohere/north-mini-code:free",
             "CLAUDE_HARNESS_CURRENT_RUN_ID": "run-launch",
@@ -131,7 +147,7 @@ class NativeRunnerLaunchTests(unittest.TestCase):
         self.settings = self.stack.enter_context(mock.patch.object(client, "read_settings", return_value=SimpleNamespace(
             host="127.0.0.1", port=18082, proxy_auth_token="  synthetic-token  ")))
         self.resolve = self.stack.enter_context(mock.patch.object(runner, "resolve_client_binary", return_value="/synthetic/claude"))
-        self.preflight = self.stack.enter_context(mock.patch.object(runner, "preflight_proxy", return_value=None))
+        self.preflight = self.stack.enter_context(mock.patch.object(runner, "ensure_proxy_available", return_value=None))
         self.catalog = self.stack.enter_context(mock.patch.object(runner, "fetch_proxy_model_catalog", side_effect=AssertionError("No catalog fetch")))
         self.native_check = self.stack.enter_context(mock.patch.object(runner, "_check_native", side_effect=AssertionError("No native probe")))
 
@@ -144,7 +160,7 @@ class NativeRunnerLaunchTests(unittest.TestCase):
         self.assertEqual(environment["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"], "0")
         self.assertNotIn(launch_lifetime.RECEIPT_ENV, environment)
         self.settings.assert_called_once_with()
-        self.preflight.assert_called_once_with("http://127.0.0.1:18082")
+        self.preflight.assert_called_once_with("http://127.0.0.1:18082", env=mock.ANY)
         self.catalog.assert_not_called()
         self.native_check.assert_not_called()
 

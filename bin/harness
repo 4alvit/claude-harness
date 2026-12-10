@@ -31,6 +31,7 @@ import model_policy
 import model_health
 import run_reports
 import service_profiles
+import kronos_profile
 import worker_instructions
 import launch_lifetime
 import tool_capabilities
@@ -47,14 +48,16 @@ DEFAULT_LOCK = Path.home() / ".local/state/claude-harness/desktop.lock"
 OBSERVE_TOOLS = ("app", "window", "menu", "dialog", "permissions", "inspect_ui", "see", "image", "sleep", "verify_state", "space", "dock")
 DESKTOP_TOOLS = OBSERVE_TOOLS + ("click", "type", "press", "scroll", "move", "drag", "set_value", "action", "paste", "clipboard")
 WORKSPACE_TOOLS = ("Read", "Edit", "Write", "Glob", "Grep", "Bash")
-STANDARD_NATIVE_TOOLS = {"Write", "Glob", "Grep"}
 CHROME_TOOLS = (
     "browser_status", "browser_tabs", "browser_open", "browser_navigate",
     "browser_group", "browser_group_update", "browser_activate", "browser_close",
     "browser_snapshot", "browser_click", "browser_fill", "browser_reload",
     "browser_history", "browser_scroll", "browser_select", "browser_check", "browser_submit",
 )
+BROWSENTIC_TOOLS = ("browsentic_status", "page_getPageInfo", "page_extractText",
+                    "page_navigate", "page_clickElement", "page_fillInput", "page_scrollTo")
 WEB_TOOLS = ("web_fetch", "web_search")
+REACH_TOOLS = ("web_search", "web_fetch", "github_search", "github_read", "youtube_search", "youtube_subtitle")
 ARTIFACT_TOOLS = ("artifact_inspect", "artifact_create", "artifact_sheet_read", "artifact_render_pdf", "artifact_office_convert", "artifact_diagram")
 SEMANTIC_TOOLS = ("semantic_outline", "semantic_definition", "semantic_references")
 REA_TOOLS = ("rea_analyze", "rea_read_result", "rea_trace", "rea_compare")
@@ -66,19 +69,26 @@ HEADLESS_TOOLS = ("headless_open", "headless_snapshot", "headless_act", "headles
 RUN_ID_PATTERN = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
 ACTIVE_STATUSES = {"starting", "running"}
 FINISHED_STATUSES = {"completed", "failed", "blocked", "invalid_output", "timeout", "interrupted", "cancelled", "interactive_closed"}
+GRAPHIFY_TOOLS = tool_capabilities.GRAPHIFY_READ_TOOLS
 PROFILES = {
+    "kronos": {"config": "mcp.kronos.json", "native": (), "mcp": {"kronos": kronos_profile.READ_TOOLS}},
+    "kronos-forecast": {"config": "mcp.kronos-forecast.json", "native": (), "mcp": {"kronos": kronos_profile.FORECAST_TOOLS}},
     "observe": {"config": "mcp.observe.json", "native": (), "mcp": {"peekaboo": OBSERVE_TOOLS}},
     "desktop": {"config": "mcp.json", "native": (), "mcp": {"peekaboo": DESKTOP_TOOLS}},
     "workspace": {"config": "mcp.workspace.json", "native": WORKSPACE_TOOLS, "mcp": {}},
     "browser": {"config": "mcp.browser.json", "native": (), "mcp": {"chrome": CHROME_TOOLS}},
+    "browsentic": {"config": "mcp.browsentic.json", "native": (), "mcp": {"browsentic": BROWSENTIC_TOOLS}},
+    "graphify": {"config": "mcp.graphify.json", "native": (), "mcp": {"graphify": GRAPHIFY_TOOLS}},
     "semantic": {"config": "mcp.semantic.json", "native": (), "mcp": {"semantic": SEMANTIC_TOOLS}},
     "reverse": {"config": "mcp.reverse.json", "native": (), "mcp": {"rea": REA_TOOLS}},
     "reverse-extended": {"config": "mcp.reverse-extended.json", "native": (), "mcp": {"rea_extended": REA_EXTENDED_TOOLS}},
+    "acestream-study": {"config": "mcp.acestream-study.json", "native": (), "mcp": {"rea_extended": REA_EXTENDED_TOOLS}},
     "evidence": {"config": "mcp.evidence.json", "native": (), "mcp": {"evidence": EVIDENCE_TOOLS}},
     "mobile-observe": {"config": "mcp.mobile-observe.json", "native": (), "mcp": {"artemis": MOBILE_OBSERVE_TOOLS}},
     "mobile": {"config": "mcp.mobile.json", "native": (), "mcp": {"artemis": MOBILE_TOOLS}},
     "headless": {"config": "mcp.headless.json", "native": (), "mcp": {"headless": HEADLESS_TOOLS}},
     "research": {"config": "mcp.research.json", "native": (), "mcp": {"web": WEB_TOOLS}},
+    "research-public": {"config": "mcp.research-public.json", "native": (), "mcp": {"reach": REACH_TOOLS}},
     "artifacts": {"config": "mcp.artifacts.json", "native": (), "mcp": {"artifacts": ARTIFACT_TOOLS}},
     "services": {"config": "mcp.services.json", "native": (), "mcp": {"services": service_profiles.RAW_READ_TOOLS}},
     "services-write": {"config": "mcp.services-write.json", "native": (),
@@ -155,6 +165,14 @@ def bounded_turns(value: str) -> int:
     return number
 
 
+def bounded_output_tokens(value: str) -> int:
+    number = int(value)
+    if not 1024 <= number <= model_policy.FCC_DEFAULT_OUTPUT_TOKENS:
+        raise argparse.ArgumentTypeError(
+            f"max-output-tokens must be between 1024 and {model_policy.FCC_DEFAULT_OUTPUT_TOKENS}")
+    return number
+
+
 def port_number(value: str) -> int:
     number = int(value)
     if not 1024 <= number <= 65535:
@@ -184,6 +202,7 @@ def parser() -> argparse.ArgumentParser:
         run = commands.add_parser(mode, help=help_text)
         if mode == "run":
             run.add_argument("--report-only", action="store_true", help="report recovery with zero task tools; workspace/evidence, at most 3 turns, no skill/history/browser context")
+            run.add_argument("--review-candidate-sha256", metavar="SHA256", help="fixed structured PR review; requires workspace and only Read,Glob,Grep")
             run.add_argument("--evidence-contract", type=Path, help="host-authored JSON requirements pinned before launch; requires the selected evidence tools")
             run.add_argument("--run-id", help="preassigned coordinator run ID; existing evidence is never reused")
             run.add_argument("--deadline", type=absolute_deadline,
@@ -199,7 +218,7 @@ def parser() -> argparse.ArgumentParser:
         run.add_argument("--auth", choices=execution_backend.AUTH_MODES,
                          help="native Claude authentication; subscription by default, api explicitly uses ANTHROPIC_API_KEY")
         run.add_argument("--profile", choices=tuple(PROFILES), default=None)
-        run.add_argument("--model", help="FCC reviewed route or native Claude alias/exact claude-* ID")
+        run.add_argument("--model", help="FCC reviewed route, exact :free ID, auto-free assignment, or native Claude alias/exact claude-* ID")
         run.add_argument("--catalog-file", type=Path, help="explicit local OpenRouter catalog cache (validated for freshness and zero pricing)")
         run.add_argument("--refresh-models", action="store_true", help="refresh the public model catalog before selecting the model")
         run.add_argument("--only-tools", metavar="EXACT_NAME,EXACT_NAME", help="narrow to exact tool names; omitted native tools are removed and omitted MCP tools explicitly denied")
@@ -209,6 +228,8 @@ def parser() -> argparse.ArgumentParser:
         run.add_argument("--timeout", type=positive_timeout, default=600.0 if mode == "run" else 7200.0)
         if mode == "run":
             run.add_argument("--max-turns", type=bounded_turns, default=20)
+            run.add_argument("--max-output-tokens", type=bounded_output_tokens,
+                         help="per-response FCC output cap; use auto-free, an exact :free route, or its reviewed alias")
             run.add_argument("--context-from", metavar="RUN_ID", help="include bounded historical task/report context from a finished run; starts a fresh Claude session")
             run.add_argument("--first-output-timeout", type=positive_timeout,
                              help="Opt-in FCC deadline for first nonempty model output; headers and pings do not count")
@@ -248,18 +269,46 @@ def config_path(profile: str) -> Path:
     return ROOT / PROFILES[profile]["config"]
 
 
+def worker_model_argument(args: argparse.Namespace) -> str:
+    """Use a Claude-known placeholder while the harness pins the exact FCC route by header."""
+    model = getattr(args, "model_ref", MODEL)
+    if (getattr(args, "backend", "fcc") == "fcc" and isinstance(model, str)
+            and model.startswith("open_router/")
+            and model_policy.is_exact_free_model_id(model.removeprefix("open_router/"))):
+        # Gateway model discovery is intentionally disabled. The FCC proxy
+        # overwrites the request model from X-Harness-Model, so this is only a
+        # CLI-known model label and does not change the selected route.
+        return "sonnet"
+    return model
+
+
+def review_output_schema(args: argparse.Namespace) -> dict | None:
+    candidate = getattr(args, "review_candidate_sha256", None)
+    if candidate is None:
+        return None
+    if (args.command != "run" or args.profile != "workspace"
+            or set(selected_tools(args.profile, args.only_tools)) != {"Read", "Glob", "Grep"}
+            or getattr(args, "report_only", False) or getattr(args, "skill", None)
+            or getattr(args, "skills_file", None) or getattr(args, "context_from", None)
+            or getattr(args, "continue_browser", False) or getattr(args, "evidence_contract", None)):
+        raise ValueError("structured review requires an isolated read-only workspace run")
+    from pr_repair_worker import review_schema
+    return review_schema(candidate)
+
+
 def build_command(args: argparse.Namespace, instructions: str) -> list[str]:
+    review_schema = review_output_schema(args)
     selected = () if getattr(args, "report_only", False) else selected_tools(args.profile, args.only_tools)
     omitted = tuple(name for name in permitted_tools(args.profile) if name not in selected)
     # --tools defines the native catalog exactly. MCP server catalogs still
     # contain omitted tools, so those also need explicit CLI denials.
-    denied = tuple(name for name in omitted if name.startswith('mcp__'))
+    denied = tuple(name for name in omitted if name.startswith('mcp__')) + (('mcp__kronos__forecast',) if args.profile == 'kronos' else ())
     command = [
         resolve_executable(args.executable),
-        "--model", getattr(args, "model_ref", MODEL),
+        "--model", worker_model_argument(args),
         # This Claude release's bare mode excludes Write/Glob/Grep.
         # The launcher supplies explicit isolation guards for standard mode.
-        *([] if getattr(args, "backend", "fcc") == "claude-native" or STANDARD_NATIVE_TOOLS.intersection(selected) else ["--bare"]),
+        *([] if getattr(args, "backend", "fcc") == "claude-native" or tool_capabilities.requirements(args.profile, selected)["native_cli_mode"] == "standard" else ["--bare"]),
         "--no-chrome", "--disable-slash-commands",
         "--setting-sources", "",
         "--settings", '{"disableAllHooks":true}',
@@ -274,6 +323,8 @@ def build_command(args: argparse.Namespace, instructions: str) -> list[str]:
         command[1:1] = ["--print", "--output-format", "stream-json", "--verbose",
                         "--max-turns", str(args.max_turns), "--no-session-persistence",
                         "--permission-prompts", "none"]
+    if review_schema is not None:
+        command += ["--json-schema", json.dumps(review_schema, separators=(",", ":"))]
     return command
 
 
@@ -302,6 +353,34 @@ def validate_config(profile: str) -> dict:
         expected_service = service_profiles.mcp_config(ROOT, service_profile)['mcpServers']['services']
         if servers['services'] != expected_service:
             raise ValueError(f"{config_path(profile).name} must use the reviewed services command and {service_profile} mode; regenerate with bin/setup")
+    if 'browsentic' in servers:
+        # The reviewed wrapper bounds tools, policy and ambiguous outcomes.
+        # Pointing this profile straight at upstream would bypass that contract.
+        server = servers['browsentic']
+        if (server.get('args') != [str(ROOT / 'bin/browsentic'), 'mcp']
+                or set(server) != {'command', 'args'}
+                or not Path(server['command']).is_absolute()):
+            raise ValueError("mcp.browsentic.json must use a Python interpreter and the reviewed bin/browsentic mcp wrapper; regenerate with bin/setup")
+    if profile == 'acestream-study':
+        reverse_path = str(ROOT / 'reverse')
+        if reverse_path not in sys.path:
+            sys.path.insert(0, reverse_path)
+        import acestream_profile
+        server = servers.get('rea_extended', {})
+        environment = server.get('env', {})
+        try:
+            scoped_tools = json.loads(environment.get('CLAUDE_HARNESS_REA_ALLOWED_TOOLS', ''))
+        except (TypeError, json.JSONDecodeError):
+            scoped_tools = None
+        expected_args = [str(ROOT / 'reverse/extended_mcp.py'), 'mcp']
+        command = server.get('command')
+        if (set(server) != {'command', 'args', 'env'}
+                or server.get('args') != expected_args
+                or command != sys.executable
+                or set(environment) != {'CLAUDE_HARNESS_REA_ALLOWED_TOOLS', 'CLAUDE_HARNESS_REA_PROVIDER'}
+                or scoped_tools != list(acestream_profile.ALLOWED_TOOLS)
+                or environment.get('CLAUDE_HARNESS_REA_PROVIDER') != 'ghidra'):
+            raise ValueError('mcp.acestream-study.json must retain the setup Python interpreter, reviewed REA command, exact operation allowlist, and Ghidra provider; rerun bin/setup with this Python interpreter')
     return config
 
 
@@ -416,18 +495,33 @@ def acquire_lock(path: Path, run_id: str):
     return stream
 
 
+class ProcessInspectionError(ValueError):
+    """Preserve a bounded inspection failure without exposing process output."""
+
+    def __init__(self, detail):
+        super().__init__("process_inspection_unavailable")
+        self.detail = detail
+
+
 def inspect_processes(command, *, timeout=2):
     """Bound inspection and reaping separately; run() can wait forever after kill."""
     deadline = time.monotonic() + timeout
-    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.DEVNULL, text=True)
+    try:
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL, text=True)
+    except OSError:
+        raise ProcessInspectionError("inspector_start_failed") from None
     try:
         output, _ = process.communicate(timeout=max(0, deadline - time.monotonic() - 0.1))
-        if process.returncode != 0 or len(output) > 4 * 1024 * 1024:
-            raise ValueError("process_inspection_unavailable")
+        if process.returncode != 0:
+            raise ProcessInspectionError("inspector_nonzero_exit")
+        if len(output) > 4 * 1024 * 1024:
+            raise ProcessInspectionError("inspector_output_limit")
         return output
+    except subprocess.TimeoutExpired:
+        raise ProcessInspectionError("inspector_timeout") from None
     except (OSError, subprocess.SubprocessError):
-        raise ValueError("process_inspection_unavailable") from None
+        raise ProcessInspectionError("inspector_io_failed") from None
     finally:
         if process.returncode is None:
             try:
@@ -439,6 +533,17 @@ def inspect_processes(command, *, timeout=2):
             except (OSError, subprocess.SubprocessError):
                 pass  # An unkillable inspector cannot extend the caller's deadline.
         process.stdout.close()
+
+
+def seal_liveness(run_id, nonce):
+    """Retry one idempotent seal on bounded lock contention, never bad evidence."""
+    import liveness_store
+    for attempt in range(2):
+        try:
+            return liveness_store.seal_run(run_id, nonce, root=ROOT)
+        except liveness_store.LivenessBusy:
+            if attempt:
+                raise
 
 
 @contextmanager
@@ -589,22 +694,29 @@ def terminate_group(process: subprocess.Popen, *, verify=False):
     owned = final_signal = False
 
     def live_members():
-        remaining = deadline - time.monotonic() - 0.25
-        if remaining <= 0:
-            raise ValueError("worker_cleanup_deadline")
-        listing = inspect_processes(["/bin/ps", "-axo", "pid=,pgid=,stat="], timeout=min(2, remaining))
-        members, leader_seen = [], False
-        for row in listing.splitlines():
-            fields = row.split()
-            if len(fields) != 3 or not all(field.isdigit() for field in fields[:2]):
-                raise ValueError("process_inspection_unavailable")
-            if int(fields[0]) == process.pid:
-                leader_seen = True
-            if int(fields[1]) == process.pid and not fields[2].startswith("Z"):
-                members.append(fields[0])
-        if not leader_seen:
-            raise ValueError("process_inspection_unavailable")
-        return members
+        for attempt in range(3):
+            remaining = deadline - time.monotonic() - 0.25
+            if remaining <= 0:
+                raise ValueError("worker_cleanup_deadline")
+            try:
+                listing = inspect_processes(["/bin/ps", "-axo", "pid=,pgid=,stat="], timeout=min(2, remaining))
+                members, leader_seen = [], False
+                for row in listing.splitlines():
+                    fields = row.split()
+                    if len(fields) != 3 or not all(field.isdigit() for field in fields[:2]):
+                        raise ProcessInspectionError("malformed_process_row")
+                    if int(fields[0]) == process.pid:
+                        leader_seen = True
+                    if int(fields[1]) == process.pid and not fields[2].startswith("Z"):
+                        members.append(fields[0])
+                if not leader_seen:
+                    raise ProcessInspectionError("owned_leader_missing")
+                return members
+            except ProcessInspectionError as error:
+                receipt["inspection_error"] = error.detail
+                if attempt == 2:
+                    raise
+                receipt["inspection_retries"] = receipt.get("inspection_retries", 0) + 1
 
     def signal_owned_group(number):
         try:
@@ -643,6 +755,8 @@ def terminate_group(process: subprocess.Popen, *, verify=False):
             codes = {"worker_already_reaped", "process_inspection_unavailable",
                      "worker_cleanup_deadline", "worker_group_permission_denied"}
             receipt["reason"] = str(error) if str(error) in codes else "worker_cleanup_failed"
+            if isinstance(error, ProcessInspectionError):
+                receipt["inspection_error"] = error.detail
         finally:
             if owned:
                 if not final_signal:
@@ -745,6 +859,14 @@ def run_task(args: argparse.Namespace) -> int:
     policy = execution_backend.resolve_settings(ROOT, args.backend, args.auth)
     args.backend, args.auth = policy["backend"], policy["auth"]
     native = args.backend == "claude-native"
+    requested_output_tokens = getattr(args, "max_output_tokens", None)
+    reviewed_alias = model_policy.REGISTRY.get(args.model) if isinstance(args.model, str) else None
+    selected_free_route = (isinstance(args.model, str)
+                           and (model_policy.is_exact_free_model_id(args.model.removeprefix("open_router/"))
+                                or (reviewed_alias is not None
+                                    and model_policy.is_exact_free_model_id(reviewed_alias["id"]))))
+    if requested_output_tokens is not None and (native or (args.model != "auto-free" and not selected_free_route)):
+        raise ValueError("--max-output-tokens requires FCC auto-free, an exact :free catalog route, or a reviewed alias for one")
     liveness_enabled = (getattr(args, "first_output_timeout", None) is not None
                         or getattr(args, "idle_output_timeout", None) is not None)
     if liveness_enabled and (native or args.command != "run"):
@@ -765,15 +887,17 @@ def run_task(args: argparse.Namespace) -> int:
         raise ValueError("absolute deadline expired before runner preflight; no worker was started")
     if assigned_run_id is not None and not re.fullmatch(RUN_ID_PATTERN, assigned_run_id):
         raise ValueError("run-id must have format YYYYMMDDTHHMMSSZ-xxxxxxxx (lowercase hex)")
+    run_id = assigned_run_id or (dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8])
     inherited_fds = launch_lifetime.inherited_leases(os.environ, assigned_run_id)
     if getattr(args, "report_only", False) and (args.profile not in {"workspace", "evidence"} or args.only_tools is not None
             or args.skill or args.skills_file or args.context_from or args.continue_browser or args.max_turns > 3
             or getattr(args, "evidence_contract", None)):
         raise ValueError("report-only requires workspace/evidence, at most 3 turns and no tools, skills or prior context")
     task = load_task(args)
+    review_schema = review_output_schema(args)
     selected = () if getattr(args, "report_only", False) else selected_tools(args.profile, args.only_tools)
     omitted = tuple(name for name in permitted_tools(args.profile) if name not in selected)
-    denied = tuple(name for name in omitted if name.startswith('mcp__'))
+    denied = tuple(name for name in omitted if name.startswith('mcp__')) + (('mcp__kronos__forecast',) if args.profile == 'kronos' else ())
     instructions, instruction_metadata = worker_instructions.load(
         ROOT, args.profile, selected, continued_browser=bool(args.continue_browser))
     if args.skills_file and args.skill:
@@ -820,12 +944,24 @@ def run_task(args: argparse.Namespace) -> int:
         selection = model_policy.select_model(args.model, profile=args.profile,
                                               require_image=requirements["requires_image"],
                                               refresh=args.refresh_models, cache_path=args.catalog_file,
-                                              offline=args.dry_run)
+                                              offline=args.dry_run,
+                                              output_tokens=(requested_output_tokens
+                                                             or model_policy.FCC_DEFAULT_OUTPUT_TOKENS),
+                                              rotation_key=run_id if args.model == "auto-free" else None,
+                                              input_token_estimate=(len(instructions.encode("utf-8"))
+                                                                    + len(input_text.encode("utf-8"))
+                                                                    + 32768 + 2048 * len(selected))
+                                              if args.model == "auto-free" else 0)
         args.model_ref = selection["fcc_model"]
+    if requested_output_tokens is not None:
+        completion_limit = selection.get("context_limits", {}).get("max_completion_tokens")
+        if completion_limit is not None and requested_output_tokens > completion_limit:
+            raise ValueError("Requested output exceeds the advertised model completion limit")
+        selection["requested_output_tokens"] = requested_output_tokens
     if args.proxy_port is None:
         args.proxy_port = (18083 if not native and model_policy.is_local_model(args.model_ref) else
                            18084 if not native and model_policy.gateway_policy.is_gateway_model(args.model_ref) else 18082)
-    cli_mode = 'standard' if native or STANDARD_NATIVE_TOOLS.intersection(selected) else 'bare'
+    cli_mode = requirements['native_cli_mode']
     proxy_state = proxy_preflight(args.proxy_port, selection) if not native and not args.dry_run else None
     if liveness_enabled and not args.dry_run:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
@@ -840,7 +976,7 @@ def run_task(args: argparse.Namespace) -> int:
         raise ValueError("absolute deadline expired during runner preflight; no worker was started")
     instructions += (
         f"\n\nThis run uses the {args.profile!r} capability profile. Only the explicitly "
-        f"permitted tools may be used: {', '.join(selected)}. "
+        f"selected task tools may be used for task actions: {', '.join(selected)}. "
         f"Your working directory is {str(workdir)!r}. Project CLAUDE.md files and "
         "memory are not automatically loaded; read relevant project instructions "
         "explicitly when the task authorizes working in a project. This working "
@@ -848,6 +984,12 @@ def run_task(args: argparse.Namespace) -> int:
         "tool or permission, stop and report the specific blocker. The final "
         "report must distinguish verified outcomes from attempted actions."
     )
+    if not interactive:
+        instructions += (
+            " A separate control tool, mcp__reporting__report_result, is available in every "
+            "automated run, including read-only runs. It may be used only to submit the required "
+            "completion report and does not expand the selected task tools or grant task permissions."
+        )
     instructions += f" This run is pinned to model {args.model_ref!r}. Do not change the model or launch another worker."
     if args.profile == "workspace":
         needed_profile = "an appropriate desktop or browser profile" if native else "a full-profile run"
@@ -856,7 +998,6 @@ def run_task(args: argparse.Namespace) -> int:
         instructions += " This is an interactive session in the user's terminal. Wait for the user's tasks; do not start a task without one."
     if inherited_browser_session:
         instructions += f" This run explicitly continues browser ownership from run {args.continue_browser}. The browser session ID is {inherited_browser_session}. Call browser_tabs to obtain current tab state; no previous Claude conversation or observations have been resumed."
-    run_id = assigned_run_id or (dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8])
     directory = ROOT / ".runs" / run_id
     directory.mkdir(parents=True, mode=0o700)
     directory.parent.chmod(0o700)
@@ -908,14 +1049,22 @@ def run_task(args: argparse.Namespace) -> int:
         if native:
             configuration["mcpServers"]["reporting"]["env"] = {"HARNESS_REPORTING_PYTHON": sys.executable}
         instructions += (
-            " On completion publish exactly one report through mcp__reporting__report_result with outcome, summary, "
-            "evidence, changes and blockers. This control tool records your self-report only and "
+            " On completion publish exactly one report through mcp__reporting__report_result with exactly the required "
+            "fields outcome, summary, evidence, changes and blockers; include evidence_claims when retained-evidence "
+            "tools are selected. This control tool records your self-report only and "
             "does not grant any additional task permissions. Include nonempty blockers for "
             "blocked or needs_input outcomes. Do not invent evidence or repeat actions to produce "
             "a success report. If input validation returns INVALID_REPORT with recorded:false, "
             "correct only the report arguments, with at most two corrections; never repeat task "
             "actions to fix reporting. Omit optional next_action when there is no next action; "
             "do not send an empty string or null. After a successful report call, finish with a brief final response."
+        ) if review_schema is None else (
+            " Independently inspect the candidate using the permitted read-only tools. Complete the review through "
+            "StructuredOutput with exactly verdict, findings and candidate_sha256 as defined by its schema. "
+            "If the review is incomplete, use request_changes and describe the unresolved findings; never invent approval. "
+            "The reporting control tool remains available but is optional for this advisory review. If you use it, "
+            "its fully typed report must describe observed evidence, no changes, and serialize the identical verdict "
+            "in summary; a malformed or conflicting report blocks the review. Do not substitute final prose for StructuredOutput."
         )
     native_input = execution_backend.validate_native_input(instructions, input_text) if native else None
     write_json(args.mcp_config_path, configuration)
@@ -941,6 +1090,9 @@ def run_task(args: argparse.Namespace) -> int:
                              "CLAUDE_HARNESS_CLI_MODE": cli_mode,
                              "CLAUDE_HARNESS_WORKDIR": str(workdir),
                              "CLAUDE_HARNESS_ARTIFACT_DIR": str(artifact_directory)}
+    environment_overrides.update(kronos_profile.worker_environment(args.profile))
+    if requested_output_tokens is not None:
+        environment_overrides["CLAUDE_HARNESS_OUTPUT_TOKEN_BUDGET"] = str(requested_output_tokens)
     if not native:
         environment_overrides.update(HOST="127.0.0.1", PORT=str(args.proxy_port),
                                     ANTHROPIC_CUSTOM_HEADERS=model_policy.custom_headers(selection, run_id))
@@ -979,6 +1131,8 @@ def run_task(args: argparse.Namespace) -> int:
         "timeout_seconds": args.timeout, "dispatch_deadline": dispatch_deadline,
         "worker_timeout_seconds": None, "started_at": now(), "status": "prepared",
         "proxy_port": args.proxy_port if not native else None,
+        "output_token_budget": ((requested_output_tokens or model_policy.FCC_DEFAULT_OUTPUT_TOKENS)
+                                 if not native else None),
         "artifacts": str(directory), "uses_desktop_lock": uses_desktop_lock(args.profile, selected),
         "lock_file": str(args.lock_file.expanduser()) if uses_desktop_lock(args.profile, selected) else None,
         "transcript_captured": not interactive,
@@ -993,11 +1147,13 @@ def run_task(args: argparse.Namespace) -> int:
     def finish(status: str, exit_code: int, reason: str, event=None) -> int:
         cleanup_failed = metadata.get("cleanup", {}).get("cleanup_complete") is False
         if cleanup_failed:
+            metadata["result_before_cleanup_override"] = {
+                "status": status, "exit_code": exit_code, "reason": reason}
             status, exit_code = "failed", 1
             reason = "worker cleanup unverified: " + metadata["cleanup"].get("reason", "worker_cleanup_failed")
         if liveness_nonce is not None:
             try:
-                liveness_store.seal_run(run_id, liveness_nonce, root=ROOT)
+                seal_liveness(run_id, liveness_nonce)
                 close_deadline = time.monotonic() + 3
                 if dispatch_deadline is not None:
                     close_deadline = min(close_deadline, time.monotonic() + max(0, dispatch_deadline - time.time()))
@@ -1054,6 +1210,27 @@ def run_task(args: argparse.Namespace) -> int:
             if outcome == "succeeded" and not contract_passed:
                 outcome = "unverified"
         diagnostic = run_reports.result_diagnostic(status, event, report, report_error)
+        unverified_output_artifact = None
+        unverified_output_artifact_error = None
+        if (diagnostic and diagnostic.get("code") == "missing_worker_report"
+                and isinstance(event, dict) and event.get("is_error") is not True
+                and isinstance(event.get("result"), str)):
+            try:
+                retained = run_reports.store_unverified_output(directory, run_id, event["result"])
+                if retained is not None:
+                    unverified_output_artifact = {
+                        "path": str(directory / run_reports.UNVERIFIED_OUTPUT_FILE),
+                        "source_sha256": retained["source_sha256"],
+                        "source_bytes": retained["source_bytes"],
+                        "retained_bytes": retained["retained_bytes"],
+                        "truncated": retained["truncated"],
+                        "untrusted": True,
+                        "independently_accepted": False,
+                    }
+            except run_reports.ReportError as error:
+                # Retention is supplemental. Preserve the original process and
+                # report classification if this separate artifact cannot be made.
+                unverified_output_artifact_error = error.code
         if not cleanup_failed and diagnostic and diagnostic["code"] == "context_budget_exceeded":
             reason = "harness context admission rejected accumulated input; inspect evidence and narrow the next task"
         elif not cleanup_failed and diagnostic and diagnostic["code"] == "missing_worker_report":
@@ -1069,6 +1246,16 @@ def run_task(args: argparse.Namespace) -> int:
                         report_error=report_error, diagnostic=diagnostic, independently_accepted=False,
                         evidence_verification=verification, transport_observations=transport,
                         finished_at=now(), exit_code=exit_code, reason=reason)
+        if unverified_output_artifact is not None:
+            metadata["unverified_output_artifact"] = unverified_output_artifact
+        if unverified_output_artifact_error is not None:
+            metadata["unverified_output_artifact_error"] = unverified_output_artifact_error
+        host_observations = {}
+        if not interactive and not args.dry_run and kronos_profile.projects_saved_report(args.profile, selected):
+            saved = kronos_profile.saved_observations(directory / 'stdout.jsonl')
+            write_json(directory / 'host-saved-research.json', saved)
+            host_observations = {'host_observations': saved}
+            metadata.update(host_observations)
         metadata.update(contract_fields)
         write_json(directory / "status.json", metadata)
         write_json(directory / "result.json", {"status": status, "task_outcome": outcome,
@@ -1077,7 +1264,14 @@ def run_task(args: argparse.Namespace) -> int:
                                                "diagnostic": diagnostic,
                                                "evidence_verification": verification,
                                                "transport_observations": transport,
+                                               **host_observations,
+                                               **({"unverified_output_artifact": unverified_output_artifact}
+                                                  if unverified_output_artifact is not None else {}),
+                                               **({"unverified_output_artifact_error": unverified_output_artifact_error}
+                                                  if unverified_output_artifact_error is not None else {}),
                                                **({"cleanup": metadata["cleanup"]} if "cleanup" in metadata else {}),
+                                               **({"result_before_cleanup_override": metadata["result_before_cleanup_override"]}
+                                                  if "result_before_cleanup_override" in metadata else {}),
                                                **({"run_id": run_id, "model": args.model_ref,
                                                    "liveness": metadata["liveness"]} if liveness_enabled else {}),
                                                **contract_fields,
@@ -1107,12 +1301,18 @@ def run_task(args: argparse.Namespace) -> int:
             seal_failed = False
             if liveness_nonce is not None:
                 try:
-                    liveness_store.seal_run(run_id, liveness_nonce, root=ROOT)
-                except (OSError, ValueError):
+                    seal_liveness(run_id, liveness_nonce)
+                except (OSError, ValueError) as error:
                     seal_failed = True
+                    seal_error = {"error_type": type(error).__name__}
+                    if isinstance(error, liveness_store.LivenessError):
+                        seal_error["reason"] = str(error)
+                    elif isinstance(error, OSError):
+                        seal_error["errno"] = error.errno
             metadata["cleanup"] = terminate_group(process, verify=liveness_enabled or bool(inherited_fds))
             if seal_failed:
-                metadata["cleanup"].update(cleanup_complete=False, reason="liveness_seal_failed")
+                metadata["cleanup"].update(cleanup_complete=False, reason="liveness_seal_failed",
+                                           seal_error=seal_error)
 
     signal.signal(signal.SIGTERM, interrupted)
     try:

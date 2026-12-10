@@ -12,6 +12,11 @@ RECIPES = {
         "only_tools": ["mcp__rea_extended__rea_prompt", "mcp__rea_extended__rea_result"],
         "skills": [], "timeout": 180, "max_turns": 8,
         "acceptance": "Return the selected workflow and its source/version; distinguish prompt guidance from available engines and completed analysis. Do not execute suggested operations."},
+    "project-onboarding": {
+        "description": "Explain a scoped project workflow from source and propose a short exercise without changing files.",
+        "profile": "workspace", "mode": "read", "only_tools": ["Read", "Glob", "Grep"],
+        "skills": ["project-onboarding"], "timeout": 240, "max_turns": 12,
+        "acceptance": "Tie explanations to inspected source, identify prerequisites and unknowns, and provide one bounded exercise with independently checkable outcomes. Do not claim learner mastery, execute commands, change files or grant acceptance."},
     "reverse-capabilities": {
         "description": "Inspect the pinned REA catalog and selected workflow guidance without opening a target or invoking an engine.",
         "profile": "reverse-extended", "mode": "read",
@@ -24,6 +29,12 @@ RECIPES = {
         "only_tools": ["mcp__rea_extended__rea_catalog", "mcp__rea_extended__rea_execute", "mcp__rea_extended__rea_result", "mcp__rea_extended__rea_prompt"],
         "skills": ["reverse-engineer-anything"], "timeout": 600, "max_turns": 20,
         "acceptance": "Stay within the declared targets and actions; cite retained hashes and evidence, distinguish observations from inferences, disclose missing engines and coverage, and leave independent acceptance to the host."},
+    "acestream-protocol-study": {
+        "description": "Build an evidence-backed, bounded protocol map from an authorized local AceStream build and supplied offline captures using Ghidra static analysis.",
+        "profile": "acestream-study", "mode": "act",
+        "only_tools": ["mcp__rea_extended__rea_catalog", "mcp__rea_extended__rea_execute", "mcp__rea_extended__rea_result", "mcp__rea_extended__rea_prompt"],
+        "skills": ["acestream-protocol-study"], "timeout": 1800, "max_turns": 36,
+        "acceptance": "Use only static analysis of the explicitly authorized local target and offline inspection of supplied captures; this recipe cannot execute or attach to targets, capture processes, or contact peers/services. Do not bypass authentication, encryption, DRM or access controls. Return a finite coverage matrix, target/capture hashes, retained REA result IDs and evidence pointers; separate static observations, offline capture observations, inferences and unknowns. Never claim exhaustive protocol coverage from incomplete evidence; provide a handoff suitable for independent AceProxy review, without implementing changes."},
     "reverse-javascript": {
         "description": "Investigate a captured JavaScript/Electron application with bounded REA evidence views.",
         "profile": "reverse", "mode": "read",

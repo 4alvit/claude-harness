@@ -2,6 +2,7 @@
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,12 +25,34 @@ class ArtemisLifecycleTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        self.wheels = tempfile.TemporaryDirectory()
+        self.addCleanup(self.wheels.cleanup)
+        self.wheel = Path(self.wheels.name) / "pillow-13.0.0-cp312-cp312-macosx_11_0_arm64.whl"
+        self.wheel.write_bytes(b"offline wheel fixture")
+        manifest = dict(life.PILLOW_OVERLAY)
+        self.lock = b"unchanged upstream lock fixture"
+        manifest["upstream_lock_sha256"] = hashlib.sha256(self.lock).hexdigest()
+        manifest["wheels"] = [{"filename": self.wheel.name,
+                               "size": self.wheel.stat().st_size,
+                               "sha256": hashlib.sha256(self.wheel.read_bytes()).hexdigest(),
+                               "platform": {"system": "Darwin", "architecture": "arm64",
+                                            "runtime": "macos", "minimum_version": "11.0"}}]
+        self.manifest = manifest
+        replacement = patch.object(life, "PILLOW_OVERLAY", manifest)
+        replacement.start()
+        self.addCleanup(replacement.stop)
+        host = patch.object(life, "_host_platform", return_value={"system": "Darwin",
+                            "architecture": "arm64", "runtime": "macos", "version": "14.0"})
+        host.start()
+        self.addCleanup(host.stop)
 
     def fake_command(self, argv, *, cwd, env, timeout=900):
         self.calls.append((argv, env))
         if "init" in argv:
             (cwd / ".git").mkdir()
             (cwd / ".git" / "config").write_text("[core]\n\trepositoryformatversion = 0\n\tbare = false\n")
+        if "checkout" in argv:
+            (cwd / "uv.lock").write_bytes(self.lock)
         if "rev-parse" in argv:
             return life.REVISION
         if argv[0] == "uv":
@@ -44,7 +67,7 @@ class ArtemisLifecycleTests(unittest.TestCase):
         self.calls = []
         with patch.object(life.shutil, "which", return_value="/fixture/tool"), \
                 patch.object(life, "_command", side_effect=self.fake_command):
-            return life.install(self.root)
+            return life.install(self.root, pillow_wheel=self.wheel)
 
     def config_args(self, **overrides):
         values = dict(config=None, adb_host="127.0.0.1", adb_port=5037,
@@ -91,11 +114,134 @@ class ArtemisLifecycleTests(unittest.TestCase):
         self.assertEqual(env["ARTEMIS_HIERARCHY_BACKEND"], "helper")
         self.assertEqual(env["UV_PYTHON_INSTALL_DIR"], str(self.root / "python"))
 
+    def test_overlay_is_offline_after_frozen_sync_and_preserves_upstream_lock(self):
+        self.install()
+        commands = [call[0] for call in self.calls]
+        sync = next(i for i, argv in enumerate(commands) if argv[:2] == ["uv", "sync"])
+        overlay = next(i for i, argv in enumerate(commands) if argv[:3] == ["uv", "pip", "install"])
+        self.assertGreater(overlay, sync)
+        argv = commands[overlay]
+        for flag in ("--offline", "--no-index", "--no-deps", "--require-hashes", "--only-binary"):
+            self.assertIn(flag, argv)
+        self.assertEqual(argv[argv.index("--only-binary") + 1], ":all:")
+        snapshot = Path(argv[argv.index("--find-links") + 1])
+        self.assertFalse(snapshot.exists())
+        managed = self.root / ".state" / "artemis"
+        self.assertEqual((managed / "runtime" / "uv.lock").read_bytes(), self.lock)
+        receipt = json.loads((managed / "installation.json").read_text())
+        self.assertEqual(receipt["pillow_overlay"], life._overlay_identity(self.manifest["wheels"][0]))
+
+    def test_missing_unknown_changed_and_linked_wheels_do_not_mutate_installation(self):
+        with patch.object(life, "_command") as command:
+            for path in (None, Path("relative.whl"), self.wheel.with_name("unknown.whl")):
+                with self.subTest(path=path), self.assertRaises(life.LifecycleError):
+                    life.install(self.root, pillow_wheel=path)
+            original = self.wheel.read_bytes()
+            for content in (original + b"x", b"x" * len(original)):
+                self.wheel.write_bytes(content)
+                with self.assertRaises(life.LifecycleError):
+                    life.install(self.root, pillow_wheel=self.wheel)
+            self.wheel.write_bytes(original)
+            target = self.wheel.with_name("target")
+            self.wheel.rename(target)
+            self.wheel.symlink_to(target)
+            with self.assertRaises(OSError):
+                life.install(self.root, pillow_wheel=self.wheel)
+            self.wheel.unlink()
+            os.link(target, self.wheel)
+            with self.assertRaises(life.LifecycleError):
+                life.install(self.root, pillow_wheel=self.wheel)
+            command.assert_not_called()
+        self.assertFalse((self.root / ".state").exists())
+
+    def test_wheel_snapshot_is_immutable_after_preflight(self):
+        self.calls = []
+        expected = self.wheel.read_bytes()
+        def command(argv, **kwargs):
+            self.wheel.write_bytes(b"changed after preflight")
+            if argv[:3] == ["uv", "pip", "install"]:
+                directory = Path(argv[argv.index("--find-links") + 1])
+                self.assertEqual((directory / self.wheel.name).read_bytes(), expected)
+            return self.fake_command(argv, **kwargs)
+        with patch.object(life.shutil, "which", return_value="/fixture/tool"), \
+                patch.object(life, "_command", side_effect=command):
+            self.assertTrue(life.install(self.root, pillow_wheel=self.wheel)["installed"])
+
+    def test_incompatible_or_unknown_host_preserves_existing_installation(self):
+        self.install()
+        receipt = self.root / ".state" / "artemis" / "installation.json"
+        original = receipt.read_bytes()
+        base = {"system": "Darwin", "architecture": "arm64", "runtime": "macos", "version": "14.0"}
+        for change in ({"system": "Linux"}, {"architecture": "x86_64"},
+                       {"runtime": "glibc"}, {"version": "10.15"}, {"version": ""}):
+            with self.subTest(change=change), \
+                    patch.object(life, "_host_platform", return_value={**base, **change}), \
+                    patch.object(life, "_command") as command:
+                with self.assertRaisesRegex(life.LifecycleError, "incompatible"):
+                    life.install(self.root, pillow_wheel=self.wheel)
+                command.assert_not_called()
+                self.assertEqual(receipt.read_bytes(), original)
+        self.assertTrue(life.status(self.root)["installed"])
+
+    def test_linux_wheels_require_matching_architecture_libc_and_minimum_version(self):
+        manifest = json.loads((life.OVERLAY_DIR / "manifest.json").read_text())
+        for wheel in manifest["wheels"]:
+            target = wheel["platform"]
+            host = {key: target[key] for key in ("system", "architecture", "runtime")}
+            host["version"] = target["minimum_version"]
+            with self.subTest(wheel=wheel["filename"]), patch.object(life, "_host_platform", return_value=host):
+                self.assertTrue(life._compatible_wheel(wheel))
+                host["version"] = "0.0"
+                self.assertFalse(life._compatible_wheel(wheel))
+
+    def test_changed_upstream_lock_or_failed_overlay_never_claims_installation(self):
+        for failure in ("lock", "overlay"):
+            self.calls = []
+            def command(argv, **kwargs):
+                result = self.fake_command(argv, **kwargs)
+                if failure == "lock" and "checkout" in argv:
+                    (kwargs["cwd"] / "uv.lock").write_text("unexpected upstream")
+                if failure == "overlay" and argv[:3] == ["uv", "pip", "install"]:
+                    raise life.LifecycleError("overlay failed")
+                return result
+            with self.subTest(failure=failure), \
+                    patch.object(life.shutil, "which", return_value="/fixture/tool"), \
+                    patch.object(life, "_command", side_effect=command):
+                with self.assertRaises(life.LifecycleError):
+                    life.install(self.root, pillow_wheel=self.wheel)
+            self.assertFalse(life.status(self.root)["installed"])
+        self.assertEqual(list((self.root / ".state" / "artemis" / "cache").iterdir()), [])
+
+    def test_legacy_receipt_refuses_status_and_launch_but_can_be_upgraded(self):
+        self.install()
+        path = self.root / ".state" / "artemis" / "installation.json"
+        receipt = json.loads(path.read_text())
+        receipt.pop("pillow_overlay")
+        receipt["dependencies"]["pillow"] = "12.3.0"
+        life._atomic_json(path, receipt)
+        self.assertFalse(life.status(self.root)["installed"])
+        self.assertTrue(life.status(self.root)["requires_update"])
+        with patch.object(life.os, "execve") as execute, patch.object(life, "_command") as command:
+            with self.assertRaisesRegex(life.LifecycleError, "pillow-wheel"):
+                life.launch(["check"], self.root)
+            execute.assert_not_called()
+            command.assert_not_called()
+        self.assertTrue(self.install()["installed"])
+
+    def test_launch_rechecks_actual_runtime_even_when_receipt_is_current(self):
+        self.install()
+        old = dict(life.DEPENDENCIES, pillow="12.3.0")
+        with patch.object(life.os, "execve") as execute, \
+                patch.object(life, "_command", return_value=json.dumps(old)):
+            with self.assertRaisesRegex(life.LifecycleError, "dependencies"):
+                life.launch(["check"], self.root)
+            execute.assert_not_called()
+
     def test_failed_install_retains_owned_receipt_and_can_retry(self):
         with patch.object(life.shutil, "which", return_value="/fixture/tool"), \
                 patch.object(life, "_command", side_effect=life.LifecycleError("fixture failure")):
             with self.assertRaises(life.LifecycleError):
-                life.install(self.root)
+                life.install(self.root, pillow_wheel=self.wheel)
         receipt = self.root / ".state" / "artemis" / "installation.json"
         self.assertEqual(json.loads(receipt.read_text())["state"], "failed")
         self.assertFalse(life.status(self.root)["installed"])
@@ -109,7 +255,7 @@ class ArtemisLifecycleTests(unittest.TestCase):
         with patch.object(life.shutil, "which", return_value="/fixture/tool"), \
                 patch.object(life, "_command", side_effect=mismatch):
             with self.assertRaisesRegex(life.LifecycleError, "dependencies"):
-                life.install(self.root)
+                life.install(self.root, pillow_wheel=self.wheel)
         self.assertFalse(life.status(self.root)["installed"])
 
     def test_uninstall_preserves_configuration_credentials_and_internal_symlink_target(self):
@@ -139,7 +285,7 @@ class ArtemisLifecycleTests(unittest.TestCase):
     def test_symlinked_state_receipt_and_managed_children_are_rejected(self):
         (self.root / ".state").symlink_to(self.root)
         with self.assertRaises(life.LifecycleError):
-            life.install(self.root)
+            life.install(self.root, pillow_wheel=self.wheel)
         (self.root / ".state").unlink()
         self.install()
         managed = self.root / ".state" / "artemis"
@@ -161,7 +307,7 @@ class ArtemisLifecycleTests(unittest.TestCase):
         managed = life._state(self.root)
         with life._lease(managed, shared=True):
             with self.assertRaisesRegex(life.LifecycleError, "in use"):
-                life.install(self.root)
+                life.install(self.root, pillow_wheel=self.wheel)
             with self.assertRaisesRegex(life.LifecycleError, "in use"):
                 life.uninstall(self.root)
         self.assertTrue(life.uninstall(self.root)["uninstalled"])
@@ -174,7 +320,7 @@ class ArtemisLifecycleTests(unittest.TestCase):
         with patch.object(life.shutil, "which", return_value="/fixture/tool"), \
                 patch.object(life, "_command") as command:
             with self.assertRaisesRegex(life.LifecycleError, "unrecognized"):
-                life.install(self.root)
+                life.install(self.root, pillow_wheel=self.wheel)
             command.assert_not_called()
         self.assertIn("/outside", config.read_text())
 
@@ -248,7 +394,8 @@ class ArtemisLifecycleTests(unittest.TestCase):
             with self.assertRaises(life.LifecycleError):
                 with life._lease(managed):
                     pass
-        with patch.object(life.os, "execve", side_effect=execve):
+        with patch.object(life.os, "execve", side_effect=execve), \
+                patch.object(life, "_command", side_effect=self.fake_command):
             life.launch(["--config", "/fixture/private.json", "--observe", "mcp"], self.root)
         self.assertEqual(captured["argv"][1:3], ["-I", str(self.root / "mobile" / "artemis_mcp.py")])
         self.assertEqual(captured["argv"][-4:], ["--config", "/fixture/private.json", "--observe", "mcp"])
@@ -285,7 +432,7 @@ class ArtemisLifecycleTests(unittest.TestCase):
                     patch.object(life.subprocess, "Popen") as launch:
                 delattr(life.os, name)
                 for action in (
-                        lambda: life.install(self.root),
+                        lambda: life.install(self.root, pillow_wheel=self.wheel),
                         lambda: life._command(["fixture"], cwd=self.root, env={}, timeout=1)):
                     with self.assertRaisesRegex(life.LifecycleError, r"Python 3\.13\+ on macOS"):
                         action()
@@ -381,7 +528,7 @@ class ArtemisLifecycleTests(unittest.TestCase):
                     f"sys.path.insert(0,{str(Path(life.__file__).parent)!r}); import lifecycle as l; "
                     "signal.signal(signal.SIGINT,signal.SIG_IGN); "
                     "before={s:signal.getsignal(s) for s in (signal.SIGINT,signal.SIGTERM)}; "
-                    f"l.install=lambda root:l._command([sys.executable,'-c',{child_code!r}],cwd=root,env=l._environment()); "
+                    f"l.install=lambda root,**kwargs:l._command([sys.executable,'-c',{child_code!r}],cwd=root,env=l._environment()); "
                     f"result=l.main(['install'],root=pathlib.Path({str(self.root)!r})); "
                     "assert all(signal.getsignal(s)==h for s,h in before.items()); sys.exit(result)")
                 parent = subprocess.Popen([sys.executable, "-c", parent_code],

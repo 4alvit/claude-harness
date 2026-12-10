@@ -1,13 +1,16 @@
 """Controller policy and conserved-attempt tests; no provider or project runs."""
-from contextlib import redirect_stdout
 import io
 import json
 import os
-from pathlib import Path
-import tempfile
 import signal
+import subprocess
+import sys
+import tempfile
 import textwrap
+import time
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
 from unittest import mock
 
 import harness_retry as retry
@@ -63,13 +66,19 @@ class RetryTests(unittest.TestCase):
         # no worker report, preserving its actual invalid-receipt schema.
         import run_reports
         with tempfile.TemporaryDirectory() as temporary:
-            run = Path(temporary)
-            (run / "artifacts").mkdir()
-            (run / "artifacts/.evidence").write_text("not an evidence directory")
+            run = Path(temporary).resolve()
+            artifacts = run / "artifacts"
+            artifacts.mkdir()
+            # Establish that the canonical run is readable before corrupting
+            # receipt storage; .evidence is the separate source snapshot store.
+            self.assertEqual(run_reports.verify_evidence_report(run, None, required=True)["status"],
+                             "unavailable")
+            (artifacts / run_reports.evidence_receipts.RECEIPT_DIRECTORY).write_text("not a receipt directory")
             verification = run_reports.verify_evidence_report(run, None, required=True)
             self.assertEqual(verification["status"], "invalid")
-            self.assertFalse(retry.eligible({**result, "evidence_verification": verification},
-                                           {"status": "timeout"}, activity)[0])
+            self.assertEqual(retry.eligible({**result, "evidence_verification": verification},
+                                           {"status": "timeout"}, activity),
+                             (False, "invalid_report_or_evidence"))
 
     def test_source_pin_detects_content_changes_and_rejects_symlinks(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -485,8 +494,9 @@ class RetryTests(unittest.TestCase):
             def stop(*_): raise KeyboardInterrupt()
             if MODE == 'cancel':
                 signal.signal(signal.SIGTERM, stop)
-                (root / 'cancel-ready').write_text('ready')
             try:
+                if MODE == 'cancel':
+                    (root / 'cancel-ready').write_text('ready')
                 if wall: time.sleep(limit)
             except KeyboardInterrupt:
                 cancelled = True
@@ -518,11 +528,11 @@ class RetryTests(unittest.TestCase):
                 "--first-output-timeout", "10", "--idle-output-timeout", "10",
                 "--timeout", "30", "--attempt-timeout", "0.12", "--max-retries", "3",
                 "--max-turns", "20", "--retry-id", "fixture", *extra]
+        if mode == "cancel":
+            return self.exercise_active_child_cancellation(root, args)
         sleeps = []
-        cancel_sent = False
         real_sleep = retry.time.sleep
         def backoff(delay):
-            nonlocal cancel_sent
             state = retry.read(root / ".state/retries/fixture/controller.json")
             if state["state"] != "backoff":
                 if mode == "delayed_stream" and state["state"] == "closing":
@@ -532,9 +542,6 @@ class RetryTests(unittest.TestCase):
                     activity = liveness_store.RequestActivity(run_id, binding["nonce"], "fixture-request", root,
                                                               snapshot["requests"][0]["admitted_monotonic"])
                     activity.write({"stage": "closed", "terminal": True, "local_stream_closed": True})
-                if mode == "cancel" and not cancel_sent and (root / "cancel-ready").exists():
-                    cancel_sent = True
-                    os.kill(os.getpid(), signal.SIGTERM)
                 return real_sleep(delay)
             sleeps.append((delay, state))
             if cooldown:
@@ -548,6 +555,64 @@ class RetryTests(unittest.TestCase):
         state = retry.read(root / ".state/retries/fixture/controller.json")
         commands = [retry.read(path)["argv"] for path in sorted((root / ".state/retries/fixture").glob("*-command.json"))]
         return code, state, commands, sleeps
+
+    def exercise_active_child_cancellation(self, root, args):
+        """Signal an isolated controller only after it owns a ready child."""
+        controller_script = textwrap.dedent('''\
+            import json, pathlib, sys
+            sys.path.insert(0, LIBRARY)
+            import harness_retry as retry
+            selection = json.loads(SELECTION)
+            retry.runtime_snapshot = lambda *args, **kwargs: {"fixture": "hash"}
+            retry.model_policy.select_model = lambda *args, **kwargs: selection
+            retry.model_policy.temporary.verify_binding = lambda *args, **kwargs: {
+                "context_length": 1000, "max_completion_tokens": 100}
+            code = retry.main(json.loads(sys.argv[1]), root=pathlib.Path(sys.argv[2]))
+            sys.exit(code)
+            ''').replace("LIBRARY", repr(str(Path(retry.__file__).parent))).replace(
+                "SELECTION", repr(json.dumps(self.selection())))
+        controller_path = root / "controller-fixture.py"
+        controller_path.write_text(controller_script)
+        process = subprocess.Popen([sys.executable, str(controller_path), json.dumps(args), str(root)],
+                                   cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        sent = False
+        deadline = time.monotonic() + 12
+        try:
+            while time.monotonic() < deadline and process.poll() is None:
+                if (root / "cancel-ready").exists():
+                    try:
+                        state = retry.read(root / ".state/retries/fixture/controller.json")
+                    except (OSError, ValueError):
+                        state = {}
+                    attempts = state.get("attempts", [])
+                    if (state.get("state") == "running" and attempts
+                            and attempts[-1].get("state") == "started"
+                            and isinstance(attempts[-1].get("launcher_pid"), int)):
+                        os.kill(process.pid, signal.SIGTERM)
+                        sent = True
+                        break
+                time.sleep(0.01)
+            output, _ = process.communicate(timeout=20)
+            if not sent:
+                raise AssertionError("controller never published a started child after readiness: " + output[-2000:])
+        finally:
+            if process.poll() is None:
+                try:
+                    state = retry.read(root / ".state/retries/fixture/controller.json")
+                    pid = state.get("attempts", [{}])[-1].get("launcher_pid")
+                    if isinstance(pid, int) and pid > 0 and os.getpgid(pid) == pid:
+                        os.killpg(pid, signal.SIGTERM)
+                except (OSError, ValueError, IndexError, AttributeError):
+                    pass
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+        state = retry.read(root / ".state/retries/fixture/controller.json")
+        commands = [retry.read(path)["argv"] for path in sorted((root / ".state/retries/fixture").glob("*-command.json"))]
+        return process.returncode, state, commands, []
 
     def test_four_real_child_attempts_preserve_deadline_budget_and_route(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -604,7 +669,7 @@ class RetryTests(unittest.TestCase):
     def test_active_child_signal_cancellation_has_verified_closure(self):
         with tempfile.TemporaryDirectory() as temporary:
             code, state, commands, _ = self.exercise_real_children(Path(temporary).resolve(), mode="cancel",
-                                                                  extra=("--attempt-timeout", "3"))
+                                                                  extra=("--attempt-timeout", "10"))
         self.assertEqual(code, 130)
         self.assertEqual(len(commands), 1)
         self.assertEqual(state["state"], "cancelled")

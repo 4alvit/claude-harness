@@ -3,8 +3,8 @@
 The private source repository is [4alvit/claude-harness](https://github.com/4alvit/claude-harness).
 Repository provisioning belongs to the independent
 [`claude-harness-repository` Terraform stack](https://github.com/4alvit/terraform-github-4alvit/tree/codex/add-claude-harness-repository/stacks/claude-harness-repository).
-It owns only this repository, vulnerability alerts, and Dependabot security
-updates. State is held in the HCP workspace
+It owns only this repository, vulnerability alerts, and the disabled Dependabot
+security-update setting. Renovate owns dependency update PRs. State is held in the HCP workspace
 [`victron-venus/github-claude-harness-repository`](https://app.terraform.io/app/victron-venus/workspaces/github-claude-harness-repository).
 The GitHub owner is `4alvit`; the HCP organization name does not change that owner.
 No existing Terraform resources or state were migrated.
@@ -55,8 +55,8 @@ For the existing reviewed installation:
 bash scripts/test.sh -v
 ```
 
-Set `FCC_PYTHON` to the reviewed FCC interpreter. FCC 6.16.0 requires Python
-exactly 3.14.7. `requirements-test.txt` pins its upstream commit and archive
+Set `FCC_PYTHON` to the reviewed FCC interpreter. FCC 6.19.72 requires Python
+exactly 3.14.10. `requirements-test.txt` pins its upstream commit and archive
 SHA-256; converter fingerprints and launcher contract checks remain active. The build-only
 version assignment supplies metadata absent from GitHub archives, without
 relaxing source verification. The requirements also pin the artifact test
@@ -64,9 +64,9 @@ libraries. Transitive dependencies are resolved during installation, so this is
 not a complete environment lock. Install only in an isolated environment:
 
 ```bash
-uv python install 3.14.7
-uv venv --python 3.14.7 .venv
-SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0 \
+uv python install 3.14.10
+uv venv --python 3.14.10 .venv
+SETUPTOOLS_SCM_PRETEND_VERSION=6.19.72 \
   uv pip install --python .venv/bin/python -r requirements-test.txt
 FCC_PYTHON="$PWD/.venv/bin/python" \
   HARNESS_ARTIFACT_PYTHON="$PWD/.venv/bin/python" bash scripts/test.sh -v

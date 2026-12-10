@@ -26,7 +26,7 @@ node headless/headless-mcp.mjs --check
 bin/setup
 ```
 
-`headless/package-lock.json` pins Playwright **1.62.1** and its package integrity.
+`headless/package-lock.json` pins Playwright **1.65.0** and its package integrity.
 The matching Chromium headless shell is installed under the ignored `.vendor`
 directory. On Linux, provision Playwright's documented OS libraries separately;
 see [browser installation](https://playwright.dev/docs/browsers). `bin/setup`
@@ -38,7 +38,7 @@ coordinator. A desktop client does not necessarily inherit the terminal's
 exports; configure its MCP server environment explicitly and reconnect it.
 
 - `PLAYWRIGHT_BROWSERS_PATH`: the absolute directory used during browser install.
-- `HEADLESS_PLAYWRIGHT_ROOT`: optional absolute path to an existing **1.62.1**
+- `HEADLESS_PLAYWRIGHT_ROOT`: optional absolute path to an existing **1.65.0**
   `playwright` package; default is this checkout's `headless/node_modules/playwright`.
 - `HEADLESS_PYTHON`: optional Python executable for the private scoped-file helper;
   default is `python3` from the host's `PATH`.
@@ -49,7 +49,10 @@ The launcher supplies the absolute workdir, private artifact directory and run
 identity. Standalone adapter diagnostics do not need those task values.
 `--check` actually starts and closes a fresh browser behind a deny-all proxy; it
 performs no external site request. Discovery alone is not a browser readiness
-check.
+check. The offline CI job runs this check after installing the pinned shell and,
+when the self-hosted worker image does not carry the reviewed OS packages,
+installs them with Playwright's `install-deps chromium` and checks again before
+running the fixtures.
 
 ## Scope and ownership
 
@@ -194,6 +197,36 @@ popup blocking, owned cleanup, and MCP cancellation while navigation is pending.
 Without the opt-in flag, real browser cases are reported as skipped; passing the
 offline tests does not establish installed-browser readiness.
 
+The Python wrapper in `tests/test_headless.py` runs both the adapter and fixture
+lifecycle suites once, with the existing 120-second deadline. It streams merged
+stdout/stderr in 16 KiB chunks into a private temporary `output.log`, capped at
+8 MiB. Exceeding that cap fails the test; it never silently accepts truncated
+output. Timeout, output overflow, abnormal leader exit and cancellation by
+SIGTERM or Ctrl-C trigger cleanup of the owned process group, with a separate five-second bound for reaping the
+direct child. Exit observation uses `waitid` with `WNOWAIT`, preserving the
+leader until abnormal group cleanup even if descendants have closed their
+output pipes. If ownership cannot be confirmed, no group signal is sent and
+the check fails. Cleanup errors remain visible alongside the original failure.
+Cancellation received during process creation or cleanup is deferred until the
+owned process handle is available and group cleanup finishes. The first signal
+is preserved, even if another stop signal arrives. The wrapper prints the
+retained log location and restores both temporary SIGTERM and SIGINT handlers;
+these controls belong to the Python test wrapper, not the production adapter.
+An inherited output pipe does not extend the original deadline. This wrapper
+requires the project's POSIX process controls: use Python 3.13+ on macOS or
+3.11+ on Linux, as described in [development requirements](DEVELOPMENT.md#tests-and-acceptance).
+
+Failures print the raw log path and at most 16 KiB of UTF-8-safe diagnostic
+tail. An overflow log contains the bounded prefix, explicitly identified in the
+error. Successful logs are removed. Failure logs remain under the system
+temporary directory for inspection until the operator or runner removes them;
+this is a per-run cap, not a global retention quota or automatic artifact upload.
+Run `python3 -m unittest discover -s tests -p 'test_headless*.py' -v` to check the
+wrapper and its timeout, output-limit and process-cleanup fixtures. Direct Node
+commands above do not use the Python capture wrapper. This bounds parent-side
+output retention, not total Node/Chromium or Pod memory; actual CI memory still
+requires measurement.
+
 - `MISSING_RUNTIME` / `UNREVIEWED_RUNTIME`: install the pinned package, or correct
   `HEADLESS_PLAYWRIGHT_ROOT`. An arbitrary newer version is deliberately refused.
 - `MISSING_BROWSER` from `--check`: use the same `PLAYWRIGHT_BROWSERS_PATH` for
@@ -211,6 +244,9 @@ offline tests does not establish installed-browser readiness.
   limit. The helper rejects symlinks, directories and special files, and pins
   every path component with directory descriptors. Screenshots are exclusively
   created below the pinned artifact root.
+- `BROWSER_START_FAILED`: the pinned shell did not start, before any navigation,
+  so no page action occurred. Run `headless-mcp.mjs --check` and fix the runtime
+  installation above; do not retry the call as though it had dispatched.
 - `BROWSER_OPERATION_FAILED` / `OPERATION_TIMEOUT`: inspect readback or preserved
   evidence first. A submitted action may already have changed app state. Timeout
   closes the session; a fresh session does not undo earlier changes.

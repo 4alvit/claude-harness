@@ -1,0 +1,66 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "local>victron-venus/venus-os-ci-toolkit:renovate-fleet"
+  ],
+  "enabledManagers": [
+    "github-actions",
+    "custom.regex",
+    "custom.jsonata",
+    "npm",
+    "pip_requirements"
+  ],
+  "pip_requirements": {
+    "managerFilePatterns": [
+      "/(^|/)requirements[^/]*\\.(txt|pip)$/"
+    ]
+  },
+  "ignorePaths": [
+    "**/vendor/**",
+    "**/node_modules/**",
+    "**/fixtures/**",
+    "tools/browser-compatibility/**"
+  ],
+  "packageRules": [
+    {
+      "description": "Historical browser generations advance only together with the reviewed compatibility inventory.",
+      "matchFileNames": [
+        "tools/browser-compatibility/**"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Update the terminal and fit addon together: addon-fit 0.10 requires xterm 5, while xterm 6 needs the corresponding addon release.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchFileNames": [
+        "workbench/ui/package.json"
+      ],
+      "matchPackageNames": [
+        "@xterm/xterm",
+        "@xterm/addon-fit"
+      ],
+      "groupName": "xterm terminal dependencies",
+      "groupSlug": "xterm-terminal-dependencies",
+      "separateMajorMinor": false
+    },
+    {
+      "description": "Keep REA below6.9 pending reviewed bundled dependency and MCP capability migration; see https://github.com/4alvit/claude-harness/issues/108.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchFileNames": [
+        "reverse/package.json"
+      ],
+      "matchPackageNames": [
+        "rea-agents"
+      ],
+      "allowedVersions": "<6.9.0"
+    }
+  ],
+  "vulnerabilityAlerts": {
+    "groupName": "{{#if (and (equals manager \"npm\") (equals packageFile \"workbench/ui/package.json\") (or (equals depName \"@xterm/xterm\") (equals depName \"@xterm/addon-fit\")))}}xterm terminal dependencies{{else}}{{#if (or (equals manager \"github-actions\") (equals manager \"custom.regex\") (equals manager \"custom.jsonata\"))}}GitHub Actions and reusable workflows{{else}}Security update: {{{depName}}}{{/if}}{{/if}}",
+    "groupSlug": "{{#if (and (equals manager \"npm\") (equals packageFile \"workbench/ui/package.json\") (or (equals depName \"@xterm/xterm\") (equals depName \"@xterm/addon-fit\")))}}xterm-terminal-dependencies{{else}}{{#if (or (equals manager \"github-actions\") (equals manager \"custom.regex\") (equals manager \"custom.jsonata\"))}}ci-workflows{{else}}{{{datasource}}}-{{{depNameSanitized}}}-vulnerability{{/if}}{{/if}}"
+  }
+}

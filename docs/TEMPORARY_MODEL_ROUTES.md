@@ -8,11 +8,15 @@ offer ends. Preserve failures and restore the normal selection explicitly.
 ![Temporary priority for new jobs, return to baseline after expiry, and rejection of expired pinned requests](assets/temporary-model-routes.svg)
 
 `bin/temporary-model` records a finite routing lease for the reviewed Ollama
-offer or an explicitly selected free OpenRouter model. An active lease can
+offer, ZenMux DeepSeek promotion or an explicitly selected free OpenRouter model. An active lease can
 take priority when a new FCC task omits its model in a selected profile.
 Expiry or disable removes that preference; a run already pinned to the lease
 cannot silently switch providers. No persistent FCC default or credential is
 written by this command.
+
+For the six-day ZenMux DeepSeek V4.1 Flash promotion, exact-free failover rules,
+the selected UTC cutoff and separate local/K3s secret boundaries, see the
+[ZenMux promotion guide](ZENMUX_PROMOTION.md).
 
 The ordinary [FCC policy](MODELS.md) still checks catalog eligibility.
 Registering a lease is separate from account setup, compatibility testing and
@@ -245,17 +249,28 @@ October 31. `--until` requires an ISO-8601 UTC timestamp ending in `Z`, not
 “month end” or a local date. The lease must last no more than 31 days and have
 more than the 60-second cutoff margin remaining.
 
+For the fixed ZenMux model, follow the full `enable-zenmux` command in the
+[promotion guide](ZENMUX_PROMOTION.md#enable-inspect-and-disable), including
+the configured per-key Credit Limit and its confirmation flag. It accepts no
+model override, allows at most six days, keeps the ZenMux key out of the lease,
+and can use only the bounded exact-free OpenRouter fallback.
+
 Repeat `--profile` for each explicitly approved profile. Priority is an integer
 from 1 to 1,000, default 100. Among active leases for a profile, the highest
 priority wins; ties use creation time and then lease ID. This preference
 affects omitted/default FCC model selection. An explicitly chosen normal
 alias remains explicit; native and `local` do not inherit promotional routing.
 
-This is not global priority over every agent. New direct harness tasks and
-MCP job submissions that omit `model` can use the preference. Existing jobs
-retain their original route. Code workflows already normalize their
-implementation/review models, including the usual FCC `north`/`nemotron`
-defaults; those explicit selections are not silently replaced.
+New direct FCC tasks and MCP job submissions that omit `model` can use the
+preference. New FCC code workflows also resolve each omitted `implement_model`
+or `review_model` from the active `workspace` preference. If both are omitted,
+the same temporary route can be selected for both roles. Without a workspace
+preference, the defaults remain `north` for implementation and `nemotron` for
+review. Explicit model fields keep their selected route; existing jobs and
+saved workflow specifications retain their original models.
+
+The separate [PR-repair service](PR_REPAIR.md) uses its configured `policy.model`
+and `policy.review_model` routes. It does not inherit this profile preference.
 
 Registration returns a 32-character `lease_id`, a selector
 `temporary:LEASE_ID` and the corresponding `custom_LEASE_ID/MODEL_ID` FCC
@@ -425,7 +440,9 @@ only the intended model field, for example:
 ```
 
 This is a fragment, not a complete workflow file. It keeps the independent
-review on the specified normal route. Refer to [code workflows](CODE_WORKFLOWS.md)
+review on the specified normal route; omitting `review_model` would allow the
+active workspace preference to select that role too. Refer to
+[code workflows](CODE_WORKFLOWS.md)
 for the required task, checks, roots and budgets. If the lease ends during
 execution, the affected requests fail rather than moving the implementation
 to the review model or another provider.
@@ -550,6 +567,55 @@ Check the account's actual quota and charges separately. A zero-cost pilot
 result does not guarantee unlimited requests, exemption from rate limits or
 free use after the deadline. Record the source and time of every pricing
 conclusion, and keep historical documentation clearly dated.
+
+## Post-header stream diagnostics
+
+An HTTP `200` confirms response headers, not a complete provider answer. A
+truncated or empty streaming body can make the FCC parser request recovery; the
+temporary-route single-dispatch guard then blocks a second upstream attempt in
+the same request scope. Keep that guard in place: it prevents an ambiguous
+response from silently consuming another route or quota.
+
+Retained temporary-route health events include scalar
+`temporary_primary_stream_bytes_yielded` and
+`temporary_fallback_stream_bytes_yielded` counts, plus matching
+`*_stream_end` states: `not_started`, `reading`, `eof`, `cancelled`, `error`,
+`consumer_closed_early` or `buffered_unobserved`. These counts measure bytes yielded by
+the temporary stream wrapper to its consumer. They are not token counts,
+provider billing, proof of tool use or task completion. `0` with `eof` means
+the wrapper reached EOF without yielding body bytes; `0` with
+`buffered_unobserved` means the transport returned an already-buffered response
+whose body length was not observed by the wrapper. `cancelled`, `error` and
+`consumer_closed_early` distinguish cancellation, read failure and a consumer stop
+before EOF. The latter can be an intentional stop after a terminal model event;
+interpret it with the FCC result and worker receipt, not by itself.
+
+The health journal stores no response body, prompt, tool arguments, headers or
+exception text for these fields. For a primary non-2xx response, the separate
+bounded error diagnostic records only a closed set of provider `code`, `type`
+and `param` values; unknown values and arbitrary messages remain unavailable.
+Use the route's retained observation IDs and terminal statuses to correlate
+these facts. Do not infer a cause from response headers alone, and do not retry
+a failed run until its retained evidence has been reviewed.
+
+## Offline runner-to-report regression
+
+The test at tests/test_fcc_harness_worker_e2e.py runs a disposable copy of the
+real bin/harness, an FCC inference app, a fake worker and the real reporting
+MCP. The synthetic provider returns a ZenMux 403 followed by an OpenRouter
+:free 200; the test checks the lease/model mapping through the worker and
+confirms the report tool records the terminal result. All provider fixtures
+are loopback-only and use synthetic credentials. The Python audit guard in
+the child processes denies audited non-loopback socket and DNS operations; it
+is test instrumentation, not an operating-system network sandbox.
+
+Run this test inside the FCC Python environment used by the checkout:
+
+    PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=tests/offline_network:tests:lib <fcc-python> -m unittest test_fcc_harness_worker_e2e
+
+This proves the local runner/FCC/reporting control flow and selector mapping.
+It does not test model quality, a real provider, actual free billing, or a
+completed task from the ZenMux/OpenRouter accounts.
 
 ## Validation on 20 October 2026
 
@@ -691,6 +757,24 @@ history. Split the next task into smaller source ranges and preserve the
 failed run rather than deleting prior thinking or raising the lease limits.
 If a proposal was recorded before a later failure, it can be reviewed as a
 proposal, but it does not turn that run into successful execution.
+
+**The temporary route reports HTTP 400 with only a generic error.** The guarded
+transport keeps the client-facing failure non-retryable. Inspect the retained
+route health event: `temporary_http_status` is the original primary-provider
+status. `temporary_error_body_status` records whether its bounded error body
+was parsed, unavailable or rejected. When supplied in the provider's nested
+`error` object, known `code`, `type` and `param` values are retained as
+`temporary_error_code`, `temporary_error_type` and `temporary_error_param`.
+Unknown values, free-form messages and other response fields are discarded;
+compressed bodies are not decoded. Reading is limited to 16 KiB and 250 ms,
+or the remaining lease time if shorter. These fields describe the primary
+attempt only, not any policy-authorized fallback. Run
+`bin/models health --run-id RUN_ID` to see the original primary status and those
+sanitized fields. ZenMux reports HTTP 403 key denial as
+`code: "403", type: "access_denied"`; this is its API-key error class, not a
+billing diagnosis. A correlated ZenMux `X-ZenMux-RequestId` is shown only when
+it matches the bounded hexadecimal format. Missing fields do not identify a
+cause; do not infer an unsupported tool or parameter from HTTP 400 alone.
 
 **The offer expired while a job was running.** Preserve that job and its
 effects. Stop new promotional calls, inspect its state and choose the next

@@ -23,20 +23,63 @@ The host validates the repository and numeric identifier and constructs the
 link; it never republishes an arbitrary URL from model prose. Notices omit old
 failure counters and routine successful/pending CI changes. Changed GitHub
 findings, observation failures and requested social updates remain visible.
-Repeated identical review-execution incidents stay quiet until their reason
-changes or a successful review clears the incident baseline. See the complete
+New review-execution notices explain the host-observed failure, attempts used,
+whether retries are paused or finished, and the next recovery step. Intermediate
+model attempts and successful factory reviews stay quiet. Repeated identical
+incidents for one schedule remain suppressed until their reason changes or a
+successful review clears that schedule's incident baseline. See the complete
 [notification policy](RECURRING_TASKS.md#quiet-notifications-with-useful-links).
 
 The full model draft stays in the local run record and requires review before
 its advice is acted upon. A successful task status is not a repository-health
-assessment. To inspect an occurrence, use `harness-schedule --state-dir
-/ABSOLUTE/PRIVATE/schedules runs --limit 20` or its local run artifacts.
+assessment. To inspect an exact occurrence, use `harness-schedule --state-dir
+/ABSOLUTE/PRIVATE/schedules inspect OCCURRENCE_ID` or its local run artifacts.
 Independently reviewed advice can be sent separately with the explicit
 reviewed-summary workflow below.
 
 `lib/telegram_delivery.py` uses Python's standard library. The token remains in
 a private file, outside worker inputs and Git. The outbox stores a summary and
 delivery receipts in SQLite. It adds no model startup context or JavaScript.
+
+## Review incident delivery
+
+Version 3 factory-review notices group recognized uncertain worker/connection
+stop failures across repositories for one hour. The grouping key is the host
+reason plus recognized cleanup subtype; an absent subtype remains distinct.
+Eligible reasons are `worker_closure_unverified`,
+`proxy_stream_closure_unverified`, `missing_runner_receipt`,
+`runner_receipt_mismatch`, `launcher_deadline` and `interrupted_attempt`.
+Unknown reasons or subtypes bypass grouping. GitHub inventory findings and
+their social notices are unaffected. A shared notice means matching recorded
+codes, not proof that the repositories have the same underlying problem.
+
+The private scheduler file `review-alerts/journal.sqlite3` reserves each eligible
+occurrence's alert or suppression decision before outbox enqueue. It freezes
+the representative occurrence, `schedule:OCCURRENCE_ID` key and notice text.
+The notice includes its exact local inspection command and a recent-run command
+for finding other affected occurrences. An uncompleted handoff continues to
+reserve that group; after enqueue, the one-hour window starts once. Replaying
+the handoff reuses the saved bytes and does not extend the window. A later
+eligible occurrence may notify after the window expires, subject to the
+schedule's existing incident suppression.
+
+The journal does not rewrite run results, resume schedules, or retry model work.
+Version 2 historical notices retain their previous format and bytes. Already
+reserved notices retain their decisions across restarts and code changes.
+Outbox enqueue is separate from Telegram acknowledgement: normal uncertain-send
+reconciliation still applies, and clearing the grouping window is not a reason
+to resend an uncertain message.
+
+## PR repair publication notices
+
+The bounded PR repair controller (`bin/github-pr-repair`, see
+[PR_REPAIR.md](PR_REPAIR.md)) uses the same outbox: pass
+`--telegram-config <path>` and, after a fix commit is verified and published,
+the controller enqueues a host-built notice (PR title/link, commit link,
+changed file count, failing check names) under the idempotency key
+`pr-repair:{repository}/{number}:{commit}` and flushes pending rows each tick.
+Delivery failures are logged as `telegram_failed` and never affect repair
+state; omitting the flag disables notices.
 
 ## Set up destinations
 
@@ -301,8 +344,21 @@ separate token/config files through your usual secret backup procedure. Keep
 `outbox.sqlite3`; deleting it discards deduplication and audit history. On restart,
 a retained `sending` record becomes `uncertain` for inspection. Do not erase the
 database or invent a new key to bypass that state.
+For recurring-service delivery, preserve the scheduler's `review-alerts`
+directory and `delivery.cursor` in the same stopped-state backup. Deleting or
+restoring only one part can lose the saved notice or its suppression history.
 
 Common failures:
+
+- **GitHub inventory needs attention:** one source-level notice explains why
+  dependent reviews are deferred and includes an exact local inspection command.
+  The same source and reason are not repeated on every timer tick or for every
+  repository. A changed reason may produce a new notice. A successful refresh
+  clears the incident silently; a later recurrence can notify again. Pending
+  notice bytes and their delivery key survive restart or enqueue interruption.
+  Keep the `source_health` and `source_notices` tables in the existing
+  `review-alerts/journal.sqlite3` with the scheduler/outbox backup. Disabling the
+  review factory intentionally does not generate this warning.
 
 - **Cannot read private input:** check the exact path, ownership, mode `600`, and
   that it is a regular file. Re-create the token outside the repository if needed.
@@ -327,6 +383,10 @@ Recurring GitHub jobs enqueue star, fork and follower changes individually befor
 the overall summary. Each notice has a stable occurrence/event digest, preserving
 those events even when the general summary is shortened. Pending notices survive
 partial enqueue or delivery failures and drain across later service ticks.
+For separate inventory and mutation schedules, use the host-owned
+`notification_scope: "actions_only"` on the mutation task to avoid delivering the
+same observations twice. Action results, blockers, errors and uncertain outcomes
+remain eligible; the inventory task keeps the default `all` scope.
 
 Social changes retained by an earlier attempt are included even when a later
 retry reports no changes. Identical events within that occurrence are sent once;

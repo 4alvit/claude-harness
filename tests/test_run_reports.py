@@ -22,6 +22,40 @@ def sample(outcome="succeeded"):
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_schema_corrections_identify_fixed_fields_without_echoing_values(self):
+        canary = "secret-or-instruction-do-not-echo"
+        cases = [
+            (None, "", "object"),
+            ({}, "", "required_fields"),
+            ({**sample(), canary: canary}, "", "allowed_fields"),
+            ({**sample(), "outcome": canary}, "/outcome", "outcome_enum"),
+            ({**sample(), "summary": {canary: canary}}, "/summary", "string"),
+            ({**sample(), "summary": " "}, "/summary", "bounded_text"),
+            ({**sample(), "next_action": None}, "/next_action", "optional_bounded_text"),
+            ({**sample(), "evidence_claims": [{canary: canary}]}, "/evidence_claims", "source_citation_schema"),
+            ({**sample(), "evidence": []}, "/evidence", "observed_evidence_required"),
+            ({**sample(), "blockers": [canary]}, "/outcome", "unresolved_blockers"),
+            ({**sample("blocked"), "blockers": []}, "/blockers", "concrete_blocker_required"),
+            ({**sample(), "summary": "\ud800"}, "", "utf8_json"),
+            ({**sample(), "evidence": ["x" * 2048] * 64}, "", "serialized_byte_limit"),
+        ]
+        cases += [({**sample(), field: [canary, None]}, "/" + field, "bounded_text_list")
+                  for field in ("evidence", "changes", "blockers")]
+        for value, field, rule in cases:
+            with self.subTest(field=field, rule=rule), self.assertRaises(reports.ReportError) as raised:
+                reports.validate_report(value)
+            error = raised.exception
+            self.assertEqual(error.correction, {
+                "field": field, "rule": rule, "scope": "report_arguments_only",
+                "repeat_task_actions": False, "preserve_observed_facts": True,
+            })
+            self.assertNotIn(canary, str(error) + json.dumps(error.correction))
+            self.assertLess(len(json.dumps(error.correction).encode()), 512)
+
+    def test_integrity_and_unknown_errors_do_not_offer_argument_repair(self):
+        for code in ("REPORT_EXISTS", "CONTEXT_MISMATCH", "INVALID_RECORD", "REPORT_WRITE_FAILED"):
+            self.assertIsNone(reports.ReportError(code, "Inspect retained state").correction)
+
     def test_context_admission_is_distinct_from_provider_and_prose_errors(self):
         event = {"is_error": True, "api_error_status": 400,
                  "result": "API Error: 400 Complete request exceeds the harness context budget; private text must not be copied"}
@@ -68,6 +102,41 @@ class ReportTests(unittest.TestCase):
 
     def read(self):
         return reports.read_report(self.directory, self.run_id, self.nonce)
+
+    def test_unverified_final_output_is_bounded_and_bound_to_run_result(self):
+        source = "é" * 4094 + "🧪" * 4000
+        record = reports.store_unverified_output(self.directory, self.run_id, source)
+        self.assertEqual(record["kind"], "unverified_worker_output")
+        self.assertEqual(record["source"], "claude_result.result")
+        self.assertEqual(record["run_id"], self.run_id)
+        self.assertLessEqual(record["retained_bytes"], reports.MAX_UNVERIFIED_OUTPUT_BYTES)
+        self.assertEqual(record["source_bytes"], len(source.encode("utf-8")))
+        self.assertTrue(record["truncated"])
+        self.assertTrue(record["untrusted"])
+        self.assertFalse(record["independently_accepted"])
+        self.assertEqual(reports.read_unverified_output(self.directory, self.run_id, source), record)
+        with self.assertRaisesRegex(reports.ReportError, "does not match"):
+            reports.read_unverified_output(self.directory, self.run_id, source + " changed")
+        with self.assertRaises(reports.ReportError):
+            reports.store_unverified_output(self.directory, self.run_id, source)
+
+    def test_empty_or_wrong_run_unverified_output_is_not_published(self):
+        self.assertIsNone(reports.store_unverified_output(self.directory, self.run_id, "  \n"))
+        with self.assertRaises(reports.ReportError):
+            reports.store_unverified_output(self.directory, "20261002T010204Z-1234abce", "prose")
+        self.assertFalse((self.directory / reports.UNVERIFIED_OUTPUT_FILE).exists())
+
+    def test_unverified_output_sidecar_never_follows_or_replaces_symlink(self):
+        outside = self.root / "outside-output.json"
+        outside.write_text('{"fixture":"preserved"}')
+        original = outside.read_bytes()
+        sidecar = self.directory / reports.UNVERIFIED_OUTPUT_FILE
+        sidecar.symlink_to(outside)
+        with self.assertRaises(reports.ReportError):
+            reports.read_unverified_output(self.directory, self.run_id, "candidate prose")
+        with self.assertRaises(reports.ReportError):
+            reports.store_unverified_output(self.directory, self.run_id, "candidate prose")
+        self.assertEqual(outside.read_bytes(), original)
 
     def test_single_assignment_private_files_and_independent_acceptance(self):
         self.assertIsNone(self.read())

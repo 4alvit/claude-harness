@@ -11,13 +11,13 @@ import hashlib
 from importlib import import_module
 from pathlib import Path
 
-REVIEWED_FCC_REVISION = "4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b"
-EXPECTED_CONVERSION_SHA256 = "2359440773063f55bb2e935a132e7645e8cc82c4e26d52418a7290bac9e4236d"
+REVIEWED_FCC_REVISION = "c75de5aef096828c8f7bf93b3155c9942cb279a0"
+EXPECTED_CONVERSION_SHA256 = "c1e210ce2cf8b177c0af78528a9751636e4201bcc5a31ca59f44969fc872d522"
 # Native image handling now lives outside conversion.py. Guard its reviewed
 # implementation too, rather than accepting a mixed or partially upgraded copy.
 EXPECTED_SOURCE_SHA256 = {
     "free_claude_code.core.anthropic.conversion": EXPECTED_CONVERSION_SHA256,
-    "free_claude_code.core.openai_chat": "8ade5bca06dcb6e924ba659b430eb2c80d031b509ab46cec078624d634cb677f",
+    "free_claude_code.core.openai_chat": "593710e9139592824f383c7d6632a9de55304b2a51ae2f2d2f6e98a90223cd2c",
     "free_claude_code.core.anthropic.tool_results": "67a5b3e0edee73490b5a3ed0d777f54b34667822f0ff5874de071df812a7005f",
     "free_claude_code.core.anthropic.image_sources": "6694eb2e9f164870a9411412cd8702646a4c8ef03dc58e5cb9c2f608fc7c9696",
 }

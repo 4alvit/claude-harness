@@ -50,7 +50,7 @@ Peekaboo, office software or Workbench. Claude CLI compatibility is checked by
 `doctor`; the locally exercised CLI version is recorded in [VALIDATION.md](VALIDATION.md).
 The Python build must expose `os.waitid`, `P_PID`, `WEXITED`, `WNOHANG` and
 `WNOWAIT` for safe child-process cleanup. Setup and doctor check these features;
-Python 3.14.7 is the locally tested macOS interpreter. Python added macOS
+Python 3.14.10 is the locally tested macOS interpreter. Python added macOS
 `waitid` support in [version 3.13](https://docs.python.org/3.13/library/os.html#os.waitid).
 
 The primary entry point is the parent Claude CLI. A direct terminal command
@@ -100,7 +100,7 @@ Linux host. A terminal reached over SSH can host the parent, but SSH is not a
 distributed worker protocol. Preserve the terminal/process lifecycle when
 disconnecting and follow the normal job/uncertainty recovery procedure.
 
-The native-core CI jobs select Python 3.11 and 3.14.7 on the approved private
+The native-core CI jobs select Python 3.11 and 3.14.10 on the approved private
 Linux runner pool, with a fresh virtual environment per job and no FCC or other
 provider packages. They check that FCC cannot be imported and exercise
 installation, runner/coordinator, recovery and policy fixtures. The
@@ -140,8 +140,10 @@ interpreter does not upgrade it. If Claude CLI is absent, follow Anthropic's
 [native installation instructions](https://code.claude.com/docs/en/setup#install-claude-code),
 then open a new terminal and repeat `claude --version`. The native installer is
 an option that does not require npm. If authentication is absent, run
-`claude auth login` and complete the login yourself. An already working login
-can be reused by the same OS user.
+`claude auth login` and complete the login yourself. An existing direct Claude
+account login can be reused by the same OS user. The ordinary auth-status
+command can also reflect routing supplied by personal settings; it is not a
+substitute for the isolated native doctor check below.
 
 Clone and configure the minimal workspace installation:
 
@@ -195,6 +197,16 @@ OAuth/keychain authentication. User/project settings sources, hooks, automatic
 instructions/memory, unrelated MCP servers and plugin injection are restricted
 explicitly while the existing login remains available. These are cooperating
 CLI controls, not an OS sandbox; centrally managed CLI policy still applies.
+
+An ordinary `claude auth status --json` can therefore report a login while the
+native workspace doctor rejects it: personal or project settings may provide
+an alternate endpoint, token or API helper that the isolated native worker
+does not use. For subscription mode, establish a direct Claude account login
+with `claude auth login`, complete its interactive authentication, then run
+`python3 bin/doctor --backend claude-native --auth subscription --profile workspace`
+from the actual harness checkout and environment. Do not copy an alternate
+provider's routing token into the harness or relabel it as an OAuth credential.
+Doctor verifies local authentication selection, not successful live inference.
 
 Direct Anthropic API use is an explicit alternative:
 
@@ -422,7 +434,9 @@ This fixes the read-only workspace tool ceiling to `Read`, `Glob` and `Grep`,
 with only its own skill, at most 240 seconds and 12 turns. It is local repository
 research: the similarly named `research` profile is a different, unavailable
 FCC web adapter. Supply missing vendor documentation as named local inputs or
-retrieve it separately through an authorized parent capability.
+retrieve it separately through an authorized parent capability. For public web,
+GitHub and YouTube evidence, the optional [research-public profile](PUBLIC_RESEARCH.md)
+provides a separate native-compatible read-only adapter.
 
 **Review a possible reusable lesson.** The `learning-review` recipe compares
 supplied evidence with existing instructions and proposes at most one draft,
@@ -458,6 +472,16 @@ These are not token counts, and adding standalone sizes double-counts the shared
 wrapper. Select exact tools, provide source paths rather than whole files, and
 pass a compact checked summary to each new task. The parent conversation and
 this operator guide need not be included in every worker prompt.
+
+For a repeated problem with a testable strategy change, the optional
+[harness experiment CLI](HARNESS_EXPERIMENTS.md) compares a retained baseline
+and small instruction variants on the same fixed task and source revision.
+One native Claude parent can prepare the reviewed plan and coordinate separate
+Claude worker/reviewer sessions on macOS or Linux. The plan is finite; the host
+selects an outcome explicitly and reviews any reusable lesson separately.
+This uses the existing native pool without FCC, OpenCode or additional runtime
+dependencies. Count proposal and reflection calls made by the parent separately
+from the controller's workflow-job budget.
 
 ## Recover only a report
 
@@ -523,10 +547,26 @@ tools, permissions and account setup remain necessary. `observe`/`desktop`
 require the reviewed Apple Silicon macOS Peekaboo release. `research` and `full`
 are rejected in native mode because their current web adapter imports FCC;
 there is no hidden FCC installation to make them work.
+Use [research-public](PUBLIC_RESEARCH.md) for bounded web/GitHub/YouTube research
+without the FCC web runtime; it requires the separately installed reviewed
+Agent Reach release and does not grant browser or account-management tools.
+
+The optional [Kronos profiles](KRONOS.md) connect native Claude workers to the
+existing SSH MCP research service. `kronos` reads saved scenarios; the separate
+`kronos-forecast` profile additionally permits explicitly requested inference
+when capacity is available. Neither requires FCC, OpenCode, agy or a new scheduler.
+Use the separate host observations for exact source figures; model reports remain
+unverified interpretations until checked. Native and FCC use the same read/action
+boundary, conditional instructions and retained-source projection.
+
+For `artifacts`, [select the qualified Python command](INSTALLATION.md#artifacts-research-and-services)
+in `mcp.artifacts.json`; the FCC wrapper's `HARNESS_ARTIFACT_PYTHON` setting does
+not change a generated native profile's direct interpreter.
 
 [ARTEMIS Android tools](ARTEMIS.md) add optional device observation and interaction
-on macOS or Linux. Install with `python3 bin/setup-artemis install`, configure one
-explicit Android API 24+ target and its existing helper credentials, then select
+on macOS or Linux. Follow the [verified Pillow wheel overlay procedure](ARTEMIS.md#install-configure-start-and-remove)
+and run `python3 bin/setup-artemis install --pillow-wheel /absolute/path/to/the-reviewed-wheel.whl`,
+then configure one explicit Android API 24+ target and its existing helper credentials and select
 `--profile mobile-observe` or `--profile mobile` in setup and task commands.
 The runtime has its own Python environment; native workspace installation still
 needs no ARTEMIS, ADB, FCC, OpenCode or agy. The worker receives only its selected
@@ -601,6 +641,9 @@ authentication differences.
 - **Login rejected or unavailable:** run Claude login normally, then repeat
   `doctor`. An API key is not a subscription login. A remote/SSH process may not
   have the same unlocked keychain/session; provision its own authorized login.
+  If ordinary auth status succeeds, inspect the distinction between inherited
+  routing settings and [isolated native authentication](#authentication-and-model-selection)
+  before retrying tasks.
 - **Unknown flag or missing native tools:** use the CLI version exercised by the
   validation record and rerun the installed-CLI checks. Do not bypass the
   compatibility check or substitute a different provider.

@@ -165,11 +165,18 @@ Optional arguments:
   workspace edit defaults to the workspace catalog. Every non-workspace profile
   requires an explicit list unless supplied by the selected recipe. Automated runs additionally retain the mandatory
   reporting tool; excluding it from this list does not disable reporting.
-- `model`: for FCC, a reviewed alias, exact catalog ID or supported FCC route,
+- `model`: for FCC, a reviewed alias, exact catalog ID, supported FCC route, or
+  the explicit `auto-free` round-robin policy,
   at most 160 characters. Omission selects the exact-tool modality/profile
   default; the runner checks the live catalog. The optional `local` route checks
   the pinned local Ollama inventory instead and automatically uses the separate
-  local-only proxy on port 18083. See [local setup and limits](LOCAL_MODELS.md).
+  local-only proxy on port 18083. `auto-free` fetches fresh catalog metadata at
+  submission, assigns one eligible exact route, and returns both requested
+  policy and `selected_model`; it never runs the full pool against one task.
+  For FCC `auto-free`, the coordinator defaults the per-response output cap to
+  32,768 tokens to admit a wider set of eligible routes. Override it with
+  `max_output_tokens` when needed. See [model selection](MODELS.md#distribute-independent-runs-across-the-eligible-pool)
+  and [local setup and limits](LOCAL_MODELS.md).
   For native Claude, use `sonnet`
   (default), `opus`, `haiku` or an exact `claude-*` ID, at most 128 characters.
   Native availability is determined by the installed CLI and account, without
@@ -178,6 +185,11 @@ Optional arguments:
 - `timeout`: execution timeout in seconds, from 1 through 7,200, default 600.
   Fractional values are allowed within this range. This is not a queue expiry.
 - `max_turns`: integer from 1 through 100, default 20.
+- `max_output_tokens`: optional integer from 1,024 through 81,920. This is a
+  per-response cap, not a whole-run budget. It is available for FCC `auto-free`
+  and exact `:free` catalog routes only; it participates in model eligibility,
+  submission identity, dispatch and runner-evidence checks. For coordinator
+  jobs with `model="auto-free"`, omission selects 32,768 automatically.
 - `evidence_contract`: optional version 1 host-authored object, at most 24
   requirements and 16 KiB of canonical UTF-8 JSON. Each requirement pins an
   absolute normalized in-workdir source path and lowercase SHA-256, with kind
@@ -437,7 +449,8 @@ cancellation is pending. Inspect wait/result and the actual target before retryi
 
 This tool takes only the required `job_id` and returns a snapshot with:
 
-- The common job summary: identity, profile, mode, timestamps, state,
+- The common job summary: identity, profile, mode, requested `model`, resolved
+  `selected_model`, timestamps, state,
   `cancel_requested`, reason and `independently_accepted: false`.
 - `result`: null before final evidence is available, otherwise compact process,
   task and worker-report evidence. Recovery results can have a different subset
@@ -445,6 +458,7 @@ This tool takes only the required `job_id` and returns a snapshot with:
 - `provenance`: source and execution workdirs, selected base, requested model,
   resolved reviewed route, exact tools and request hashes. Stage jobs also expose
   source job IDs, browser session lineage and compact handoff metadata/hashes
+  and may include the automatic free-model assignment policy and pool receipt
   without returning the injected historical text. Requested model can
   be null when the caller used the default. This is not independent proof of
   the actual upstream provider/model identity.
@@ -459,11 +473,30 @@ worker report retains its outcome, at most 2,000 characters of summary and at
 most four entries of 512 characters each for evidence, changes and blockers.
 Optional `next_action` is retained up to 512 characters; absence remains absence.
 Its `truncated` flag signals omitted detail in any retained field, including a
-shortened next action. Full text remains in the referenced result evidence.
-The artifact path does not establish
-that an artifact was created or verified. Reasons are also bounded to 2,000
-characters. Read only the needed local evidence when the compact result is
-insufficient.
+shortened next action. Full worker-report text remains in the referenced result
+evidence. When a normal process completion lacks a valid report,
+`result.unverified_output` contains the separately retained final response,
+bounded to 8 KiB of UTF-8. It includes `kind: unverified_worker_output`,
+`untrusted: true`, `independently_accepted: false`, the source run and hash,
+byte counts, a truncation flag and `artifact_path`; the same path is listed in
+`result.references` as `unverified-output.json`. The text is untrusted model
+output, not a report or proof of its claims. Context-admission failures and
+nonzero worker exits do not receive this missing-report artifact. The artifact
+path does not establish that an artifact was created or verified. Reasons are
+also bounded to 2,000 characters. Read only the needed local evidence when the
+compact result is insufficient.
+
+Saved-read `kronos` jobs selecting both `watchlist_brief` and `forecast_quality`
+can additionally expose `result.host_observations`. This object is derived again
+from linked, successful retained MCP responses, not from the stored observation
+blob or the worker's narrative. `available: true` means a bounded, typed source
+projection exists; it does not mean every requested asset has a saved forecast.
+Inspect `assets` and `unavailable_symbols`. Its compact `summary` preserves percent
+units, exact timestamps, sample/population counts and uncertainty. Other fields
+include `return_units`, `population`, `quality`, `transcript_sha256`, `scope` and
+`independently_accepted: false`. Invalid, ambiguous, missing or oversized evidence
+returns `available: false` and a diagnostic reason. The original `worker_report`
+and task outcome remain separate. See [Kronos bounds and interpretation](KRONOS.md).
 
 Newly reconciled final results validate the worker-report schema and derive
 `task_outcome` from normal process completion and that report. Conflicting

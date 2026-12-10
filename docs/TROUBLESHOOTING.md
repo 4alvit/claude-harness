@@ -20,6 +20,12 @@ Subscription mode rejects saved API-key authentication instead of silently
 spending an API balance. An old multi-provider Workbench state requires a
 separate native configuration; do not erase it to bypass policy checks.
 
+For a failing Workbench browser CI scenario or `failed running after hook`, use
+[browser and cleanup diagnostics](BROWSER_COMPATIBILITY.md#diagnose-browser-and-cleanup-failures).
+Inspect the nested cause and the scenario trace before changing network policy
+or repeating CI; a navigation-time WebKit access-control message alone does not
+establish a CORS defect.
+
 For optional static application analysis, see the [REA installation and
 troubleshooting guide](REVERSE_ENGINEERING.md#troubleshooting-and-verification),
 including direct npm installation, Node requirements, capture limits, result
@@ -112,9 +118,13 @@ Register a lease before starting the owned FCC proxy. If the proxy was already
 running, drain active work and use the documented
 [proxy readiness procedure](TEMPORARY_MODEL_ROUTES.md#provider-credentials-and-proxy-readiness);
 check the loaded lease IDs afterward. Source publication does not upgrade a
-live process. Temporary preferences apply only to omitted models in selected
-FCC profiles. Explicit model selections, including a workflow's normalized
-implementation/review models, keep their pinned route.
+live process. Temporary preferences apply to omitted models in selected FCC
+profiles. New FCC workflows resolve each omitted `implement_model` or
+`review_model` using the active `workspace` preference; omitting both can select
+the temporary route for both roles. Explicit role fields and saved workflow
+specifications keep their pinned routes. The separate PR-repair service uses
+its configured `policy.model` and `policy.review_model`, without inheriting the
+profile preference.
 
 An expired or disabled explicit selector stops; it does not silently fall back
 or replay partial work. Preserve the affected run and inspect its state before
@@ -237,8 +247,12 @@ effects, and submit a deliberately narrower task with a new idempotency key.
 Reserve the old key for reconnecting to the original unchanged submission.
 
 For `missing_worker_report`, normal process completion supplied only prose or
-invalid legacy output. Inspect the saved transcript, independently check its
-claims, and keep the result unverified unless those checks establish acceptance.
+invalid legacy output. Inspect `result.unverified_output` and the referenced
+`unverified-output.json` sidecar when available. The response is bounded and
+marked untrusted; independently check every claim and keep the task unverified
+unless those checks establish acceptance. The runner exposes the report control
+tool separately from read-only task tools, so this status means the worker did
+not publish a valid report, not that the reporting tool was excluded.
 Do not replay changes solely to obtain a report. Failed or unverified jobs are
 not eligible `handoff_from` sources: prepare a new task from independently checked
 facts and exact remaining ranges instead. See the
@@ -443,8 +457,12 @@ or `--model omni` to the direct runner. Changing a task's model changes its
 idempotency payload. A registry entry, successful doctor check or requested
 route does not prove the upstream provider identity or task quality.
 
-For rate limiting, inspect numeric status/health evidence, reduce concurrent
-work and allow the provider to recover. There is no automatic paid fallback.
+For rate limiting, Harness can try up to three other exact zero-priced models
+for that one OpenRouter chat request, if the response has not yet been returned
+to FCC and the transport confirms closure. It never changes to a paid model or
+replays the task/tool action. Inspect the request's failover fields with
+`bin/models health --run-id RUN_ID`; after the bounded pool is exhausted, reduce
+concurrency and allow providers to recover.
 `bin/models health --model north` reads recent local transport observations
 without inference. Use `--run-id RUN_ID` for a task or `--model gateway:north`
 for the separate gateway route. It distinguishes HTTP start, complete response,
@@ -456,6 +474,13 @@ provider quota; it is a separate explicit diagnostic, not part of ordinary
 metadata refresh. See [model policy and probes](MODELS.md).
 
 ## Context capacity is unknown or a request exceeds its budget
+
+For retained CLI logs, run `python3 bin/context-observation --run-dir /absolute/path/to/.runs/RUN_ID`. Its `unknown` or `historical` result is not a
+provider failure: the log may lack a completed response, may contain later input
+or compaction, or may be incomplete. Inspect `reason`, `scan_complete` and the
+source line in `--json` output. Exit code 2 means the source could not be read
+or the bounded scan was incomplete. Preserve the log; do not replace missing
+counts with zero or cumulative final-result totals. See [observation semantics](LEARNHARNESS_ADOPTION.md#retained-context-observations).
 
 **Symptoms:** `Verified model context capacity is unavailable`, an invalid
 catalog-capacity error, `Requested output exceeds the advertised model
@@ -472,6 +497,14 @@ initial/continued stage, text bytes, image reservation, output reservation,
 advertised capacity and input allowance. Not every configuration/image failure
 has a completed metrics object. The estimator is conservative; UTF-8 bytes and
 image reserves are **not exact model tokens**.
+
+On continued requests, the proxy attempts an evidence-only report before the
+budget is exhausted. A health entry with `context_pressure_mode: report_only`
+means the model saw only the existing reporting tool; `final_response_only`
+means a report had already been recorded and the model was limited to a short
+closing message. Neither mode verifies the report. If the reduced request cannot
+fit, the original admission error remains and the run must be narrowed from its
+retained evidence rather than replayed unchanged.
 
 Reduce the actual input at its source:
 
@@ -907,6 +940,43 @@ permission failure. The relevant subsystem guides contain targeted recovery:
 Do not rerun installers, reset permissions or add a broader profile on every
 failure. Repair the specific dependency, then repeat a scoped observable task.
 
+## Source requirements are patched but the runtime is not
+
+Updating Git or a lockfile does not replace packages already installed, and
+updating packages does not replace modules already loaded by a running process.
+Treat source revision, selected interpreter and running process as three separate
+checks. An older environment may pass ordinary functional tests while still
+matching published security advisory ranges.
+
+For the artifact adapter's FCC wrapper, inspect `artifacts/artifacts-mcp check`
+using the intended `HARNESS_ARTIFACT_PYTHON`. Generated native profiles invoke
+Python directly: use their `mcpServers.artifacts.command` with
+`artifacts/artifacts_mcp.py check` from the checkout. Compare the executable and
+dependency report with the selected profile's command and environment.
+The reviewed baseline is Pillow 13.0.0 and pypdf 7.1.0; missing, older or
+unrecognized versions cannot establish compatibility. The previous pypdf 6.21.4 baseline is within the affected range of [GHSA-59jv-x5x2-gg4c](https://github.com/py-pdf/pypdf/security/advisories/GHSA-59jv-x5x2-gg4c); it must not be reused as a qualified document runtime for this source. Initialization and tool
+discovery do not establish document-processing readiness. The stdlib diagram
+tool does not parse documents or images.
+
+Use an explicitly selected, application-owned patched environment if the
+default Codex bundle is older. Do not patch the Codex bundle or remove the
+version guard. Persist the expanded interpreter path in the FCC wrapper's
+environment or the native profile's direct Python command. Changing only the
+wrapper variable cannot repair a native command. Start fresh artifact workers,
+then repeat diagnostics and a small synthetic document task. See
+[installation](INSTALLATION.md#artifacts-research-and-services).
+
+For a shared FCC environment, identify and drain all consumers before replacing
+packages. Preserve its exact pre-upgrade contents for recovery and label any
+known vulnerable versions in the restore notes. Validate dependencies, restart
+the stopped consumers, and repeat a bounded functional check. Do not count a
+healthy HTTP endpoint as proof that a different artifact interpreter was used.
+
+The optional ARTEMIS helper has its own pinned upstream lock and interpreter.
+Changing the main FCC environment does not patch it; a changed version constant
+alone does not update its lock. Review and qualify that environment separately
+before using it. No hardware probe is needed to compare installed versions.
+
 ## Collect diagnostics without publishing private state
 
 Keep full evidence local. A useful issue or PR can include the Git revision,
@@ -1256,10 +1326,77 @@ for disabling access and handling address changes.
 
 ## Recurring task or Telegram delivery stops
 
-Inspect `harness-schedule status`, the occurrence attempts and the service logs.
+Inspect the exact alert with `harness-schedule --state-dir
+/ABSOLUTE/PRIVATE/schedules inspect OCCURRENCE_ID`, then compare its attempt
+records with the referenced runner's `result.json`, `status.json` and service
+logs. This is a local history read and does not launch another review.
 A retry wait preserves its original deadline; an uncertain occurrence deliberately
 disables new work until inspected. An idle timer does not mean a model is running.
+
+- `worker_closure_unverified`: inspect the runner's `cleanup`. The process may
+  have exited while group inspection or liveness sealing failed. New receipts
+  retain a specific `inspection_error` or `seal_error` and
+  `result_before_cleanup_override`; old generic receipts may not establish the
+  precise cause. Do not treat a completed report as closure evidence.
+- `proxy_stream_closure_unverified`: inspect sealing and every request's local
+  closure receipt. A terminal response, elapsed time or absent worker PID alone
+  does not prove that all local resources closed.
+- `attempts_or_time_exhausted`: inspect `final_attempt_reason` and the attempt
+  history. Only verified closed read-only failures use the bounded model chain;
+  neither another route nor a larger budget resolves uncertain cleanup.
+
+Each runner process-group check allows at most three inspection attempts within
+the existing cleanup deadline; a contended liveness seal can be retried once. These
+checks do not replay task actions. For an already uncertain historical result,
+follow [stopped-model reconciliation](RECURRING_TASKS.md#reconcile-a-stopped-model-occurrence)
+after independently establishing local worker and proxy closure. An upgrade
+does not change that result, renew its expired deadline or resume its schedule.
+
+New version 3 review notices show the reason, attempt count and recovery action.
+Matching recognized lifecycle failures across repositories may share one notice
+per hour; all occurrences remain locally inspectable. Successful reviews and
+intermediate retries do not generate redundant review notices.
+
 Telegram delivery is separate: a confirmed message ID establishes receipt by the
 Telegram API; a timeout does not establish failure. Reconcile the original outbox
 entry instead of repeating the task. See [recurring tasks](RECURRING_TASKS.md) and
 [Telegram recovery](TELEGRAM.md).
+
+## Model reviews succeed but GitHub observations are old
+
+A successful model run can faithfully summarize an old file. Check the source
+schedule named by `github_job_id`, its last occurrence and the paired
+`SCHEDULE_ID/github/snapshot.json` and `report.json`. Compare `observed_at` with
+the configured `max_inventory_age_seconds`; inspect `observed_repositories`,
+`observed_code_scanning` and errors before calling any section current.
+
+The recurring service now defers dependent reviews when the source is stopped
+or its evidence is expired/unpaired. It emits one source incident instead of
+per-repository warnings. Restoring the source does not override an operator's
+manual pause of a review. If the uncertain source permits mutations, inspect
+its action journal and exact GitHub PR/revision before planning new work.
+For an immutable read-only source, verify collector and child-process closure,
+correct the failure and use
+[read-only inventory reconciliation](RECURRING_TASKS.md#reconcile-a-stopped-read-only-inventory).
+Do not edit SQLite history, mark an unknown result successful or use the
+model-only reconciliation command on a GitHub maintenance occurrence.
+See the [audit procedure](CRON_AUDIT.md) for independent observation and repair.
+
+### Inventory completed but the scheduler reports `database is locked`
+
+Retain the traceback and paired inventory files before retrying. A scheduler
+selection cursor that stopped early on a high-priority inventory could retain
+a SQLite read lock across execution, then block the completion commit on a
+second connection. The fix closes that cursor before execution; increasing
+SQLite timeouts does not repair this self-lock. Upgrade through the normal
+drained installation procedure, then inspect and reconcile only the verified
+stopped read-only occurrence. The old occurrence remains uncertain. If its
+immutable policy allowed writes, this recovery command must reject it.
+
+## Visual assets and optional cloud jobs
+
+For stale assets, revision conflicts or rejected SVG syntax, see
+[local recovery](VISUAL_ASSETS.md#recovery). For expired approval, response
+mapping changes or uncertain paid submission, see
+[Higgsfield recovery](HIGGSFIELD.md#recovery). Do not delete a dispatch record
+to force a retry. Source verification and visual acceptance remain separate.

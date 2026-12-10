@@ -2,6 +2,8 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
+[Perfil opcional Browsentic: instalación explícita, siete herramientas de texto y límites del navegador activo.](docs/BROWSENTIC.md)
+
 [Ideas de DeepSeek y diagnóstico de evidencias](docs/DEEPSEEK_ADOPTION.md) · [Compañero dsh-pet opcional](docs/DSH_PET.md) · [Pantalla Android con scrcpy](docs/ANDROID_MIRRORING.md) · [Importar un GGUF local y revertir](docs/LOCAL_MODELS.md). Guías detalladas en inglés.
 
 ![Formulario de tareas de Workbench en perspectiva con datos ficticios.](docs/screenshots/workbench-hero.png)
@@ -21,6 +23,8 @@ La [integración opcional de ARTEMIS para Android](docs/ARTEMIS.md) añade `mobi
 
 [Medir la salida de evidencia y comparar native/FCC](docs/EVIDENCE_EFFICIENCY.md) — guía en inglés.
 
+[Comparar estrategias de agentes](docs/HARNESS_EXPERIMENTS.md): experimentos native/FCC limitados, con un objetivo fijo, una referencia inicial conservada y selección explícita por el coordinador. Guía en inglés.
+
 [Ofertas temporales de modelos](docs/TEMPORARY_MODEL_ROUTES.md): verificar precio y vencimiento, probar la ruta y conservar el proveedor habitual. Guía en inglés.
 
 [Betas del código fuente y comprobación de integridad](docs/RELEASES.md): contenido de la versión preliminar y validaciones pendientes (en inglés).
@@ -28,6 +32,12 @@ La [integración opcional de ARTEMIS para Android](docs/ARTEMIS.md) añade `mobi
 [Observaciones compactas y validación de acciones del navegador](docs/BROWSER_EFFICIENCY.md): identidad del DOM, disponibilidad y verificación independiente (referencia en inglés).
 
 [Proveedores candidatos](docs/PROVIDER_CANDIDATES.md): catálogo sin conexión, actualizaciones con verificación de origen y evaluación antes de habilitar un modelo (guía en inglés).
+
+El [flujo opcional de recursos visuales](docs/VISUAL_ASSETS.md) conserva el diseño aprobado y verifica los archivos SVG. Los [trabajos de Higgsfield](docs/HIGGSFIELD.md) requieren un presupuesto explícito de créditos; la generación en la nube está desactivada por defecto.
+
+La [introducción opcional al proyecto](docs/PROJECT_ONBOARDING.md) explica código seleccionado y propone un ejercicio. Las [nuevas comprobaciones](docs/LEARNHARNESS_ADOPTION.md) revisan los límites de arquitectura y la vigencia de las métricas de contexto guardadas.
+
+El [flujo opcional de revisión de interfaces](docs/APP_INTERFACE_REVIEW.md) mejora las pantallas de trabajo con datos coherentes, estados claros y comprobaciones acotadas en el navegador.
 
 ## Por dónde empezar
 
@@ -90,7 +100,7 @@ no requieren Node, navegador ni escritorio gráfico. No hay sustitución automá
 por una ruta gratuita o local cuando falla internet.
 
 **`fcc`** utiliza un proxy propio. El entorno completo verificado es Apple Silicon
-macOS, Python **3.14.7**, FCC **6.16.0**, Claude Code **2.1.267** y, para el escritorio,
+macOS, Python **3.14.10**, FCC **6.19.72**, Claude Code **2.1.267** y, para el escritorio,
 Peekaboo **4.5.0**. Se verifican huellas del código además de versiones. Las rutas
 deben superar las comprobaciones actuales de precio cero y capacidades.
 [Política de modelos](docs/MODELS.md).
@@ -141,8 +151,19 @@ bin/harness run --profile workspace --model north \
 
 Comprueba la ruta antes de quitar `--dry-run`. El proxy normal escucha por separado
 en `127.0.0.1:18082`. `bin/proxy status` y `bin/proxy stop` gestionan su proceso.
-No se habilitan rutas de respaldo guardadas de pago. Invocar `fcc-claude` directamente
-no aplica automáticamente las herramientas ni las garantías de rutas del harness.
+No se habilitan rutas de respaldo guardadas de pago. Si se confirma un fallo antes
+de devolver la respuesta a FCC, una petición puede probar hasta tres modelos
+`:free` exactos adicionales con precio cero. `automatic_free_catalog` en
+`bin/models list` muestra los modelos aptos; `bin/models health --run-id RUN_ID`
+muestra los intentos. No se repiten la tarea ni las llamadas a herramientas.
+Invocar `fcc-claude` directamente no aplica automáticamente las herramientas ni
+las garantías de rutas del harness.
+Para auditorías independientes, elige explícitamente `--model auto-free`: el
+harness asigna por turnos un modelo gratuito exacto de OpenRouter compatible en
+cada ejecución. North sigue siendo el valor predeterminado; la ruta queda fijada,
+salvo el cambio limitado tras un fallo anterior a la primera respuesta. El catálogo
+gratuito no demuestra calidad ni privacidad. Antes de enviar código, consulta
+[`docs/MODELS.md`](docs/MODELS.md#distribute-independent-runs-across-the-eligible-pool).
 
 ## Claude coordina a otros Claude
 
@@ -219,6 +240,7 @@ ni identificadores API. [Política de idiomas](docs/INTERNATIONALIZATION.md).
   [presentaciones](docs/NATIVE_PRESENTATIONS.md) y [diagramas](docs/DIAGRAM_LAYOUTS.md).
 - [REA](docs/REVERSE_ENGINEERING.md), [REA ampliado](docs/REA_EXTENDED.md),
   [consultas semánticas](docs/SEMANTIC.md) y [servicios](docs/SERVICES.md).
+- [Estudio del protocolo AceStream](docs/ACESTREAM_PROTOCOL_STUDY.md) (guía en inglés): análisis estático con Ghidra y capturas sin conexión, operaciones restringidas, informe con evidencias y uso manual de Freebuff.
 
 ```bash
 bash scripts/install-gateway-direct.sh
@@ -294,3 +316,9 @@ Consulta [RUNNERS.md](RUNNERS.md) para cambiar entre GitHub-hosted y runners sel
 
 - [Tareas periódicas, cambio de modelo y entrega por Telegram](docs/RECURRING_TASKS.md)
 - [Auditoría de archivos seleccionados y segunda revisión independiente](docs/SOURCE_AUDITS.md) — guía en inglés.
+
+## Licencia
+
+El material original del proyecto se distribuye bajo la [licencia MIT](LICENSE).
+Las [licencias de terceros](THIRD_PARTY_LICENSES.md) describen el material
+incluido con condiciones propias y los avisos que deben conservarse.

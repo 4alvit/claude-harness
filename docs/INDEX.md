@@ -8,6 +8,9 @@ remain the worker's default guidance.
 
 ## Start here, diagrams and languages
 
+- [Application interface review](APP_INTERFACE_REVIEW.md): optional compact
+  workflow, Taste Skill adoption, Workbench state checks and visual verification.
+
 - [Workbench screenshots](screenshots/README.md): real UI, synthetic data, flat
   originals and a repeatable perspective rendering procedure.
 
@@ -18,6 +21,8 @@ remain the worker's default guidance.
 - [Установка на русском](i18n/ru/INSTALLATION.md) and
   [эксплуатация и устранение ошибок](i18n/ru/OPERATIONS.md): practical operator
   guides with exact commands and links to the detailed English references.
+- [Ручная передача Freebuff на русском](i18n/ru/FREEBUFF_HANDOFF.md): запуск,
+  уведомления, маркер окончания, мониторинг файла и read-only проверка Harness.
 - Deutsch: [Installation](i18n/de/INSTALLATION.md) and
   [Betrieb und Fehlerbehebung](i18n/de/OPERATIONS.md).
 - Español: [Instalación](i18n/es/INSTALLATION.md) and
@@ -37,7 +42,12 @@ remain the worker's default guidance.
   translated and untranslated content, README parity and contributor checks.
   [Language manifest](i18n/languages.json) lists maintained README/guide paths.
 
+- [Kronos research profiles](KRONOS.md): optional SSH MCP saved-result reads, explicitly separate forecast actions, precise scenario populations and qualification limits.
 - [ARTEMIS Android tools](ARTEMIS.md): explicit target configuration, observation and action profiles, lifecycle, bounded examples and troubleshooting.
+
+- [Optional Browsentic](BROWSENTIC.md): explicit native/FCC profile, direct npm installation, browser pairing, small tool catalog and timeout recovery.
+- [AceStream protocol study and Freebuff boundary](ACESTREAM_PROTOCOL_STUDY.md): static-only Ghidra and offline-capture REA profile, evidence report and manual-only Freebuff use.
+- [Human-mediated Freebuff handoff](FREEBUFF_HANDOFF.md): clipboard prompt, Telegram/macOS notice, marker-checked local report, and read-only Harness follow-up.
 
 ## Install, operate and publish
 
@@ -67,6 +77,12 @@ remain the worker's default guidance.
   updates, qualification gaps and a measured catalog inventory. Discovery does
   not activate a model or change routing.
 
+- [Approved visual assets](VISUAL_ASSETS.md): local styling, selective invalidation and SVG checks.
+- [Optional Higgsfield jobs](HIGGSFIELD.md): explicit credit budgets and recovery without duplicate paid jobs.
+
+- [Optional Graphify source context](GRAPH_CONTEXT.md): source-checked graph
+  attachments, extraction provenance, bounded output and explicit coverage gaps.
+
 - [Routing observations and optional gateway](MODEL_ROUTING.md): bounded health
   reports, request/route provenance, isolated OmniRoute pilot, installation,
   comparison protocol and recovery without changing native/local defaults.
@@ -74,6 +90,8 @@ remain the worker's default guidance.
 - [Temporary model offers](TEMPORARY_MODEL_ROUTES.md): verify promotional
   pricing and UTC expiry, qualify a route, configure a bounded routing lease
   and preserve the baseline when temporary preference ends.
+- [ZenMux promotion](ZENMUX_PROMOTION.md): six-day DeepSeek V4.1 Flash lease,
+  bounded connection/status failover, UTC cutoff and credential boundaries.
 
 - [Run liveness and bounded read-only retry](RUN_LIVENESS.md): optional output
   watchdogs, verified local closure, one conserved budget and separate attempt
@@ -96,8 +114,9 @@ remain the worker's default guidance.
 
 - [Static REA investigation](REVERSE_ENGINEERING.md): optional JavaScript/Electron analysis, bounded evidence, direct npm installation, task prompts and troubleshooting.
 - [On-demand full REA catalog](REA_EXTENDED.md): native/binary/APK/firmware/runtime
-  investigation through a separate optional profile, compact skill, engine
-  prerequisites, exact execution boundaries and native/FCC prompts.
+  investigation through a separate optional profile, compact skill, verified
+  Kuna installer, provider configuration with `bin/rea-engines`, readiness
+  checks and exact execution boundaries.
 
 - [FCC 6.16.0 upgrade](FCC_UPGRADE_2026_10.md): exact dependency pin, isolated
   inference runtime, native images, launcher compatibility and migration checks.
@@ -115,6 +134,7 @@ remain the worker's default guidance.
 - [Workbench attention](WORKBENCH_ATTENTION.md): cross-project review queue,
   observed wait reasons and output timing, durable failure-review notes, scope,
   upgrades and troubleshooting.
+- [Daily and weekly upstream review, 24 October 2026](UPSTREAM_REVIEW_2026_10_24.md): captured rankings, source comparisons, optional input budgets and bounded report correction hints.
 - [Weekly upstream review, 19 October 2026](UPSTREAM_REVIEW_2026_10_19.md): source-verified shortlist, adoption decisions and implementation limits.
 - [Evidence output efficiency](EVIDENCE_EFFICIENCY.md): verified byte accounting, an offline comparison and low-context task guidance.
 - [Upstream review, 12 October 2026](UPSTREAM_REVIEW_2026_10_12.md): today's
@@ -140,6 +160,12 @@ remain the worker's default guidance.
 
 ## Coordinate and verify workers
 
+- [LearnHarness ideas](LEARNHARNESS_ADOPTION.md): architecture checks, usage freshness and explicit learning mode.
+- [Project onboarding](PROJECT_ONBOARDING.md): read-only lessons and practice with source evidence.
+
+- [Harness strategy experiments](HARNESS_EXPERIMENTS.md): fixed goals, bounded
+  native/FCC trials, an eligible baseline, explicit selection, learning review
+  and whole-experiment evaluation.
 - [Selected Odysseus ideas](ODYSSEUS_ADOPTION.md): independent implementation,
   architecture, context cost and installation boundaries.
 - [Finite campaign scheduler](CAMPAIGNS.md): native host CLI, persisted limits,
@@ -188,7 +214,8 @@ remain the worker's default guidance.
 - [Coordinator architecture](COORDINATOR.md): shared pool, modes, delegation,
   persistence, context and independent acceptance.
 - [Durable code workflows](CODE_WORKFLOWS.md): immutable code candidates,
-  bounded implementation/review/repair, host checks and restart recovery.
+  bounded implementation/review/repair, host checks, restart recovery and
+  human-readable resume briefs.
 - [Coordinator idle operation](COORDINATOR_PERFORMANCE.md): shared maintenance
   ownership, safe stopping, strict runtime guards and repeatable CPU measurement.
 - [Coordinator API](COORDINATOR_API.md): exact fields/defaults/bounds, state
@@ -241,3 +268,5 @@ files and are not distributed by a Git clone. A checked source link or successfu
 fixture run does not reproduce those live observations automatically.
 
 - [Recurring tasks and model fallback](RECURRING_TASKS.md): local timers, frozen analysis inputs, bounded retries and durable Telegram delivery.
+- [Independent cron audit](CRON_AUDIT.md): current-revision checks, scanning triage,
+  source freshness and separating observation from uncertain writes.

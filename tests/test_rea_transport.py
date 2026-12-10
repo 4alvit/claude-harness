@@ -284,6 +284,7 @@ class InstalledReaTransportTests(unittest.TestCase):
                                        separators=(",", ":"), allow_nan=False).encode()
                 self.assertEqual(hashlib.sha256(canonical).hexdigest(), pin["catalog_sha256"])
                 self.assertEqual(sorted(tool["name"] for tool in catalog["tools"]), sorted(pin["tool_names"]))
+                self.assert_capture_timestamp_contract(catalog, directory)
                 status = client.request("tools/call", {"name": "binary_session", "arguments": {}})
                 parsed = status.get("structuredContent") or json.loads(status["content"][0]["text"])
                 self.assertFalse(parsed["result"]["open"])
@@ -294,6 +295,48 @@ class InstalledReaTransportTests(unittest.TestCase):
                 client.close()
             self.assertTrue(client.closed)
             self.assertIsNotNone(client.process.returncode)
+
+    def assert_capture_timestamp_contract(self, catalog, directory):
+        """Check compact catalog shape and the pinned package's Zod timestamps."""
+        import reverse_mcp
+        schema = next(tool["inputSchema"] for tool in catalog["tools"]
+                      if tool["name"] == "compare_web_captures")
+        self.assertEqual(schema["type"], "object")
+        self.assertEqual(set(schema["properties"]), {
+            "before", "after", "before_scenario", "after_scenario", "normalization"})
+        script = """
+            import path from 'node:path';
+            import { createRequire } from 'node:module';
+            import { pathToFileURL } from 'node:url';
+            const runtime = createRequire(process.argv[1]);
+            const packageRoot = path.dirname(runtime.resolve('rea-agents/package.json'));
+            const contracts = await import(pathToFileURL(path.join(packageRoot,
+                'dist/domain/browserObservationSchemas.js')).href);
+            const inspection = contracts.webPageInspectionSchema.shape;
+            const fields = [
+                ['capture_window.started_at', inspection.capture_window.shape.started_at],
+                ['capture_window.ended_at', inspection.capture_window.shape.ended_at],
+                ['console.coverage_started_at', inspection.console.shape.coverage_started_at],
+                ['network.coverage_started_at', inspection.network.shape.coverage_started_at]
+            ];
+            const values = ['2026-10-25T12:30:00Z', '2026-10-25T12:30:00.123Z',
+                            '2026-10-25T12:30Z'];
+            const records = fields.flatMap(([name, schema]) => ['before', 'after'].map(side => ({
+                name: `${side}.${name}`, valid: values.map(value => schema.safeParse(value).success)
+            })));
+            console.log(JSON.stringify(records));
+        """
+        result = subprocess.run(
+            [reverse_mcp.runtime()[0], "--input-type=module", "-e", script,
+             str(ROOT / "reverse/package.json")],
+            text=True, capture_output=True, timeout=10,
+            cwd=directory, env={"PATH": os.defpath, "HOME": str(directory)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        records = json.loads(result.stdout)
+        self.assertEqual(len(records), 8)
+        for record in records:
+            with self.subTest(timestamp_field=record["name"]):
+                self.assertEqual(record["valid"], [True, True, False])
 
 
 if __name__ == "__main__":

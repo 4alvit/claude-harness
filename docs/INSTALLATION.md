@@ -56,8 +56,8 @@ Linux CI runs synthetic fixtures; it does not establish Linux desktop support.
 The coordinator uses POSIX process/file-lock behavior and is not a supported
 Windows service or remote, multi-host scheduler.
 
-The reviewed components are Claude Code **2.1.267**, FCC **6.16.0**, and Peekaboo
-**4.5.0**. This FCC revision requires **Python exactly 3.14.7**, not any 3.14
+The reviewed components are Claude Code **2.1.267**, FCC **6.19.72**, and Peekaboo
+**4.5.0**. This FCC revision requires **Python exactly 3.14.10**, not any 3.14
 release. The [FCC upgrade guide](FCC_UPGRADE_2026_10.md) describes the pinned
 source, adapter changes, installation boundary and rollback. Git and an
 authorized SSH identity are needed to clone this private repository. Node.js is
@@ -120,8 +120,10 @@ for the verified revision and limits of that deployment.
 
 ## 2. Provision Python, FCC and Claude Code
 
-If an installation already has the exact reviewed FCC source and Python 3.14.7,
-reuse its interpreter. The old FCC 5.15.2 environment is not compatible with the
+If an installation already has the exact reviewed FCC source and Python 3.14.10,
+check its installed dependency versions before reusing its interpreter. A source
+checkout with updated requirements does not update an existing environment.
+The old FCC 5.15.2 environment is not compatible with the
 updated adapters; create a separate environment rather than modifying it in place.
 This path is an example of an existing installation, not a version guarantee:
 
@@ -135,9 +137,9 @@ recipe from the checkout. Use an unused `.venv` path; do not replace the Python
 environment of live workers:
 
 ```bash
-uv python install 3.14.7
-uv venv --python 3.14.7 .venv
-SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0 \
+uv python install 3.14.10
+uv venv --python 3.14.10 .venv
+SETUPTOOLS_SCM_PRETEND_VERSION=6.19.72 \
   uv pip install --python .venv/bin/python -r requirements-test.txt
 export FCC_PYTHON="$PWD/.venv/bin/python"
 export HARNESS_ARTIFACT_PYTHON="$FCC_PYTHON"
@@ -147,7 +149,7 @@ export PATH="$PWD/.venv/bin:$HOME/.local/bin:/opt/homebrew/bin:$PATH"
 The build-only `SETUPTOOLS_SCM_PRETEND_VERSION` value supplies the version
 metadata absent from GitHub source archives. It does not bypass the archive
 SHA-256 or runtime source checks. Do not export it globally. A standard venv
-created with Python 3.14.7 can use the same temporary assignment before
+created with Python 3.14.10 can use the same temporary assignment before
 `.venv/bin/python -m pip install -r requirements-test.txt` instead.
 
 This installs the pinned FCC package and artifact libraries; it does not create
@@ -175,7 +177,7 @@ local FCC adapter; the parent's account is not copied into workers.
 Configure OpenRouter access in FCC's own trusted local configuration workflow.
 For a new pip environment, `.venv/bin/fcc-server` starts FCC's normal server and
 Admin UI; reuse the existing FCC application if one is already running. Follow
-the reviewed upstream [provider setup](https://github.com/Alishahryar1/free-claude-code/blob/4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b/README.md#choose-a-provider):
+the reviewed upstream [provider setup](https://github.com/Alishahryar1/free-claude-code/blob/c75de5aef096828c8f7bf93b3155c9942cb279a0/README.md#choose-a-provider):
 configure `OPENROUTER_API_KEY`. On a **new** FCC installation, also select an
 eligible reviewed OpenRouter model (for example,
 `open_router/cohere/north-mini-code:free`) before Validate/Apply; the fresh FCC
@@ -310,9 +312,77 @@ task ownership does not survive every reconnect/reload. See
 
 ### Artifacts, research and services
 
-For artifacts, persist `HARNESS_ARTIFACT_PYTHON` if using the isolated environment
-above. Otherwise the launcher defaults to the user's bundled Codex Python under
+For artifacts using the FCC wrapper, persist `HARNESS_ARTIFACT_PYTHON` with the
+absolute path of the qualified interpreter above. Otherwise that wrapper defaults to the user's bundled Codex Python under
 `~/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3`.
+That fallback is a location, not a guarantee of current dependencies. Do not
+modify Codex's bundled environment to repair Harness. Select a separate
+application-owned environment with the reviewed libraries instead. The artifact
+adapter reports the selected executable and dependency versions; document/image
+operations reject versions below the reviewed Pillow 13.0.0 and pypdf 7.1.0
+baseline. Passing that baseline is not a claim that every dependency is free of
+vulnerabilities.
+
+The pypdf 7.1.0 floor includes the object-stream offset fix documented in
+[GHSA-59jv-x5x2-gg4c](https://github.com/py-pdf/pypdf/security/advisories/GHSA-59jv-x5x2-gg4c)
+(affected: below 7.0.0; upstream also documents a backport). This adapter's
+reviewed baseline is 7.1.0, rather than a claim that every 7.x release has been
+tested. ReportLab remains at the separately reviewed 4.5.1 test pin; its major
+migration requires its own compatibility review.
+
+**Source updates do not upgrade an installed artifact interpreter.** Prepare a
+separate application-owned environment, install the reviewed document packages
+(the exact package names and versions are in `requirements-test.txt`), and
+qualify it before selecting it in profiles. That requirements file also contains
+FCC/test-only dependencies; it is not a minimal artifact-runtime installer.
+Do not update the PR-repair container's FCC manifest as a substitute: it does
+not install the document runtime. Keep previous PDF fixtures and run, using the
+new interpreter with `HARNESS_ARTIFACT_PYTHON` set to that same absolute path:
+
+```sh
+/absolute/path/to/qualified/python -m unittest discover -s tests -p 'test_artifact_runtime.py' -v
+/absolute/path/to/qualified/python -m unittest discover -s tests -p 'test_dependency_compatibility.py' -v
+/absolute/path/to/qualified/python -m unittest discover -s tests -p 'test_pdf_security_compatibility.py' -v
+/absolute/path/to/qualified/python -m unittest discover -s tests -p 'test_artifacts.py' -v
+```
+
+These use local synthetic files, not production PDFs or provider requests. The
+security fixture has only two compressed objects, is below 2 KiB and exercises
+valid, repeated and decreasing offsets; it does not reproduce a large-memory
+attack. The parser cases run in time/CPU-bounded children (and address-space
+bounded children on Linux). A skipped optional dependency test is not evidence
+of compatibility. Confirm the chosen interpreter reports `compatible: true`,
+then restart only the consumers deliberately selected for that environment.
+A source merge, passing CI or an old image receipt is not runtime rollout proof.
+
+For a durable FCC worker-specific setting, set
+`mcpServers.artifacts.env.HARNESS_ARTIFACT_PYTHON` in each generated profile that
+contains artifacts (`mcp.artifacts.json` and `mcp.full.json`). Use the same
+absolute path in the parent MCP environment for diagnostics and direct CLI
+calls.
+
+Generated `claude-native` profiles invoke Python directly. Set
+`mcpServers.artifacts.command` in `mcp.artifacts.json` to the qualified
+interpreter and preserve the `artifacts/artifacts_mcp.py` script argument.
+Setting only `HARNESS_ARTIFACT_PYTHON` cannot change that direct command;
+native mode does not support `full`. From the checkout, check this runtime with
+`/absolute/path/to/qualified/python artifacts/artifacts_mcp.py check`.
+
+JSON values must contain expanded paths, not `$HOME` or `~`. The doctor checks
+the selected profile's command and environment; start fresh artifact workers
+to load a changed runtime. Keep these local
+configuration files private; record and reapply this deliberate override if
+setup regenerates them. Do not regenerate an existing coordinator pool to
+change the artifact interpreter.
+
+Before replacing packages in a shared FCC environment, stop submissions and
+drain **every** process using it, including its proxy children, Workbench and
+parent MCP clients. Capture the environment itself for rollback, not only a
+package list. Qualify the patched environment with dependency validation and
+synthetic PDF/PNG fixtures, then restart consumers. An old backup may restore
+known vulnerable dependencies; it is recovery material, not an approved runtime
+for processing new inputs. See [dependency troubleshooting](TROUBLESHOOTING.md#source-requirements-are-patched-but-the-runtime-is-not).
+
 PDF rendering additionally needs Poppler's `pdftoppm` in a supported standard
 directory and a supported Unicode font. `artifacts/artifacts-mcp check` diagnoses
 these base prerequisites. Read the [artifact limits](../artifacts/README.md).
@@ -408,6 +478,42 @@ uses `[mcp_servers.fcc-harness.env]`. The generator does not add these overrides
 Do not copy the entire environment or credential values into MCP configuration.
 The proxy also needs the intended `FCC_PYTHON` in the environment from which
 `bin/proxy start` is run.
+
+### Move selected services to an isolated Python environment
+
+Create and qualify the new environment before changing live selectors. A fresh
+installation from the reviewed requirements is different from an offline copy
+of an existing package tree with selected verified wheels applied: record which
+method was used. For an offline copy, preserve package data and `.dist-info`,
+use independent files, verify dependency consistency and import origins, and
+do not copy old console-script shebangs or use `--system-site-packages`.
+Keep the underlying Python installation required by the new environment.
+
+Inventory all persisted selectors; changing a shell export alone is insufficient:
+
+- Set `FCC_PYTHON` for the owned proxy and every FCC worker launcher. Reporting
+  has its own `HARNESS_REPORTING_PYTHON` selector and must be reviewed too.
+- Select the artifact interpreter through its wrapper's `HARNESS_ARTIFACT_PYTHON`
+  or its direct Python `command`, as described above. Generated evidence,
+  semantic and REA profiles may also have an explicit Python `command`; review those
+  commands and the corresponding entries in `mcp.full.json` individually.
+- Workbench provider jobs inherit a deliberately small environment. Put the
+  intended selectors in the explicit `providers.fcc.env` and
+  `providers.fcc-planner.env`; service-level exports alone are discarded by the
+  job launcher. Terminal commands need their own reviewed launcher environment.
+- An installed Workbench service and desktop launcher capture an absolute
+  interpreter. Update those deliberately if moving the Workbench process;
+  `HARNESS_PYTHON` only affects launches which actually read that setting.
+- Preserve the coordinator's recorded `runner_command` identity, state paths,
+  task history and pools. The coordinator interpreter, FCC package interpreter
+  and artifact interpreter are separate roles; migrating one does not require
+  reinitializing the others. Review saved scheduler and parent MCP environments.
+
+Drain the services being migrated, preserve their configuration for rollback,
+apply only the reviewed selector changes, then restart and check actual import
+origins plus a bounded synthetic task. Leave unrelated users of the old shared
+environment untouched and record any unresolved advisories there. A successful
+Harness migration does not make that old environment patched.
 
 After reloading the parent MCP connection, inspect the definition/status with
 `claude mcp get fcc-harness`, `agy mcp list`, `opencode mcp list`, or
@@ -580,7 +686,7 @@ upgrade moved from the merged coordinator feature branch to `main` this way.
 
 ### Step 4: prepare dependencies and restart services
 
-Review changed requirements. FCC 6.16.0 requires a separate Python 3.14.7
+Review changed requirements. FCC 6.19.72 requires a separate Python 3.14.10
 environment and the build-only version metadata shown in Step 2 above. Read the
 [FCC upgrade guide](FCC_UPGRADE_2026_10.md) before switching from FCC 5.15.2.
 Preserve the coordinator's interpreter identity.
@@ -847,7 +953,13 @@ procedure remains a host deployment and does not install the Mac VZ backend.
 
 ## Optional scoped capabilities
 
-The optional `reverse` profile uses pinned REA 6.7.0 for static JavaScript/Electron analysis. Run `bin/setup-rea` (or `bin/setup-rea --direct` when npm must bypass proxy settings), then regenerate profile files with `bin/setup`. Existing installations require the coherent coordinator restart described above. See [REA installation, architecture, test prompts and troubleshooting](REVERSE_ENGINEERING.md).
+The bundled [project-onboarding recipe and skill](PROJECT_ONBOARDING.md) need no
+additional package or provider. Select them explicitly after the normal source
+upgrade and coordinator reconnection. `python3 bin/context-observation --run-dir /absolute/path/to/.runs/RUN_ID` is a separate read-only host command for retained
+usage observations; it also needs no installation beyond the supported Python
+runtime. See [usage and limits](LEARNHARNESS_ADOPTION.md).
+
+The optional `reverse` profile uses pinned REA 6.8.0 for static JavaScript/Electron analysis. It requires Node.js 22.23.4+ in the 22.x line, 24.22.1+ in the 24.x line, or 26.12.1+. Run `bin/setup-rea` (or `bin/setup-rea --direct` when npm must bypass proxy settings), then regenerate profile files with `bin/setup`. To use a private Node installation, first save its absolute executable path with `bin/rea-engines configure --node-path /absolute/path/to/node`; the helper places that executable's directory first in `PATH` while running npm, and the REA adapters use the same configured Node binary. Existing installations require the coherent coordinator restart described above. See [REA installation, architecture, test prompts and troubleshooting](REVERSE_ENGINEERING.md).
 
 For the broader pinned REA catalog, select the separate `reverse-extended`
 profile with `python3 bin/setup --profile reverse-extended`, then run
@@ -978,3 +1090,9 @@ macOS launchd/Linux user-systemd timer. Create a reviewed job, test one occurren
 and then install the timer with explicit store and optional Telegram config paths.
 Keep credentials in private files, not service environment blocks. Stop this timer
 as well as Workbench and MCP clients before changing its recorded checkout.
+
+## Optional visual-asset commands
+
+[Visual assets](VISUAL_ASSETS.md) use Python 3.11+ without extra packages.
+[Higgsfield jobs](HIGGSFIELD.md) are a separate experimental operator adapter.
+Setup does not install its CLI, authenticate, upload assets or spend credits.

@@ -18,17 +18,22 @@ import stat
 
 if __package__:
     from . import evidence_receipts, evidence_task_contracts as contracts
+    from .nofollow import open_directory_component
 else:
     import evidence_receipts
     import evidence_task_contracts as contracts
+    from nofollow import open_directory_component
 
 TOOL_NAME = "mcp__reporting__report_result"
 CONTEXT_FILE = "report-context.json"
 REPORT_FILE = "worker-report.json"
+UNVERIFIED_OUTPUT_FILE = "unverified-output.json"
 CONTRACT_FILE = "evidence-contract.json"
 RUN_ID_PATTERN = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
 MAX_REPORT_BYTES = 96 * 1024
 MAX_RECORD_BYTES = MAX_REPORT_BYTES + 4096
+MAX_UNVERIFIED_OUTPUT_BYTES = 8 * 1024
+MAX_UNVERIFIED_OUTPUT_RECORD_BYTES = 64 * 1024
 OUTCOMES = ("succeeded", "partial", "blocked", "needs_input")
 REPORT_SCHEMA = {
     "type": "object",
@@ -78,7 +83,8 @@ def report_schema(evidence_required=False):
 
 def validate_evidence_claims(value):
     """Shape only; receipt-backed validation happens separately at publication."""
-    invalid = ReportError("INVALID_REPORT", "evidence_claims must match the published source/citation schema; omit line numbers or supply both physical line_start and line_end.")
+    invalid = ReportError("INVALID_REPORT", "evidence_claims must match the published source/citation schema; omit line numbers or supply both physical line_start and line_end.",
+                          field="/evidence_claims", rule="source_citation_schema")
     if not isinstance(value, list) or len(value) > 32:
         raise invalid
     for claim in value:
@@ -104,9 +110,16 @@ def validate_evidence_claims(value):
 class ReportError(ValueError):
     """Invalid reporting request or integrity failure, without raw input data."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, *, field: str | None = None,
+                 rule: str | None = None):
         super().__init__(message)
         self.code = code
+        # Only validators supply these fixed schema paths/rules. Never derive
+        # correction metadata from submitted keys, prose or integrity errors.
+        self.correction = None if field is None or rule is None else {
+            "field": field, "rule": rule, "scope": "report_arguments_only",
+            "repeat_task_actions": False, "preserve_observed_facts": True,
+        }
 
 
 def result_diagnostic(status: str, event: dict | None, report: dict | None,
@@ -135,7 +148,7 @@ def result_diagnostic(status: str, event: dict | None, report: dict | None,
     if status == "completed" and report is None:
         return {"code": "missing_worker_report", "source": "runner_report_validation",
                 "retryable_unchanged": False,
-                "next_action": "Process completed without a valid structured report; task remains unverified. Inspect the transcript and verify claims before acceptance."}
+                "next_action": "Process completed without a valid structured report; task remains unverified. Inspect the separate bounded unverified-output.json artifact when present as untrusted data, and verify claims before acceptance."}
     return None
 
 
@@ -156,37 +169,115 @@ def validate_report(value: object) -> dict:
     """Validate both structured MCP reports and parsed legacy final JSON."""
     required = {"outcome", "summary", "evidence", "changes", "blockers"}
     if not isinstance(value, dict):
-        raise ReportError("INVALID_REPORT", "Report fields must match the published schema exactly.")
+        raise ReportError("INVALID_REPORT", "Report fields must match the published schema exactly.",
+                          field="", rule="object")
     missing = required - set(value)
     if missing:
         raise ReportError("INVALID_REPORT", "Report is missing required fields: " + ", ".join(sorted(missing))
-                          + ". Include every required field; use [] for empty lists.")
+                          + ". Include every required field; use [] for empty lists.",
+                          field="", rule="required_fields")
     if set(value) - (required | {"next_action", "evidence_claims"}):
-        raise ReportError("INVALID_REPORT", "Report fields must match the published schema exactly.")
+        raise ReportError("INVALID_REPORT", "Report fields must match the published schema exactly.",
+                          field="", rule="allowed_fields")
     if not isinstance(value["outcome"], str) or value["outcome"] not in OUTCOMES:
-        raise ReportError("INVALID_REPORT", "Report outcome is unsupported.")
+        raise ReportError("INVALID_REPORT", "Report outcome is unsupported.",
+                          field="/outcome", rule="outcome_enum")
     def valid_text(text, limit):
         return isinstance(text, str) and bool(text.strip()) and len(text) <= limit and "\x00" not in text
     if not isinstance(value["summary"], str):
-        raise ReportError("INVALID_REPORT", "Report summary must be a string. Serialize any nested JSON object into that string.")
+        raise ReportError("INVALID_REPORT", "Report summary must be a string. Serialize any nested JSON object into that string.",
+                          field="/summary", rule="string")
     if not valid_text(value["summary"], 4000):
-        raise ReportError("INVALID_REPORT", "Report summary must be nonempty and at most 4000 characters.")
+        raise ReportError("INVALID_REPORT", "Report summary must be nonempty and at most 4000 characters.",
+                          field="/summary", rule="bounded_text")
     for field in ("evidence", "changes", "blockers"):
         items = value[field]
         if not isinstance(items, list) or len(items) > 64 or any(not valid_text(item, 2048) for item in items):
-            raise ReportError("INVALID_REPORT", f"Report {field} must contain at most 64 nonempty strings of at most 2048 characters.")
+            raise ReportError("INVALID_REPORT", f"Report {field} must contain at most 64 nonempty strings of at most 2048 characters.",
+                              field="/" + field, rule="bounded_text_list")
     if "next_action" in value and not valid_text(value["next_action"], 2000):
-        raise ReportError("INVALID_REPORT", "Omit optional next_action when no follow-up is needed; otherwise supply a nonempty string of at most 2000 characters.")
+        raise ReportError("INVALID_REPORT", "Omit optional next_action when no follow-up is needed; otherwise supply a nonempty string of at most 2000 characters.",
+                          field="/next_action", rule="optional_bounded_text")
     if "evidence_claims" in value:
         validate_evidence_claims(value["evidence_claims"])
-    if value["outcome"] == "succeeded" and (not value["evidence"] or value["blockers"]):
-        raise ReportError("INVALID_REPORT", "Succeeded requires evidence and no unresolved blockers.")
+    if value["outcome"] == "succeeded" and not value["evidence"]:
+        raise ReportError("INVALID_REPORT", "Succeeded requires observed evidence. If none exists, choose an accurate non-succeeded outcome; do not invent evidence.",
+                          field="/evidence", rule="observed_evidence_required")
+    if value["outcome"] == "succeeded" and value["blockers"]:
+        raise ReportError("INVALID_REPORT", "Succeeded cannot have unresolved blockers. Choose an accurate outcome without removing unresolved facts.",
+                          field="/outcome", rule="unresolved_blockers")
     if value["outcome"] in {"blocked", "needs_input"} and not value["blockers"]:
-        raise ReportError("INVALID_REPORT", "Blocked and needs_input outcomes require a concrete blocker.")
-    data = _encoded(value)
+        raise ReportError("INVALID_REPORT", "Blocked and needs_input outcomes require a concrete blocker.",
+                          field="/blockers", rule="concrete_blocker_required")
+    try:
+        data = _encoded(value)
+    except ReportError as error:
+        raise ReportError(error.code, str(error), field="", rule="utf8_json") from error
     if len(data) > MAX_REPORT_BYTES:
-        raise ReportError("REPORT_TOO_LARGE", "Report exceeds the 96 KiB limit.")
+        raise ReportError("REPORT_TOO_LARGE", "Report exceeds the 96 KiB limit.",
+                          field="", rule="serialized_byte_limit")
     return json.loads(data)
+
+
+def _unverified_output_record(run_id: str, text: str) -> dict | None:
+    """Build a bounded, run-bound copy of prose that was not a worker report."""
+    if not isinstance(run_id, str) or not re.fullmatch(RUN_ID_PATTERN, run_id):
+        raise ReportError("INVALID_RUN_DIRECTORY", "Unverified output needs a valid run ID.")
+    if not isinstance(text, str):
+        raise ReportError("INVALID_UNVERIFIED_OUTPUT", "Unverified worker output must be text.")
+    if not text.strip():
+        return None
+    raw = text.encode("utf-8", errors="replace")
+    retained = raw[:MAX_UNVERIFIED_OUTPUT_BYTES].decode("utf-8", errors="ignore")
+    retained_raw = retained.encode("utf-8")
+    return {
+        "schema_version": 1,
+        "kind": "unverified_worker_output",
+        "run_id": run_id,
+        "source": "claude_result.result",
+        "source_sha256": hashlib.sha256(raw).hexdigest(),
+        "source_bytes": len(raw),
+        "retained_bytes": len(retained_raw),
+        "text": retained,
+        "truncated": len(retained_raw) < len(raw),
+        "untrusted": True,
+        "independently_accepted": False,
+    }
+
+
+def store_unverified_output(directory: Path, run_id: str, text: str) -> dict | None:
+    """Exclusively retain a bounded final response without classifying it as a report."""
+    record = _unverified_output_record(run_id, text)
+    if record is None:
+        return None
+    path, fd = _open_directory(Path(directory))
+    try:
+        if run_id != path.name:
+            raise ReportError("CONTEXT_MISMATCH", "Unverified output run ID does not match its directory.")
+        _write_exclusive(fd, UNVERIFIED_OUTPUT_FILE, record)
+    finally:
+        os.close(fd)
+    return record
+
+
+def read_unverified_output(directory: Path, run_id: str, source_text: str) -> dict | None:
+    """Read and bind a sidecar to the exact final event; never trust stored metadata."""
+    expected = _unverified_output_record(run_id, source_text)
+    if expected is None:
+        return None
+    path, fd = _open_directory(Path(directory))
+    try:
+        if run_id != path.name:
+            raise ReportError("CONTEXT_MISMATCH", "Unverified output run ID does not match its directory.")
+        record = _read_json(fd, UNVERIFIED_OUTPUT_FILE,
+                            MAX_UNVERIFIED_OUTPUT_RECORD_BYTES, missing_ok=True)
+    finally:
+        os.close(fd)
+    if record is None:
+        return None
+    if record != expected:
+        raise ReportError("INVALID_UNVERIFIED_OUTPUT", "Unverified output artifact does not match the retained final event.")
+    return record
 
 
 def _open_directory(directory: Path) -> tuple[Path, int]:
@@ -199,10 +290,10 @@ def _open_directory(directory: Path) -> tuple[Path, int]:
             raise ReportError("INVALID_RUN_DIRECTORY", "Report directory must be an existing run directly inside .runs.")
         # Resolve each component through a pinned fd so a renamed parent or
         # a symlink swap cannot redirect access between validation and open.
-        fd = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        fd = open_directory_component(path.anchor)
         try:
             for component in path.parts[1:]:
-                child = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                child = open_directory_component(component, dir_fd=fd)
                 os.close(fd)
                 fd = child
             details = os.fstat(fd)
@@ -444,11 +535,13 @@ def verify_evidence_report(directory: Path, report: dict | None, *, required=Fal
     if report is None:
         return inspect_without_claims()
     if required and "evidence_claims" not in report:
-        raise ReportError("INVALID_REPORT", "evidence_claims is required for this run. Include every indexed source, read_complete from coverage.read_tool_complete, and exact returned citations; use [] only for a non-succeeded report.")
+        raise ReportError("INVALID_REPORT", "evidence_claims is required for this run. Include every indexed source, read_complete from coverage.read_tool_complete, and exact returned citations; use [] only for a non-succeeded report.",
+                          field="/evidence_claims", rule="required_field")
     claims = report.get("evidence_claims", [])
     if not claims:
         if report["outcome"] == "succeeded":
-            raise ReportError("INVALID_REPORT", "Succeeded evidence reports require source claims backed by retained tool receipts.")
+            raise ReportError("INVALID_REPORT", "Succeeded evidence reports require source claims backed by retained tool receipts.",
+                              field="/evidence_claims", rule="retained_sources_required")
         return inspect_without_claims()
     try:
         return evidence_receipts.verify_evidence_report(artifacts, claims, contract=contract)

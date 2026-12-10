@@ -180,6 +180,12 @@ and the [MCP stdio specification](https://modelcontextprotocol.io/specification/
 - `harness_cancel`: cancel queued work or request cooperative cancellation from
   the owned live runner. Cancellation cannot undo already performed actions.
 
+For historical requests that predate stored model selection, `harness_result`
+returns `provenance.selected_model: null` (unknown). It preserves the retained
+result, original request bytes and fingerprints; it does not infer the model
+from a requested alias or today's registry, rewrite history, or replay the task.
+Execution-time model validation and independent acceptance are unchanged.
+
 The schemas are intentionally small. `bin/harness-mcp --allow-root PATH --check`
 reports their serialized size without launching a worker. Tool calls validate
 types, numeric limits, required fields and unknown fields server-side; schema
@@ -271,10 +277,18 @@ to preserve a coherent database, referenced run evidence and retained worktrees.
 The queue preassigns a run ID before dispatch and passes `--run-id` to the runner.
 The runner creates its evidence directory exclusively and rejects reuse. This
 lets recovery match durable job intent to one run without guessing by process
-name or task text. A process disappearing after dispatch is not proof that no
-action occurred. Ambiguous execution is retained as uncertain, never silently
-replayed. Inspect the job/run evidence and actual target before submitting a
-new corrective task. A cancellation request has the same limitation.
+name or task text. Dispatch acquires the worker lease before spawning the
+detached worker and passes that same lock descriptor across process startup.
+This closes the bootstrap gap while Python imports modules, reopens the store,
+and verifies the runtime; a slow worker startup is not mistaken for lost
+ownership. If spawning fails, the coordinator records a definite pre-launch
+failure before releasing the lease. Once the child starts, it keeps the lease
+through setup and forwards ownership to the runner as before. This uses
+POSIX `flock` descriptor inheritance on macOS and Linux. A process
+disappearing after dispatch is not proof that no action occurred. Ambiguous
+execution is retained as uncertain, never silently replayed. Inspect the
+job/run evidence and actual target before submitting a new corrective task. A
+cancellation request has the same limitation.
 
 JSON and task evidence are read from a single nonblocking regular-file
 descriptor with an enforced byte limit. Symlink/FIFO substitutions, growth
@@ -398,3 +412,14 @@ separate reporting-only stage over frozen evidence; no source job is replayed or
 retroactively accepted. The new review coverage manifest strengthens structural
 checks without claiming that a model's file-coverage declaration proves review
 quality. Independent acceptance remains an explicit host responsibility.
+
+### Graph discovery before broad source exploration
+
+For structural questions, route an initial read task to the explicit `graphify`
+profile, narrowing `only_tools` to its advertised read catalog. Verify workspace,
+repository identity and index freshness. Route returned paths to `workspace` for
+targeted source verification; uncommitted changes are not covered by the Cloud
+default-branch index. Missing authentication, unavailable tools or an absent or
+stale repository must produce an explicit limitation and a bounded local or
+Serena fallback, not repeated graph retries or unrelated repository exploration.
+See [Graphify setup and evidence](GRAPHIFY.md).

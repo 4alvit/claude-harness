@@ -11,7 +11,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import gateway_policy
+import context_budget
+import fcc_vision_server
 import model_health as health
+import model_policy
+import temporary_model_policy
 
 NOW = 1792000000.0
 SECRET = "SECRET_PROMPT_KEY_AND_ERROR_BODY"
@@ -45,6 +49,14 @@ class ModelHealthTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.path = Path(self.directory.name) / "health.jsonl"
+
+    def test_health_journal_rejects_unrecognized_provider_request_ids(self):
+        model_policy.record_health({
+            "kind": "proxy_request", "run_id": "run-a", "alias": "north",
+            "temporary_provider_request_id": "SECRET_PROMPT_KEY_AND_ERROR_BODY",
+        }, path=self.path)
+        record = json.loads(self.path.read_text().splitlines()[-1])
+        self.assertNotIn("temporary_provider_request_id", record)
 
     def write(self, *events):
         self.path.write_text("".join(json.dumps(value) + "\n" for value in events))
@@ -81,6 +93,195 @@ class ModelHealthTests(unittest.TestCase):
         self.assertFalse(result["live_check_performed"])
         self.assertIsNone(result["observations"][0]["resolved_upstream_model"])
 
+    def test_exact_free_failover_attempts_are_exposed_as_bounded_diagnostics(self):
+        primary = "cohere/north-mini-code:free"
+        alternate = "dots-studio/dots-3-note-preview:free"
+        self.write(event(free_failover_policy="exact_free_pre_response_v1",
+                         free_failover_primary_model=primary,
+                         free_failover_eligible_count=11,
+                         free_failover_candidate_count=3,
+                         free_failover_attempt_count=2,
+                         free_failover_cooldown_skipped_count=0,
+                         free_failover_attempted_models=primary + "," + alternate,
+                         free_failover_selected_model=alternate,
+                         free_failover_last_http_status=503,
+                         free_failover_outcome="alternate_success",
+                         free_failover_catalog_sha256="a" * 64))
+        item = self.summary(run_id="run-a")["observations"][0]
+        self.assertEqual(item["free_failover_attempt_count"], 2)
+        self.assertEqual(item["free_failover_attempted_models"], [primary, alternate])
+        self.assertEqual(item["free_failover_selected_model"], alternate)
+        self.assertEqual(item["free_failover_outcome"], "alternate_success")
+        self.assertEqual(item["free_failover_last_http_status"], 503)
+
+    def test_dynamic_exact_free_routes_can_be_filtered_without_registry_membership(self):
+        model = "example-org/example-model:free"
+        self.write(event(alias="auto-free", catalog_id=model,
+                         fcc_model="open_router/" + model,
+                         free_failover_policy="exact_free_pre_response_v1",
+                         free_failover_primary_model=model,
+                         free_failover_eligible_count=1,
+                         free_failover_candidate_count=0,
+                         free_failover_attempt_count=1,
+                         free_failover_attempted_models=model,
+                         free_failover_selected_model=model,
+                         free_failover_outcome="primary_success"))
+        result = self.summary(model=model)
+        self.assertEqual(result["observations"][0]["route"], "catalog:" + model)
+        self.assertEqual(result["observations"][0]["requested_model"], model)
+
+    def test_malformed_failover_identifiers_are_not_echoed_into_diagnostics(self):
+        self.write(event(free_failover_policy="exact_free_pre_response_v1",
+                         free_failover_primary_model=SECRET,
+                         free_failover_attempted_models=SECRET,
+                         free_failover_selected_model=SECRET,
+                         free_failover_outcome=SECRET))
+        result = self.summary()
+        self.assertNotIn(SECRET, json.dumps(result))
+
+    def test_failover_primary_must_match_the_recorded_requested_model(self):
+        self.write(event(free_failover_policy="exact_free_pre_response_v1",
+                         free_failover_primary_model="example-org/example-model:free",
+                         free_failover_attempt_count=1,
+                         free_failover_attempted_models="example-org/example-model:free"))
+        item = self.summary()["observations"][0]
+        self.assertIsNone(item["free_failover_policy"])
+        self.assertEqual(item["free_failover_attempted_models"], [])
+
+    def test_temporary_fallback_diagnostics_are_bounded_and_sanitized(self):
+        lease_id = "a" * 32
+        route = "temporary:" + lease_id
+        fcc_model = "custom_" + lease_id + "/" + temporary_model_policy.ZENMUX_MODEL
+        first = "cohere/north-mini-code:free"
+        second = "qwen/qwen3.8-27b:free"
+        selectors = {route: route, fcc_model: route}
+        models = {route: temporary_model_policy.ZENMUX_MODEL}
+        with patch.object(health, "_routes", return_value=(selectors, models)):
+            self.write(event(alias=route, fcc_model=fcc_model,
+                             catalog_id=temporary_model_policy.ZENMUX_MODEL,
+                             temporary_attempt_count=3,
+                             temporary_http_status=403,
+                             temporary_error_body_status="parsed",
+                             temporary_error_code="403",
+                             temporary_error_type="access_denied",
+                             temporary_provider_request_id="0123456789abcdef0123456789abcdef",
+                             temporary_fallback_policy="zenmux_to_exact_free_openrouter_pre_response_v1",
+                             temporary_fallback_candidate_count=2,
+                             temporary_fallback_attempt_count=2,
+                             temporary_fallback_attempted_models=first + "," + second,
+                             temporary_fallback_selected_model=second,
+                             temporary_fallback_last_http_status=200,
+                             temporary_fallback_outcome="exact_free_route_selected"))
+            item = self.summary(run_id="run-a")["observations"][0]
+            self.assertEqual(item["temporary_attempt_count"], 3)
+            self.assertEqual(item["temporary_fallback_candidate_count"], 2)
+            self.assertEqual(item["temporary_fallback_attempt_count"], 2)
+            self.assertEqual(item["temporary_fallback_attempted_models"], [first, second])
+            self.assertEqual(item["temporary_fallback_selected_model"], second)
+            self.assertEqual(item["temporary_fallback_last_http_status"], 200)
+            self.assertEqual(item["temporary_fallback_outcome"], "exact_free_route_selected")
+            self.assertEqual(item["temporary_http_status"], 403)
+            self.assertEqual(item["temporary_error_body_status"], "parsed")
+            self.assertIsNone(item.get("temporary_error_code"))
+            self.assertEqual(item["temporary_error_type"], "access_denied")
+            self.assertEqual(item["temporary_provider_request_id"], "0123456789abcdef0123456789abcdef")
+
+            self.write(event(alias=route, fcc_model=fcc_model,
+                             catalog_id=temporary_model_policy.ZENMUX_MODEL,
+                             temporary_attempt_count=4,
+                             temporary_fallback_policy="zenmux_to_exact_free_openrouter_pre_response_v1",
+                             temporary_fallback_candidate_count=3,
+                             temporary_fallback_attempt_count=3,
+                             temporary_fallback_attempted_models=SECRET,
+                             temporary_fallback_selected_model=SECRET,
+                             temporary_fallback_last_http_status=True,
+                             temporary_fallback_outcome=SECRET,
+                             temporary_http_status=403,
+                             temporary_error_body_status=SECRET,
+                             temporary_error_code=SECRET,
+                             temporary_error_type=SECRET,
+                             temporary_error_param=SECRET,
+                             temporary_provider_request_id=SECRET))
+            bad = self.summary(run_id="run-a")["observations"][0]
+            self.assertIsNone(bad["temporary_attempt_count"])
+            self.assertIsNone(bad["temporary_fallback_candidate_count"])
+            self.assertIsNone(bad["temporary_fallback_attempt_count"])
+            self.assertEqual(bad["temporary_fallback_attempted_models"], [])
+            self.assertIsNone(bad["temporary_fallback_selected_model"])
+            self.assertIsNone(bad["temporary_fallback_last_http_status"])
+            self.assertIsNone(bad["temporary_fallback_outcome"])
+            self.assertEqual(bad["temporary_http_status"], 403)
+            self.assertIsNone(bad.get("temporary_error_body_status"))
+            self.assertIsNone(bad.get("temporary_error_code"))
+            self.assertIsNone(bad.get("temporary_error_type"))
+            self.assertIsNone(bad.get("temporary_error_param"))
+            self.assertIsNone(bad["temporary_provider_request_id"])
+            self.assertNotIn(SECRET, json.dumps(bad))
+
+            self.write(event(alias=route, fcc_model=fcc_model,
+                             catalog_id=temporary_model_policy.ZENMUX_MODEL,
+                             temporary_attempt_count=1,
+                             temporary_fallback_policy="zenmux_to_exact_free_openrouter_pre_response_v1",
+                             temporary_fallback_candidate_count=2,
+                             temporary_fallback_attempt_count=0,
+                             temporary_fallback_attempted_models="",
+                             temporary_fallback_outcome="primary_response_headers"))
+            primary = self.summary(run_id="run-a")["observations"][0]
+            self.assertEqual(primary["temporary_fallback_attempt_count"], 0)
+            self.assertEqual(primary["temporary_fallback_outcome"], "primary_response_headers")
+
+            self.write(event(alias=route, fcc_model=fcc_model,
+                             catalog_id=temporary_model_policy.ZENMUX_MODEL,
+                             temporary_attempt_count=3,
+                             temporary_fallback_policy="zenmux_to_exact_free_openrouter_pre_response_v1",
+                             temporary_fallback_candidate_count=1,
+                             temporary_fallback_attempt_count=2,
+                             temporary_fallback_attempted_models=first + "," + second,
+                             temporary_fallback_outcome="retrying_after_connect_error"))
+            inconsistent = self.summary(run_id="run-a")["observations"][0]
+            self.assertEqual(inconsistent["temporary_fallback_candidate_count"], 1)
+            self.assertIsNone(inconsistent["temporary_fallback_attempt_count"])
+            self.assertEqual(inconsistent["temporary_fallback_attempted_models"], [])
+
+        with patch.object(health, "_routes", return_value=(selectors, models)):
+            self.write(event(alias=route, fcc_model=fcc_model,
+                             catalog_id=temporary_model_policy.ZENMUX_MODEL,
+                             temporary_attempt_count=2))
+            non_zenmux = self.summary(run_id="run-a")["observations"][0]
+            self.assertIsNone(non_zenmux["temporary_attempt_count"])
+
+    def test_temporary_stream_diagnostics_accept_only_bounded_counts_and_terminal_states(self):
+        lease_id = "c" * 32
+        route = "temporary:" + lease_id
+        fcc_model = "custom_" + lease_id + "/" + temporary_model_policy.ZENMUX_MODEL
+        selectors = {route: route, fcc_model: route}
+        models = {route: temporary_model_policy.ZENMUX_MODEL}
+        with patch.object(health, "_routes", return_value=(selectors, models)):
+            self.write(event(alias=route, fcc_model=fcc_model,
+                             catalog_id=temporary_model_policy.ZENMUX_MODEL,
+                             temporary_primary_stream_bytes_yielded=17,
+                             temporary_primary_stream_end="eof",
+                             temporary_fallback_stream_bytes_yielded=0,
+                             temporary_fallback_stream_end="eof"))
+            item = self.summary(run_id="run-a")["observations"][0]
+            self.assertEqual(item["temporary_primary_stream_bytes_yielded"], 17)
+            self.assertEqual(item["temporary_primary_stream_end"], "eof")
+            self.assertEqual(item["temporary_fallback_stream_bytes_yielded"], 0)
+            self.assertEqual(item["temporary_fallback_stream_end"], "eof")
+
+            self.write(event(alias=route, fcc_model=fcc_model,
+                             catalog_id=temporary_model_policy.ZENMUX_MODEL,
+                             temporary_primary_stream_bytes_yielded=True,
+                             temporary_primary_stream_end=SECRET,
+                             temporary_fallback_stream_bytes_yielded=1 << 70,
+                             temporary_fallback_stream_end="body:" + SECRET))
+            bad = self.summary(run_id="run-a")["observations"][0]
+            self.assertIsNone(bad["temporary_primary_stream_bytes_yielded"])
+            self.assertIsNone(bad["temporary_primary_stream_end"])
+            self.assertIsNone(bad["temporary_fallback_stream_bytes_yielded"])
+            self.assertIsNone(bad["temporary_fallback_stream_end"])
+            self.assertNotIn(SECRET, json.dumps(bad))
+
     def test_http_200_without_terminal_is_not_complete(self):
         for change in ({"response_state": "headers_only", "response_terminal_observed": False},
                        {"response_body_complete": False}, {"response_terminal_observed": False},
@@ -94,6 +295,148 @@ class ModelHealthTests(unittest.TestCase):
                          response_body_complete=None, response_terminal_observed=None))
         route = self.summary()["routes"][0]
         self.assertEqual(route["current_status_inference"], "request_started_no_terminal_observed")
+
+    def test_context_pressure_mode_is_bounded_diagnostic_metadata(self):
+        self.write(event(context_pressure_mode="report_only"))
+        self.assertEqual(self.summary()["observations"][0]["context_pressure_mode"], "report_only")
+        self.write(event(context_pressure_mode="SECRET_PROMPT_KEY_AND_ERROR_BODY"))
+        self.assertIsNone(self.summary()["observations"][0]["context_pressure_mode"])
+
+    def test_context_admission_aggregates_survive_the_run_receipt_roundtrip(self):
+        selection = {"context_limits": {"context_length": 10000, "max_completion_tokens": 2000}}
+        with patch.object(context_budget, "tokenizer_diagnostics", return_value={}):
+            admitted = context_budget.admit_request(
+                {"messages": [{"role": "user", "content": "small request"}], "max_tokens": 1000}, selection)
+            with self.assertRaises(context_budget.ContextBudgetError) as caught:
+                context_budget.admit_request(
+                    {"messages": [{"role": "assistant", "content": "prior response"},
+                                  {"role": "user", "content": "x" * 7000}], "max_tokens": 1000}, selection)
+        rejected = caught.exception.details
+        self.assertLess(rejected["estimated_remaining_tokens"], 0)
+        success_fields = fcc_vision_server.context_health(admitted)
+        rejected_fields = fcc_vision_server.context_health(rejected)
+        with patch.object(model_policy, "utc_now", return_value=iso(NOW - 20)):
+            model_policy.record_health(event(**success_fields), path=self.path)
+        with patch.object(model_policy, "utc_now", return_value=iso(NOW - 10)):
+            model_policy.record_health(event(kind="context_admission", request_kind=None,
+                                            status="rejected", http_status=None, response_state=None,
+                                            response_terminal_observed=None, response_body_complete=None,
+                                            **rejected_fields), path=self.path)
+        journal = [json.loads(line) for line in self.path.read_text().splitlines()]
+        receipt = health.run_health_receipt(self.path, "run-a", now=NOW)
+        observations = receipt["transport_observations"]["observations"]
+        for actual, original, recorded in zip(observations, (rejected_fields, success_fields), reversed(journal)):
+            for key, value in original.items():
+                if value is not None:
+                    self.assertEqual(recorded[key], value)
+                    self.assertEqual(actual[key], value)
+        latest = receipt["transport_observations"]["routes"][0]
+        self.assertEqual(latest["current_status_inference"], "recent_admission_rejection")
+        self.assertEqual(latest["latest_inference_observation"]["context_stage"], "continued")
+        self.assertIsNone(latest["inference_ready"])
+        self.assertFalse(latest["task_success_verified"])
+        self.assertFalse(receipt["task_acceptance_changed"])
+
+        capsule = health.context_failure_summary({
+            "run_id": "run-a", "diagnostic": {"code": "context_budget_exceeded", "message": SECRET},
+            "transport_observations": receipt, "prompt": SECRET, "argv": [SECRET]})
+        self.assertTrue(capsule["matching_rejection_observed"])
+        self.assertTrue(capsule["context_metrics_present"])
+        self.assertEqual(capsule["context"]["estimated_remaining_tokens"], rejected["estimated_remaining_tokens"])
+        self.assertEqual(capsule["context"]["context_stage"], "continued")
+        self.assertNotIn(SECRET, json.dumps(capsule))
+
+    def test_context_failure_summary_is_pure_bounded_and_matches_the_current_run(self):
+        metadata = {"run_id": "run-a", "diagnostic": {"code": "context_budget_exceeded"},
+                    "transport_observations": {"run_id": "run-a", "transport_observations": {
+                        "observed_at": iso(NOW), "observations": [
+                            event(kind="context_admission", status="rejected", input_token_estimate=50,
+                                  context_stage="continued", prompt=SECRET, url=SECRET,
+                                  input_token_allowance=True, output_token_reserve=-1),
+                            event(kind="context_admission", status="rejected", recorded_at=iso(NOW - 20),
+                                  input_token_estimate=20),
+                            event(kind="context_admission", status="rejected", run_id="foreign",
+                                  recorded_at=iso(NOW), input_token_estimate=999),
+                            event(recorded_at=iso(NOW), input_token_estimate=999)]}}}
+        with patch.object(health, "_routes", side_effect=AssertionError("no configuration IO")):
+            capsule = health.context_failure_summary(metadata)
+        self.assertEqual(capsule["context"], {"input_token_estimate": 50, "context_stage": "continued"})
+        self.assertNotIn(SECRET, json.dumps(capsule))
+        for bad in (None, [], {}, {"run_id": "run-a", "diagnostic": {"code": "other"}},
+                    {"run_id": SECRET + "/bad", "diagnostic": {"code": "context_budget_exceeded"}}):
+            self.assertIsNone(health.context_failure_summary(bad))
+        for mutate in (
+                lambda m: m["transport_observations"].update(run_id="foreign"),
+                lambda m: m["transport_observations"].update(transport_observations=[]),
+                lambda m: m["transport_observations"]["transport_observations"].update(observed_at="bad"),
+                lambda m: m["transport_observations"]["transport_observations"].update(observations=[{}] * 21),
+                lambda m: m["transport_observations"]["transport_observations"].update(observations=[None]),
+                lambda m: m["transport_observations"]["transport_observations"]["observations"][0].update(
+                    recorded_at=iso(NOW + 61))):
+            malformed = deepcopy(metadata)
+            mutate(malformed)
+            self.assertIsNone(health.context_failure_summary(malformed))
+
+    def test_context_failure_summary_reports_missing_metrics_without_inventing_them(self):
+        metadata = {"run_id": "run-a", "diagnostic": {"code": "context_budget_exceeded"}}
+        capsule = health.context_failure_summary(metadata)
+        self.assertFalse(capsule["matching_rejection_observed"])
+        self.assertFalse(capsule["context_metrics_present"])
+        self.assertEqual(capsule["context"], {})
+        metadata["transport_observations"] = {"run_id": "run-a", "transport_observations": {
+            "observed_at": iso(NOW), "observations": [event(kind="context_admission", status="rejected",
+                input_token_estimate=True, context_stage=SECRET, prompt=SECRET)]}}
+        capsule = health.context_failure_summary(metadata)
+        self.assertTrue(capsule["matching_rejection_observed"])
+        self.assertFalse(capsule["context_metrics_present"])
+        self.assertEqual(capsule["context"], {})
+
+    def test_context_receipt_strips_malformed_and_private_metadata(self):
+        with patch.object(model_policy, "utc_now", return_value=iso(NOW - 10)):
+            model_policy.record_health(event(
+                context_length=True, input_token_estimate=1.5, output_token_reserve=-1,
+                uncertainty_token_reserve=10 ** 100, input_token_allowance=False,
+                estimated_remaining_tokens=True, image_count=-1, image_token_reserve=-1,
+                text_json_bytes=SECRET, converted_text_json_bytes=1 << 40,
+                context_stage=SECRET, context_policy_version=True, context_estimator=SECRET,
+                tokenizer_anthropic_json_tokens=False, tokenizer_converted_json_tokens=-1,
+                prompt=SECRET, url=SECRET, env=SECRET, exception_text=SECRET,
+                arbitrary_context_metric=SECRET), path=self.path)
+        journal = json.loads(self.path.read_text())
+        for key in ("prompt", "url", "env", "exception_text", "arbitrary_context_metric"):
+            self.assertNotIn(key, journal)
+        receipt = health.run_health_receipt(self.path, "run-a", now=NOW)
+        item = receipt["transport_observations"]["observations"][0]
+        for key in ("context_length", "input_token_estimate", "output_token_reserve",
+                    "uncertainty_token_reserve", "input_token_allowance", "estimated_remaining_tokens",
+                    "image_count", "image_token_reserve", "text_json_bytes", "converted_text_json_bytes",
+                    "context_stage", "context_policy_version", "context_estimator",
+                    "tokenizer_anthropic_json_tokens", "tokenizer_converted_json_tokens"):
+            self.assertNotIn(key, item)
+        self.assertNotIn(SECRET, json.dumps(receipt))
+        self.assertFalse(receipt["task_acceptance_changed"])
+
+    def test_context_counts_are_bounded_integers_and_only_remaining_can_be_negative(self):
+        keys = ("context_length", "input_token_estimate", "output_token_reserve",
+                "uncertainty_token_reserve", "input_token_allowance", "estimated_remaining_tokens",
+                "image_count", "image_token_reserve", "text_json_bytes", "converted_text_json_bytes",
+                "tokenizer_anthropic_json_tokens", "tokenizer_converted_json_tokens")
+        selectors, models = health._routes()
+        for key in keys:
+            for bad in (True, False, 1.0, float("nan"), float("inf"), float("-inf"),
+                        10 ** 1000, SECRET, {}, []):
+                with self.subTest(key=key, bad_type=type(bad).__name__):
+                    item = health._safe_record(event(**{key: bad}), now=NOW, selectors=selectors, models=models)
+                    self.assertIsNotNone(item)
+                    self.assertNotIn(key, item)
+            item = health._safe_record(event(**{key: -1}), now=NOW, selectors=selectors, models=models)
+            if key == "estimated_remaining_tokens":
+                self.assertEqual(item[key], -1)
+            else:
+                self.assertNotIn(key, item)
+        for stage in (SECRET, True, {}, []):
+            item = health._safe_record(event(context_stage=stage), now=NOW, selectors=selectors, models=models)
+            self.assertNotIn("context_stage", item)
 
     def test_terminal_error_after_http_200_overrides_success(self):
         self.write(event(response_state="stream_error"))

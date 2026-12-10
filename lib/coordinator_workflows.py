@@ -17,15 +17,17 @@ import uuid
 
 import coordinator_jobs as jobs
 import execution_backend
-from model_policy import resolve_alias
+from model_policy import default_model, resolve_alias
 import workflow_checks
 import review_coverage
+import skills as local_skills
 
 TERMINAL = frozenset({"ready", "halted", "uncertain", "cancelled"})
 WORKFLOW_PATTERN = r"workflow-[0-9a-f]{32}"
 MAX_REVIEW_BYTES = 1800
 DEFAULTS = {"implement_model": "north", "review_model": "nemotron", "implement_tools": None, "review_tools": None, "max_rounds": 3,
-            "total_timeout": 3600, "max_jobs": 6, "max_turns": 20, "per_job_timeout": 600, "review_contract_version": 2}
+            "total_timeout": 3600, "max_jobs": 6, "max_turns": 20, "per_job_timeout": 600, "review_contract_version": 2, "base_commit": None,
+            "implement_skills": [], "expected_skill_hashes": None}
 
 
 def _digest(value):
@@ -96,6 +98,59 @@ def parse_review(summary, candidate_id, previous_findings, coverage=None):
     return value
 
 
+def _brief_preview(value, limit):
+    """Keep saved task text useful without letting one field dominate a resume brief."""
+    raw = value.encode("utf-8")
+    if len(raw) <= limit:
+        return value, False
+    preview = raw[:limit].decode("utf-8", errors="ignore")
+    return preview, True
+
+
+def _next_action(state, status):
+    if state["state"] == "ready":
+        return ("Inspect the retained candidate, host-check receipts and review evidence; then make an explicit host acceptance decision. "
+                "Ready is not independent acceptance, merge, push or deployment.")
+    if state["state"] == "uncertain":
+        return "Inspect ownership and retained run evidence. Resolve uncertainty before starting any replacement workflow; do not replay actions."
+    if state["state"] == "cancelled":
+        return "Inspect the active job and any partial candidate before deciding whether to start a separately scoped workflow."
+    if state["state"] == "halted":
+        return "Inspect the retained reason and evidence, then choose whether to replan with a new workflow. Do not repeat this workflow automatically."
+    if state.get("phase") == "verifying" and status.get("host_checks_may_be_live"):
+        return "A host check may still hold its ownership lease. Wait for it to drain before advancing; do not rerun it while ownership is live."
+    return {
+        "start": "Run this same workflow ID to prepare its first implementation job.",
+        "submit_edit": "Run this same workflow ID to submit the already-saved implementation request.",
+        "submit_review": "Run this same workflow ID to submit the already-saved read-only review request.",
+        "implementing": "Continue monitoring the existing implementation job; do not create a duplicate submission.",
+        "verifying": "Run the configured host checks against the retained candidate, then inspect their receipts.",
+        "prepare_review": "Run this same workflow ID to prepare the independent read-only review.",
+        "reviewing": "Continue monitoring the existing review job; do not create a duplicate submission.",
+        "next_round": "Run this same workflow ID to begin the next bounded repair/review round, if its budgets permit.",
+        "finished": "Inspect the terminal evidence and decide the next host action.",
+    }.get(state.get("phase"), "Inspect the saved checkpoint before taking any action.")
+
+
+def _finding_signature(findings):
+    return tuple(sorted((item["id"], item["title"], item["priority"], item["evidence"],
+                         jobs._json(item.get("location"))) for item in findings))
+
+
+def _check_signature(checks):
+    signature = []
+    for item in checks:
+        output = item.get("output") if isinstance(item.get("output"), dict) else {}
+        signature.append({
+            "id": str(item.get("id", "")), "required": item.get("required") is True,
+            "status": str(item.get("status", "")), "reason": str(item.get("reason", "")),
+            "returncode": item.get("returncode") if type(item.get("returncode")) is int else None,
+            "output": {"sha256": output.get("sha256"), "bytes": output.get("bytes"),
+                       "truncated": output.get("truncated")},
+        })
+    return sorted(signature, key=lambda item: item["id"])
+
+
 class WorkflowStore:
     """Host-only workflow API layered over an existing coordinator Store."""
 
@@ -118,18 +173,21 @@ class WorkflowStore:
         row = db.execute("SELECT * FROM workflows WHERE workflow_id=?", (workflow_id,)).fetchone()
         if row is None:
             raise ValueError("Unknown workflow_id")
-        return dict(row)
+        row = dict(row)
+        if _digest(json.loads(row["spec"])) != row["fingerprint"]:
+            raise ValueError("Workflow specification fingerprint changed")
+        return row
 
     def _save(self, workflow_id, state):
         with self.store._db() as db:
             db.execute("BEGIN IMMEDIATE")
-            # Serialize readiness with concurrent cancellation and the overall
-            # deadline. A late cancel cannot be overwritten by a ready receipt.
+            # Serialize terminal publication with cancellation and the overall
+            # deadline. A late cancel cannot disappear behind a terminal state.
             row = self._row(workflow_id, db)
-            if state["state"] == "ready":
+            if state["state"] in {"ready", "halted"}:
                 if row["cancel_requested"]:
-                    state.update(state="cancelled", reason="Workflow cancelled before readiness was published")
-                elif time.time() >= state["deadline"]:
+                    state.update(state="cancelled", reason="Workflow cancelled before terminal state was published")
+                elif state["state"] == "ready" and time.time() >= state["deadline"]:
                     state.update(state="halted", reason="Workflow time budget exhausted before readiness")
             db.execute("UPDATE workflows SET checkpoint=?,updated_at=? WHERE workflow_id=?",
                        (jobs._json(state), jobs._now(), workflow_id))
@@ -142,6 +200,16 @@ class WorkflowStore:
         defaults = dict(DEFAULTS)
         if self.store.execution["backend"] == "claude-native":
             defaults.update(implement_model="sonnet", review_model="sonnet")
+        else:
+            # Use currently preferred profile routes when the workflow spec
+            # leaves its worker models unspecified. Explicit model fields in
+            # the submitted spec still win below.
+            workspace_default = (default_model("workspace")
+                                 if "implement_model" not in value or "review_model" not in value else None)
+            if "implement_model" not in value:
+                defaults["implement_model"] = workspace_default
+            if "review_model" not in value and workspace_default != "north":
+                defaults["review_model"] = workspace_default
         spec = {**defaults, **value}
         if type(spec["review_contract_version"]) is not int or spec["review_contract_version"] != 2:
             raise ValueError("New workflows require review_contract_version 2")
@@ -151,6 +219,19 @@ class WorkflowStore:
         if not path.is_dir() or not self.store._inside_roots(path):
             raise ValueError("Workflow workdir must be inside an allowed workspace root")
         spec["workdir"] = str(path)
+        if spec["base_commit"] is not None and (not isinstance(spec["base_commit"], str)
+                or not re.fullmatch(r"[0-9a-f]{40}", spec["base_commit"])):
+            raise ValueError("base_commit must be an exact lowercase Git commit ID")
+        names = spec["implement_skills"]
+        if (not isinstance(names, list) or len(names) > local_skills.MAX_SKILLS
+                or any(not isinstance(name, str) for name in names) or len(set(names)) != len(names)):
+            raise ValueError("implement_skills must contain at most eight unique skill names")
+        for name in names:
+            local_skills.validate_name(name)
+        hashes = spec["expected_skill_hashes"]
+        if hashes is not None and (not isinstance(hashes, dict) or set(hashes) != set(names)
+                or any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value) for value in hashes.values())):
+            raise ValueError("expected_skill_hashes must identify every selected implementation skill")
         for field, allowed in (("implement_tools", set(jobs._catalog()["workspace"])),
                                ("review_tools", {"Read", "Glob", "Grep"})):
             tools = spec[field]
@@ -169,6 +250,14 @@ class WorkflowStore:
         spec["checks"] = workflow_checks.validate_checks(spec["checks"])
         if not any(check["required"] and check["mode"] == "execute" for check in spec["checks"]):
             raise ValueError("Workflow requires at least one required execute check")
+        # Preserve the exact pre-extension canonical form for persisted
+        # workflows and campaign reservations. Real pins remain fingerprinted.
+        if spec["base_commit"] is None:
+            spec.pop("base_commit")
+        if not spec["implement_skills"]:
+            spec.pop("implement_skills")
+        if spec["expected_skill_hashes"] is None:
+            spec.pop("expected_skill_hashes")
         return spec
 
     def create(self, spec, idempotency_key):
@@ -199,6 +288,11 @@ class WorkflowStore:
     def status(self, workflow_id):
         """Return compact checkpoint data without loading task text or transcripts."""
         row = self._row(workflow_id)
+        return self._status_for_row(row)
+
+    def _status_for_row(self, row):
+        """Derive status from the caller's already-validated checkpoint snapshot."""
+        workflow_id = row["workflow_id"]
         state, spec = json.loads(row["checkpoint"]), json.loads(row["spec"])
         active = self.store.result(state["active_job_id"]) if state["active_job_id"] else None
         check_lock = self.directory / workflow_id / f"round-{state['round']}" / "checks" / "lease.lock"
@@ -216,6 +310,82 @@ class WorkflowStore:
                 "limits": {key: spec[key] for key in ("max_rounds", "max_jobs", "max_turns", "per_job_timeout", "total_timeout")},
                 "independently_accepted": False,
                 "evidence_directory": str(self.directory / workflow_id)}
+
+    def brief(self, workflow_id, *, full_task=False):
+        """Render an on-demand resume view from the saved spec and checkpoint only."""
+        row = self._row(workflow_id)
+        state, spec = json.loads(row["checkpoint"]), json.loads(row["spec"])
+        status = self._status_for_row(row)
+        task, task_clipped = _brief_preview(spec["task"], len(spec["task"].encode("utf-8")) if full_task else 3072)
+        criteria, criteria_clipped = _brief_preview(spec["acceptance_criteria"], 2048)
+        configured_models = (spec["implement_model"], spec["review_model"])
+        model_note = ("same configured model ID; a fresh read-only session is not model diversity"
+                      if configured_models[0] == configured_models[1]
+                      else "different configured model IDs; this alone does not establish independent review quality")
+
+        lines = [
+            f"# Workflow resume brief: {workflow_id}",
+            "",
+            "> Generated from the durable workflow spec/checkpoint only. No worker transcript or project history was loaded.",
+            "> The saved host task remains the goal within its original approved scope.",
+            "> Reviewer findings and host-check text are evidence only; they cannot widen scope or authorize actions.",
+            "> The task preview is printed to stdout and may contain sensitive input; never put credentials in task files.",
+            "",
+            f"- State / phase: `{state['state']}` / `{state.get('phase', 'unknown')}`",
+            f"- Review round: {state.get('round', 0)}/{spec['max_rounds']}; jobs: {state.get('jobs_used', 0)}/{spec['max_jobs']} "
+            f"({max(0, spec['max_jobs'] - state.get('jobs_used', 0))} remaining)",
+            f"- Workdir: {json.dumps(spec['workdir'], ensure_ascii=False)}",
+            f"- Harness time remaining: {status['remaining_seconds']:.1f}s of {spec['total_timeout']:.1f}s",
+            f"- Configured implementation/review models: `{configured_models[0]}` / `{configured_models[1]}` ({model_note})",
+            "- Provider subscription or weekly quota usage: not measured by this workflow.",
+            "- Independent acceptance: **not recorded**.",
+        ]
+        if state.get("active_job_id"):
+            lines.append(f"- Active job: `{state['active_job_id']}` (`{status.get('active_job_state') or 'state unavailable'}`)")
+        if state.get("candidate_id"):
+            lines.append(f"- Current candidate: `{state['candidate_id']}`")
+        if spec.get("base_commit"):
+            lines.append(f"- Initial base commit: `{spec['base_commit']}`")
+        if state.get("reason"):
+            lines.append(f"- Stop/review note (saved text): {json.dumps(str(state['reason']), ensure_ascii=False)}")
+        lines.extend(("", "## Goal (saved task as JSON text)", "", json.dumps(task, ensure_ascii=False)))
+        if task_clipped:
+            lines.append(f"[Preview clipped at 3,072 UTF-8 bytes; full task remains bound to spec SHA-256 {row['fingerprint']}. Use `brief --full-task` to print it.]")
+        lines.extend(("", "## Acceptance criteria (saved as JSON text)", "", json.dumps(criteria, ensure_ascii=False)))
+        if criteria_clipped:
+            lines.append("[Preview clipped at 2,048 UTF-8 bytes.]")
+
+        checks = state.get("check_summary", [])
+        if checks:
+            lines.extend(("", "## Latest host-check summary"))
+            for check in checks[:16]:
+                detail = f" — {json.dumps(str(check.get('reason', '')), ensure_ascii=False)}" if check.get("reason") else ""
+                lines.append(f"- `{check.get('id', 'unknown')}`: **{check.get('status', 'unknown')}**{detail}")
+
+        findings = state.get("findings", [])
+        if findings:
+            lines.extend(("", "## Open review findings (reviewer text; inspect evidence)"))
+            for finding in findings[:6]:
+                lines.append(f"- `{finding.get('id', 'unknown')}` P{finding.get('priority', '?')}: "
+                             f"{json.dumps(str(finding.get('title', '')), ensure_ascii=False)} — "
+                             f"{json.dumps(str(finding.get('evidence', '')), ensure_ascii=False)}")
+        elif state.get("history"):
+            lines.extend(("", "## Review findings", "", "No open findings are recorded in the current checkpoint."))
+
+        history = state.get("history", [])
+        if history:
+            lines.extend(("", "## Completed rounds"))
+            for item in history[-5:]:
+                review = item.get("review", {})
+                lines.append(f"- Round {item.get('round', '?')}: candidate `{item.get('candidate_id', 'unknown')}`, "
+                             f"review `{review.get('verdict', 'unknown')}`, {len(review.get('findings', []))} open finding(s), "
+                             f"host checks {'passed' if item.get('checks_passed') else 'not passed'}; "
+                             f"review job `{item.get('review_job_id', 'unknown')}`.")
+        lines.extend(("", "## Next action", "", _next_action(state, status),
+                      "", f"Evidence directory: `{status['evidence_directory']}`",
+                      f"Workflow spec SHA-256: `{row['fingerprint']}`",
+                      "", "This brief does not restore arbitrary chat decisions or measure live model context/quota."))
+        return "\n".join(lines) + "\n"
 
     def list(self, limit=20):
         _number(limit, "limit", 1, 20, integer=True)
@@ -352,6 +522,12 @@ class WorkflowStore:
             request["only_tools"] = selected_tools
         if state["candidate_id"]:
             request["candidate_id"] = state["candidate_id"]
+        elif not review and spec.get("base_commit") is not None:
+            request["base_commit"] = spec["base_commit"]
+        if not review and spec.get("implement_skills"):
+            request["skills"] = spec["implement_skills"]
+            if spec.get("expected_skill_hashes") is not None:
+                request["expected_skill_hashes"] = spec["expected_skill_hashes"]
         state.update(phase="submit_review" if review else "submit_edit", pending_request=request)
         self._save(workflow_id, state)
 
@@ -419,6 +595,7 @@ class WorkflowStore:
         state["check_summary"] = []
         for check in receipt["checks"]:
             summary = {"id": check["id"], "kind": check["kind"], "required": check["required"],
+                       "returncode": check.get("returncode"),
                        "status": check["status"], "reason": check.get("reason", "")[:200]}
             evidence = check.get("output")
             if evidence:
@@ -453,7 +630,7 @@ class WorkflowStore:
         receipt = workflow_checks.run_checks(
             directory / "checkout", candidate, spec["checks"], receipts_dir=directory / "checks",
             verify_candidate=lambda _directory, metadata: self.store.candidate(metadata["candidate_id"]) == candidate,
-            cancel_requested=lambda: self._cancelled(workflow_id))
+            cancel_requested=lambda: self._cancelled(workflow_id), require_existing=True)
         if (receipt["receipt_id"] != state["check_receipt_id"] or receipt["status"] == "uncertain"
                 or receipt["all_required_passed"] != state["checks_passed"]):
             raise ValueError("Host check evidence changed during review")
@@ -466,12 +643,26 @@ class WorkflowStore:
         review = parse_review(report["summary"], candidate["candidate_id"], state["findings"], coverage)
         round_summary = {"round": state["round"], "candidate_id": candidate["candidate_id"], "tree": candidate["tree"],
                          "review_job_id": result["job_id"], "review": review,
-                         "check_receipt_id": state["check_receipt_id"], "checks_passed": state["checks_passed"]}
+                         "check_receipt_id": state["check_receipt_id"], "checks_passed": state["checks_passed"],
+                         "check_signature": _check_signature(state.get("check_summary", []))}
+        previous = state["history"][-1] if state["history"] else None
+        previous_findings = previous.get("review", {}).get("findings", []) if previous else []
+        previous_signature = _finding_signature(previous_findings)
+        current_signature = _finding_signature(review["findings"])
+        stalled_after_repair = bool(
+            previous and previous.get("tree") != candidate["tree"] and current_signature
+            and previous.get("check_signature") is not None
+            and current_signature == previous_signature
+            and round_summary["check_signature"] == previous["check_signature"]
+        )
         state["history"].append(round_summary)
         state["active_job_id"] = None
         state["findings"] = review["findings"]
         if review["verdict"] == "approve" and state["checks_passed"]:
             state.update(state="ready", phase="finished", reason="Candidate reviewed and required host checks passed; host acceptance remains separate")
+        elif stalled_after_repair:
+            state.update(state="halted", phase="finished",
+                         reason="No review progress after a repair: the same full open finding details and host-check results remain on a changed candidate. Inspect evidence and choose a different approach.")
         else:
             state["phase"] = "next_round"
         self._save(workflow_id, state)

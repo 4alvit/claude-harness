@@ -15,14 +15,37 @@ import re
 import stat
 import time
 
+if __package__:
+    from .temporary_model_policy import MAX_ZENMUX_FREE_FALLBACKS
+    from .provider_error_metadata import (safe_metadata as _safe_provider_error_metadata,
+                                          safe_zenmux_request_id as _safe_zenmux_request_id)
+else:
+    from temporary_model_policy import MAX_ZENMUX_FREE_FALLBACKS
+    from provider_error_metadata import (safe_metadata as _safe_provider_error_metadata,
+                                         safe_zenmux_request_id as _safe_zenmux_request_id)
+
 MAX_TAIL_BYTES = 512 * 1024
 MAX_SCAN_RECORDS = 2000
 MAX_RECORD_BYTES = 16 * 1024
 MAX_RESULT_LIMIT = 100
 RECENT_SECONDS = 15 * 60
 MAX_RETRY_AFTER_SECONDS = 86400
+MAX_CONTEXT_OBSERVATION_UNITS = 1_000_000_000
+MAX_CONTEXT_OBSERVATION_BYTES = 1 << 30
+_CONTEXT_COUNTS = {
+    "context_length": (1, MAX_CONTEXT_OBSERVATION_UNITS),
+    **{key: (0, MAX_CONTEXT_OBSERVATION_UNITS) for key in (
+        "input_token_estimate", "output_token_reserve", "uncertainty_token_reserve",
+        "input_token_allowance", "image_token_reserve", "tokenizer_anthropic_json_tokens",
+        "tokenizer_converted_json_tokens")},
+    "estimated_remaining_tokens": (-MAX_CONTEXT_OBSERVATION_UNITS, MAX_CONTEXT_OBSERVATION_UNITS),
+    "image_count": (0, 100_000),
+    "text_json_bytes": (0, MAX_CONTEXT_OBSERVATION_BYTES),
+    "converted_text_json_bytes": (0, MAX_CONTEXT_OBSERVATION_BYTES),
+}
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\Z")
 _OBSERVATION_ID = re.compile(r"[0-9a-f]{16}\Z")
+_EXACT_FREE_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}/[A-Za-z0-9][A-Za-z0-9._-]{0,119}:free\Z")
 _KINDS = {"proxy_request", "context_admission", "protocol_probe", "gateway_attempt"}
 _STATUSES = {"dispatching", "http_response", "http_error", "rate_limited", "interrupted",
              "passed", "failed", "timeout", "rejected"}
@@ -31,6 +54,18 @@ _RESPONSE_STATES = {"complete", "not_started", "headers_only", "truncated", "inv
                     "disconnected", "interrupted"}
 _GATEWAY_TRANSPORT_STATES = {"not_dispatched", "request_rejected", "dispatched", "network_error",
                              "http_error", "route_rejected", "response_headers", "retry_blocked"}
+_TEMPORARY_FALLBACK_POLICY = "zenmux_to_exact_free_openrouter_pre_response_v1"
+_TEMPORARY_FALLBACK_OUTCOMES = {
+    "route_not_reviewed_zenmux", "fresh_free_catalog_unavailable", "candidate_plan_validation_failed",
+    "eligible_exact_free_models", "no_eligible_exact_free_models", "not_configured",
+    "not_applicable", "openrouter_credential_unavailable", "typed_fcc_request_unavailable",
+    "candidate_request_incompatible", "catalog_or_lease_revalidation_failed",
+    "stream_close_uncertain", "cancelled", "retrying_after_connect_error",
+    "free_routes_connect_failed", "stopped_after_dispatch_error",
+    "retrying_after_free_route_unavailable", "free_routes_exhausted",
+    "non_retryable_free_route_error", "exact_free_route_selected", "primary_unavailable",
+    "primary_response_headers", "non_retryable_primary_http_error",
+}
 
 
 class ModelHealthError(ValueError):
@@ -105,6 +140,23 @@ def _boolean(value: object) -> bool | None:
     return value if type(value) is bool else None
 
 
+def _context_aggregates(value: dict) -> dict:
+    """Keep bounded, content-free admission evidence without changing its verdict."""
+    result = {}
+    for key, (minimum, maximum) in _CONTEXT_COUNTS.items():
+        count = value.get(key)
+        if type(count) is int and minimum <= count <= maximum:
+            result[key] = count
+    stage = value.get("context_stage")
+    if isinstance(stage, str) and stage in {"initial", "continued"}:
+        result["context_stage"] = stage
+    if type(value.get("context_policy_version")) is int and value["context_policy_version"] == 1:
+        result["context_policy_version"] = 1
+    if value.get("context_estimator") == "utf8_bytes_plus_image_reserve_v1":
+        result["context_estimator"] = "utf8_bytes_plus_image_reserve_v1"
+    return result
+
+
 def _safe_record(value: object, *, now: float, selectors: dict, models: dict) -> dict | None:
     if not isinstance(value, dict) or value.get("kind") not in _KINDS:
         return None
@@ -116,14 +168,19 @@ def _safe_record(value: object, *, now: float, selectors: dict, models: dict) ->
         return None
     identifiers = [value.get(key) for key in ("fcc_model", "alias", "catalog_id")]
     route = next((selectors[item] for item in identifiers if isinstance(item, str) and item in selectors), "unrecognized")
+    catalog_id = value.get("catalog_id")
+    alias = value.get("alias")
+    if (_EXACT_FREE_MODEL_ID.fullmatch(catalog_id) if isinstance(catalog_id, str) else False):
+        if (alias in {"catalog", "auto-free"}
+                and value.get("fcc_model") == "open_router/" + catalog_id):
+            route = "catalog:" + catalog_id
     for key in ("alias", "fcc_model"):
         identifier = value.get(key)
         if isinstance(identifier, str) and identifier in selectors and selectors[identifier] != route:
             return None
-    catalog_id = value.get("catalog_id")
     if isinstance(catalog_id, str) and catalog_id in selectors and models.get(route) != catalog_id:
         return None
-    requested_model = models.get(route)
+    requested_model = catalog_id if route.startswith("catalog:") else models.get(route)
     if route == "local":
         reference = value.get("fcc_model")
         if isinstance(reference, str) and reference.startswith("ollama/") and selectors.get(reference) == "local":
@@ -168,6 +225,8 @@ def _safe_record(value: object, *, now: float, selectors: dict, models: dict) ->
         "retry_after_until": _iso(retry_until) if retry_until is not None else None,
         "retry_after_basis": "header_observed_at_plus_reported_delay" if retry_until is not None else None,
         "retry_after_source": retry_source if retry is not None else None,
+        "context_pressure_mode": (value.get("context_pressure_mode")
+            if value.get("context_pressure_mode") in {"report_only", "final_response_only"} else None),
         "quota_limit": None, "quota_remaining": None, "quota_scope": "unknown",
         "gateway_dispatch_observed": _boolean(value.get("gateway_dispatch_observed")),
         "gateway_attempt_count": _number(value.get("gateway_attempt_count"), 10000),
@@ -177,18 +236,124 @@ def _safe_record(value: object, *, now: float, selectors: dict, models: dict) ->
         "gateway_reported_provider": None, "gateway_reported_model": None,
         "gateway_metadata_provenance": None,
         "resolved_upstream_provider": None, "resolved_upstream_model": None,
+        "free_failover_policy": None, "free_failover_primary_model": None,
+        "free_failover_eligible_count": None, "free_failover_candidate_count": None,
+        "free_failover_attempt_count": None, "free_failover_cooldown_skipped_count": None,
+        "free_failover_attempted_models": [], "free_failover_selected_model": None,
+        "free_failover_last_http_status": None, "free_failover_outcome": None,
+        "free_failover_catalog_sha256": None,
     }
+    result.update(_context_aggregates(value))
+    failover_policy = value.get("free_failover_policy")
+    primary = value.get("free_failover_primary_model")
+    if (failover_policy == "exact_free_pre_response_v1"
+            and isinstance(primary, str) and _EXACT_FREE_MODEL_ID.fullmatch(primary)
+            and primary == requested_model):
+        count_fields = {
+            "free_failover_eligible_count": (value.get("free_failover_eligible_count"), 100000),
+            "free_failover_candidate_count": (value.get("free_failover_candidate_count"), 3),
+            "free_failover_attempt_count": (value.get("free_failover_attempt_count"), 4),
+            "free_failover_cooldown_skipped_count": (value.get("free_failover_cooldown_skipped_count"), 4),
+        }
+        for key, (raw_count, maximum) in count_fields.items():
+            if type(raw_count) is int and 0 <= raw_count <= maximum:
+                result[key] = raw_count
+        raw_attempted = value.get("free_failover_attempted_models")
+        attempted = raw_attempted.split(",") if isinstance(raw_attempted, str) and len(raw_attempted) <= 1024 else []
+        if (len(attempted) <= 4 and all(_EXACT_FREE_MODEL_ID.fullmatch(item) for item in attempted)
+                and len(set(attempted)) == len(attempted)):
+            result["free_failover_attempted_models"] = attempted
+        if (result["free_failover_attempt_count"] is not None
+                and result["free_failover_attempt_count"] != len(result["free_failover_attempted_models"])):
+            result["free_failover_attempt_count"] = None
+        selected = value.get("free_failover_selected_model")
+        if (isinstance(selected, str) and _EXACT_FREE_MODEL_ID.fullmatch(selected)
+                and selected in result["free_failover_attempted_models"]):
+            result["free_failover_selected_model"] = selected
+        status = value.get("free_failover_last_http_status")
+        if type(status) is int and 100 <= status <= 599:
+            result["free_failover_last_http_status"] = status
+        outcomes = {"pending", "no_eligible_alternates", "route_not_exact_free_or_catalog_unverified",
+                    "fresh_catalog_unavailable", "catalog_snapshot_changed_or_stale",
+                    "candidate_plan_validation_failed", "all_routes_in_cooldown", "run_cooldown",
+                    "stream_close_uncertain", "final_stream_close_uncertain", "primary_unavailable",
+                    "alternates_exhausted", "connect_failure_exhausted", "stopped_after_dispatch_error",
+                    "retrying_after_connect_error", "primary_success", "alternate_success",
+                    "non_retryable_http_error", "cancelled_during_dispatch"}
+        outcome = value.get("free_failover_outcome")
+        if isinstance(outcome, str) and outcome in outcomes:
+            result["free_failover_outcome"] = outcome
+        digest = value.get("free_failover_catalog_sha256")
+        if isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest):
+            result["free_failover_catalog_sha256"] = digest
+        result["free_failover_policy"] = failover_policy
+        result["free_failover_primary_model"] = primary
     if route.startswith("temporary:"):
         result["temporary_dispatch_observed"] = _boolean(value.get("temporary_dispatch_observed"))
         attempts = value.get("temporary_attempt_count")
-        result["temporary_attempt_count"] = attempts if type(attempts) is int and 0 <= attempts <= 1 else None
+        max_attempts = (1 + MAX_ZENMUX_FREE_FALLBACKS
+                        if value.get("temporary_fallback_policy") == _TEMPORARY_FALLBACK_POLICY else 1)
+        result["temporary_attempt_count"] = attempts if type(attempts) is int and 0 <= attempts <= max_attempts else None
         temporary_status = value.get("temporary_http_status")
         result["temporary_http_status"] = temporary_status if type(temporary_status) is int and 100 <= temporary_status <= 599 else None
+        # Provider diagnostics use a closed vocabulary. Expose only the same
+        # sanitized fields retained in the journal; never surface raw messages.
+        result.update(_safe_provider_error_metadata(value))
+        result["temporary_provider_request_id"] = _safe_zenmux_request_id(
+            value.get("temporary_provider_request_id"))
         transport_status = value.get("temporary_transport_status")
         result["temporary_transport_status"] = transport_status if isinstance(transport_status, str) and transport_status in _GATEWAY_TRANSPORT_STATES else None
+        stream_ends = {"not_started", "reading", "eof", "cancelled", "error", "consumer_closed_early",
+                       "buffered_unobserved"}
+        for kind in ("primary", "fallback"):
+            bytes_key = f"temporary_{kind}_stream_bytes_yielded"
+            end_key = f"temporary_{kind}_stream_end"
+            byte_count = value.get(bytes_key)
+            result[bytes_key] = (byte_count if type(byte_count) is int and 0 <= byte_count <= (1 << 63) - 1
+                                 else None)
+            terminal = value.get(end_key)
+            result[end_key] = terminal if isinstance(terminal, str) and terminal in stream_ends else None
         result["temporary_reasoning_policy_version"] = 1 if value.get("temporary_reasoning_policy_version") == 1 else None
         for key in ("temporary_requested_reasoning_effort", "temporary_wire_reasoning_effort"):
             result[key] = "low" if value.get(key) == "low" else None
+        result.update({
+            "temporary_fallback_policy": None,
+            "temporary_fallback_candidate_count": None,
+            "temporary_fallback_attempt_count": None,
+            "temporary_fallback_attempted_models": [],
+            "temporary_fallback_selected_model": None,
+            "temporary_fallback_last_http_status": None,
+            "temporary_fallback_outcome": None,
+        })
+        if value.get("temporary_fallback_policy") == _TEMPORARY_FALLBACK_POLICY:
+            result["temporary_fallback_policy"] = _TEMPORARY_FALLBACK_POLICY
+            candidate_count = value.get("temporary_fallback_candidate_count")
+            if type(candidate_count) is int and 0 <= candidate_count <= MAX_ZENMUX_FREE_FALLBACKS:
+                result["temporary_fallback_candidate_count"] = candidate_count
+            raw_attempted = value.get("temporary_fallback_attempted_models")
+            attempted = raw_attempted.split(",") if isinstance(raw_attempted, str) and len(raw_attempted) <= 512 else []
+            if (len(attempted) <= MAX_ZENMUX_FREE_FALLBACKS
+                    and all(_EXACT_FREE_MODEL_ID.fullmatch(item) for item in attempted)
+                    and len(set(attempted)) == len(attempted)):
+                if (result["temporary_fallback_candidate_count"] is not None
+                        and len(attempted) <= result["temporary_fallback_candidate_count"]):
+                    result["temporary_fallback_attempted_models"] = attempted
+            fallback_attempts = value.get("temporary_fallback_attempt_count")
+            if (type(fallback_attempts) is int
+                    and fallback_attempts == len(result["temporary_fallback_attempted_models"])
+                    and result["temporary_fallback_candidate_count"] is not None
+                    and fallback_attempts <= result["temporary_fallback_candidate_count"]):
+                result["temporary_fallback_attempt_count"] = fallback_attempts
+            selected = value.get("temporary_fallback_selected_model")
+            if (isinstance(selected, str) and _EXACT_FREE_MODEL_ID.fullmatch(selected)
+                    and selected in result["temporary_fallback_attempted_models"]):
+                result["temporary_fallback_selected_model"] = selected
+            fallback_status = value.get("temporary_fallback_last_http_status")
+            if type(fallback_status) is int and 100 <= fallback_status <= 599:
+                result["temporary_fallback_last_http_status"] = fallback_status
+            outcome = value.get("temporary_fallback_outcome")
+            if isinstance(outcome, str) and outcome in _TEMPORARY_FALLBACK_OUTCOMES:
+                result["temporary_fallback_outcome"] = outcome
     gateway_status = value.get("gateway_http_status")
     if type(gateway_status) is int and 100 <= gateway_status <= 599:
         result["gateway_http_status"] = gateway_status
@@ -304,9 +469,18 @@ def summarize_health(path: str | Path, *, run_id: str | None = None, model: str 
         raise ModelHealthError("Invalid observation time")
     configuration_status = {}
     selectors, models = _routes(configuration_status=configuration_status)
-    if model is not None and (not isinstance(model, str) or model not in selectors):
+    if model is not None and (not isinstance(model, str)
+                              or (model not in selectors and not _EXACT_FREE_MODEL_ID.fullmatch(model)
+                                  and not (model.startswith("open_router/")
+                                           and _EXACT_FREE_MODEL_ID.fullmatch(model.removeprefix("open_router/"))))):
         raise ModelHealthError("Health model filter must be a reviewed alias or exact reference")
-    route_filter = selectors[model] if model is not None else None
+    if model is None:
+        route_filter = None
+    elif model in selectors:
+        route_filter = selectors[model]
+    else:
+        dynamic_model = model.removeprefix("open_router/")
+        route_filter = "catalog:" + dynamic_model
     lines, source = _read_tail(Path(path))
     source.update(records_scanned=len(lines), invalid_records=0, matching_records=0, result_limit_reached=False)
     observations, seen = [], set()
@@ -351,6 +525,54 @@ def summarize_health(path: str | Path, *, run_id: str | None = None, model: str 
             "observations": observations, "routes": routes,
             "linked_request_observations": sum(item["request_observation_id"] is not None for item in observations),
             "legacy_record_observations": sum(item["request_observation_id"] is None for item in observations)}
+
+
+def context_failure_summary(metadata: object) -> dict | None:
+    """Project a known CLI context failure without retaining its surrounding output."""
+    if not isinstance(metadata, dict):
+        return None
+    diagnostic = metadata.get("diagnostic")
+    run_id = metadata.get("run_id")
+    if (not isinstance(diagnostic, dict) or diagnostic.get("code") != "context_budget_exceeded"
+            or not isinstance(run_id, str) or not _RUN_ID.fullmatch(run_id)):
+        return None
+    result = {"schema_version": 1, "code": "context_budget_exceeded", "run_id": run_id,
+              "matching_rejection_observed": False, "context_metrics_present": False,
+              "context": {}}
+    receipt = metadata.get("transport_observations")
+    if receipt is None or (isinstance(receipt, dict) and receipt.get("available") is False):
+        return result
+    if not isinstance(receipt, dict) or receipt.get("run_id") != run_id:
+        return None
+    summary = receipt.get("transport_observations")
+    if not isinstance(summary, dict):
+        return None
+    observed_at = _timestamp(summary.get("observed_at"))
+    observations = summary.get("observations")
+    if (observed_at is None or observed_at < 0 or not isinstance(observations, list)
+            or len(observations) > 20):
+        return None
+    latest = None
+    for item in observations:
+        if not isinstance(item, dict):
+            return None
+        if (item.get("run_id") != run_id or item.get("kind") != "context_admission"
+                or item.get("status") != "rejected"):
+            continue
+        # Revalidate only the closed projection, never provider bodies or route metadata.
+        candidate = {"run_id": run_id, "kind": "context_admission", "status": "rejected",
+                     "recorded_at": item.get("recorded_at"), **_context_aggregates(item)}
+        clean = _safe_record(candidate, now=observed_at, selectors={}, models={})
+        if clean is None:
+            return None
+        if latest is None or clean["recorded_at"] > latest["recorded_at"]:
+            latest = clean
+    if latest is not None:
+        context = _context_aggregates(latest)
+        result.update(matching_rejection_observed=True,
+                      context_metrics_present=any(key in context for key in _CONTEXT_COUNTS),
+                      context=context)
+    return result
 
 
 def run_health_receipt(path: str | Path, run_id: str, *, model: str | None = None,

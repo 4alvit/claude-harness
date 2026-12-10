@@ -1,12 +1,12 @@
-# FCC 6.16.0 (AGPL-3.0-only), exact Python 3.14.7; reviewed upstream tag/commit.
+# FCC 6.19.72 (AGPL-3.0-only), exact Python 3.14.10; reviewed upstream tag/commit.
 # GitHub archives omit VCS version metadata: install with build-only
-# SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0 (see docs/INSTALLATION.md).
-free-claude-code @ https://github.com/Alishahryar1/free-claude-code/archive/4e99ddaa5cf453d4ef22fae7c17f7f3aacc3c52b.zip#sha256=f9dc2095e57afe1e05f07c5b4868e442d4625c091e4db6c32798ffcf1c56f5ef
+# SETUPTOOLS_SCM_PRETEND_VERSION=6.19.72 (see docs/INSTALLATION.md).
+free-claude-code @ https://github.com/Alishahryar1/free-claude-code/archive/c75de5aef096828c8f7bf93b3155c9942cb279a0.zip#sha256=facdffdc077df57084e2f5dc755b6a4f8ae4e29bacc146b5125da0c115af6210
 python-docx==1.2.0
 python-pptx==1.0.2
 openpyxl==3.1.5
-pypdf==6.19.0
-reportlab==4.4.9
-Pillow==12.3.0
+pypdf==7.1.0
+reportlab==5.1.2
+Pillow==13.0.0
 # Tiny offline fixtures exercise the same backend as optional model diagnostics.
 -r requirements-tokenizers.txt

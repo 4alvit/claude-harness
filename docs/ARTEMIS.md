@@ -98,13 +98,44 @@ Install into the current checkout, separately from the primary FCC/native
 environment:
 
 ```bash
-python3 bin/setup-artemis install
+# First obtain the matching CPython 3.12 wheel from the official Pillow release.
+# Supply an absolute path; the installer verifies the reviewed filename/hash/size.
+python3 bin/setup-artemis install \
+  --pillow-wheel "$HOME/Downloads/pillow-13.0.0-cp312-cp312-macosx_11_0_arm64.whl"
 python3 bin/setup-artemis status
 ```
 
 The installer checks out the exact revision above under
 `.state/artemis/runtime`, uses the committed `uv.lock` and an isolated managed
-Python 3.12 environment, and verifies the reviewed dependency versions.
+Python 3.12 environment, then applies a separate reviewed **Pillow 13.0.0**
+wheel overlay. The pinned upstream lock contains Pillow 12.3.0; the overlay
+updates only Pillow and preserves the upstream source and lockfile. The
+upstream `pillow>=10.0.0` constraint permits this version. Installation does not
+accept the old locked version as a completed, qualified runtime.
+
+Download the matching CPython 3.12 wheel for the target macOS/Linux architecture
+from the [official Pillow 13.0.0 release](https://pypi.org/project/pillow/13.0.0/#files).
+The [versioned installer metadata](../mobile/pillow-overlay/manifest.json) is the
+authority for accepted filenames, sizes and SHA-256 hashes. The command above
+uses the Apple Silicon wheel; choose the listed wheel for your target platform. Other wheels, source archives, missing files and
+incorrect hashes are rejected before runtime changes. The OS, architecture,
+libc and minimum platform version must also be confirmed; an unknown or
+incompatible platform is refused before changing an existing installation.
+The overlay install is
+offline and does not resolve or update other dependencies. A receipt records
+its exact identity. Local launch/check refuses an old installation without the
+reviewed overlay; follow the explicit install procedure after closing its
+sessions. This affects only the Harness-managed runtime, not a separately
+installed ARTEMIS checkout or running pilot.
+`status` reports recorded installation state; `check` and actual launch also
+verify the selected runtime. Neither command establishes device acceptance.
+Direct MCP initialization and catalog discovery remain available without
+Pillow or a target configuration. Direct text-only helper operations do not use
+the image decoder. Screenshot operations require the reviewed Pillow version
+before configuration/dispatch and again before image transport and decoding;
+failure must not be reported as an uncertain dispatched action. The managed
+launcher still requires its complete reviewed runtime, even for a text-only
+task.
 Its local cache, interpreter and ownership receipt stay under `.state/artemis`.
 It does not use npm, start a device service or register an MCP server globally.
 
@@ -366,6 +397,10 @@ silently acquiring different lock files. Remove unused profile configuration
 separately if desired; uninstall does not rewrite other MCP entries.
 
 ### Explicit targeted input mode
+
+Targeted input is **experimental, opt-in and not device-qualified**. Software
+validation and source delivery do not establish physical text-entry or clearing
+acceptance. No helper is provisioned automatically.
 
 The optional `targeted_input_v1` protocol binds text input to a helper-selected
 field before attempting a change. The [targeted-input source package](../mobile/helper-patches/targeted-input/README.md)

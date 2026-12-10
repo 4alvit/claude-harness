@@ -47,6 +47,10 @@ class LivenessChanged(LivenessError):
     """Fresh activity won a compare-and-seal race; reassess before cancelling."""
 
 
+class LivenessBusy(LivenessError):
+    """Bounded lock contention; an idempotent operation may be retried."""
+
+
 def _identifier(value):
     if not isinstance(value, str) or not _ID.fullmatch(value) or value in {".", ".."}:
         raise LivenessError("Invalid liveness identity")
@@ -136,7 +140,7 @@ def _locked(path, *, create=False, lock_timeout=1):
                     break
                 except BlockingIOError:
                     if time.monotonic() >= end:
-                        raise LivenessError("Liveness lock did not become available")
+                        raise LivenessBusy("Liveness lock did not become available")
                     time.sleep(min(0.01, max(0, end - time.monotonic())))
             yield directory
         finally:

@@ -7,11 +7,61 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+HEADLESS_INSTALL_STEP = "      - name: Install the pinned headless fixture runtime\n"
+_INSTALL_BOUND = re.compile(r"^timeout --kill-after=\S+ (\d+[smh]) ")
+_INSTALL_ONE_LINERS = ("set ", "unset ", "export ")
+_INSTALL_BLOCK_WORDS = ("else", "fi")
+
+
+def install_seconds(spec):
+    return int(spec[:-1]) * {"s": 1, "m": 60, "h": 3600}[spec[-1]]
+
+
+def headless_install_step(workflow):
+    """Return the text of the fixtures job's headless install step."""
+    fixtures = workflow.split("  fixtures:\n", 1)[1]
+    fixtures = fixtures[:re.search(r"(?m)^  [a-z0-9_-]+:\s*$", fixtures).start()]
+    if HEADLESS_INSTALL_STEP not in fixtures:
+        raise AssertionError("the fixtures job no longer installs the headless runtime")
+    return fixtures.split(HEADLESS_INSTALL_STEP, 1)[1].split("\n      - ", 1)[0]
+
+
+def install_budget_seconds(step):
+    """The install step's own timeout-minutes, in seconds."""
+    budget = re.search(r"(?m)^\s+timeout-minutes: (\d+)$", step)
+    if budget is None:
+        raise AssertionError("the headless install step needs its own timeout-minutes")
+    return int(budget.group(1)) * 60
+
+
+def bounded_install_commands(step):
+    """[(command, seconds)] for every command in the step; an unbounded one raises."""
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    commands = []
+    for raw in script.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith(_INSTALL_ONE_LINERS):
+            continue
+        if line in _INSTALL_BLOCK_WORDS or line.startswith("elif "):
+            continue
+        if line.startswith("if "):
+            line = line[3:].split("; then", 1)[0].strip().lstrip("!").strip()
+            if line.startswith(("[", "test ")):
+                continue
+        bound = _INSTALL_BOUND.match(line)
+        if bound is None:
+            raise AssertionError(f"headless install command is unbounded: {line}")
+        commands.append((line, install_seconds(bound.group(1))))
+    return commands
 
 
 class BrowserCIGateTests(unittest.TestCase):
@@ -28,6 +78,7 @@ class BrowserCIGateTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/tests.yml").read_text()
         gate = workflow.split("  ci-gate:\n", 1)[1]
         cls.needs = re.search(r"needs: \[([^\]]+)\]", gate).group(1).split(", ")
+        cls.job_condition = re.search(r"(?m)^    if: (.+)$", gate).group(1)
         cls.script = textwrap.dedent(gate.split("python3 - <<'PYTHON'\n", 1)[1].split("          PYTHON", 1)[0])
 
     def execute(self, results):
@@ -38,6 +89,7 @@ class BrowserCIGateTests(unittest.TestCase):
 
     def passing_results(self):
         results = {job: {"result": "success"} for job in self.needs}
+        results["scope"]["outputs"] = {"run": "true", "reason": "non-documentation-change"}
         for name in ("browser-compatibility", "workbench-browser"):
             results[name]["outputs"] = {"browser-coverage": json.dumps({
                 "schema": 1, "status": "selected-targets-passed", "hostedRunnersEnabled": False,
@@ -76,15 +128,74 @@ class BrowserCIGateTests(unittest.TestCase):
                 results[name]["outputs"]["browser-coverage"] = json.dumps(receipt | changes)
                 self.assertNotEqual(self.execute(results).returncode, 0)
 
-    def test_explicit_documentation_only_receipt_is_not_browser_acceptance(self):
+    def test_full_validation_rejects_a_documentation_only_browser_receipt(self):
         results = self.passing_results()
         receipt = {"schema": 1, "status": "documentation-only", "selectedTargetIds": [], "skippedTargets": []}
         for name in ("browser-compatibility", "workbench-browser"):
             results[name]["outputs"]["browser-coverage"] = json.dumps(receipt)
-            result = self.execute(results)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn(f"{name}: documentation-only; browser scenarios were not exercised.", result.stdout)
-            self.assertNotIn(f"{name}: 0 selected targets passed.", result.stdout)
+            self.assertNotEqual(self.execute(results).returncode, 0)
+
+    def test_documentation_only_requires_exact_skip_vector_and_real_docs_check(self):
+        results = {job: {"result": "skipped"} for job in self.needs}
+        results["scope"] = {"result": "success", "outputs": {"run": "false", "reason": "documentation-only"}}
+        results["docs-check"] = {"result": "success"}
+        passed = self.execute(results)
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+        self.assertIn("Documentation checks passed", passed.stdout)
+        for job in self.needs:
+            for state in ("failure", "cancelled"):
+                bad = json.loads(json.dumps(results))
+                bad[job]["result"] = state
+                self.assertNotEqual(self.execute(bad).returncode, 0)
+        for outputs in ({}, {"run": "false", "reason": ""}, {"run": "true"}):
+            bad = json.loads(json.dumps(results))
+            bad["scope"]["outputs"] = outputs
+            self.assertNotEqual(self.execute(bad).returncode, 0)
+
+    def test_docs_result_cannot_hide_unvalidated_docs_or_partly_executed_matrices(self):
+        results = {job: {"result": "skipped"} for job in self.needs}
+        results["scope"] = {"result": "success", "outputs": {"run": "false", "reason": "documentation-only"}}
+        results["docs-check"] = {"result": "success"}
+        for name in self.needs:
+            bad = json.loads(json.dumps(results))
+            bad[name]["result"] = "skipped" if name in {"scope", "docs-check"} else "success"
+            self.assertNotEqual(self.execute(bad).returncode, 0)
+
+    def gate_admitted(self, cancelled):
+        # Model only the two explicit GitHub status functions relevant to this
+        # regression; this is not an Actions scheduler or runner-capacity model.
+        conditions = {"${{ !cancelled() }}": not cancelled, "${{ always() }}": True}
+        return conditions[self.job_condition]
+
+    def test_docs_skipped_dependencies_still_admit_the_uncancelled_gate(self):
+        self.assertEqual(self.job_condition, "${{ !cancelled() }}")
+        self.assertTrue(self.gate_admitted(cancelled=False))
+        results = {job: {"result": "skipped"} for job in self.needs}
+        results["scope"] = {"result": "success", "outputs": {"run": "false", "reason": "documentation-only"}}
+        results["docs-check"] = {"result": "success"}
+        result = self.execute(results)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Documentation checks passed", result.stdout)
+
+    def test_cancelled_workflow_does_not_admit_an_automation_gate(self):
+        self.assertFalse(self.gate_admitted(cancelled=True))
+
+    def test_documentation_validator_stays_unconditional_and_browser_qualification_full(self):
+        workflow = (ROOT / ".github/workflows/tests.yml").read_text()
+        scope = workflow.split("  scope:\n", 1)[1].split("  native-core:\n", 1)[0]
+        self.assertIn("run: python3 scripts/docs.py check", scope)
+        self.assertNotIn("    if:", scope)
+        self.assertIn("required-paths: '[\"docs/PROJECT_ONBOARDING.md\"]'", scope)
+        self.assertEqual(workflow.count("      force-full: true"), 2)
+        scope_revision = json.loads(
+            (ROOT / ".github/ci-toolkit-workflows.lock.json").read_text(),
+        )["calls"][".github/workflows/tests.yml"]["scope"].rsplit("@", 1)[1]
+        self.assertIn(f"uses: ./.github/workflows/toolkit-change-scope-{scope_revision}.yml", scope)
+        self.assertIn("egress-policy: audit", scope)
+        self.assertFalse((ROOT / "scripts/change_scope.py").exists())
+        for name in ("native-core", "fixtures", "browser-compatibility", "workbench-browser"):
+            section = workflow.split(f"  {name}:\n", 1)[1].split("\n\n", 1)[0]
+            self.assertIn("needs: [scope, docs-check]", section)
 
     def test_documentation_only_cannot_mix_in_browser_results_or_missing_fields(self):
         receipt = {"schema": 1, "status": "documentation-only", "selectedTargetIds": [], "skippedTargets": []}
@@ -102,7 +213,7 @@ class BrowserCIGateTests(unittest.TestCase):
         lock = json.loads((ROOT / ".github/ci-toolkit-workflows.lock.json").read_text())
         self.assertEqual(lock["schema"], 1)
         callers = lock["calls"][".github/workflows/tests.yml"]
-        self.assertEqual(set(callers), {"browser-compatibility", "workbench-browser"})
+        self.assertEqual(set(callers), {"scope", "browser-compatibility", "workbench-browser"})
         workflow = (ROOT / ".github/workflows/tests.yml").read_text()
         for source in callers.values():
             match = re.fullmatch(
@@ -118,6 +229,229 @@ class BrowserCIGateTests(unittest.TestCase):
                 hashlib.sha256((ROOT / relative).read_bytes()).hexdigest(), metadata["sha256"],
                 f"Regenerate the edited workflow instead of changing it manually: {relative}",
             )
+
+    def test_browser_scope_gate_allows_private_runner_cold_node_setup(self):
+        lock = json.loads((ROOT / ".github/ci-toolkit-workflows.lock.json").read_text())
+        relative = next(
+            path for path, metadata in lock["files"].items()
+            if metadata["source_path"] == ".github/workflows/typescript-ci.yml"
+        )
+        workflow = (ROOT / relative).read_text()
+        gate = workflow.split("  browser-gate:\n", 1)[1].split("\n  browser-verdict:", 1)[0]
+        timeout = re.search(r"(?m)^    timeout-minutes: (\d+)$", gate)
+        self.assertIsNotNone(timeout)
+        self.assertGreaterEqual(int(timeout.group(1)), 10)
+
+    def test_browser_prepare_commands_use_the_caller_owned_direct_npm_helper(self):
+        workflow = (ROOT / ".github/workflows/tests.yml").read_text()
+        for name in ("browser-compatibility", "workbench-browser"):
+            start = workflow.index(f"  {name}:\n") + len(f"  {name}:\n")
+            rest = workflow[start:]
+            following_job = re.search(r"(?m)^  [a-z0-9_-]+:\s*$", rest)
+            section = rest[:following_job.start()] if following_job else rest
+            self.assertIn("browser-prepare-command: >-", section)
+            self.assertIn("scripts/ci/with-direct-npm-env.sh", section)
+
+    def test_direct_npm_helper_clears_proxy_env_and_persists_without_logging_values(self):
+        helper = ROOT / "scripts/ci/with-direct-npm-env.sh"
+        secret = "proxy-secret-must-not-appear"
+        proxy = f"http://{secret}.invalid:8080"
+        expected = [
+            "EXISTING=keep", "HTTP_PROXY=", "HTTPS_PROXY=", "ALL_PROXY=",
+            "http_proxy=", "https_proxy=", "all_proxy=", "NO_PROXY=*", "no_proxy=*",
+            "NPM_CONFIG_PROXY=null", "NPM_CONFIG_HTTPS_PROXY=null", "NPM_CONFIG_NOPROXY=*",
+            "NPM_CONFIG_REGISTRY=https://registry.npmjs.org",
+            "npm_config_proxy=null", "npm_config_https_proxy=null", "npm_config_noproxy=*",
+            "npm_config_registry=https://registry.npmjs.org",
+        ]
+        probe = (
+            "import os,sys; "
+            "proxy_keys=('HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','http_proxy','https_proxy','all_proxy'); "
+            "npm_keys=('npm_config_proxy','npm_config_https_proxy','NPM_CONFIG_PROXY','NPM_CONFIG_HTTPS_PROXY'); "
+            "ok=(all(os.environ.get(k,'') == '' for k in proxy_keys) "
+            "and os.environ.get('NO_PROXY') == '*' and os.environ.get('no_proxy') == '*' "
+            "and all(os.environ.get(k) == 'null' for k in npm_keys) "
+            "and os.environ.get('npm_config_noproxy') == '*' "
+            "and os.environ.get('NPM_CONFIG_NOPROXY') == '*' "
+            "and os.environ.get('npm_config_registry') == 'https://registry.npmjs.org'); "
+            "sys.exit(0 if ok else 9)"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            github_env = Path(directory) / "github-env"
+            github_env.write_text("EXISTING=keep\n")
+            environment = {
+                **os.environ,
+                "GITHUB_ENV": str(github_env),
+                **{key: proxy for key in (
+                    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy",
+                    "npm_config_proxy", "npm_config_https_proxy", "NPM_CONFIG_PROXY",
+                    "NPM_CONFIG_HTTPS_PROXY", "NPM_CONFIG_NOPROXY", "NPM_CONFIG_REGISTRY",
+                )},
+            }
+            result = subprocess.run(
+                [str(helper), sys.executable, "-c", probe],
+                capture_output=True, text=True, env=environment, timeout=5,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(github_env.read_text().splitlines(), expected)
+            self.assertIn("egress audit remains active", result.stdout)
+            self.assertNotIn(secret, result.stdout + result.stderr + github_env.read_text())
+
+    @unittest.skipUnless(shutil.which("npm"), "npm is required for the direct-route regression")
+    def test_direct_npm_route_ignores_uppercase_proxy_for_current_and_next_step(self):
+        hits = {"registry": 0, "proxy": 0}
+
+        def handler_for(name, status):
+            class Handler(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    hits[name] += 1
+                    body = b"{}"
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+                def log_message(self, *_args):
+                    pass
+
+            return Handler
+
+        registry = ThreadingHTTPServer(("127.0.0.1", 0), handler_for("registry", 200))
+        proxy = ThreadingHTTPServer(("127.0.0.1", 0), handler_for("proxy", 502))
+        servers = (registry, proxy)
+        threads = [threading.Thread(target=server.serve_forever, daemon=True) for server in servers]
+        for thread in threads:
+            thread.start()
+
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                github_env = root / "github-env"
+                github_env.touch()
+                config_file = root / "npmrc"
+                config_file.write_text("")
+                cache = root / "npm-cache"
+                proxy_url = f"http://127.0.0.1:{proxy.server_port}"
+                registry_url = f"http://127.0.0.1:{registry.server_port}"
+
+                def environment_for_step():
+                    environment = os.environ.copy()
+                    for key in (
+                        "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy",
+                        "NO_PROXY", "no_proxy",
+                        "NPM_CONFIG_PROXY", "NPM_CONFIG_HTTPS_PROXY", "NPM_CONFIG_NOPROXY",
+                        "NPM_CONFIG_REGISTRY", "npm_config_proxy", "npm_config_https_proxy",
+                        "npm_config_noproxy", "npm_config_registry",
+                    ):
+                        environment.pop(key, None)
+                    return environment | {
+                        "GITHUB_ENV": str(github_env),
+                        "NPM_CONFIG_PROXY": proxy_url,
+                        "NPM_CONFIG_HTTPS_PROXY": proxy_url,
+                        "HTTP_PROXY": proxy_url,
+                        "HTTPS_PROXY": proxy_url,
+                        "http_proxy": proxy_url,
+                        "https_proxy": proxy_url,
+                        "npm_config_proxy": proxy_url,
+                        "npm_config_https_proxy": proxy_url,
+                        "NO_PROXY": "",
+                        "no_proxy": "",
+                        "npm_config_userconfig": str(config_file),
+                        "npm_config_cache": str(cache),
+                        "npm_config_update_notifier": "false",
+                    }
+
+                npm_args = [
+                    shutil.which("npm"), "ping", f"--registry={registry_url}",
+                    "--fetch-retries=0", "--fetch-timeout=3000", "--no-audit", "--no-fund",
+                ]
+                helper = ROOT / "scripts/ci/with-direct-npm-env.sh"
+                direct = subprocess.run(
+                    [
+                        str(helper), "bash", "-euo", "pipefail", "-c",
+                        'test "$(npm config get proxy)" = null && '
+                        'test "$(npm config get https-proxy)" = null && "$@"',
+                        "direct-npm-test", *npm_args,
+                    ], capture_output=True, text=True,
+                    env=environment_for_step(), timeout=15,
+                )
+                self.assertEqual(direct.returncode, 0, direct.stdout + direct.stderr)
+                self.assertNotIn("invalid config", (direct.stdout + direct.stderr).lower())
+                self.assertGreater(hits["registry"], 0)
+                self.assertEqual(hits["proxy"], 0)
+
+                next_step_env = os.environ.copy()
+                for key in (
+                    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy",
+                    "NO_PROXY", "no_proxy",
+                    "NPM_CONFIG_PROXY", "NPM_CONFIG_HTTPS_PROXY", "NPM_CONFIG_NOPROXY",
+                    "NPM_CONFIG_REGISTRY", "npm_config_proxy", "npm_config_https_proxy",
+                    "npm_config_noproxy", "npm_config_registry",
+                ):
+                    next_step_env.pop(key, None)
+                for line in github_env.read_text().splitlines():
+                    key, value = line.split("=", 1)
+                    next_step_env[key] = value
+                next_step_env.update({
+                    "npm_config_userconfig": str(config_file),
+                    "npm_config_cache": str(cache),
+                    "npm_config_update_notifier": "false",
+                })
+                before = hits["registry"]
+                next_step = subprocess.run(
+                    [
+                        "bash", "-euo", "pipefail", "-c",
+                        'test "$(npm config get proxy)" = null && '
+                        'test "$(npm config get https-proxy)" = null && "$@"',
+                        "next-step-npm-test", *npm_args,
+                    ], capture_output=True, text=True, env=next_step_env, timeout=15,
+                )
+                self.assertEqual(next_step.returncode, 0, next_step.stdout + next_step.stderr)
+                self.assertNotIn("invalid config", (next_step.stdout + next_step.stderr).lower())
+                self.assertGreater(hits["registry"], before)
+                self.assertEqual(hits["proxy"], 0)
+        finally:
+            for server in servers:
+                server.shutdown()
+                server.server_close()
+            for thread in threads:
+                thread.join(timeout=2)
+
+    def test_headless_install_bounds_each_command_within_its_step_budget(self):
+        workflow = (ROOT / ".github/workflows/tests.yml").read_text()
+        step = headless_install_step(workflow)
+        commands = bounded_install_commands(step)
+        self.assertGreaterEqual(len(commands), 4, "the install step must bound each command it runs")
+        self.assertLessEqual(sum(seconds for _, seconds in commands), install_budget_seconds(step),
+                             "install commands may outlive the step budget that bounds them")
+        job_budget = int(re.search(r"(?m)^    timeout-minutes: (\d+)$",
+                                   workflow.split("  fixtures:\n", 1)[1]).group(1)) * 60
+        self.assertLess(install_budget_seconds(step), job_budget,
+                        "the install step must leave room in its job budget")
+
+    def test_headless_install_guard_rejects_a_dropped_budget_or_bound(self):
+        step = headless_install_step((ROOT / ".github/workflows/tests.yml").read_text())
+        with self.assertRaises(AssertionError):
+            install_budget_seconds(re.sub(r"(?m)^\s+timeout-minutes: \d+\n", "", step, count=1))
+        for command, _ in bounded_install_commands(step):
+            with self.subTest(command=command):
+                unbounded = re.sub(r"^timeout --kill-after=\S+ \d+[smh] ", "", command)
+                self.assertNotEqual(unbounded, command)
+                with self.assertRaises(AssertionError):
+                    bounded_install_commands(step.replace(command, unbounded, 1))
+
+    def test_direct_npm_helper_requires_a_writable_github_env_file(self):
+        helper = ROOT / "scripts/ci/with-direct-npm-env.sh"
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                [str(helper), sys.executable, "-c", "raise SystemExit(99)"],
+                capture_output=True, text=True,
+                env={**os.environ, "GITHUB_ENV": directory}, timeout=5,
+            )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("GITHUB_ENV must point to a writable file", result.stderr)
+        self.assertNotIn("99", result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

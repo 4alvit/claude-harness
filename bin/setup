@@ -15,8 +15,12 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'lib'))
+sys.path.insert(0, str(ROOT / 'reverse'))
+import worker_config
 import service_profiles
+import kronos_profile
 import execution_backend
+from acestream_profile import ALLOWED_TOOLS as ACESTREAM_REA_TOOLS
 VERSION = '4.5.0'
 DIGEST = 'a65323e5c79a0094c860199c86f99248c60955d9803ac2fa7a62b18494186beb'
 URL = f'https://github.com/openclaw/Peekaboo/releases/download/v{VERSION}/peekaboo-macos-arm64.tar.gz'
@@ -59,7 +63,12 @@ def configurations(backend):
     desktop = {'command': str(ROOT / 'bin/desktop-mcp'), 'args': ['--profile', 'desktop']}
     observe = {'command': str(ROOT / 'bin/desktop-mcp'), 'args': ['--profile', 'observe']}
     chrome = {'command': str(ROOT / 'browser/browser-mcp'), 'args': ['--profile', 'control']}
+    browsentic = {'command': python, 'args': [str(ROOT / 'bin/browsentic'), 'mcp']}
     web = {'command': str(ROOT / 'web/web-mcp'), 'args': []}
+    reach = {'command': sys.executable, 'args': [str(ROOT / 'web/reach_mcp.py'), 'mcp']}
+    reach_executable = os.environ.get('HARNESS_AGENT_REACH') or shutil.which('agent-reach')
+    if reach_executable:
+        reach['env'] = {'HARNESS_AGENT_REACH': str(Path(reach_executable).resolve())}
     artifacts = {'command': str(ROOT / 'artifacts/artifacts-mcp'), 'args': []}
     semantic = {'command': python,
                 'args': [str(ROOT / 'semantic/semantic_mcp.py'), 'mcp']}
@@ -69,6 +78,12 @@ def configurations(backend):
            "args": [str(ROOT / "reverse/reverse_mcp.py"), "mcp"]}
     rea_extended = {"command": python,
                     "args": [str(ROOT / "reverse/extended_mcp.py"), "mcp"]}
+    # The Python REA adapter uses only this checkout and the standard library;
+    # pin it to the interpreter running setup instead of trusting FCC_PYTHON.
+    rea_acestream = {**rea_extended, "command": sys.executable, "env": {
+        "CLAUDE_HARNESS_REA_ALLOWED_TOOLS": json.dumps(ACESTREAM_REA_TOOLS, separators=(",", ":")),
+        "CLAUDE_HARNESS_REA_PROVIDER": "ghidra",
+    }}
     headless = {'command': shutil.which('node') or 'node', 'args': [str(ROOT / 'headless/headless-mcp.mjs')]}
     mobile_args = ['--config', str(ROOT / '.state/artemis-target.json')]
     mobile = {'command': str(ROOT / 'bin/artemis-mcp'), 'args': [*mobile_args, 'mcp']}
@@ -85,15 +100,21 @@ def configurations(backend):
         'mcp.observe.json': {'peekaboo': observe},
         'mcp.json': {'peekaboo': desktop},
         'mcp.workspace.json': {},
+        'mcp.kronos.json': {'kronos': kronos_profile.server_config()},
+        'mcp.kronos-forecast.json': {'kronos': kronos_profile.server_config()},
         'mcp.browser.json': {'chrome': chrome},
+        'mcp.browsentic.json': {'browsentic': browsentic},
+        'mcp.graphify.json': {'graphify': dict(worker_config.GRAPHIFY_SERVER)},
         'mcp.semantic.json': {'semantic': semantic},
         'mcp.evidence.json': {'evidence': evidence},
         'mcp.reverse.json': {'rea': rea},
         'mcp.reverse-extended.json': {'rea_extended': rea_extended},
+        'mcp.acestream-study.json': {'rea_extended': rea_acestream},
         'mcp.headless.json': {'headless': headless},
         'mcp.mobile.json': {'artemis': mobile},
         'mcp.mobile-observe.json': {'artemis': mobile_observe},
         'mcp.research.json': {'web': web},
+        'mcp.research-public.json': {'reach': reach},
         'mcp.artifacts.json': {'artifacts': artifacts},
         'mcp.services.json': {'services': services},
         'mcp.services-write.json': {'services': services_write},
@@ -103,10 +124,11 @@ def configurations(backend):
 
 PROFILE_CONFIGS = {
     'observe': 'mcp.observe.json', 'desktop': 'mcp.json', 'workspace': 'mcp.workspace.json',
-    **{name: f'mcp.{name}.json' for name in ('browser', 'semantic', 'evidence', 'reverse', 'reverse-extended',
-        'headless', 'research', 'artifacts', 'services', 'services-write', 'full', 'mobile', 'mobile-observe')},
+    **{name: f'mcp.{name}.json' for name in ('kronos', 'kronos-forecast', 'browser', 'browsentic', 'graphify', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'acestream-study',
+        'headless', 'research', 'research-public', 'artifacts', 'services', 'services-write', 'full', 'mobile', 'mobile-observe')},
 }
-DEFAULT_PROFILES = tuple(name for name in PROFILE_CONFIGS if name not in {'mobile', 'mobile-observe'})
+DEFAULT_PROFILES = tuple(name for name in PROFILE_CONFIGS if name not in {
+    'kronos', 'kronos-forecast', 'graphify', 'mobile', 'mobile-observe', 'browsentic', 'acestream-study', 'research-public'})
 
 
 def write_private_json(path, data):
@@ -121,7 +143,7 @@ def main():
     parser.add_argument('--backend', choices=('fcc', 'claude-native'), help='default: saved installation, otherwise fcc')
     parser.add_argument('--auth', choices=('subscription', 'api'), help='native authentication mode; default subscription')
     parser.add_argument('--profile', action='append', choices=tuple(PROFILE_CONFIGS),
-                        help='configure an optional profile; repeatable (native default: workspace; FCC default: all except mobile)')
+                        help='configure an optional profile; repeatable (native default: workspace; FCC default excludes graphify, mobile, browsentic, acestream-study, research-public and kronos profiles)')
     args = parser.parse_args()
     settings = execution_backend.resolve_settings(ROOT, backend=args.backend, auth=args.auth)
     native = settings['backend'] == 'claude-native'
@@ -134,7 +156,7 @@ def main():
         if not shutil.which('claude') or not shutil.which('git'):
             parser.error('claude-native requires installed Claude CLI (claude) and Git; configure Claude authentication separately')
         if set(profiles) & {'research', 'full'}:
-            parser.error('research and full include the FCC-backed web adapter; select standalone native profiles instead')
+            parser.error('research and full include the FCC-backed web adapter; use research-public for native public research instead')
     os.umask(0o077)
     (ROOT / '.state').mkdir(exist_ok=True, mode=0o700)
     result = {'backend': settings['backend'], 'auth': settings['auth']}

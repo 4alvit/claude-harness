@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import reporter, { completedScenarios } from './compatibility-reporter.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import vm from 'node:vm';
+import reporter, { acceptanceTimeoutMs, completedScenarios } from './compatibility-reporter.mjs';
 
 const file = '/fixture/result-panels.mjs';
 const caseEvent = (type, index) => ({ type, name: `scenario ${index}`, nesting: 0, file,
@@ -24,8 +25,51 @@ function passing(count = 3) {
 }
 const matching = (events, type) => events.filter(event => event.type === type);
 
+test('the browser entrypoint keeps Windows reporter URLs separate from native test paths', () => {
+  const source = fs.readFileSync(new URL('./browser-compatibility.mjs', import.meta.url), 'utf8');
+  const argv = source.match(/spawnSync\(process\.execPath, (\[[\s\S]*?\]), \{/)[1];
+  const args = vm.runInNewContext(argv.replaceAll('import.meta.url', 'entryURL'), {
+    URL, entryURL: 'file:///D:/Harness%20checkout/workbench/ui/tests/browser-compatibility.mjs',
+    fileURLToPath: value => fileURLToPath(value, { windows: true }),
+  });
+  assert.deepEqual(Array.from(args), [
+    '--test', '--test-reporter=file:///D:/Harness%20checkout/workbench/ui/tests/compatibility-reporter.mjs',
+    String.raw`D:\Harness checkout\workbench\ui\tests\result-panels.mjs`,
+  ]);
+});
+
+test('the real Node runner loads a reporter file URL containing spaces', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'harness reporter space-'));
+  try {
+    const reporterPath = path.join(directory, 'compatibility reporter.mjs');
+    const fixture = path.join(directory, 'fixture with spaces.mjs');
+    fs.copyFileSync(new URL('./compatibility-reporter.mjs', import.meta.url), reporterPath);
+    fs.writeFileSync(fixture, "import { test } from 'node:test'; test('portable reporter', () => {});");
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync(process.execPath, ['--test', `--test-reporter=${pathToFileURL(reporterPath).href}`, fixture],
+      { encoding: 'utf8', timeout: 10_000, env });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, result.stderr);
+    const events = result.stdout.trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(completedScenarios(events), ['portable reporter']);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('only Linux WebKit gets the measured four-minute whole-suite budget', () => {
+  assert.equal(acceptanceTimeoutMs('linux', 'webkit'), 240_000);
+  const ordinaryTargets = [
+    ['linux', 'chromium'], ['linux', 'firefox'], ['linux', undefined],
+    ['darwin', 'webkit'], ['win32', 'webkit'], [undefined, 'webkit'],
+    ['darwin', 'chromium'], ['win32', 'firefox'], [undefined, undefined],
+  ];
+  for (const [platform, engine] of ordinaryTargets) {
+    assert.equal(acceptanceTimeoutMs(platform, engine), 180_000);
+  }
+});
+
 test('the completed runner plan accepts all registered cases as the suite grows', () => {
-  for (const count of [1, 20, 34, 41]) {
+  for (const count of [1, 20, 34, 41, 43]) {
     assert.deepEqual(completedScenarios(passing(count)), Array.from({ length: count }, (_, i) => `scenario ${i + 1}`));
   }
 });
@@ -122,7 +166,7 @@ test('reporter preserves the plan, identities, result flags, summaries and clean
   const raw = [
     { type: 'test:enqueue', data: { name: 'same line', nesting: 0, file, line: 7, column: 8, type: 'test' } },
     { type: 'test:fail', data: { name: file, nesting: 0, file, line: 30, column: 1, testNumber: 2,
-      skip: 'reason', todo: 'later', details: { error: new Error('cleanup') } } },
+      skip: 'reason', todo: 'later', details: { error: new Error('cleanup'), duration_ms: 12.5 } } },
     { type: 'test:plan', data: { count: 2, nesting: 0 } },
     { type: 'test:summary', data: { success: false, counts: { failed: 1 } } },
     { type: 'test:stderr', data: { message: 'fixture error' } },
@@ -135,27 +179,80 @@ test('reporter preserves the plan, identities, result flags, summaries and clean
   assert.match(events[1].error, /Error: cleanup/);
   assert.equal(events[1].skip, true);
   assert.equal(events[1].todo, true);
+  assert.equal(events[1].duration_ms, 12.5);
   assert.deepEqual(events[2], { type: 'test:plan', count: 2, nesting: 0 });
   assert.deepEqual(events[3], { type: 'test:summary', success: false, counts: { failed: 1 } });
   assert.equal(events[4].message, 'fixture error');
+});
+
+test('invalid duration diagnostics cannot add unbounded or misleading timing fields', async () => {
+  for (const duration_ms of [undefined, null, -1, NaN, Infinity, '12', Number.MAX_SAFE_INTEGER + 1]) {
+    const raw = [{ type: 'test:pass', data: { name: 'fixture', details: { duration_ms } } }];
+    for await (const line of reporter(raw)) assert.equal(Object.hasOwn(JSON.parse(line), 'duration_ms'), false);
+  }
+});
+
+test('reporter retains bounded nested causes without looping on cyclic errors', async () => {
+  const leaf = new Error('Original fixture cleanup detail');
+  const outer = new Error('failed running after hook', { cause: leaf });
+  const render = async (error) => {
+    const events = [];
+    for await (const line of reporter([{ type: 'test:fail', data: { details: { error } } }])) events.push(JSON.parse(line));
+    return events[0].error;
+  };
+  assert.match(await render(outer), /Original fixture cleanup detail/);
+  leaf.cause = outer;
+  const cyclic = await render(outer);
+  assert.match(cyclic, /cyclic cause/i);
+  assert(cyclic.length <= 8192);
+  let deep = new Error('Beyond retained cause depth');
+  for (let index = 0; index < 20; index++) deep = new Error('x'.repeat(10000), { cause: deep });
+  const bounded = await render(deep);
+  assert(bounded.length <= 8192);
+  assert(!bounded.includes('Beyond retained cause depth'));
+});
+
+test('a real per-test after hook retains its original failure cause and remains rejected', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-hook-cause-'));
+  try {
+    const fixture = path.join(directory, 'fixture.mjs');
+    const reporterURL = new URL('./compatibility-reporter.mjs', import.meta.url).href;
+    fs.writeFileSync(fixture, `import { test } from 'node:test';
+      test('fixture assertion passes', (t) => {
+        t.after(() => { throw new Error('Original per-test teardown failure'); });
+      });`);
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync(process.execPath, ['--test', `--test-reporter=${reporterURL}`, fixture],
+      { encoding: 'utf8', timeout: 10_000, env });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 1, result.stderr);
+    const events = result.stdout.trim().split('\n').map(line => JSON.parse(line));
+    const failure = events.find(event => event.type === 'test:fail');
+    assert.match(failure.error, /failed running after hook/);
+    assert.match(failure.error, /Original per-test teardown failure/);
+    assert.throws(() => completedScenarios(events), /No failed, skipped or todo/);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
 
 test('the real Node runner emits accepted dynamic plans and rejected after-hook failures', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-browser-reporter-'));
   try {
     const fixture = path.join(directory, 'fixture.mjs');
-    const reporterPath = fileURLToPath(new URL('./compatibility-reporter.mjs', import.meta.url));
+    const reporterURL = new URL('./compatibility-reporter.mjs', import.meta.url).href;
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT; // The fixture needs its own isolated runner, not this test's child context.
     for (const cleanupFailure of [false, true]) {
       fs.writeFileSync(fixture, `import {test, after} from 'node:test';
         for (const n of [1, 2, 3]) test('dynamic ' + n, () => {});
         ${cleanupFailure ? "after(() => { throw new Error('fixture cleanup failed'); });" : ''}`);
-      const result = spawnSync(process.execPath, ['--test', `--test-reporter=${reporterPath}`, fixture],
+      const result = spawnSync(process.execPath, ['--test', `--test-reporter=${reporterURL}`, fixture],
         { encoding: 'utf8', timeout: 10_000, env });
       assert.equal(result.error, undefined);
       assert.equal(result.status, cleanupFailure ? 1 : 0, result.stderr);
       const events = result.stdout.trim().split('\n').map(line => JSON.parse(line));
+      assert(events.filter(event => event.type === 'test:pass').every(event =>
+        Number.isFinite(event.duration_ms) && event.duration_ms >= 0));
       if (cleanupFailure) assert.throws(() => completedScenarios(events), /No failed, skipped or todo/);
       else assert.deepEqual(completedScenarios(events), ['dynamic 1', 'dynamic 2', 'dynamic 3']);
     }

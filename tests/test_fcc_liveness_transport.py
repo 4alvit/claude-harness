@@ -47,6 +47,203 @@ class Transport(httpx2.AsyncBaseTransport):
 
 
 class OwnedTransportTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        with owned._COOLDOWN_LOCK:
+            owned._MODEL_COOLDOWNS.clear()
+            owned._RUN_COOLDOWNS.clear()
+
+    @staticmethod
+    def free_plan():
+        return {"enabled": True, "primary_model": "cohere/north-mini-code:free",
+                "eligible_count": 6,
+                "fallback_models": ["provider-a/one:free", "provider-b/two:free", "provider-c/three:free"],
+                "attempt_limit": 4, "catalog_sha256": "a" * 64, "run_id": "transport-test"}
+
+    @staticmethod
+    def chat_request():
+        return httpx2.Request("POST", "https://openrouter.ai/api/v1/chat/completions",
+                              json={"model": "cohere/north-mini-code:free", "messages": [{"role": "user", "content": "synthetic"}]})
+
+    async def test_free_model_failover_enforces_zero_price_and_retries_closed_503(self):
+        captured, pools, streams = [], [], []
+        class Capture(Transport):
+            def __init__(self, status):
+                super().__init__(None)
+                self.status = status
+            async def handle_async_request(self, request):
+                captured.append(json.loads(await request.aread()))
+                self.entered.set()
+                stream = Stream(b"ok")
+                streams.append(stream)
+                return httpx2.Response(self.status, stream=stream)
+        queue = iter([503, 200])
+        def factory():
+            pool = Capture(next(queue))
+            pools.append(pool)
+            return pool
+        transport = owned.ObservedTransport(transport_factory=factory)
+        with owned.request_scope(free_failover=self.free_plan()) as metrics:
+            response = await transport.handle_async_request(self.chat_request())
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(await response.aread(), b"ok")
+            await owned.finish_request()
+        self.assertEqual([row["model"] for row in captured], [
+            "cohere/north-mini-code:free", "provider-a/one:free"])
+        for payload in captured:
+            self.assertEqual(payload["provider"], owned.FREE_PRICE_ROUTING)
+        self.assertEqual(metrics["free_failover_attempt_count"], 2)
+        self.assertEqual(metrics["free_failover_selected_model"], "provider-a/one:free")
+        self.assertEqual(metrics["free_failover_outcome"], "alternate_success")
+        self.assertEqual(len(pools), 2)
+        self.assertTrue(all(pool.closes == 1 for pool in pools))
+        self.assertTrue(all(stream.closes == 1 for stream in streams))
+        await transport.aclose()
+
+    async def test_connect_failure_can_fail_over_only_after_owned_transport_closes(self):
+        captured, pools = [], []
+        class Capture(Transport):
+            def __init__(self, fail):
+                super().__init__(None, fail=fail)
+            async def handle_async_request(self, request):
+                captured.append(json.loads(await request.aread()))
+                self.entered.set()
+                if self.fail:
+                    raise httpx2.ConnectError("synthetic connection refusal")
+                return httpx2.Response(200, stream=Stream(b"ok"))
+        flags = iter([True, False])
+        def factory():
+            pool = Capture(next(flags))
+            pools.append(pool)
+            return pool
+        transport = owned.ObservedTransport(transport_factory=factory)
+        with owned.request_scope(free_failover=self.free_plan()) as metrics:
+            response = await transport.handle_async_request(self.chat_request())
+            self.assertEqual(await response.aread(), b"ok")
+            await owned.finish_request()
+        self.assertEqual([row["model"] for row in captured], [
+            "cohere/north-mini-code:free", "provider-a/one:free"])
+        self.assertEqual(metrics["free_failover_outcome"], "alternate_success")
+        self.assertTrue(all(pool.closes == 1 for pool in pools))
+        await transport.aclose()
+
+    async def test_cancellation_during_free_route_dispatch_is_not_converted_or_retried(self):
+        source = Transport(Stream(), wait=asyncio.Event())
+        transport = owned.ObservedTransport(transport_factory=lambda: source)
+        observed = []
+        async def request():
+            with owned.request_scope(free_failover=self.free_plan()) as metrics:
+                try:
+                    await transport.handle_async_request(self.chat_request())
+                finally:
+                    await owned.finish_request()
+                    observed.append(dict(metrics))
+        task = asyncio.create_task(request())
+        await source.entered.wait()
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual(source.closes, 1)
+        self.assertEqual(len(observed), 1)
+        self.assertEqual(observed[0]["free_failover_attempt_count"], 1)
+        self.assertEqual(observed[0]["free_failover_outcome"], "cancelled_during_dispatch")
+        self.assertTrue(observed[0]["upstream_local_stream_closed"])
+        await transport.aclose()
+
+    async def test_recent_model_failure_is_cooled_and_next_run_starts_on_an_alternate(self):
+        owned._cool_model("cohere/north-mini-code:free")
+        captured, pools = [], []
+        class Capture(Transport):
+            async def handle_async_request(self, request):
+                captured.append(json.loads(await request.aread()))
+                self.entered.set()
+                return httpx2.Response(200, stream=Stream(b"ok"))
+        transport = owned.ObservedTransport(transport_factory=lambda: pools.append(Capture(None)) or pools[-1])
+        with owned.request_scope(free_failover=self.free_plan()) as metrics:
+            response = await transport.handle_async_request(self.chat_request())
+            self.assertEqual(await response.aread(), b"ok")
+            await owned.finish_request()
+        self.assertEqual(captured[0]["model"], "provider-a/one:free")
+        self.assertEqual(metrics["free_failover_cooldown_skipped_count"], 1)
+        self.assertEqual(metrics["free_failover_outcome"], "alternate_success")
+        self.assertTrue(all(pool.closes == 1 for pool in pools))
+        await transport.aclose()
+
+    async def test_no_fallback_after_response_and_model_stays_pinned_for_followup_turns(self):
+        captured, pools = [], []
+        class Capture(Transport):
+            async def handle_async_request(self, request):
+                captured.append(json.loads(await request.aread()))
+                self.entered.set()
+                return httpx2.Response(200, stream=Stream(b"ok"))
+        transport = owned.ObservedTransport(transport_factory=lambda: pools.append(Capture(None)) or pools[-1])
+        with owned.request_scope(free_failover=self.free_plan()) as metrics:
+            for _ in range(2):
+                response = await transport.handle_async_request(self.chat_request())
+                self.assertEqual(await response.aread(), b"ok")
+            await owned.finish_request()
+        self.assertEqual([row["model"] for row in captured], [
+            "cohere/north-mini-code:free", "cohere/north-mini-code:free"])
+        self.assertEqual(metrics["free_failover_attempt_count"], 1)
+        self.assertEqual(metrics["free_failover_outcome"], "primary_success")
+        self.assertTrue(all(pool.closes == 1 for pool in pools))
+        await transport.aclose()
+
+    async def test_failover_is_bounded_and_does_not_repeat_after_exhaustion(self):
+        captured, pools = [], []
+        class Capture(Transport):
+            async def handle_async_request(self, request):
+                captured.append(json.loads(await request.aread()))
+                self.entered.set()
+                return httpx2.Response(503, stream=Stream(b"unavailable"))
+        queue = iter([None] * 4)
+        def factory():
+            next(queue)
+            pool = Capture(None)
+            pools.append(pool)
+            return pool
+        transport = owned.ObservedTransport(transport_factory=factory)
+        with owned.request_scope(free_failover=self.free_plan()) as metrics:
+            response = await transport.handle_async_request(self.chat_request())
+            self.assertEqual(response.status_code, 400)
+            await response.aclose()
+            blocked = await transport.handle_async_request(self.chat_request())
+            self.assertEqual(blocked.status_code, 400)
+            await blocked.aclose()
+            await owned.finish_request()
+        self.assertEqual(len(captured), 4)
+        self.assertEqual(metrics["free_failover_attempt_count"], 4)
+        self.assertEqual(len({row["model"] for row in captured}), 4)
+        self.assertEqual(metrics["free_failover_outcome"], "alternates_exhausted")
+        self.assertTrue(all(pool.closes == 1 for pool in pools))
+        await transport.aclose()
+
+        async def no_dispatch(_request):
+            self.fail("an exhausted run was dispatched again")
+        blocked_transport = owned.ObservedTransport(transport_factory=lambda: no_dispatch)
+        with owned.request_scope(free_failover=self.free_plan()) as cooldown_metrics:
+            blocked = await blocked_transport.handle_async_request(self.chat_request())
+            self.assertEqual(blocked.status_code, 400)
+            await blocked.aclose()
+            await owned.finish_request()
+        self.assertEqual(cooldown_metrics["free_failover_outcome"], "all_routes_in_cooldown")
+        await blocked_transport.aclose()
+
+    async def test_non_retryable_http_error_never_switches_model(self):
+        captured = []
+        class Capture(Transport):
+            async def handle_async_request(self, request):
+                captured.append(json.loads(await request.aread()))
+                return httpx2.Response(400, stream=Stream(b"bad request"))
+        transport = owned.ObservedTransport(transport_factory=lambda: Capture(None))
+        with owned.request_scope(free_failover=self.free_plan()) as metrics:
+            response = await transport.handle_async_request(self.chat_request())
+            self.assertEqual(response.status_code, 400)
+            await response.aread()
+            await owned.finish_request()
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(metrics["free_failover_outcome"], "non_retryable_http_error")
+        await transport.aclose()
+
     async def test_only_scope_completion_acknowledges_all_internal_attempts(self):
         transports = [Transport(Stream()), Transport(Stream())]
         queue = iter(transports)
@@ -162,6 +359,28 @@ class OwnedTransportTests(unittest.IsolatedAsyncioTestCase):
                 await transport.handle_async_request(httpx2.Request("POST", "https://fixture.test/"))
         self.assertEqual(seen, [])
 
+    async def test_complete_dispatch_observation_closes_undispatched_finished_request(self):
+        transport = owned.ObservedTransport(transport_factory=lambda: self.fail("unexpected dispatch"))
+        with owned.request_scope(complete_dispatch_observation=True) as metrics:
+            self.assertFalse(metrics["upstream_local_stream_closed"])
+            await owned.finish_request()
+            self.assertTrue(metrics["upstream_local_stream_closed"])
+            self.assertFalse(metrics["upstream_dispatch_observed"])
+            with self.assertRaises(RuntimeError):
+                await transport.handle_async_request(httpx2.Request("POST", "https://fixture.test/"))
+        await transport.aclose()
+
+    async def test_observed_route_does_not_hide_failed_resource_close(self):
+        transport = owned.ObservedTransport(transport_factory=lambda: Transport(Stream(fail=True)))
+        with owned.request_scope(complete_dispatch_observation=True) as metrics:
+            await transport.handle_async_request(httpx2.Request("POST", "https://fixture.test/"))
+            await owned.finish_request()
+            self.assertFalse(metrics["upstream_local_stream_closed"])
+            self.assertTrue(metrics["upstream_local_stream_close_error"])
+            for resource in transport.active:
+                resource.stream.fail = False
+        await transport.aclose()
+
     async def test_hanging_close_is_bounded_and_keeps_unknown_closure(self):
         class Hanging(Stream):
             async def aclose(self):
@@ -267,14 +486,25 @@ class RealFCCOpenRouterTests(unittest.IsolatedAsyncioTestCase):
     async def test_actual_ordinary_openrouter_keeps_sdk_redirect_policy(self):
         await self.exercise(redirect=True)
 
-    async def exercise(self, redirect=False):
+    async def test_actual_fcc_cooldown_closes_request_without_dispatch(self):
+        await self.exercise(overload=True)
+
+    async def test_unattested_fcc_cooldown_keeps_unknown_closure(self):
+        await self.exercise(overload=True, observed=False)
+
+    async def exercise(self, redirect=False, overload=False, observed=True):
         from free_claude_code.config.settings import Settings
+        with owned._COOLDOWN_LOCK:
+            owned._MODEL_COOLDOWNS.clear()
+            owned._RUN_COOLDOWNS.clear()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             run_id, nonce = "ordinary-fcc", "c" * 32
             run_dir = root / ".runs" / run_id
             run_dir.mkdir(parents=True, mode=0o700)
-            selected = model_policy.select_model("north", "workspace", snapshot=snapshot())
+            catalog = snapshot()
+            catalog["sha256"] = "e" * 64
+            selected = model_policy.select_model("north", "workspace", snapshot=catalog)
             liveness_store.prepare_run(run_dir, run_id, nonce, model=selected["fcc_model"], root=root)
             seen, streams, pools = [], [], []
             chunk = {"id": "synthetic", "object": "chat.completion.chunk", "created": 1,
@@ -287,6 +517,8 @@ class RealFCCOpenRouterTests(unittest.IsolatedAsyncioTestCase):
                     seen.append(request)
                     if request.method == "GET":
                         return httpx2.Response(200, json={"data": [{"id": selected["catalog_id"]}]})
+                    if overload:
+                        return httpx2.Response(529, json={"error": {"message": "Provider overloaded"}})
                     if redirect and request.url.path == '/api/v1/chat/completions':
                         return httpx2.Response(307, headers={'location': '/api/v1/redirected'})
                     stream = Stream(body)
@@ -298,18 +530,45 @@ class RealFCCOpenRouterTests(unittest.IsolatedAsyncioTestCase):
                 return pool
             settings = harness_settings(Settings.model_validate({"OPENROUTER_API_KEY": ["synthetic-key"],
                        "PROXY_AUTH_ENABLED": True, "ANTHROPIC_AUTH_TOKEN": "freecc", "MESSAGING_PLATFORM": "none"}))
-            with patch("httpx2._client.AsyncHTTPTransport", side_effect=factory):
+            from free_claude_code.providers.admission import PROVIDER_MAX_ATTEMPTS_DEFAULT
+            def synthetic_retry_delay(attempt, _retry_after, _timing, *, _noise):
+                # Keep intermediate probes fast without racing a one-second
+                # terminal cooldown on a slower CI worker.
+                return 30 if attempt >= PROVIDER_MAX_ATTEMPTS_DEFAULT else 0
+            with patch.object(model_policy, "load_catalog", return_value=catalog), \
+                    patch("httpx2._client.AsyncHTTPTransport", side_effect=factory), patch(
+                    "free_claude_code.providers.recovery_policy.decision.retry_delay",
+                    new=synthetic_retry_delay):
                 runtime = functools.partial(temporary_model_runtime.runtime_factory, leases=[],
                                             provider_constructor=owned.create_provider)
                 app = build_inference_app(settings, runtime_factory=runtime)
                 wrapped = ModelRoutingMiddleware(app, selector=lambda *_a, **_kw: selected,
-                           activity_root=root, health_path=root / "health.jsonl")
+                           activity_root=root, health_path=root / "health.jsonl", observed_openrouter=observed)
                 async with app.router.lifespan_context(app):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=wrapped), base_url="http://test") as client:
                         response = await client.post("/v1/messages", headers={"authorization": "Bearer freecc",
                             "x-harness-model": selected["fcc_model"], "x-harness-run-id": run_id,
                             "x-harness-liveness": nonce}, json={"model": "haiku", "max_tokens": 128,
                             "stream": True, "messages": [{"role": "user", "content": "Reply READY"}]})
+                        if overload:
+                            posts_before = len([r for r in seen if r.method == "POST"])
+                            self.assertGreater(posts_before, 0)
+                            await asyncio.sleep(1.1)  # Exceed the former fragile fixture window.
+                            again = await client.post("/v1/messages", headers={"authorization": "Bearer freecc",
+                                "x-harness-model": selected["fcc_model"], "x-harness-run-id": run_id,
+                                "x-harness-liveness": nonce}, json={"model": "haiku", "max_tokens": 128,
+                                "stream": True, "messages": [{"role": "user", "content": "Retry READY"}]})
+                            self.assertEqual(again.status_code, 503, again.text)
+                            self.assertEqual(len([r for r in seen if r.method == "POST"]), posts_before)
+            if overload:
+                self.assertEqual(response.status_code, 503, response.text)
+                state = liveness_store.seal_run(run_id, nonce, root=root)
+                self.assertEqual(state["all_closed"], observed, state)
+                self.assertEqual(len(state["requests"]), 2)
+                self.assertEqual(sum(r["dispatch_observed"] for r in state["requests"]), 1)
+                self.assertTrue(all(r["terminal"] for r in state["requests"]))
+                self.assertTrue(all(not r["remote_completion_verified"] for r in state["requests"]))
+                return
             self.assertEqual(response.status_code, 200, response.text)
             self.assertIn("READY", response.text)
             state = liveness_store.seal_run(run_id, nonce, root=root)

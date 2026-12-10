@@ -6,6 +6,429 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — Comment-triggered repair
+
+- Setting `comment_trigger_required: true` in repair policy gates repair dispatch
+  on an unresolved review/issue thread from a trusted actor
+  (`4alvit`, `californiantiramisu`, `coderabbitai[bot]`) containing a trigger word
+  (`repair`, `fix`, `harness`, `@coderabbitai`). Comment text is never executed;
+  it only gates whether the bounded repair controller may start an episode on a
+  failed eligible PR. Trigger threads are fetched only for failed PRs without a
+  recorded trigger, bound to the head SHA, and marked resolved on successful
+  publication. With `comment_trigger_required: false` (default) behavior is
+  unchanged: the controller dispatches repairs autonomously on failed eligible
+  PRs.
+
+## Unreleased — FCC 6.19.72 compatibility
+
+- Pin FCC to reviewed commit `c75de5aef096828c8f7bf93b3155c9942cb279a0`
+  (upstream tag `v6.19.72`) with a verified archive checksum and Python
+  3.14.10. Adapt the harness adapters to the upstream provider runtime:
+  history-cache-aware runtime/provider factories, the four-argument
+  OpenRouter provider loader, `ApiServices.integrations`, per-provider
+  settings, retry-delay relocation, and transport-level endpoint context for
+  temporary models. Refresh the vision converter pins and web helper hashes.
+
+## Unreleased — Telegram notice for behind-branch updates
+
+- An issued branch update (rebase onto the latest base) now also enqueues a
+  Telegram notification when delivery is configured: PR title, link and head
+  branch, keyed idempotently by the pre-update head SHA and only sent when the
+  tick observation matches the action. Repair-completion notices are
+  unchanged.
+
+## Unreleased — Telegram notices for started and stopped repair attempts
+
+- Telegram delivery now also reports repair attempts that do not publish:
+  `PR Repair Started` on each dispatch (attempt number, failing checks) and
+  `PR Repair Stopped` when an attempt terminates without publication
+  (worker rejected/failed, evidence or CI changed, preflight rejected,
+  cancelled stale task, round limit exhausted), with the terminal status and
+  host reason code. Both are idempotent per head/round and cross-checked
+  against the tick observation and stored episode; worker prose is never
+  included. Previously only successful publications and branch updates
+  notified, so failed attempts were invisible in the chat.
+
+## Unreleased — behind-branch updates sweep during inventory
+
+- The repair tick now attempts behind-branch updates during the inventory
+  scan: each open PR in a scanned repository gets one cheap pull read, and
+  eligible behind PRs are updated immediately without consuming a
+  deep-observation slot. The deep path still checks queued PRs, so a behind
+  PR updates in the first tick whose scan reaches its repository instead of
+  waiting for its turn in the bounded observation queue.
+
+## Unreleased — behind PRs no longer fail actions-evidence binding
+
+- Optional actions evidence required `pull.base.sha` to equal the live base
+  target. GitHub's REST `base.sha` lags the live tip exactly for behind PRs,
+  so `observe()` raised on every attempt, the PR sat in permanent read
+  backoff, and the behind-branch update never fired. The pull binding now
+  requires only a well-formed base SHA; the live target stays bound by the
+  default-ref snapshot and merge-parent checks.
+
+## Unreleased — update behind Renovate branches too
+
+- Behind-branch updates no longer skip `renovate/` branches: a dependency PR
+  whose Renovate configuration does not rebase on its own now gets the same
+  base update and CI rerun as any other eligible PR, with the usual Telegram
+  notice.
+
+## Unreleased — update behind PR branches without repair dispatch
+
+- When an eligible open PR is behind its base branch, the repair controller
+  now asks GitHub to update the branch instead of starting a repair episode.
+  The update restarts CI against the current base; a red result on the merged
+  head then engages the existing bounded repair flow. Held, ineligible,
+  Renovate-owned and actively-repaired PRs are skipped, `apply: false` never
+  updates, repeats are throttled by `backoff_seconds`, and failures are
+  recorded without breaking the tick scan. See
+  [Branch updates for behind PRs](docs/PR_REPAIR.md#branch-updates-for-behind-prs).
+
+## Unreleased — optional saved research scenarios
+
+- Add explicit `kronos` and `kronos-forecast` profiles for the existing SSH
+  research service, with coordinator capability metadata and native/FCC routing.
+  Default setup and `full` do not inherit them. Saved-result reads explicitly
+  deny `forecast`; new inference requires a separate direct request and capacity.
+- Add conditional reporting instructions for joint-valid OHLCVA populations,
+  timestamp precision, unmeasured outcome quality and compact numeric summaries.
+  A model's successful self-report is not independent acceptance.
+- Derive a separate bounded host observation report from linked saved MCP
+  responses, preserving percent units and timestamp offsets without rewriting
+  the model report or granting independent acceptance.
+- Document setup, SSH prerequisites, deadlines, existing HA access and the
+  separation between saved reads, new inference and shared-parent installation.
+
+## Unreleased — deterministic cancellation evidence
+
+- Strengthen the public-research subprocess fixture with an identified,
+  release-gated descendant and a positive control. Observe socket EOF after
+  cancellation instead of attributing a pre-request timed marker to a surviving
+  process. Preserve the original cancellation responses, cleanup checks and
+  timeout allowances; no production cancellation behavior changes.
+
+## Unreleased — workflow resume briefs and stalled-review stop
+
+- Add a host-only, read-only `coordinator-workflow brief` command that renders
+  the saved task, acceptance criteria, current checkpoint, configured model IDs,
+  review findings, harness budgets and next safe action without reading worker
+  transcripts or starting work. Long tasks are clipped unless `--full-task` is
+  explicitly requested. Provider subscription usage is clearly marked unknown.
+- Halt a code workflow after a repair when a changed candidate still has the
+  same full nonempty finding details and unchanged host-check results. The
+  parent receives the evidence and can choose a new approach; this indicates
+  stagnation, not impossibility. Check comparison includes exit code, reason and
+  retained output fingerprint; changed evidence or diagnostics allow another
+  bounded round.
+- Tighten the compact worker contract: a blocked/failing conclusion must list
+  checks actually run, separate observations from hypotheses and name one
+  bounded next experiment. No repeated failed attempt is allowed unchanged.
+
+## Unreleased — compact product showcase skill
+
+- Add an opt-in `product-showcase` workflow for illustrative product UI stills
+  and short React/CSS demos. It reuses the project's stack and distinguishes
+  staged visuals from real product interactions and visual checks.
+- Ignore paths matching `A*S.md` in this source checkout.
+
+## Unreleased — cold-start budget for browser scope checks
+
+- Give the private browser scope gate up to 10 minutes to provision its pinned
+  Node 22 runtime on a cold runner. The gate keeps all existing coverage checks;
+  the browser acceptance timeout and selected targets do not change.
+
+## Unreleased — release-candidate source bundles
+
+- Extend the signed source-bundle workflow to accept `-rc.N` versions and label
+  their manifests as `release-candidate`. RC publication still requires review,
+  merge to `main`, and required CI on the exact source commit.
+
+## Unreleased — stable source release bundles
+
+- Extend the deterministic source packager and verifier to accept plain stable
+  semantic versions and label manifests as `stable-release`. Stable publishing
+  requires the exact merged, CI-qualified commit from the final accepted RC.
+
+## Unreleased — bounded ZenMux promotion route
+
+- Add a fixed, six-day FCC lease for ZenMux DeepSeek V4.1 Flash 1017. It can
+  take priority for all supported profiles when no model is pinned; native
+  Claude, local inference and explicit per-run model selections are unchanged.
+- Require the operator to attest to the ZenMux API key's per-key Credit Limit
+  before enabling a lease. The route window itself is not a spend limit; check
+  the token-pack balance and actual Gift Center expiry before activation.
+- Permit at most two exact-free OpenRouter fallbacks after a known connection
+  failure or selected HTTP statuses. Re-project the in-memory FCC Messages
+  request with OpenRouter's own installed profile and re-check each model's
+  live price, parameters, image support, context and output capacity. A header
+  timeout, 2xx response, partial stream or uncertain cleanup never triggers a
+  retry. Never replay a Harness task or use a paid fallback.
+- Add protected scalar routing observations, focused synthetic tests, a
+  standalone operator guide and an accessible route/timeline SVG. ZenMux and
+  OpenRouter API keys remain in private provider configuration and outside
+  lease/release state. Publishing source does not activate a lease; local and
+  K3s deployment status are handled separately.
+- Document 403 access-denied recovery, the difference between key authorization
+  and Credit Limit, and that key formats may change. Health diagnostics now
+  expose bounded temporary-route fallback attempts and outcome codes without
+  logging provider error bodies. New coordinator workflow defaults now honor
+  active FCC model preferences unless a model is explicitly pinned. The model
+  readiness probe uses agent-style automatic tool choice for better provider
+  compatibility while still requiring a verified synthetic tool round-trip.
+- Surface the sanitized upstream error type/parameter fields and bounded
+  ZenMux request ID in `bin/models health`; `access_denied` can now be
+  distinguished from the guarded local HTTP 400 without retaining arbitrary
+  provider messages.
+- Preserve verified response EOF when a client drains the remaining stream
+  before closing its original iterator. Stream byte counts and early-close
+  diagnostics remain distinct; offline transport fixtures consume bytes once.
+- Keep the isolated runner fixture's copied runtime modules complete when
+  `model_health.py` imports the new bounded-error metadata helper.
+
+## Unreleased — REA dependency security fixes
+
+- Override the vulnerable transitive `glob` and `minimatch` copies in the
+  optional REA runtime with patched `glob@14.0.2` and `minimatch@11.0.1`.
+  This addresses [GHSA-3g3m-2fjr-6pw4](https://github.com/isaacs/node-glob/security/advisories/GHSA-3g3m-2fjr-6pw4)
+  and [GHSA-g3hv-75wg-m249](https://github.com/isaacs/minimatch/security/advisories/GHSA-g3hv-75wg-m249).
+  Keep the exact versions in `reverse/package.json` overrides and lockfile so
+  clean REA runtime installs receive the fixes.
+
+## Unreleased — evidence-bounded AceStream protocol study
+
+- Add an opt-in `acestream-study` recipe/profile that pins Ghidra per target and
+  an inner REA operation allowlist for static binary analysis and offline
+  capture inspection. The narrower allowlist intersects the local
+  REA policy and cannot widen it. `doctor` gates readiness on Ghidra 12.1.x and
+  REA's Java/decompiler checks.
+- Restore REA 6.8's optional Frida dependency tree in the npm lock so clean
+  installs resolve the published package graph. Setup still skips npm scripts;
+  Frida native operations are explicitly marked unavailable until separately
+  provisioned, and the AceStream profile does not expose them.
+- Document a finite protocol-coverage report and a copy/paste handoff for
+  independent AceProxy review. Keep observations, inferences and unknowns
+  separate; the workflow does not claim exhaustive coverage or implement a proxy.
+- Document Freebuff's manual-only status. Harness does not launch or automate
+  Freebuff because its CLI/Desktop integration is not verified. Its published
+  terms, effective November 12, 2026, separately require human presence and
+  prohibit third-party automation of free access without written permission.
+  The guide records the future effective date, the unclear paid-plan scope, and
+  why the official Codebuff SDK is not a live Freebuff session adapter.
+- Add `bin/freebuff-handoff` for an operator-mediated prompt/file workflow: save
+  and copy the complete prompt, notify through Telegram or a persistent macOS
+  dialog, wait for a private report with its exact final marker and stable
+  contents, and capture a hash-verified private snapshot. Automatic follow-up
+  model review stays disabled until file reads can be confined to the selected
+  project; the report remains explicitly unreviewed. The helper never pastes
+  into Freebuff or submits a request; it serializes completion/cancel
+  transitions and will not replay an uncertain legacy review.
+
+## Unreleased — bounded free-model request failover
+
+- Build a task-budget-aware pool from the fresh exact-free catalog and expose
+  eligible routes in `bin/models list` without probing them. Use that pool only
+  with explicit `auto-free`; if a profile's implicit default disappears, fail
+  closed rather than silently choosing another upstream. Explicit routes remain
+  pinned.
+- On eligible FCC chat requests, cap OpenRouter routing at zero price, disable
+  provider fallback, and try up to three additional exact `:free` model IDs only
+  after confirmed pre-response transient failures. Record model attempts and
+  outcomes; never replay a task or tool action.
+- Preserve cancellation instead of translating it into a failover result, close
+  only the request-owned transport, and reject malformed route-plan bounds.
+
+## Unreleased — opt-in free-model rotation for independent runs
+
+- Add `--model auto-free` and coordinator `model="auto-free"` to assign one
+  eligible exact-free route per independent run using a locked, private,
+  round-robin state file. Preserve North and other profile defaults.
+- Filter assignments by fresh catalog provenance, exact-zero prices, text/tool
+  support, required image modality, and advertised context/output capacity. Keep
+  each assigned route fixed for its run except the existing bounded pre-response
+  failover; expose the requested policy and selected model in job summaries.
+- Report the difference between the broader small-request catalog and the
+  smaller set that supports the default output budget; no model is live-probed
+  or ranked for quality, privacy, or provider identity by assignment.
+
+## Unreleased — browser navigation and failure diagnostics
+
+- Suspend the pending workspace-state read, polling and terminal reconnection when a supported
+  cross-document navigation begins or the page leaves. Resume after a cancelled
+  navigation or page restoration without letting an older cancellation resume a
+  newer departure. Panel reads and submitted host actions retain their existing
+  semantics.
+- Keep language-persistence browser fixtures independent of the background poll
+  clock while retaining their real reload and page-error assertions; exercise
+  polling and navigation lifecycle in separate scenarios.
+- Preserve bounded nested causes in browser test reports so an after-hook
+  failure identifies its original error instead of hiding it behind a generic
+  cleanup message. Failed cleanup continues to reject qualification.
+
+## Unreleased — inventory completion and recovery
+
+- Close the scheduler's unfinished selection cursor before executing a task.
+  This prevents a read-only inventory selected ahead of a review backlog from
+  blocking its own completion transaction with `database is locked`.
+- Add operator-only `reconcile-github-readonly` for the latest stopped uncertain
+  inventory. Require private stop evidence, an idle execution lease and all
+  mutation permissions disabled. Preserve the original uncertain outcome and
+  require explicit resume for a new occurrence.
+- Send one durable source-health notice instead of a second generic completion
+  notice for that exact source failure. Preserve concrete GitHub findings,
+  social events and historical notification decisions. Explain read-only
+  collection failures without implying that a GitHub write occurred.
+
+## Unreleased — historical coordinator result compatibility
+
+- Return retained results whose legacy request lacks `selected_model`, reporting
+  that provenance as `null` (unknown). Preserve original request bytes and
+  fingerprints without rewriting history, inferring a model or replaying work;
+  execution-time model validation remains strict.
+
+## Unreleased — CI qualification isolation
+
+- Separate test concurrency by workflow, event and ref so scheduled runs cannot
+  cancel active or pending push/manual qualification. Continue cancelling
+  superseded runs of the same pull request; other events do not preempt running
+  work. Same-event queues still retain only the latest pending run.
+- Add offline admission regressions against the actual workflow scalars and
+  document that reruns of older revisions retain their original workflow policy.
+
+## Unreleased — dated GitHub reviews and source health
+
+- Defer dependent model reviews when inventory is stopped, expired, missing or
+  unpaired with its report; keep inventory refreshes and unrelated schedules
+  eligible without consuming review attempts or changing manual pauses.
+- Recheck source health after interrupted-attempt recovery, reject malformed
+  inventory containers before materialization, and start the FCC proxy only for
+  a selected FCC attempt within its deadline. GitHub and native tasks do not
+  depend on that proxy preparation.
+- Add opt-in `triage-v3`: observation dates, PR/default-branch relevance,
+  distinct unrequested scanning and concise, evidence-bound next actions.
+- Retain issue IDs and CI trigger/timing context without reannouncing historical
+  failures when a baseline gains the new fields.
+- Persist one notification per source-health transition, with an exact local
+  inspection command, durable enqueue recovery and silent healthy transitions.
+- Add host-owned action-only notifications for a separate mutation schedule;
+  keep observation delivery with the independent inventory source. Retain scan
+  tool/revision context and prioritize its bounded rows by security severity.
+- Document independent fleet audit, current-head validation and safe separation
+  of observation from maintenance writes.
+
+## Recurring review recovery and clearer alerts
+
+- Explain new factory-review failures with host-owned reasons, attempt counts,
+  retry state and an exact local occurrence-inspection command. Preserve the
+  final attempt's reason when the occurrence exhausts its budget.
+- Group recognized matching worker/connection stop failures across repositories
+  into one notice per hour, with a private durable journal of fixed occurrence
+  decisions and notice bytes. Keep successful reviews and intermediate retries
+  quiet, preserve historical notices, and retain genuine inventory alerts.
+- Allow at most three inspection attempts per process-group check within the
+  existing eight-second cleanup deadline. Retry liveness sealing once only for lock
+  contention, preserving run identity and positive closure requirements.
+  Retain detailed cleanup errors and the original result before an override.
+- Record closure for locally rejected FCC responses only when transport evidence
+  confirms that no request was dispatched; dispatched requests still require
+  verified resource cleanup. Preserve uncertain historical results and require
+  explicit stop verification before model-only reconciliation and new work.
+- Document exact occurrence inspection, bounded closed-only model retries and
+  backups that preserve both alert reservations and Telegram delivery state.
+
+## Unreleased — installed dependency checks
+
+- Report and enforce the reviewed Pillow 13.0.0 / pypdf 6.21.4 baseline before
+  document/image operations. Keep protocol discovery and stdlib diagrams
+  available without optional document packages.
+- Make artifact diagnostics and their MCP handshake use the selected profile's
+  interpreter and environment; a patched lockfile is not an installed update.
+- Override the optional REA runtime's Zod dependency to 4.6.6 and qualify its
+  ordinary schemas and protocol metadata separately from the upstream version.
+- Apply a hash-pinned Pillow 13.0.0 wheel overlay to the optional ARTEMIS
+  installation; preserve its upstream lock and refuse legacy unpatched runtime
+  receipts. Installation now requires an explicit verified `--pillow-wheel`.
+- Document explicit artifact interpreter selection and drained shared-runtime
+  updates. Preserve Codex's bundled environment and distinguish rollback copies
+  from approved environments for processing new inputs.
+
+## Unreleased — stable desktop policy fixtures
+
+- Keep the synthetic client open until expected replies arrive, instead of
+  accidentally starting transport shutdown during native startup. Preserve
+  production deadlines and add a delayed-start regression.
+
+## Unreleased — dependency compatibility updates
+
+- Update optional test/runtime pins to Pillow 13.0.0 and pypdf 6.21.4, and the
+  reverse adapter's transitive fast-uri package to 3.1.9. Keep REA, Ajv and the
+  ARTEMIS upstream revision unchanged; the separate reviewed Pillow overlay
+  updates its managed Python runtime.
+- Add real PDF and PNG boundary regressions. Record the isolated Python install
+  and differential offline npm qualification, including fresh-install limits.
+
+## Unreleased — working-screen clarity and optional interface review
+
+- Keep the workspace heading and main actions before the attention queue.
+  Match attention counts to the selected scope and describe empty retained
+  job views without inferring the project's complete history.
+- Show the last successful Workbench snapshot time and stale state after
+  refresh failures, preserving the last useful observation.
+- Add an explicitly selected, compact `app-interface-review` workflow with
+  production-build checks, responsive states and bounded independent review.
+
+## Unreleased — architecture checks and explicit project learning
+
+- Add static checks for selected pure/native/browser import boundaries.
+- Add a bounded read-only context-observation command, distinguishing completed
+  provider reports from stale, estimated, aggregate or missing measurements.
+- Add an optional read-only project-onboarding recipe and compact skill. Normal
+  coding tasks do not become lessons, and answers never become trusted memory
+  automatically. Preserve default tools, budgets and initial UI JavaScript.
+
+## Unreleased — approved visual assets and optional media jobs
+
+- Add local approved palette, typography and logo slots with revisions,
+  dependency tracking and deterministic SVG source checks. Keep rendered
+  visual review separate from source checks.
+- Add an opt-in operator Higgsfield adapter for quotes, explicit credit budgets,
+  durable submission state and polling without automatic replay. Response
+  mappings require review; offline fixtures do not prove live compatibility.
+- Add a compact skill, English references, a five-language local example,
+  translated README entry points and a static SVG diagram. No default worker
+  tool, Workbench JavaScript or mandatory package is added.
+
+## Unreleased — bounded headless test logs
+
+- Stream headless fixture stdout/stderr to an owned 8 MiB temporary log instead
+  of accumulating an unlimited subprocess buffer. Keep the 120-second deadline
+  and fail on output overflow with a retained raw-log path and bounded tail.
+- Stop the owned process group on timeout/overflow and abnormal leader exit,
+  including silent descendants and inherited-pipe hangs. Observe exit without
+  reaping until group cleanup; retain cleanup errors and refuse group signaling
+  if ownership cannot be verified. Remove successful logs; retain failure logs.
+  Handle SIGTERM and Ctrl-C through the same cleanup, retaining cancellation
+  diagnostics and the original signal outcome.
+  This does not change runtime code, the browser matrix or measured Pod limits.
+
+## Unreleased — focused input budgets and report correction hints
+
+- Add optional `harness-source-audit prepare --max-input-bytes`, counting exact
+  UTF-8 source, manifest and prior-report bytes before creating a package.
+  Preserve the 2 MiB default and reject excess without truncating evidence.
+- Add fixed field/rule hints to recognized report-argument errors, instructing
+  workers to preserve facts without replaying actions. Keep existing correction
+  limits, integrity checks and exclusive writes. Successful responses and tool
+  schemas are unchanged.
+- Record the [24 October daily and weekly upstream review](docs/UPSTREAM_REVIEW_2026_10_24.md),
+  selected adaptations and limits. Add no dependencies or JavaScript.
+
+## Unreleased — optional Browsentic
+
+- Add an explicit native/FCC browser profile with seven text tools, filtered MCP access, bounded calls/results and no automatic replay after ambiguous failures.
+- Keep default/full profiles and Workbench JavaScript unchanged; coordinate harness browser workers through the existing desktop lock.
+- Add optional direct npm installation, offline readiness, synthetic protocol/profile tests and an illustrated [operator guide](docs/BROWSENTIC.md). Browser pairing and live qualification remain separate.
+
 ## Unreleased — recurring maintenance and Telegram
 
 - Validate browser acceptance against the actual registered Node test plan,
@@ -133,6 +556,23 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   document cancellation, concise task design and a synthetic review example.
 - Reconcile delayed local close receipts within the existing deadline; show
   closure pending separately from confirmed closure and cancellation.
+
+## Unreleased — bounded strategy experiments
+
+- Add an optional host CLI to compare an unchanged baseline and reviewed
+  strategy variants through existing implementation/check/review workflows.
+  Pin the source commit, acceptance criteria, configured models, tool ceilings
+  and selected skill hashes; retain failed trials and bounded job reservations.
+- Keep baseline and insufficient-evidence decisions available. Compositions
+  receive their own trials, and selection references every attempted trial.
+  Selection does not install instructions or certify independent acceptance.
+- Add verification-only reuse of check receipts under their lease, preventing
+  disappeared evidence from triggering command replay during review/selection.
+- Preserve existing workflow and campaign fingerprints when the new source and
+  skill fields retain their historical defaults, including pending-child recovery.
+- Provide a reproducible native Claude tariff-window fixture, documentation,
+  a static SVG and navigation in all five supported documentation languages.
+  The feature adds no dependencies, frontend JavaScript or startup MCP tools.
 
 ## Unreleased — temporary model routes
 
@@ -284,6 +724,16 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   content verification before mutations and the permanent stale-runtime latch.
 - Add an isolated multi-client CPU benchmark and document safe stopping,
   resumption, ownership and measurement limits.
+
+## Unreleased — optional source graph context
+
+- Add `bin/graph-context` to turn existing Graphify 0.9.95 extraction evidence
+  into source-checked advisory attachments of at most 30,000 bytes. Preserve
+  explicit path scope, file hashes, recorded link direction and coverage gaps.
+- Reject stale/mismatched inputs, unsafe paths and missing source locations.
+  Keep graph relation claims and producer-asserted revision provenance separate
+  from source-byte verification. No runtime registration, extractor dependency,
+  default workflow or mandatory CI behavior changes.
 
 ## Unreleased — installation recovery, languages and documentation
 

@@ -51,15 +51,35 @@ under the same key is rejected.
 The JSON object requires `task` (up to 16 KiB UTF-8), `workdir`,
 `acceptance_criteria` (up to 4 KiB UTF-8) and `checks`. New workflows use
 `review_contract_version: 2` (optional; other values are rejected). Other optional fields are
-`implement_model` (FCC default `north`), `review_model` (FCC default `nemotron`),
+`implement_model` (FCC baseline `north`), `review_model` (FCC baseline `nemotron`),
 `implement_tools` (optional exact workspace tool subset; omission keeps the
 workspace catalog),
 `review_tools` (optional subset of `Read`, `Glob`, `Grep`; defaults to all three),
+`base_commit` (optional exact lowercase 40-character Git commit for the initial
+implementation), `implement_skills` (up to eight unique local skill names;
+defaults to none), `expected_skill_hashes` (optional mapping from every selected
+implementation skill name to its exact SHA-256),
 `max_rounds` (1–5, default 3), `max_jobs` (2–10, default 6), `max_turns`
 (1–100 per job, default 20), `per_job_timeout` (0.1–7,200 seconds, default
 600), and `total_timeout` (1–86,400 seconds, default 3,600). Unknown keys,
 nonfinite numbers and invalid types are rejected. The deadline starts at
 creation, including time spent waiting for the driver or queue.
+
+For a new FCC workflow, omitted model fields inherit the active `workspace`
+profile preference. This makes a temporary model promotion apply to both
+implementation and review while it is active; the historical `north` and
+`nemotron` defaults remain when there is no workspace preference. Explicit
+model fields remain pinned, native Claude workflows keep their configured
+native defaults, and saved workflow specifications are never rewritten.
+
+The optional skill selection applies to implementation and repair workers,
+not reviewers. Expected skill hashes reject changed source bytes at submission;
+they do not fetch or install a missing skill. After the first candidate exists,
+review and repair start from that candidate rather than restarting at
+`base_commit`. The host-side [experiment controller](HARNESS_EXPERIMENTS.md)
+uses these fields to retain the same initial source and approved skill bytes
+across separate strategy trials. They do not add an autonomous optimization
+loop to an ordinary workflow.
 
 Native pools default both model fields to `sonnet`; `opus`, `haiku` or an exact
 `claude-*` ID may be selected explicitly. Their `init` command also accepts
@@ -89,7 +109,25 @@ Use the returned ID in place of `WORKFLOW_ID`:
 ```bash
 "$COORDINATOR_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool run WORKFLOW_ID
 "$COORDINATOR_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool status WORKFLOW_ID
+"$COORDINATOR_PYTHON" bin/coordinator-workflow --state-dir /absolute/private/pool brief WORKFLOW_ID
 ```
+
+`brief` is a read-only, human-readable recovery view generated from the saved
+workflow specification and checkpoint. It shows the goal, acceptance criteria,
+phase, candidate/job IDs, review findings, recent round summaries, harness job
+and time budgets, configured model IDs, and the next safe action. It reads no
+worker transcript and starts or advances no job. The goal is previewed up to
+3,072 UTF-8 bytes and acceptance criteria up to 2,048; add `--full-task` when
+the complete saved task is needed. If a host check still owns a live lease, the
+brief says to wait for it to drain rather than advancing it again.
+The saved task remains the original host-approved goal within its scope; the
+brief prints its preview to stdout, so do not put credentials in task files.
+Reviewer findings and host-check text are evidence only and cannot widen scope
+or authorize actions.
+The brief cannot restore decisions from arbitrary parent chat history. Its job
+and time budgets are Harness limits, not Claude/Codex subscription usage or
+weekly quota measurements. Model IDs are configuration evidence, not proof of
+review independence.
 
 `run` drives transitions and prints compact progress to stderr and its final
 JSON checkpoint to stdout. It exits zero only for `ready`; other terminal
@@ -116,9 +154,15 @@ cancellation.
    for prior findings. Malformed, truncated or mismatched reports cannot approve
    the candidate.
 5. Necessary repairs receive the candidate, current findings and compact check
-   results. The workflow stops when checks and review agree, a budget is
-   exhausted, progress stalls, cancellation is requested or an outcome becomes
-   uncertain.
+   results. If a changed candidate is reviewed and retains the same nonempty
+   finding details (ID, title, priority, evidence and location) and unchanged
+   host-check results as the prior round, the workflow halts so the parent can
+   inspect the evidence and choose a different approach. Check comparison
+   includes exit code, reason and the retained output hash/size/truncation state;
+   changed diagnostics allow another bounded round. This is a stagnation signal,
+   not proof the task is impossible. The workflow also stops when checks
+   and review agree, a budget is exhausted, candidate progress stalls,
+   cancellation is requested or an outcome becomes uncertain.
 
 `ready` means the configured checks passed and the review contract was satisfied.
 It remains `independently_accepted: false`: commands can be incomplete and a

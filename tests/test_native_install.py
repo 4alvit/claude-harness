@@ -24,7 +24,7 @@ class NativeInstallTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name) / 'harness'
         self.root.mkdir()
-        for name in ('bin', 'lib', 'integrations', 'reporting', 'browser'):
+        for name in ('bin', 'lib', 'integrations', 'reporting', 'browser', 'reverse'):
             shutil.copytree(ROOT / name, self.root / name, ignore=shutil.ignore_patterns('__pycache__', 'node_modules'))
         self.binaries = self.root / 'fake-bin'
         self.binaries.mkdir()
@@ -191,6 +191,20 @@ else:
         self.assertFalse((self.root / 'mcp.research.json').exists())
         self.assertFalse(self.log.exists())
 
+    def test_public_research_setup_is_optional_and_does_not_install_upstream(self):
+        self.setup_native('--profile', 'research-public')
+        config = json.loads((self.root / 'mcp.research-public.json').read_text())
+        self.assertEqual(set(config['mcpServers']), {'reach'})
+        server = config['mcpServers']['reach']
+        self.assertEqual(Path(server['command']).resolve(), Path(sys.executable).resolve())
+        self.assertEqual(server['args'], [str(self.root.resolve() / 'web/reach_mcp.py'), 'mcp'])
+        self.assertFalse((self.root / 'mcp.research.json').exists())
+        self.assertFalse((self.root / '.vendor').exists())
+        result = self.run_command('doctor', '--profile', 'research-public')
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertFalse(json.loads(result.stdout)['profile_ready'])
+
+
     def test_only_selected_optional_dependencies_gate_native_readiness(self):
         self.setup_native('--profile', 'reverse')
         # No Node, REA install or optional adapter source exists in this fixture.
@@ -326,8 +340,8 @@ print(json.dumps({'compatible': True, 'device_verified': False, 'config_valid': 
     def test_runtime_gate_overrides_otherwise_ready_native_profiles_and_selected_tools(self):
         with mock.patch.object(sys, 'path', [str(ROOT / 'bin'), *sys.path]):
             doctor = runpy.run_path(str(ROOT / 'bin/doctor'))
-        profiles = ('observe', 'desktop', 'workspace', 'browser', 'research', 'artifacts',
-                    'services', 'services-write', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'headless', 'full',
+        profiles = ('kronos', 'kronos-forecast', 'observe', 'desktop', 'workspace', 'browser', 'browsentic', 'research', 'research-public', 'artifacts',
+                    'services', 'services-write', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'acestream-study', 'headless', 'full',
                     'mobile', 'mobile-observe')
         checks = {'backend': 'claude-native', 'native_runtime': {'compatible': True},
                   'claude_cli': {'compatible': True}, 'native_auth': {'ready': True},
@@ -336,9 +350,11 @@ print(json.dumps({'compatible': True, 'device_verified': False, 'config_valid': 
                   'permissions': {'screen_recording': True, 'required_permissions_granted': True,
                                   'event_synthesizing': True},
                   'chrome_connected': True, 'chrome_runtime': {'compatible': True},
-                  'web_available': True, 'artifacts_available': True, 'office_converter_available': True,
+                  'web_available': True, 'reach_available': True, 'artifacts_available': True, 'office_converter_available': True,
                   'services_available': True, 'semantic_available': True, 'evidence_available': True,
                   'rea_available': True, 'rea_extended_available': True, 'artemis_available': True,
+                  'browsentic_available': True, 'kronos_available': True, 'kronos_read_available': True, 'kronos_forecast_available': True,
+                  'acestream_engine_readiness': {'ready': True},
                   'headless_available': True, 'headless_scope_valid': True}
         selected = ['mcp__artifacts__artifact_sheet_read']
         self.assertTrue(all(doctor['profile_readiness'](checks).values()))
@@ -346,6 +362,20 @@ print(json.dumps({'compatible': True, 'device_verified': False, 'config_valid': 
         checks['native_runtime']['compatible'] = False
         self.assertFalse(any(doctor['profile_readiness'](checks).values()))
         self.assertFalse(doctor['selected_readiness'](checks, 'artifacts', selected))
+
+    def test_acestream_readiness_requires_compatible_ghidra_and_engine_prerequisites(self):
+        with mock.patch.object(sys, 'path', [str(ROOT / 'bin'), *sys.path]):
+            doctor = runpy.run_path(str(ROOT / 'bin/doctor'))
+        summarize = doctor['summarize_acestream_engine_status']
+        compatible = summarize({'providers': [{'id': 'ghidra', 'available': True,
+                                                'provider_version': '12.1.4', 'failed_checks': []}]})
+        self.assertTrue(compatible['ready'])
+        self.assertTrue(compatible['runtime_prerequisites_verified'])
+        self.assertFalse(summarize({'providers': [{'id': 'ghidra', 'available': True,
+                                                    'provider_version': '12.2.0', 'failed_checks': []}]})['ready'])
+        self.assertFalse(summarize({'providers': [{'id': 'ghidra', 'available': False,
+                                                    'provider_version': '12.1.4',
+                                                    'failed_checks': ['unsupported_version']}]})['ready'])
 
     def test_native_runtime_minimum_versions_are_platform_specific(self):
         checker = runpy.run_path(str(ROOT / 'lib/execution_backend.py'))['native_runtime_check']

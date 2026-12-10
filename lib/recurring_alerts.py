@@ -67,7 +67,7 @@ def _units(text):
     return len(text.encode("utf-16-le")) // 2
 
 
-def github_alert_text(run) -> str | None:
+def github_alert_text(run, *, notification_scope='all') -> str | None:
     """Return at most five concrete notices, with canonical GitHub links.
 
     Only explicit later resolution removes an earlier attempt's finding. An
@@ -75,6 +75,8 @@ def github_alert_text(run) -> str | None:
     inventory retry are resolved; an unsuccessful retry proves no such thing.
     Unknown titles, error messages, URLs and model fields are never rendered.
     """
+    if not isinstance(notification_scope, str) or notification_scope not in {'all', 'actions_only'}:
+        raise ValueError('notification_scope must be all or actions_only')
     if not isinstance(run, dict):
         return None
     alerts = {}
@@ -129,17 +131,24 @@ def github_alert_text(run) -> str | None:
 
     outcomes = list(_outcomes(run))
     for outcome in outcomes:
-        if outcome.get("baseline") is True:
-            for row in _rows(outcome.get("notification_findings", outcome.get("findings"))):
-                event(row, baseline=True)
-        for row in _rows(outcome.get("events")):
-            event(row)
+        if notification_scope == 'all':
+            if outcome.get("baseline") is True:
+                for row in _rows(outcome.get("notification_findings", outcome.get("findings"))):
+                    event(row, baseline=True)
+            for row in _rows(outcome.get("events")):
+                event(row)
         # Full current actions may prove resolution even when the host's delta
         # is empty. Missing actions do not prove that an earlier blocker cleared.
         for row in _rows(outcome.get("actions")):
             cleanup = row.get("cleanup")
             cleanup_ok = cleanup is None or isinstance(cleanup, dict) and cleanup.get("state") in ("deleted", "already_absent")
-            if row.get("state") == "merged" and cleanup_ok and _number(row.get("number")):
+            state, blockers = row.get("state"), row.get("blockers")
+            waiting_only = (state in ("blocked", "approved_waiting_gates")
+                            and row.get("ci_waiting_only") is True
+                            and blockers == ["ci_not_all_success"])
+            quiet_approval = state == "approved_waiting_gates" and blockers == []
+            if ((state == "merged" and cleanup_ok or waiting_only or quiet_approval)
+                    and _number(row.get("number"))):
                 alerts.pop(("pr", _repo(row.get("repository")), row["number"]), None)
         for row in _delta(outcome, "actions"):
             repository, identifier, state = _repo(row.get("repository")), row.get("number"), row.get("state")

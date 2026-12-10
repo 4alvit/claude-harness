@@ -36,6 +36,9 @@ The repeated Android accessibility checks are best effort, not atomic with app/U
 changes. Individual Android Binder calls cannot be forcibly bounded here; the
 original deadline is checked between calls and immediately before the action.
 This source build has **not** been qualified by typing on a physical device.
+A software-validated source delivery may proceed separately from device
+qualification. Targeted input remains experimental and explicitly opt-in;
+including this source in a release does not mark physical acceptance as passed.
 
 ## Provenance and licensing
 

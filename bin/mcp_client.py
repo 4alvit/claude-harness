@@ -16,11 +16,11 @@ MAX_PENDING_MESSAGES = 64
 
 
 class MCPClient:
-    def __init__(self, command, timeout=30, stderr=None):
+    def __init__(self, command, timeout=30, stderr=None, env=None):
         self.timeout = timeout
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=stderr if stderr is not None else subprocess.DEVNULL,
-                                        bufsize=0)
+                                        bufsize=0, env=env)
         self.messages = queue.Queue(maxsize=MAX_PENDING_MESSAGES)
         self.counter = 0
         self.closed = False

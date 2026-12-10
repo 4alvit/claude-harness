@@ -5,6 +5,11 @@ integration is installed. Start with [installation](INSTALLATION.md), the
 [native-only guide](NATIVE_CLAUDE.md), or the [wiki](wiki/Home.md). The precise
 CLI and MCP contracts remain in their component references.
 
+Run `python3 scripts/check-architecture.py` to check selected pure-core,
+native-backend and browser import boundaries. The [boundary guide](LEARNHARNESS_ADOPTION.md#architecture-checks)
+describes the intentionally limited scope; this is a dependency regression
+check, not runtime isolation or proof of all architectural properties.
+
 ![Parents, execution routes and independent evidence review](assets/architecture.svg)
 
 ## Two control surfaces, explicit execution routes
@@ -33,6 +38,12 @@ native Claude or the FCC harness; other provider routes are optional in FCC
 installations. Workbench is not required for stdio delegation. See
 [operations/runtime](OPERATIONS_AND_RUNTIME.md), [coordinator](COORDINATOR.md)
 and [Workbench](WORKBENCH.md).
+
+## Optional existing-browser adapter
+
+The [Browsentic integration](BROWSENTIC.md) adds a separate, explicitly selected profile. The Python adapter filters the upstream MCP catalog to seven text tools, bounds requests/results and closes an ambiguous session without replaying mutations. The existing desktop lock coordinates harness workers; independent upstream clients and human actions remain outside that lock. The upstream side panel is a separate controller, not a Workbench job interface. No frontend bundle or ordinary worker context is enlarged.
+
+![Optional adapter and evidence boundaries](assets/browsentic-flow.svg)
 
 ## Execution and model identity
 
@@ -98,7 +109,29 @@ a maintenance loop from silently redefining its goal. See
 [code workflows](CODE_WORKFLOWS.md), [campaigns](CAMPAIGNS.md) and
 [repository maintenance](REPOSITORY_MAINTENANCE.md).
 
+## Compare strategies within a fixed contract
+
+The optional [harness experiment controller](HARNESS_EXPERIMENTS.md) sits above
+the same workflow engine. A reviewed finite plan supplies the common task,
+source revision, checks and limits, plus short strategy variants. Each trial
+uses a fresh workflow; implementation, review and permitted repairs remain
+subject to the existing job and evidence machinery. The unchanged baseline
+remains eligible for selection. A composed strategy receives a new trial
+rather than inheriting its parents' results.
+
+The controller retains trial results and job reservations for an explicit host
+decision. It neither ranks model prose as truth nor promotes instructions,
+accepts a code change, pushes or deploys. Reusable lessons pass through the
+existing [learning review](LEARNING_REVIEW.md) and ordinary reviewed edits.
+External parent calls used to propose or discuss strategies are outside its
+job counter and must be included separately in cost comparisons. The module
+adds no browser payload or default worker instruction pack.
+
 ## Keep context and browser payload bounded
+
+For an existing run, the optional [context observation command](LEARNHARNESS_ADOPTION.md#retained-context-observations)
+reports completed-response usage and freshness from its retained log. It never
+substitutes that past usage for the current request size or admission budget.
 
 ![Illustrative complete-request admission budget](assets/context-budget.svg)
 
@@ -122,6 +155,14 @@ between stages. [Evidence output accounting](EVIDENCE_EFFICIENCY.md) reconstruct
 response counts and canonical UTF-8 payload sizes from verified receipts. It
 does not add fields to worker tool responses or count model tokens. The repository's documentation, wiki, translations and SVGs
 are operator resources and are not injected into worker prompts.
+
+For a saved code workflow, the host can run `bin/coordinator-workflow brief WORKFLOW_ID`
+after interruption or parent-context compaction. It reconstructs a short resume
+view from the workflow specification and checkpoint, without loading transcripts
+or advancing the workflow. It cannot reconstruct decisions that existed only in
+an arbitrary parent chat; those must be restated explicitly. This view also
+reports Harness job/time ceilings separately from provider subscription usage,
+which is not measured by this component.
 
 Workbench's result/comparison panels and non-default locale data are separate
 browser assets. Documentation assets do not belong in the UI bundle. Translation
@@ -198,6 +239,33 @@ Browser grants, desktop permissions, authenticated Workbench sessions and
 provider credentials retain their own authority checks. User-facing locale
 selection cannot alter those checks.
 
+### Directory and file evidence boundaries
+
+Bounded file readers share `lib/nofollow.py` for directory opens. Each open
+retains `O_DIRECTORY | O_NOFOLLOW`, checks the directory with a nonfollowing
+stat before and after opening, and compares its device, inode, mode, owner and
+group with the open descriptor. An unsupported nonfollowing stat, a symbolic
+link, or inconsistent identity fails closed; rejected descriptors are closed.
+Link counts are not identity fields because unrelated child creation can
+legitimately change them. Leaf readers retain their own regular-file, size,
+ownership, hard-link and mutation checks where applicable.
+
+This covers artifact and evidence inputs, skill and worker instructions,
+verified memory and stage handoffs, run reports, Workbench artifact scans, and
+headless upload/output directories. The guest workspace helper is a standalone
+deployment and carries an identical copy, enforced by a source parity test.
+The helper verifies **one path component**; callers must walk untrusted
+descendants relative to pinned directory descriptors. Full installation roots
+passed by instruction/skill loaders and the guest workspace still depend on
+trusted root ancestors. The helper is not a general filesystem sandbox.
+
+When a runtime fails directory-link rejection tests, retain the failure and
+stop qualification. Do not skip the tests or infer safety from a zero process
+exit elsewhere. Local tests of the additional checks do not certify a container
+filesystem: rerun the unchanged rejection fixtures on the actual target runtime
+after source installation. Record source and runtime versions separately from
+memory or performance measurements.
+
 ## Upgrade without mixed versions
 
 Publishing a commit, installing its files and reconnecting a client are three
@@ -215,11 +283,13 @@ open chat reconnected. The authoritative sequence is
 
 ## Maintaining these diagrams
 
-Run `python3 scripts/docs.py render` to regenerate the tracked SVGs, then
+Run `python3 scripts/docs.py render` to regenerate the scripted SVGs, then
 `python3 scripts/docs.py check` to validate links, diagram structure and language
-entry points. Sources are ordinary Python/SVG, with no graphics package, CDN or
-runtime dependency. Review changed labels against the implementation; a diagram
-is explanatory documentation, not an executable policy.
+entry points. The [strategy-experiment diagram](assets/harness-experiments.svg)
+is maintained directly as SVG; the renderer leaves it unchanged. Sources are
+ordinary Python/SVG, with no graphics package, CDN or runtime dependency.
+Review changed labels against the implementation; a diagram is explanatory
+documentation, not an executable policy.
 
 ## Recurring host maintenance
 
@@ -250,3 +320,14 @@ freezes explicitly selected tracked text files, HEAD and hashes, then creates a
 read-only model-analysis specification. A second package may include an
 untrusted prior report for independent review. Neither preparation nor reviewer
 agreement grants write access, test success or task acceptance.
+
+## Optional visual production
+
+The [visual-asset workflow](VISUAL_ASSETS.md) stores project-scoped approved
+slots and artifact dependency revisions. Deterministic checks produce source
+evidence; rendered review remains separate. The optional
+[Higgsfield operator adapter](HIGGSFIELD.md) handles cloud credit quotes and
+durable single-dispatch tracking. Neither command adds a worker MCP tool,
+changes model routing nor loads cloud schemas into default worker context.
+
+![Visual production boundaries](assets/visual-assets.svg)

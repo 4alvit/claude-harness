@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and verify deterministic, offline source-preview bundles."""
+"""Build and verify deterministic, offline source-release bundles."""
 from __future__ import annotations
 
 import argparse
@@ -17,7 +17,8 @@ import tarfile
 import tempfile
 
 
-VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.([1-9][0-9]*)\Z")
+VERSION = re.compile(
+    r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(beta|rc)\.([1-9][0-9]*))?\Z")
 OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 MAX_FILES = 20_000
@@ -37,6 +38,14 @@ class ReleaseError(ValueError):
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise ReleaseError(message)
+
+
+def artifact_kind_for_version(version: str) -> str:
+    match = VERSION.fullmatch(version)
+    require(match is not None,
+            "Version must be MAJOR.MINOR.PATCH, MAJOR.MINOR.PATCH-beta.N or MAJOR.MINOR.PATCH-rc.N")
+    channel = match.group(4)
+    return {None: "stable-release", "beta": "source-preview", "rc": "release-candidate"}[channel]
 
 
 def sha256(data: bytes) -> str:
@@ -95,7 +104,7 @@ def directory_names(prefix: str, paths: list[str]) -> set[str]:
 
 
 def build(repo: Path, revision: str, version: str, output: Path) -> dict:
-    require(VERSION.fullmatch(version) is not None, "Version must be MAJOR.MINOR.PATCH-beta.N")
+    artifact_kind = artifact_kind_for_version(version)
     require(OBJECT_ID.fullmatch(revision) is not None, "Use a full lowercase commit object ID")
     require(git(repo, "cat-file", "-t", revision).strip() == b"commit", "Revision must identify a commit")
     require(not output.exists() and not output.is_symlink(), "Output directory already exists")
@@ -153,7 +162,7 @@ def build(repo: Path, revision: str, version: str, output: Path) -> dict:
     archive_data = compressed.getvalue()
     manifest = {
         "schema_version": 1,
-        "artifact_kind": "source-preview",
+        "artifact_kind": artifact_kind,
         "version": version,
         "source": {"commit": revision, "tree": tree, "timestamp": epoch},
         "archive": {"name": archive_name, "prefix": prefix, "bytes": len(archive_data),
@@ -164,7 +173,7 @@ def build(repo: Path, revision: str, version: str, output: Path) -> dict:
     require(len(manifest_data) <= MANIFEST_LIMIT, "Manifest exceeds supported size")
     checksums = checksum_text(archive_name, archive_data, manifest_data)
     output.parent.mkdir(parents=True, exist_ok=True)
-    temporary = Path(tempfile.mkdtemp(prefix=".source-preview-", dir=output.parent))
+    temporary = Path(tempfile.mkdtemp(prefix=".source-bundle-", dir=output.parent))
     try:
         (temporary / archive_name).write_bytes(archive_data)
         (temporary / "release-manifest.json").write_bytes(manifest_data)
@@ -210,9 +219,11 @@ def verify(bundle: Path) -> dict:
     require(isinstance(manifest, dict) and set(manifest) == MANIFEST_KEYS, "Unsupported manifest fields")
     require(type(manifest["schema_version"]) is int and manifest["schema_version"] == 1,
             "Unsupported manifest schema")
-    require(manifest["artifact_kind"] == "source-preview", "Unsupported artifact kind")
     version = manifest["version"]
-    require(isinstance(version, str) and VERSION.fullmatch(version) is not None, "Invalid beta version")
+    require(isinstance(version, str), "Invalid release version")
+    artifact_kind = artifact_kind_for_version(version)
+    require(manifest["artifact_kind"] == artifact_kind,
+            "Artifact kind does not match the release channel")
     source = manifest["source"]
     require(isinstance(source, dict) and set(source) == {"commit", "tree", "timestamp"},
             "Invalid source provenance")
@@ -285,7 +296,7 @@ def verify(bundle: Path) -> dict:
             seen_files.add(relative)
         require(not any(tar_data[stream.offset:]), "Unexpected data after the archive entries")
     require(seen_files == set(expected) and seen_directories == directories, "Archive entries are incomplete")
-    return {"artifact_kind": "source-preview", "version": version, "commit": source["commit"],
+    return {"artifact_kind": artifact_kind, "version": version, "commit": source["commit"],
             "tree": source["tree"], "files": len(files), "archive_sha256": archive["sha256"],
             "verification": "integrity-only; no signature, CI, installation or model attestation"}
 
@@ -296,7 +307,8 @@ def main() -> int:
     builder = commands.add_parser("build", help="Package an exact Git commit without network or installation")
     builder.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
     builder.add_argument("--commit", required=True, help="Full lowercase commit object ID")
-    builder.add_argument("--version", required=True, help="MAJOR.MINOR.PATCH-beta.N (without a v prefix)")
+    builder.add_argument("--version", required=True,
+                         help="MAJOR.MINOR.PATCH[-beta.N|-rc.N] (without a v prefix)")
     builder.add_argument("--output-dir", required=True, type=Path, help="New, nonexistent directory")
     checker = commands.add_parser("verify", help="Check integrity and safe archive structure; does not extract")
     checker.add_argument("bundle", type=Path, help="Directory containing all three release files")

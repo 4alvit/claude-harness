@@ -1,5 +1,6 @@
 """Durable scheduler tests. Provider dispatch uses explicit local fixtures only."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import copy
 import fcntl
 import json
@@ -294,8 +295,10 @@ class RecurringTasksTests(unittest.TestCase):
 
     def test_modified_spec_fingerprint_rejected(self):
         identifier = self.create()
-        with sqlite3.connect(self.store.path) as db:
+        with closing(sqlite3.connect(self.store.path)) as db, db:
             db.execute("UPDATE jobs SET spec=? WHERE job_id=?", (json.dumps({**self.spec, "kind": "other"}), identifier))
+        with self.assertRaises(sqlite3.ProgrammingError):
+            db.execute("SELECT 1")
         with self.assertRaisesRegex(ValueError, "specification changed"):
             self.store.status(identifier)
 
@@ -478,7 +481,8 @@ result={'status':'completed','task_outcome':'succeeded','worker_report':{'outcom
         self.assertIn("Set citations: [] when not quoting.", prompt)
         self.assertIn("Never invent offsets or cite the entire input by default", prompt)
         self.assertIn("exact tool-returned UTF-8 byte ranges covering at most 2048 characters", prompt)
-        self.assertIn("When present, observation_quality flags that are false or null mean 'not established', not zero findings.", prompt)
+        self.assertIn("false or null metadata_current or code_scanning_current means freshness is not established, not zero findings.", prompt)
+        self.assertIn("A false code_scanning_requested means scanning was outside the configured scope, not an outage or zero findings.", prompt)
         self.assertEqual(result["run"]["result"]["model_selection"], {"model": "omni"})
         self.assertIn("harness_run_id", result["run"]["result"])
         self.assertFalse(result["run"]["result"]["independently_accepted"])

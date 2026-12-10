@@ -76,7 +76,7 @@ tests plus a bundle-size comparison; operator docs must not enter worker context
 Native-only core changes must also pass `bash scripts/test-native.sh -v` in a
 plain Python environment with no FCC package installed (3.13+ on macOS or
 3.11+ on Linux, with the required `waitid` process controls). Set
-`HARNESS_PYTHON` to that interpreter. CI selects Python 3.11 and 3.14.7 for this
+`HARNESS_PYTHON` to that interpreter. CI selects Python 3.11 and 3.14.10 for this
 lane, with a fresh per-job virtual environment and no provider packages;
 optional installed-Claude catalog
 tests are skipped there and remain a separate local loopback check. Workbench
@@ -138,10 +138,37 @@ admission changes, test both initial and continued requests and the actual FCC
 projection; byte heuristics must never be described as exact token counts.
 
 The current [CI workflow](../.github/workflows/tests.yml) runs for pull requests,
-pushes to `main`, and manual dispatch. Documentation-only PR updates still run
-its checks. Private self-hosted routing requires a same-repository PR head;
+pushes to `main`, manual dispatch and its weekly schedule. Documentation-only PR
+updates still run its checks. Private self-hosted routing requires a same-repository PR head;
 fork pull requests use GitHub-hosted isolation. No package-publish or release
 workflow is installed.
+
+### CI concurrency and qualification
+
+Test runs have separate concurrency groups for each workflow, event and ref.
+A scheduled run therefore cannot replace active or pending push/manual
+qualification. New revisions of the same pull request still cancel its
+superseded run. Push, manual and scheduled events do not cancel an already
+running run in their group.
+
+The default queue still permits only one pending run per group: another run of
+the **same event and ref** replaces its older pending run. This includes repeated
+manual requests. Setting `cancel-in-progress: false` without separating groups
+would protect running work but still let a schedule replace pending
+qualification. Event separation does not provide cross-event priority or
+increase private runner capacity. See [GitHub concurrency behavior](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
+
+The offline [concurrency regression](../tests/test_ci_concurrency.py) reads the
+actual workflow scalars and exercises running/pending admission, event isolation
+and PR supersession. Its expression evaluator deliberately supports only this
+small syntax subset and rejects unsupported changes; use `actionlint` to check
+the full YAML. These fixtures do not constitute live GitHub scheduling acceptance.
+
+Rerunning a historical workflow uses its original event SHA/ref and therefore
+does not pick up this fix from a newer branch revision. Qualify the changed
+policy with a new run from the reviewed revision after the infrastructure
+handoff; do not assume another attempt of the cancelled old run is fixed.
+See [GitHub rerun behavior](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs).
 
 ### Private CI runner contract
 
@@ -177,11 +204,13 @@ system libraries required by the pinned Chromium version. Jobs verify these
 prerequisites without sudo or OS-package installation on self-hosted workers.
 GitHub-hosted workers install the same dependencies and Chromium system packages
 in their disposable machine. The runner also needs
-Python 3.11 and 3.14.7 through `setup-python`, Node 24, Git, pinned Actions and
+Python 3.11 and 3.14.10 through `setup-python`, Node 24, Git, pinned Actions and
 a writable toolcache. The fixture job installs isolated Python requirements
 and the pinned headless Chromium binary, then builds/tests the UI. npm uses
 the official registry directly, with inherited proxy settings cleared.
-The native job has a 10-minute limit; the fixture job has a 25-minute limit,
+The native job gives Python setup and the native test step separate
+10-minute limits. Its 25-minute overall limit also covers checkout,
+environment creation and cleanup. The fixture job has a 30-minute limit
 including setup. Toolchain downloads still need network access even though
 the tests use synthetic providers.
 
@@ -266,11 +295,12 @@ on another machine, or publish an installable package. Follow the
 [upgrade procedure](INSTALLATION.md#upgrade-an-existing-installation) for each
 installation.
 
-For reproducible source previews, use the separately reviewed
-[source beta procedure](RELEASES.md). It builds and verifies an archive from an
-exact commit and publishes it only through an explicit maintainer action.
-A prerelease preview may identify unmerged code and pending CI; it does not
-satisfy the merge gate above, qualify a platform or update an installation.
-There is no automatic package publication or promotion to RC/stable.
+For reproducible beta previews and release-candidate archives, use the separately
+reviewed [source release procedure](RELEASES.md). It builds and verifies an
+archive from an exact commit and publishes it only through an explicit maintainer
+action. A beta preview may identify unmerged code and pending CI; it does not
+satisfy the merge gate above, qualify a platform or update an installation. An
+RC archive is valid only after normal review, merge to `main` and required CI pass
+for the exact commit. There is no automatic package publication or promotion.
 
 Optional live fixtures use `HARNESS_TEST_HEADLESS=1` and `HARNESS_TEST_SOFFICE=/absolute/path/to/soffice`. CI installs these runtimes and runs their local fixtures; it does not call public models. The delivery corpus runner is a separate explicit evaluation command, never an implicit part of ordinary tests.

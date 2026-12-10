@@ -4,10 +4,12 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import selectors
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -211,12 +213,53 @@ class ProxyTests(unittest.TestCase):
 
     def exchange(self, messages, profile='observe'):
         data = ''.join(json.dumps(message) + '\n' for message in messages)
-        process = subprocess.run(self.command(profile), input=data, cwd=self.root, capture_output=True, text=True, timeout=8)
-        self.assertEqual(process.returncode, 0, process.stderr)
-        output = [json.loads(line) for line in process.stdout.splitlines()]
+        command = self.command(profile)
+        deadline = time.monotonic() + 8
+        received = bytearray()
+        with subprocess.Popen(command, cwd=self.root, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            try:
+                process.stdin.write(data.encode())
+                process.stdin.flush()
+                # These fixtures return one reply per input. Closing stdin
+                # before replies arrive would test the separate EOF grace
+                # period instead of the requested policy behavior.
+                with selectors.DefaultSelector() as selector:
+                    selector.register(process.stdout, selectors.EVENT_READ)
+                    while received.count(b'\n') < len(messages):
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0 or not selector.select(remaining):
+                            raise subprocess.TimeoutExpired(command, 8)
+                        chunk = os.read(process.stdout.fileno(), 65536)
+                        if not chunk:
+                            break
+                        received.extend(chunk)
+                process.stdin.close()
+                process.stdin = None
+                stdout, stderr = process.communicate(timeout=max(0, deadline - time.monotonic()))
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.communicate(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.communicate(timeout=1)
+        self.assertEqual(process.returncode, 0, stderr.decode(errors='replace'))
+        output = [json.loads(line) for line in (received + stdout).splitlines()]
+        self.assertEqual(len(output), len(messages))
         path = self.root / 'dispatched.jsonl'
         dispatched = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
         return output, dispatched
+
+    def test_slow_native_startup_keeps_client_open_until_reply(self):
+        # Deliberately exceed the production EOF grace, within the unchanged
+        # exchange deadline. Native startup must not start that grace period.
+        self.native.write_text(NATIVE.replace('import json, pathlib, sys',
+            'import json, pathlib, sys\nimport time\ntime.sleep(3.25)'))
+        output, dispatched = self.exchange([{'jsonrpc': '2.0', 'id': 1, 'method': 'ping'}])
+        self.assertEqual([message['id'] for message in output], [1])
+        self.assertEqual([message['id'] for message in dispatched], [1])
 
     def test_denied_calls_never_reach_native_process(self):
         messages = [

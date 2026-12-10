@@ -1,5 +1,6 @@
 """Quiet repository reviews use durable host facts, without any live delivery."""
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 import socket
 import sys
@@ -35,7 +36,7 @@ class QuietReviewTests(unittest.TestCase):
     def observe(self, *, runs=None, scans=None, actions=(), errors=(), global_errors=(), events=(), current=True,
                 scan_current=True, repository='fixture/one'):
         self.now += 1
-        stamp = str(self.now)
+        stamp = datetime.fromtimestamp(self.now, timezone.utc).isoformat()
         evidence = {'latest_runs': runs or {}, 'pulls': {}, 'issues': {}}
         snapshot = {'repositories': {repository: evidence}, 'observed_at': stamp,
                     'observed_repositories': [repository] if current else [],
@@ -69,7 +70,8 @@ class QuietReviewTests(unittest.TestCase):
         self.observe(runs={'1': self.failure()})
         run = self.finish()
         self.assertEqual(run['result']['host_notification'], {
-            'version': 2, 'policy': 'inventory_owned_review', 'notify': False, 'reason': 'inventory_owned_review'})
+            'version': 3, 'policy': 'inventory_owned_review', 'notify': False, 'reason': 'inventory_owned_review',
+            'attempts': 1, 'max_attempts': 3, 'last_attempt_reason': None, 'retry_state': 'completed'})
         self.assertEqual(run['result']['host_observations']['failed_workflow_count'], 1)
         self.assertIn('intervention', run['result']['report']['summary'])
 

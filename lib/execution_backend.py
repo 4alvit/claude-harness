@@ -16,8 +16,8 @@ import sys
 BACKENDS = ("fcc", "claude-native")
 AUTH_MODES = ("subscription", "api")
 NATIVE_MODELS = ("sonnet", "opus", "haiku")
-NATIVE_PROFILES = ("workspace", "observe", "desktop", "browser", "semantic", "reverse", "reverse-extended", "evidence",
-                   "headless", "artifacts", "services", "services-write", "mobile", "mobile-observe")
+NATIVE_PROFILES = ("kronos", "kronos-forecast", "workspace", "observe", "desktop", "browser", "browsentic", "graphify", "semantic", "reverse", "reverse-extended", "acestream-study", "evidence",
+                   "headless", "artifacts", "services", "services-write", "mobile", "mobile-observe", "research-public")
 NATIVE_INPUT_LIMIT = 64 * 1024
 
 # Keep these explicit guards independent of the optional FCC Python package.
@@ -95,7 +95,7 @@ def native_model(value: str | None = None) -> str:
 
 def validate_native_profile(profile: str) -> None:
     if profile in {"research", "full"}:
-        raise ValueError("Native Claude does not support research/full profiles: their web adapter requires FCC; select a standalone profile")
+        raise ValueError("Native Claude does not support research/full profiles: their web adapter requires FCC; use research-public for native public research")
     if profile not in NATIVE_PROFILES:
         raise ValueError("Unknown native Claude capability profile")
 

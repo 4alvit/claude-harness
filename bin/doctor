@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import subprocess
@@ -19,6 +20,7 @@ import model_policy
 import service_profiles
 import execution_backend
 import tool_capabilities
+import kronos_profile
 
 
 def browser_runtime_check(browser, expected_version, expected_tools):
@@ -31,6 +33,45 @@ def browser_runtime_check(browser, expected_version, expected_tools):
             'expected_version': expected_version, 'loaded_version': browser.get('extensionVersion'),
             'missing_tools': missing,
             'next_step': None if matches and not missing else 'Reload Claude Harness Browser in chrome://extensions, then rerun doctor.'}
+
+
+def summarize_acestream_engine_status(status):
+    """Require the pinned Ghidra line and a passing REA engine doctor."""
+    providers = status.get('providers', []) if isinstance(status, dict) else []
+    ghidra = next((item for item in providers if isinstance(item, dict) and item.get('id') == 'ghidra'), None)
+    version = ghidra.get('provider_version') if isinstance(ghidra, dict) else None
+    if not isinstance(version, str) or len(version) > 40:
+        version = None
+    version_compatible = bool(version and re.fullmatch(r'12\.1(?:\.\d+)?', version))
+    failed = ghidra.get('failed_checks', []) if isinstance(ghidra, dict) else ['check_not_reported']
+    if not isinstance(failed, list):
+        failed = ['invalid_check_report']
+    failed = sorted({item for item in failed if isinstance(item, str)
+                     and re.fullmatch(r'[a-z0-9_-]{1,64}', item)})
+    ready = isinstance(ghidra, dict) and ghidra.get('available') is True and version_compatible and not failed
+    return {'ready': ready, 'provider': 'ghidra', 'provider_version': version,
+            'required_version': '12.1.x', 'failed_checks': failed,
+            'runtime_prerequisites_verified': isinstance(ghidra, dict) and ghidra.get('available') is True}
+
+
+def acestream_engine_check(root=ROOT):
+    """Run only REA's bounded local engine doctor; never open a target or make an inference call."""
+    environment = {'PATH': os.environ.get('PATH', os.defpath),
+                   'HOME': str(Path.home()), 'LANG': 'en_US.UTF-8', 'NO_COLOR': '1'}
+    try:
+        result = subprocess.run([sys.executable, str(Path(root) / 'bin/rea-engines'), 'status'],
+                                cwd=root, env=environment, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=190, check=False)
+        status = json.loads(result.stdout)
+    except subprocess.TimeoutExpired:
+        return {'ready': False, 'provider': 'ghidra', 'provider_version': None,
+                'required_version': '12.1.x', 'failed_checks': ['doctor_timeout'],
+                'runtime_prerequisites_verified': False}
+    except (OSError, json.JSONDecodeError, TypeError):
+        return {'ready': False, 'provider': 'ghidra', 'provider_version': None,
+                'required_version': '12.1.x', 'failed_checks': ['doctor_unavailable'],
+                'runtime_prerequisites_verified': False}
+    return summarize_acestream_engine_status(status)
 
 
 def profile_readiness(checks):
@@ -59,8 +100,12 @@ def profile_readiness(checks):
         'screen_only_ready': bool(native and permissions.get('screen_recording') and valid.get('observe')),
         'desktop_ready': desktop and bool(valid.get('desktop')),
         'workspace_ready': base and bool(valid.get('workspace')),
+        'kronos_ready': base and bool(checks.get('kronos_read_available')) and bool(valid.get('kronos')),
+        'kronos-forecast_ready': base and bool(checks.get('kronos_forecast_available')) and bool(valid.get('kronos-forecast')),
         'browser_ready': browser and bool(valid.get('browser')),
+        'browsentic_ready': base and bool(checks.get('browsentic_available')) and bool(valid.get('browsentic')),
         'research_ready': research and bool(valid.get('research')),
+        'research-public_ready': base and bool(checks.get('reach_available')) and bool(valid.get('research-public')),
         'artifacts_ready': artifacts and bool(valid.get('artifacts')),
         'services_ready': services and bool(valid.get('services')),
         'services-write_ready': services and bool(valid.get('services-write')),
@@ -68,6 +113,9 @@ def profile_readiness(checks):
         'evidence_ready': evidence and bool(valid.get('evidence')),
         'reverse_ready': base and bool(checks.get('rea_available')) and bool(valid.get('reverse')),
         'reverse-extended_ready': base and bool(checks.get('rea_extended_available')) and bool(valid.get('reverse-extended')),
+        'acestream-study_ready': (base and bool(checks.get('rea_extended_available'))
+                                  and bool(valid.get('acestream-study'))
+                                  and checks.get('acestream_engine_readiness', {}).get('ready') is True),
         'headless_ready': headless and bool(valid.get('headless')),
         'mobile_ready': base and bool(checks.get('artemis_available')) and bool(valid.get('mobile')),
         'mobile-observe_ready': base and bool(checks.get('artemis_available')) and bool(valid.get('mobile-observe')),
@@ -84,14 +132,15 @@ def validate_profile_config(runner, profile, selected=None):
     """Validate profile structure, checking executables only for selected servers."""
     config = runner['validate_config'](profile)
     effective = config if selected is None else tool_capabilities.filter_config(config, profile, selected)
-    for server in effective['mcpServers'].values():
-        if not shutil.which(server['command']):
+    for name, server in effective['mcpServers'].items():
+        _, environment = configured_backend([], effective, name)
+        if not shutil.which(server['command'], path=environment.get('PATH', os.defpath)):
             raise ValueError('Configured MCP command is missing or not executable')
     return effective
 
 
-def probe_optional_backend(command, configuration, server_name):
-    """Use the same inherited and per-server environment as the selected worker."""
+def configured_backend(command, configuration, server_name):
+    """Resolve one configured process without changing the doctor's environment."""
     server = (configuration or {}).get('mcpServers', {}).get(server_name, {})
     overrides = server.get('env', {})
     if (not isinstance(overrides, dict)
@@ -105,12 +154,54 @@ def probe_optional_backend(command, configuration, server_name):
         if (not isinstance(executable, str) or not executable
                 or not isinstance(arguments, list) or any(not isinstance(value, str) for value in arguments)):
             raise ValueError('Configured MCP command and arguments must contain strings')
-        # Generated Python backends use an explicit "mcp" subcommand; the
-        # headless adapter and shell launchers instead use their default mode.
-        # Probe the configured executable and script, not another host runtime.
-        arguments = arguments[:-1] if arguments and arguments[-1] == 'mcp' else arguments
-        command = [executable, *arguments, command[-1]]
+        command = [executable, *arguments]
+    return command, environment
+
+
+def probe_optional_backend(command, configuration, server_name):
+    """Use the same inherited and per-server environment as the selected worker."""
+    configured, environment = configured_backend(command, configuration, server_name)
+    if 'command' in (configuration or {}).get('mcpServers', {}).get(server_name, {}):
+        # Replace only the optional explicit server mode with its check mode.
+        configured = configured[:-1] if len(configured) > 1 and configured[-1] == 'mcp' else configured
+        configured = [*configured, command[-1]]
+    command = configured
     return subprocess.run(command, capture_output=True, text=True, timeout=30, env=environment)
+
+
+
+def kronos_checks(configuration, selected):
+    """Probe the selected SSH MCP catalog only; never request inference."""
+    command, environment = configured_backend([], configuration, 'kronos')
+    with MCPClient(command, timeout=180, env=environment) as client:
+        info = client.initialize()['serverInfo']
+        catalog = client.request('tools/list')['tools']
+    names = {tool.get('name') for tool in catalog if isinstance(tool, dict) and isinstance(tool.get('name'), str)}
+    required = {name.removeprefix('mcp__kronos__') for name in selected if name.startswith('mcp__kronos__')}
+    return {'kronos_available': bool(required) and required <= names,
+            'kronos_read_available': set(kronos_profile.READ_TOOLS) <= names,
+            'kronos_forecast_available': set(kronos_profile.FORECAST_TOOLS) <= names,
+            'kronos_mcp': info, 'kronos_tools': sorted(names),
+            'kronos_missing_tools': sorted(required - names),
+            'kronos_scope': 'MCP initialization/catalog only; saved data and inference not verified'}
+
+
+def artifact_checks(configuration):
+    command = [str(ROOT / 'artifacts/artifacts-mcp')]
+    proc = probe_optional_backend([*command, 'check'], configuration, 'artifacts')
+    details = json.loads(proc.stdout)
+    if proc.returncode not in (0, 2) or not isinstance(details, dict):
+        raise RuntimeError('Artifact runtime dependency check failed')
+    command, environment = configured_backend(command, configuration, 'artifacts')
+    with MCPClient(command, timeout=20, env=environment) as client:
+        server = client.initialize()['serverInfo']
+        tools = sorted(tool['name'] for tool in client.request('tools/list')['tools'])
+    if tools != ['artifact_create', 'artifact_diagram', 'artifact_inspect',
+                 'artifact_office_convert', 'artifact_render_pdf', 'artifact_sheet_read']:
+        raise RuntimeError('Artifact runtime tool catalog mismatch')
+    return {'artifacts_adapter': details, 'artifacts_mcp': server, 'artifacts_tools': tools,
+            'artifacts_protocol_ready': True,
+            'artifacts_available': proc.returncode == 0 and details.get('compatible') is True}
 
 
 def selected_readiness(checks, profile, selected):
@@ -120,15 +211,22 @@ def selected_readiness(checks, profile, selected):
     base['profile_configs'] = {**checks.get('profile_configs', {}), 'workspace': checks.get('profile_configs', {}).get(profile, {})}
     ready = profile_readiness(base)['workspace_ready']
     required = tool_capabilities.requirements(profile, selected)
-    available = {'peekaboo': 'mcp' in checks,
+    available = {'kronos': checks.get('kronos_available'), 'peekaboo': 'mcp' in checks,
+                 'browsentic': checks.get('browsentic_available'),
                  'chrome': checks.get('chrome_connected') and checks.get('chrome_runtime', {}).get('compatible'),
-                 'web': checks.get('web_available'), 'artifacts': checks.get('artifacts_available'),
+                 'web': checks.get('web_available'), 'reach': checks.get('reach_available'), 'artifacts': checks.get('artifacts_available'),
                  'services': checks.get('services_available'), 'semantic': checks.get('semantic_available'),
                  'evidence': checks.get('evidence_available'), 'rea': checks.get('rea_available'),
                  'rea_extended': checks.get('rea_extended_available'),
                  'artemis': checks.get('artemis_available'),
                  'headless': checks.get('headless_available') and checks.get('headless_scope_valid')}
+    artifact_tools = {name for name in selected if name.startswith('mcp__artifacts__')}
+    if artifact_tools == {'mcp__artifacts__artifact_diagram'}:
+        available['artifacts'] = (checks.get('artifacts_protocol_ready') is True
+            and checks.get('artifacts_adapter', {}).get('stdlib_diagram_available') is True)
     ready = ready and all(available.get(server, False) for server in required['mcp_servers'])
+    if profile == 'acestream-study':
+        ready = ready and checks.get('acestream_engine_readiness', {}).get('ready') is True
     if 'peekaboo' in required['mcp_servers']:
         permissions = checks.get('permissions', {})
         ready = ready and (permissions.get('screen_recording') if profile == 'observe' else
@@ -235,7 +333,11 @@ def native_doctor(args, settings, parser):
                 continue
             server = config['mcpServers'][name]
             try:
-                if name in ('semantic', 'evidence', 'rea', 'rea_extended', 'headless', 'artifacts', 'artemis'):
+                if name == 'kronos':
+                    checks.update(kronos_checks(config, selected))
+                elif name == 'artifacts':
+                    checks.update(artifact_checks(config))
+                elif name in ('semantic', 'evidence', 'rea', 'rea_extended', 'headless', 'artemis', 'browsentic', 'reach'):
                     proc = probe_optional_backend(['--check' if name == 'headless' else 'check'], config, name)
                     details = json.loads(proc.stdout)
                     checks[name + '_adapter'] = details
@@ -257,6 +359,8 @@ def native_doctor(args, settings, parser):
             except Exception as error:
                 checks[name + '_available'] = False
                 checks[name + '_error'] = type(error).__name__
+    if args.profile == 'acestream-study' and checks.get('rea_extended_available') is True:
+        checks['acestream_engine_readiness'] = acestream_engine_check(ROOT)
         artifact_env = config['mcpServers'].get('artifacts', {}).get('env', {})
         converter = artifact_env.get('HARNESS_SOFFICE', os.environ.get('HARNESS_SOFFICE', ''))
         checks['office_converter_available'] = bool(converter and Path(converter).is_absolute()
@@ -271,6 +375,8 @@ def native_doctor(args, settings, parser):
     report.update(profile_readiness(checks))
     report['profile_ready'] = bool(checks['git_available'] and checks['python_supported']
                                    and selected_readiness(checks, args.profile, selected))
+    if 'browsentic' in requirements['mcp_servers']:
+        report['browsentic_access'] = 'Local runtime readiness only; browser pairing, permissions and page access are not verified. Check browsentic_status in a selected run before accessing a page.'
     if 'artemis' in requirements['mcp_servers']:
         report['mobile_access'] = 'Local adapter readiness only; run bin/setup-artemis probe to verify the configured device and helper explicitly. No device action was performed.'
     (ROOT / '.state').mkdir(mode=0o700, exist_ok=True)
@@ -346,6 +452,12 @@ def main():
             checks['profile_configs'][profile] = {'valid': True}
         except Exception as error:
             checks['profile_configs'][profile] = {'valid': False, 'error': str(error)}
+    if selected_config is not None and 'kronos' in requirements['mcp_servers']:
+        try:
+            checks.update(kronos_checks(selected_config, selected))
+        except Exception as error:
+            checks['kronos_available'] = False
+            checks['kronos_error'] = type(error).__name__
     checks['fcc_executable'] = os.access(report['fcc_claude'], os.X_OK)
     try:
         proc = subprocess.run([report['fcc_claude'], '--harness-check'], capture_output=True, text=True, timeout=15)
@@ -442,19 +554,12 @@ def main():
     except Exception as error:
         checks['web_available'] = False
         checks['web_error'] = f'{type(error).__name__}: {error}'
-    try:
-        proc = subprocess.run([str(ROOT / 'artifacts/artifacts-mcp'), 'check'], capture_output=True, text=True, timeout=20)
-        checks['artifacts_adapter'] = json.loads(proc.stdout)
-        if proc.returncode != 0 or checks['artifacts_adapter'].get('compatible') is not True:
-            raise RuntimeError('Artifact runtime dependency check failed')
-        with MCPClient([str(ROOT / 'artifacts/artifacts-mcp')], timeout=20) as client:
-            checks['artifacts_mcp'] = client.initialize()['serverInfo']
-            checks['artifacts_tools'] = sorted(tool['name'] for tool in client.request('tools/list')['tools'])
-        checks['artifacts_available'] = checks['artifacts_tools'] == [
-            'artifact_create', 'artifact_diagram', 'artifact_inspect', 'artifact_office_convert', 'artifact_render_pdf', 'artifact_sheet_read']
-    except Exception as error:
-        checks['artifacts_available'] = False
-        checks['artifacts_error'] = f'{type(error).__name__}: {error}'
+    checks['artifacts_available'] = False
+    if 'artifacts' in requirements['mcp_servers'] and selected_config is not None:
+        try:
+            checks.update(artifact_checks(selected_config))
+        except Exception as error:
+            checks['artifacts_error'] = f'{type(error).__name__}: {error}'
     for name, command in {
         'semantic': [os.environ.get('FCC_PYTHON', sys.executable), str(ROOT / 'semantic/semantic_mcp.py'), 'check'],
         'evidence': [os.environ.get('FCC_PYTHON', sys.executable), str(ROOT / 'evidence/evidence_mcp.py'), 'check'],
@@ -462,6 +567,8 @@ def main():
         'rea_extended': [os.environ.get('FCC_PYTHON', sys.executable), str(ROOT / 'reverse/extended_mcp.py'), 'check'],
         'headless': [shutil.which('node') or 'node', str(ROOT / 'headless/headless-mcp.mjs'), '--check'],
         'artemis': [str(ROOT / 'bin/artemis-mcp'), 'check'],
+        'browsentic': [sys.executable, str(ROOT / 'bin/browsentic'), 'check'],
+        'reach': [sys.executable, str(ROOT / 'web/reach_mcp.py'), 'check'],
     }.items():
         # Optional backends are never launched by diagnostics for another subset.
         if name not in requirements['mcp_servers']:
@@ -491,6 +598,8 @@ def main():
             checks['headless_origins'] = origins
         except ValueError as error:
             checks['headless_scope_error'] = str(error)
+    if args.profile == 'acestream-study' and checks.get('rea_extended_available') is True:
+        checks['acestream_engine_readiness'] = acestream_engine_check(ROOT)
     report.update(profile_readiness(checks))
     report['web_network_test'] = 'not performed by doctor; provider/network availability is checked by actual web tool calls'
     report['browser_page_access'] = 'per-site permission or user activeTab gesture required; connection alone does not grant page access'
@@ -498,6 +607,8 @@ def main():
     report['live_model_test'] = ('not performed by doctor; use the bounded text/tool fixture in docs/LOCAL_MODELS.md'
                                  if local else 'not performed by doctor; use bin/harness run --task-file tasks/observe.md')
     report['service_access'] = 'Adapter readiness only; doctor does not verify authentication, target access, or write authorization. Use bin/services status SERVICE --probe for an explicit identity check.'
+    if 'browsentic' in requirements['mcp_servers']:
+        report['browsentic_access'] = 'Local runtime readiness only; browser pairing, permissions and page access are not verified. Check browsentic_status in a selected run before accessing a page.'
     if 'artemis' in requirements['mcp_servers']:
         report['mobile_access'] = 'Local adapter readiness only; run bin/setup-artemis probe to verify the configured device and helper explicitly. No device action was performed.'
     (ROOT / '.state').mkdir(mode=0o700, exist_ok=True)

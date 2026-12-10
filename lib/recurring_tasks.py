@@ -31,6 +31,9 @@ TERMINAL = frozenset({"succeeded", "failed", "uncertain"})
 RESULTS = TERMINAL | {"retryable_failure"}
 EVIDENCE_TOOLS = ",".join("mcp__evidence__" + name for name in ("evidence_index", "evidence_read", "evidence_search"))
 MAX_JSON = 1024 * 1024
+CLEANUP_REASONS = frozenset({"worker_already_reaped", "process_inspection_unavailable",
+    "worker_cleanup_deadline", "worker_group_permission_denied", "worker_cleanup_failed",
+    "worker_reap_timeout", "liveness_seal_failed"})
 
 
 def _json(value):
@@ -130,6 +133,8 @@ def validate_spec(value):
     if value["kind"] == "github-maintenance":
         if models:
             raise ValueError("GitHub host observations do not require model routes")
+        from github_maintenance import get_notification_scope
+        get_notification_scope(task)
         return value
     if not models:
         raise ValueError("Model analysis requires an explicit approved model chain")
@@ -261,7 +266,10 @@ class RecurringStore:
             return result
 
     def _run(self, run_id, db):
-        row = dict(db.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone())
+        found = db.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        if found is None:
+            raise ValueError("Unknown occurrence ID")
+        row = dict(found)
         row["occurrence_id"] = row["run_id"]
         completion = db.execute("SELECT sequence FROM completions WHERE run_id=?", (run_id,)).fetchone()
         row["sequence"] = completion[0] if completion else None
@@ -275,6 +283,13 @@ class RecurringStore:
                 attempt[field] = json.loads(attempt[field]) if attempt[field] else None
             row["attempt_records"].append(attempt)
         return row
+
+    def inspect(self, occurrence_id):
+        """Read one retained occurrence, even after its schedule advances."""
+        if not isinstance(occurrence_id, str) or not re.fullmatch(r"occurrence-[0-9a-f]{32}", occurrence_id):
+            raise ValueError("Invalid occurrence ID")
+        with self._db() as db:
+            return self._run(occurrence_id, db)
 
     def list(self, limit=100):
         _number(limit, 1, 1000, integer=True)
@@ -357,6 +372,64 @@ class RecurringStore:
             os.close(fd)
         return self.status(job_id)
 
+    def reconcile_github_readonly(self, job_id, occurrence_id, evidence_file, *, workers_stopped=False):
+        """Record a verified collector stop; preserve the old outcome and require resume."""
+        if workers_stopped is not True:
+            raise ValueError("Explicit verification of stopped collectors and their children is required")
+        if not isinstance(occurrence_id, str) or not re.fullmatch(r"occurrence-[0-9a-f]{32}", occurrence_id):
+            raise ValueError("Invalid occurrence ID")
+        note = _read(Path(evidence_file), 8192, private=True).decode("utf-8")
+        _text(note, 8192)
+        digest = hashlib.sha256(note.encode()).hexdigest()
+        fd = os.open(self.state_dir / "execution.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise ValueError("Execution lease must be a private owned regular file")
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise ValueError("Wait for active schedule work to stop before reconciliation") from error
+            with self._db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                row = self._job(job_id, db)
+                if row["spec"]["kind"] != "github-maintenance" or row["last_run"] != occurrence_id or row["active_run"]:
+                    raise ValueError("Only the last stopped GitHub occurrence can be reconciled")
+                from github_maintenance import validate_config
+                config = validate_config(row["spec"]["task"])
+                if any(config[key] is not False for key in ("apply_renovate", "auto_review_pins", "cleanup_merged_branches")):
+                    raise ValueError("GitHub reconciliation cannot allow mutation permissions")
+                if db.execute("SELECT 1 FROM runs WHERE state='running' LIMIT 1").fetchone():
+                    raise ValueError("Wait for active schedule work to stop before reconciliation")
+                references = db.execute('''SELECT j.job_id,j.state,j.enabled,r.job_id AS run_owner,r.state AS run_state
+                    FROM jobs j LEFT JOIN runs r ON r.run_id=j.active_run
+                    WHERE j.active_run IS NOT NULL''').fetchall()
+                # A disabled retry_wait job retains its own pending occurrence
+                # without executing it. Preserve those dormant history pointers.
+                if any(reference['enabled'] != 0 or reference['state'] != 'retry_wait'
+                       or reference['run_owner'] != reference['job_id'] or reference['run_state'] != 'retry_wait'
+                       for reference in references):
+                    raise ValueError("Wait for active schedule work to stop before reconciliation")
+                run = self._run(occurrence_id, db)
+                if run["job_id"] != job_id or run["state"] != "uncertain":
+                    raise ValueError("Only uncertain read-only GitHub work needs reconciliation")
+                previous = db.execute("SELECT evidence_sha256 FROM reconciliations WHERE run_id=?", (occurrence_id,)).fetchone()
+                if previous:
+                    if previous[0] != digest:
+                        raise ValueError("Existing reconciliation evidence cannot be replaced")
+                else:
+                    if row["state"] != "uncertain":
+                        raise ValueError("Only uncertain read-only GitHub work needs reconciliation")
+                    now = self.clock()
+                    db.execute("INSERT INTO reconciliations VALUES(?,?,?,?,?)",
+                               (occurrence_id, now, os.getuid(), digest, note))
+                    exhausted = row["spec"]["max_runs"] is not None and row["runs_started"] >= row["spec"]["max_runs"]
+                    db.execute("UPDATE jobs SET state=?,enabled=0,next_due=? WHERE job_id=?",
+                               ("exhausted" if exhausted else "scheduled", now, job_id))
+        finally:
+            os.close(fd)
+        return self.status(job_id)
+
     def _notification_label(self, db, row):
         spec = row["spec"]
         if spec["kind"] == "github-maintenance":
@@ -395,7 +468,8 @@ class RecurringStore:
         # delivery time: their outbox key may already bind the original bytes.
         result = {key: value for key, value in result.items()
                   if key not in {"host_task_label", "host_task_label_version", "host_observations", "host_notification",
-                                 "host_github_alert_text", "host_github_alert_version"}}
+                                 "host_github_alert_text", "host_github_alert_version", "host_github_notification_scope",
+                                 "host_github_generic_only", "final_attempt_reason"}}
         if row['spec']['kind'] == 'model-analysis':
             result.pop('notify', None)
         label = self._notification_label(db, row)
@@ -404,27 +478,57 @@ class RecurringStore:
             observed = _host_observations(row['spec']['task'], self.state_dir / row['job_id'] / run_id, label)
             if observed is not None:
                 result['host_observations'] = observed
+        last_attempt = db.execute("SELECT result FROM attempts WHERE run_id=? ORDER BY number DESC LIMIT 1",
+                                  (run_id,)).fetchone()
+        last_result = json.loads(last_attempt[0]) if last_attempt and last_attempt[0] else {}
+        last_reason = last_result.get("reason")
+        if isinstance(last_reason, str) and last_reason:
+            result["final_attempt_reason"] = last_reason
+        else:
+            last_reason = None
         state = result["status"]
         if state == "retryable_failure":
             state = "failed" if result["replay_safe"] else "uncertain"
             result = {**result, "status": state, "reason": "attempts_or_time_exhausted" if state == "failed" else "replay_not_safe"}
-        from recurring_analysis import PROMPT, TRIAGE_PROMPT
+        from recurring_analysis import PROMPT, TRIAGE_PROMPT, TRIAGE_V3_PROMPT
         task = row['spec']['task']
         if (row['spec']['kind'] == 'model-analysis' and label is not None
-                and task.get('prompt') in {PROMPT, TRIAGE_PROMPT}
+                and task.get('prompt') in {PROMPT, TRIAGE_PROMPT, TRIAGE_V3_PROMPT}
                 and task.get('input_files') == ['github-evidence.json']):
             # Inventory owns GitHub alerts. A successful reread cannot establish
             # new host facts, including after a policy upgrade or generation.
-            decision = {'version': 2, 'policy': 'inventory_owned_review',
-                        'notify': False, 'reason': 'inventory_owned_review'}
+            attempts = db.execute('SELECT attempts FROM runs WHERE run_id=?', (run_id,)).fetchone()[0]
+            retry_state = ('paused' if state == 'uncertain' else 'completed' if state == 'succeeded'
+                           else 'exhausted' if result.get('reason') in {'attempts_or_time_exhausted', 'total_deadline'}
+                           else 'failed')
+            decision = {'version': 3, 'policy': 'inventory_owned_review',
+                        'notify': False, 'reason': 'inventory_owned_review',
+                        'attempts': attempts, 'max_attempts': row['spec']['max_attempts'],
+                        'last_attempt_reason': last_reason, 'retry_state': retry_state}
+            cleanup_reason = last_result.get('cleanup_reason')
+            if isinstance(cleanup_reason, str) and cleanup_reason in CLEANUP_REASONS:
+                decision['cleanup_reason'] = cleanup_reason
             if state != 'succeeded':
                 reason = result.get('reason')
-                incident = {'state': state, 'reason': reason if isinstance(reason, str) and reason else 'unspecified'}
+                legacy_incident = {'state': state, 'reason': reason if isinstance(reason, str) and reason else 'unspecified'}
+                incident = dict(legacy_incident)
+                if 'cleanup_reason' in decision:
+                    incident['cleanup_reason'] = decision['cleanup_reason']
                 previous = db.execute('SELECT result FROM runs WHERE run_id=?', (row['last_run'],)).fetchone()
                 previous = json.loads(previous[0]).get('host_notification', {}) if previous and previous[0] else {}
-                repeated = (isinstance(previous, dict) and previous.get('version') == 2
-                            and previous.get('policy') == 'inventory_owned_review'
-                            and previous.get('incident') == incident)
+                repeated = False
+                if isinstance(previous, dict) and previous.get('policy') == 'inventory_owned_review':
+                    if previous.get('version') == 2:
+                        # Preserve v2's original identity and historical delivery
+                        # semantics; only v3 distinguishes cleanup subtypes.
+                        repeated = previous.get('incident') == legacy_incident
+                    elif previous.get('version') == 3 and isinstance(previous.get('incident'), dict):
+                        prior = previous['incident']
+                        prior_identity = {key: prior.get(key) for key in ('state', 'reason')}
+                        prior_cleanup = prior.get('cleanup_reason', previous.get('cleanup_reason'))
+                        if isinstance(prior_cleanup, str) and prior_cleanup in CLEANUP_REASONS:
+                            prior_identity['cleanup_reason'] = prior_cleanup
+                        repeated = prior_identity == incident
                 decision.update(notify=not repeated, incident=incident,
                                 reason='unchanged_review_incident' if repeated else 'review_incident')
             result['host_notification'] = decision
@@ -432,8 +536,19 @@ class RecurringStore:
             from recurring_alerts import github_alert_text
             attempts = [{'result': json.loads(attempt[0])} for attempt in db.execute(
                 'SELECT result FROM attempts WHERE run_id=? AND result IS NOT NULL ORDER BY number', (run_id,))]
+            scope = task.get('notification_scope', 'all')
+            # Only immutable host policy controls notice ownership. Executor and
+            # remote fields cannot hide an observation or uncertainty notice.
+            options = {'notification_scope': scope} if scope != 'all' else {}
             result.update(host_github_alert_text=github_alert_text({
-                'state': state, 'result': result, 'attempt_records': attempts}), host_github_alert_version=1)
+                'state': state, 'result': result, 'attempt_records': attempts}, **options),
+                host_github_alert_version=1, host_github_notification_scope=scope)
+            # Freeze this classification for new results only. Delivery must
+            # not reinterpret legacy text or suppress a concrete GitHub finding.
+            result['host_github_generic_only'] = (
+                state in {'failed', 'uncertain'} and bool(result['host_github_alert_text'])
+                and result['host_github_alert_text'] == github_alert_text(
+                    {'state': state, 'result': {'status': state}}, **options))
         db.execute("UPDATE runs SET state=?,result=?,finished_at=? WHERE run_id=?", (state, _json(result), now, run_id))
         db.execute("INSERT OR IGNORE INTO completions(run_id) VALUES(?)", (run_id,))
         paused = state == "uncertain"
@@ -442,8 +557,13 @@ class RecurringStore:
         db.execute("UPDATE jobs SET state=?,active_run=NULL,last_run=?,next_due=?,enabled=? WHERE job_id=?",
                    (next_state, run_id, now + row["spec"]["interval_seconds"], int(bool(row["enabled"]) and not paused and not exhausted), row["job_id"]))
 
-    def tick(self, job_id=None, *, executor=None, force=False, progress=None):
+    def tick(self, job_id=None, *, executor=None, force=False, progress=None, excluded_job_ids=()):
         """Run at most one due attempt. The global lease also guards host quotas."""
+        if (not isinstance(excluded_job_ids, (list, tuple, set, frozenset)) or len(excluded_job_ids) > 1000
+                or any(not isinstance(item, str) or not re.fullmatch(r"schedule-[0-9a-f]{32}", item)
+                       for item in excluded_job_ids)):
+            raise ValueError("Excluded schedules must be bounded exact schedule IDs")
+        excluded = frozenset(excluded_job_ids)
         fd = os.open(self.state_dir / "execution.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         try:
             info = os.fstat(fd)
@@ -472,17 +592,27 @@ class RecurringStore:
                     # large backlog cannot exhaust their bounded run deadline.
                     # Preserve due order within each priority without JSON1.
                     candidates = db.execute("SELECT job_id,spec,state FROM jobs WHERE enabled=1 AND state IN ('scheduled','retry_wait') AND next_due<=? ORDER BY next_due,created_at", (now,))
-                    for candidate in candidates:
-                        priority = (0 if json.loads(candidate[1])["kind"] == "github-maintenance"
-                                    else 1 if candidate[2] == "retry_wait" else 2)
-                        if priority < selected_priority:
-                            found = candidate[0]
-                            selected_priority = priority
-                        if priority == 0:
-                            break
+                    try:
+                        for candidate in candidates:
+                            if candidate[0] in excluded:
+                                continue
+                            priority = (0 if json.loads(candidate[1])["kind"] == "github-maintenance"
+                                        else 1 if candidate[2] == "retry_wait" else 2)
+                            if priority < selected_priority:
+                                found = candidate[0]
+                                selected_priority = priority
+                            if priority == 0:
+                                break
+                    finally:
+                        # An unfinished SELECT can outlive Connection.close()
+                        # and block the executor's completion transaction.
+                        candidates.close()
                     if found is None:
-                        return {"state": "idle", "recovered_uncertain": len(stale)}
+                        return {"state": "idle", "recovered_uncertain": len(stale),
+                                "excluded_schedules": len(excluded)}
                     job_id = found
+                if job_id in excluded:
+                    return {"job_id": job_id, "state": "deferred", "reason": "source_unavailable", "dispatched": False}
                 row = self._job(job_id, db)
                 if not row["enabled"] or row["state"] not in {"scheduled", "retry_wait"} or (not force and row["next_due"] > now):
                     return {"job_id": job_id, "state": row["state"], "enabled": bool(row["enabled"]), "next_due": row["next_due"], "dispatched": False}
@@ -585,8 +715,8 @@ def _capture_inputs(task, directory):
 
 def _host_observations(task, directory, repository):
     """Recompute factory facts from retained host sources, never worker prose."""
-    from recurring_analysis import TRIAGE_PROMPT, compact_triage, notification_facts, _encoded_source
-    if task.get('prompt') != TRIAGE_PROMPT or task.get('input_files') != ['github-evidence.json']:
+    from recurring_analysis import TRIAGE_PROMPT, TRIAGE_V3_PROMPT, compact_triage, compact_triage_v3, notification_facts, _encoded_source
+    if task.get('prompt') not in {TRIAGE_PROMPT, TRIAGE_V3_PROMPT} or task.get('input_files') != ['github-evidence.json']:
         return None
     try:
         manifest = read_json(directory / 'input-manifest.json')
@@ -604,7 +734,8 @@ def _host_observations(task, directory, repository):
         envelope = read_json(path)
         if hashlib.sha256(_encoded_source(envelope)).hexdigest() != digest:
             return None
-        expected = compact_triage(envelope['document'], events=envelope['events'], baseline=envelope['baseline'])
+        project = compact_triage_v3 if task.get('prompt') == TRIAGE_V3_PROMPT else compact_triage
+        expected = project(envelope['document'], events=envelope['events'], baseline=envelope['baseline'])
         if expected != document or document['repository'] != repository:
             return None
         workflows, scanning = document['workflow_observations'], document['code_scanning']
@@ -634,7 +765,8 @@ def _model_attempt(spec, model, context):
     prompt += (" Use each observed source_id in evidence_claims with honest read_complete."
                " Set citations: [] when not quoting. Never invent offsets or cite the entire input by default;"
                " quotations require exact tool-returned UTF-8 byte ranges covering at most 2048 characters."
-               " When present, observation_quality flags that are false or null mean 'not established', not zero findings.")
+               " When present, false or null metadata_current or code_scanning_current means freshness is not established, not zero findings."
+               " A false code_scanning_requested means scanning was outside the configured scope, not an outage or zero findings.")
     task_path = directory / f"attempt-{number}.md"
     _write_new(task_path, prompt.encode())
     run_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
@@ -684,9 +816,16 @@ def _model_attempt(spec, model, context):
     finally:
         os.close(receipt_fd)
     if receipt_path.stat().st_size:
-        receipt = read_json(receipt_path)
-        if receipt == {**contract, "status": "prelaunch_failed", "worker_launch_attempted": False, "error_type": receipt.get("error_type")}:
+        try:
+            receipt = read_json(receipt_path)
+        except (ValueError, OSError) as error:
+            return {**evidence, "status": "uncertain", "reason": "invalid_prelaunch_receipt", "error_type": type(error).__name__}
+        if (isinstance(receipt, dict) and receipt.get("worker_launch_attempted") is False
+                and isinstance(receipt.get("error_type"), str)
+                and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", receipt["error_type"])
+                and receipt == {**contract, "status": "prelaunch_failed", "worker_launch_attempted": False, "error_type": receipt["error_type"]}):
             return {**evidence, "status": "retryable_failure", "replay_safe": True, "reason": "prelaunch_rejected", "error_type": receipt["error_type"]}
+        return {**evidence, "status": "uncertain", "reason": "invalid_prelaunch_receipt"}
     run_dir = root / ".runs" / run_id
     try:
         result, status = read_json(run_dir / "result.json", 4 * MAX_JSON), read_json(run_dir / "status.json", 4 * MAX_JSON)
@@ -697,18 +836,30 @@ def _model_attempt(spec, model, context):
             or status.get("status") != result.get("status") or status.get("exit_code") != returncode
             or status.get("backend") != model["backend"]):
         return {**evidence, "status": "uncertain", "reason": "runner_receipt_mismatch"}
+    # Keep the verified runner identity and bounded diagnostic fields even when
+    # closure blocks retry. Worker prose never supplies the host's reason codes.
+    evidence.update(runner_status=result.get("status"), runner_exit_code=returncode,
+                    result_sha256=_digest(result), model_selection=status.get("model_selection"))
+    diagnostic = result.get("diagnostic")
+    if isinstance(diagnostic, dict) and isinstance(diagnostic.get("code"), str):
+        evidence["diagnostic_code"] = diagnostic["code"][:128]
+    if isinstance(result.get("report_error"), str):
+        evidence["report_error"] = result["report_error"][:2048]
     cleanup = result.get("cleanup", {})
-    if cleanup.get("cleanup_complete") is not True or cleanup.get("owned_group_stopped") is not True:
+    if isinstance(cleanup, dict):
+        cleanup_reason = cleanup.get("reason")
+        if isinstance(cleanup_reason, str) and cleanup_reason in CLEANUP_REASONS:
+            evidence["cleanup_reason"] = cleanup_reason
+    if (not isinstance(cleanup, dict) or cleanup.get("cleanup_complete") is not True
+            or cleanup.get("owned_group_stopped") is not True):
         return {**evidence, "status": "uncertain", "reason": "worker_closure_unverified"}
     if model["backend"] == "fcc":
         for record in (result, status):
             live = record.get("liveness", {})
-            if live.get("sealed") is not True or live.get("all_closed") is not True:
+            if not isinstance(live, dict) or live.get("sealed") is not True or live.get("all_closed") is not True:
                 return {**evidence, "status": "uncertain", "reason": "proxy_stream_closure_unverified"}
     report = result.get("worker_report")
-    evidence.update(replay_safe=True, runner_status=result.get("status"), runner_exit_code=returncode,
-                    result_sha256=_digest(result), model_selection=status.get("model_selection"),
-                    report=report, evidence_verification=result.get("evidence_verification"))
+    evidence.update(replay_safe=True, report=report, evidence_verification=result.get("evidence_verification"))
     if returncode == 0 and result.get("status") == "completed" and result.get("task_outcome") == "succeeded" and result.get("report_error") is None and isinstance(report, dict):
         return {**evidence, "status": "succeeded", "summary": "Model analysis completed; report and claims require host review."}
     return {**evidence, "status": "retryable_failure", "reason": "closed_read_only_attempt_unsuccessful"}
@@ -730,6 +881,7 @@ def main(argv=None):
     create.add_argument("--key", required=True)
     for name in ("list", "runs"):
         commands.add_parser(name).add_argument("--limit", type=int, default=100)
+    commands.add_parser("inspect", help="read one retained occurrence").add_argument("occurrence_id")
     for name in ("status", "pause", "resume", "run"):
         sub = commands.add_parser(name)
         sub.add_argument("job_id")
@@ -742,6 +894,11 @@ def main(argv=None):
     reconcile.add_argument("--occurrence", required=True)
     reconcile.add_argument("--evidence-file", type=Path, required=True)
     reconcile.add_argument("--acknowledge-workers-and-proxy-stopped", action="store_true", required=True)
+    github_reconcile = commands.add_parser("reconcile-github-readonly", help="record a verified read-only collector stop; leave future work paused")
+    github_reconcile.add_argument("job_id")
+    github_reconcile.add_argument("--occurrence", required=True)
+    github_reconcile.add_argument("--evidence-file", type=Path, required=True)
+    github_reconcile.add_argument("--acknowledge-workers-stopped", action="store_true", required=True)
     args = parser.parse_args(argv)
     if os.environ.get("HARNESS_RUN_DIR") or os.environ.get("CLAUDE_HARNESS_CURRENT_RUN_ID"):
         parser.error("Delegated workers cannot operate host schedules")
@@ -757,11 +914,16 @@ def main(argv=None):
             value = store.create(read_json(args.spec, 128 * 1024), args.key)
         elif args.command in {"list", "runs"}:
             value = getattr(store, "list" if args.command == "list" else "list_runs")(args.limit)
+        elif args.command == "inspect":
+            value = store.inspect(args.occurrence_id)
         elif args.command == "tick":
             value = store.tick(args.job_id, progress=progress)
         elif args.command == "reconcile-model":
             value = store.reconcile_model(args.job_id, args.occurrence, args.evidence_file,
                                           workers_stopped=args.acknowledge_workers_and_proxy_stopped)
+        elif args.command == "reconcile-github-readonly":
+            value = store.reconcile_github_readonly(args.job_id, args.occurrence, args.evidence_file,
+                                                    workers_stopped=args.acknowledge_workers_stopped)
         elif args.command == "run":
             _number(args.wait_timeout, 1, 86400)
             deadline = time.monotonic() + args.wait_timeout

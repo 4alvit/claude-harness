@@ -7,7 +7,7 @@ import base64
 import fcntl
 import hashlib
 import http.client
-import importlib.util
+import importlib.metadata
 import io
 import json
 import os
@@ -29,6 +29,7 @@ TEXT_LIMIT = 1024 * 1024
 IMAGE_LIMIT = 8 * 1024 * 1024
 PIXEL_LIMIT = 16000000
 CALL_TIMEOUT = 30
+PILLOW_VERSION = "13.0.0"
 DEFAULT_KEYS = frozenset({"4", "19", "20", "21", "22", "23", "61", "66", "67", "112", "122", "123"})
 PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 
@@ -49,6 +50,18 @@ def interrupt(signum, _frame):
 def require(condition, message):
     if not condition:
         raise MobileError(message)
+
+
+def require_image_runtime():
+    """Validate the decoder before any target/config access, including direct use."""
+    try:
+        import PIL
+        version = importlib.metadata.version("Pillow")
+        require(version == PILLOW_VERSION and PIL.__version__ == version,
+                "ARTEMIS requires the reviewed Pillow 13.0.0 runtime; rerun setup with --pillow-wheel.")
+    except (ImportError, importlib.metadata.PackageNotFoundError):
+        raise MobileError("ARTEMIS requires the reviewed Pillow 13.0.0 runtime; rerun setup with --pillow-wheel.") from None
+    return version
 
 
 def strict_json(data):
@@ -479,6 +492,7 @@ class Target:
         return self.shell(argv)
 
     def screenshot(self):
+        require_image_runtime()
         from PIL import Image
         with self.connection("exec:screencap -p") as sock:
             data = bytearray()
@@ -504,6 +518,16 @@ def error_result(message, dispatched=False):
                         "retry_safe": False, "requires_fresh_observation": dispatched}, True)
 
 
+def image_runtime_failure(name):
+    """Text tools and discovery do not load a decoder; image calls fail before IO."""
+    if name == "take_screenshot":
+        try:
+            require_image_runtime()
+        except MobileError as exc:
+            return error_result(str(exc))
+    return None
+
+
 def runtime_lease_fd():
     """Keep the launcher's installation lease alive through a bounded child."""
     value = os.environ.get("ARTEMIS_RUNTIME_LOCK_FD")
@@ -521,6 +545,9 @@ def runtime_lease_fd():
 
 
 def execute(config, name, args, expected=None, target_factory=Target):
+    failure = image_runtime_failure(name)
+    if failure is not None:
+        return {"transport_id": None, "result": failure}
     target = target_factory(config)
     try:
         if name != "_probe":
@@ -658,6 +685,9 @@ class Session:
                 arguments_valid(name, args, self.observe)
             else:
                 require(name == "_probe" and args == {}, "Invalid probe request.")
+            failure = image_runtime_failure(name)
+            if failure is not None:
+                return failure
             config = load_config(self.path)
             self.acquire(config)
             command = [sys.executable, "-I", str(Path(__file__).resolve()), "--config", self.path, "_call"]
@@ -752,10 +782,11 @@ def main():
         except Interrupted as exc:
             return 128 + exc.signum
     try:
-        config = load_config(args.config)
         if args.command == "check":
-            require(importlib.util.find_spec("PIL") is not None, "Optional screenshot dependency is missing; install ARTEMIS first.")
-            print(json.dumps({"compatible": True, "device_verified": False, "config_valid": True, "helper_provisioned": "not_checked"}))
+            pillow_version = require_image_runtime()
+            load_config(args.config)
+            print(json.dumps({"compatible": True, "device_verified": False, "config_valid": True,
+                              "pillow_version": pillow_version, "helper_provisioned": "not_checked"}))
             return 0
         if args.command == "_call":
             def deadline(_signum, _frame):
@@ -763,6 +794,12 @@ def main():
             signal.signal(signal.SIGALRM, deadline)
             signal.setitimer(signal.ITIMER_REAL, CALL_TIMEOUT - 1)
             request = strict_json(sys.stdin.read(REQUEST_LIMIT + 1))
+            require(isinstance(request, dict), "Invalid mobile worker request.")
+            failure = image_runtime_failure(request.get("name"))
+            if failure is not None:
+                print(json.dumps({"transport_id": None, "result": failure}))
+                return 0
+            config = load_config(args.config)
             # configure atomically replaces this path. Never use another target's
             # configuration while holding the parent's original device lock.
             require(request.get("config_digest") == config_digest(config),

@@ -2,6 +2,23 @@
 # Install only the pinned optional backend. Never changes agent registrations.
 set -euo pipefail
 rea_root="$(cd "$(dirname "$0")/.." && pwd)"
+node_path="$("${FCC_PYTHON:-python3}" - "$rea_root/reverse" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from reverse_mcp import configured_node
+
+print(configured_node() or "")
+PY
+)"
+if [[ -n "$node_path" ]]; then
+  if [[ ! -x "$node_path" ]]; then
+    echo "Configured REA_NODE_PATH is not executable; run bin/rea-engines configure --node-path <absolute-node-path>" >&2
+    exit 1
+  fi
+  PATH="$(dirname "$node_path"):$PATH"
+  export PATH
+fi
 case "${1:-}" in
   "") npm_command=(npm) ;;
   --direct) npm_command=(env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY

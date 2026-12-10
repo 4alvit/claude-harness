@@ -20,6 +20,24 @@ import tool_capabilities as capabilities
 
 
 class CapabilityTests(unittest.TestCase):
+    def test_public_research_is_explicit_native_read_only_without_desktop_authority(self):
+        runner = runpy.run_path(str(ROOT / 'bin/harness'))
+        setup = runpy.run_path(str(ROOT / 'bin/setup'))
+        import execution_backend
+        profile = 'research-public'
+        self.assertIn(profile, execution_backend.NATIVE_PROFILES)
+        self.assertNotIn(profile, setup['DEFAULT_PROFILES'])
+        selected = runner['permitted_tools'](profile)
+        self.assertEqual(len(selected), 6)
+        self.assertTrue(all(name.startswith('mcp__reach__') for name in selected))
+        self.assertFalse(capabilities.requirements(profile, selected)['desktop_lock'])
+        self.assertFalse(capabilities.requirements(profile, selected)['requires_image'])
+        self.assertIn('read', capabilities.allowed_modes(profile, selected))
+        for forbidden in ('Bash', 'mcp__reach__setup', 'mcp__reach__login', 'mcp__web__web_search'):
+            with self.assertRaises(ValueError):
+                runner['selected_tools'](profile, forbidden)
+        self.assertNotIn('reach', setup['configurations']('fcc')['mcp.full.json'])
+
     def test_mobile_scope_is_optional_and_hierarchy_can_use_a_text_model(self):
         runner = runpy.run_path(str(ROOT / 'bin/harness'))
         setup = runpy.run_path(str(ROOT / 'bin/setup'))
@@ -175,6 +193,28 @@ class PinnedContextTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'cannot add capabilities'):
                     self.store.submit(task='Do not broaden capabilities.', workdir=self.root,
                                       idempotency_key='widen-' + name, recipe=name, only_tools=['Bash'])
+
+    def test_acestream_study_recipe_keeps_the_rea_surface_narrow(self):
+        recipe = task_recipes.get('acestream-protocol-study')
+        self.assertEqual(recipe['profile'], 'acestream-study')
+        self.assertEqual(recipe['mode'], 'act')
+        self.assertEqual(set(recipe['only_tools']), {
+            'mcp__rea_extended__rea_catalog', 'mcp__rea_extended__rea_execute',
+            'mcp__rea_extended__rea_result', 'mcp__rea_extended__rea_prompt'})
+        self.assertEqual(recipe['skills'], ['acestream-protocol-study'])
+        submitted = self.store.submit(task='Study only the authorized local fixture and supplied offline capture.',
+                                      workdir=self.root, idempotency_key='acestream-protocol-study',
+                                      recipe='acestream-protocol-study')
+        request = json.loads(self.store._job(submitted['job_id'])['request'])
+        self.assertEqual(request['profile'], 'acestream-study')
+        self.assertEqual(request['mode'], 'act')
+        self.assertEqual(request['only_tools'], sorted(recipe['only_tools']))
+        self.assertIn(recipe['acceptance'], self.store._task_text(request))
+        self.assertIn('cannot execute or attach to targets', recipe['acceptance'])
+        with self.assertRaisesRegex(ValueError, 'cannot add capabilities'):
+            self.store.submit(task='Widen the protocol study.', workdir=self.root,
+                              idempotency_key='acestream-widen', recipe='acestream-protocol-study',
+                              only_tools=['Bash'])
 
     def test_recipe_retry_returns_pinned_version_after_catalog_change(self):
         first = self.submit(recipe='repository-diagnosis')

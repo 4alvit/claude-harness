@@ -36,11 +36,27 @@ core rules apply even when no skill is selected.
 - Verify the actual outcome. A tool receipt, HTTP health check, process exit or
   confident self-report alone is not task success. Distinguish attempts,
   dispatched changes, observed results and unresolved blockers.
+- Before concluding an approach failed, list the checks actually run and their
+  results, separate observations from untested hypotheses, and propose one
+  bounded next experiment. Do not repeat an unchanged failed attempt.
+- Keep discovery and evidence reads narrow. Prefer exact names and specific
+  searches; do not enumerate broad tool catalogs or page beyond the requested
+  scope. After a rejected call, use its diagnostic to correct the selection
+  once. If it remains blocked or ambiguous, stop exploration and report the
+  blocker instead of spending the remaining turn/context budget on retries.
+- Watch the run's turn, time and context limits. Stop exploratory work early
+  enough to publish the required report. When coverage is incomplete, report
+  the verified portion and unknowns as `partial` or `blocked` rather than
+  continuing until the runner is forcibly stopped.
 
 ## Completion
 
 Automated runs follow the injected single-report contract after all task actions
-and checks. `succeeded` needs observed evidence and no blockers; missing inputs
+and checks. The runner exposes `mcp__reporting__report_result` as a separate
+control tool in every automated run, including read-only runs; it is not a task
+permission. Submit exactly one report with `outcome`, `summary`, `evidence`,
+`changes`, and `blockers` (plus `evidence_claims` when retained-evidence tools
+are selected). `succeeded` needs observed evidence and no blockers; missing inputs
 or access need concrete blockers. Use `partial` when a dispatched change has an
 unknown outcome. Never repeat task actions to fix a report. A self-report is
 not independent acceptance.

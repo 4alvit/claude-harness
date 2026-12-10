@@ -1,14 +1,36 @@
 /** Machine-readable test results, including failures in fixture cleanup hooks. */
 import assert from 'node:assert/strict';
 
+/** Linux WebKit's measured full-suite cost needs a bounded four-minute budget. */
+export function acceptanceTimeoutMs(platform, engine) {
+  return platform === 'linux' && engine === 'webkit' ? 240_000 : 180_000;
+}
+
+function errorText(error) {
+  const parts = [], seen = new Set();
+  for (let depth = 0; error != null && depth < 4; depth++) {
+    if (seen.has(error)) { parts.push('[cyclic cause]'); error = undefined; break; }
+    seen.add(error);
+    try {
+      const text = String(error.stack || error);
+      parts.push(text.length > 1900 ? text.slice(0, 1900) + '… [truncated]' : text);
+      error = error.cause;
+    } catch { parts.push('[unreadable error]'); error = undefined; }
+  }
+  if (error != null) parts.push('[cause chain truncated]');
+  return parts.join('\nCaused by: ').slice(0, 8192);
+}
+
 export default async function* reporter(events) {
   for await (const event of events) {
     if (['test:enqueue', 'test:start', 'test:pass', 'test:fail'].includes(event.type)) {
+      const duration = event.data.details?.duration_ms;
       yield JSON.stringify({ type: event.type, name: event.data.name,
         nesting: event.data.nesting, file: event.data.file, line: event.data.line, column: event.data.column,
         testNumber: event.data.testNumber, testType: event.data.type || event.data.details?.type,
         skip: Boolean(event.data.skip), todo: Boolean(event.data.todo),
-        error: String(event.data.details?.error?.stack || event.data.details?.error || '') }) + '\n';
+        ...(Number.isFinite(duration) && duration >= 0 && duration <= Number.MAX_SAFE_INTEGER ? { duration_ms: duration } : {}),
+        error: errorText(event.data.details?.error) }) + '\n';
     } else if (event.type === 'test:plan') {
       yield JSON.stringify({ type: event.type, nesting: event.data.nesting, count: event.data.count }) + '\n';
     } else if (event.type === 'test:summary') {

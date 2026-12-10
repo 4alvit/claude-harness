@@ -2,6 +2,8 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
+[Optional Browsentic browser profile: explicit installation, seven text tools and live-browser limits.](docs/BROWSENTIC.md)
+
 [DeepSeek ideas and evidence diagnostics](docs/DEEPSEEK_ADOPTION.md) · [Optional dsh-pet companion](docs/DSH_PET.md) · [scrcpy Android mirror](docs/ANDROID_MIRRORING.md) · [Import a local GGUF and roll back](docs/LOCAL_MODELS.md).
 
 ![Workbench task form in perspective, with fictional workspaces and provider state.](docs/screenshots/workbench-hero.png)
@@ -17,9 +19,15 @@ Use **Claude Code alone** on macOS or Linux, or the **FCC backend** with explici
 selected free cloud routes and an optional local model on Apple Silicon macOS.
 Native Claude does not require FCC, OpenCode, agy or a gateway.
 
+Optional [Kronos research profiles](docs/KRONOS.md) read saved scenarios through the existing SSH MCP service. New forecast generation is a separate explicit action; neither profile is enabled by default.
+
 Optional [ARTEMIS Android tools](docs/ARTEMIS.md) add scoped device observation and interaction through `mobile-observe` and `mobile`. They require explicit installation and target configuration; default profiles and worker context stay unchanged.
 
 [Measure evidence output and compare native/FCC results](docs/EVIDENCE_EFFICIENCY.md).
+
+[Compare agent strategies](docs/HARNESS_EXPERIMENTS.md): bounded native/FCC experiments with a fixed goal, retained baseline and explicit host selection.
+
+[Public research](docs/PUBLIC_RESEARCH.md) adds a separate native/FCC profile for public web, GitHub and YouTube sources. [Read-only strategy feedback](docs/STRATEGY_FEEDBACK.md) compares one instruction change on held-out evidence tasks without creating worktrees.
 
 [Temporary model offers](docs/TEMPORARY_MODEL_ROUTES.md): verify price and expiry, test the route and preserve the normal provider.
 
@@ -28,6 +36,12 @@ Optional [ARTEMIS Android tools](docs/ARTEMIS.md) add scoped device observation 
 [Browser efficiency and action guards](docs/BROWSER_EFFICIENCY.md): compact observations, exact DOM identity, readiness and independent verification.
 
 [Provider candidates](docs/PROVIDER_CANDIDATES.md): offline catalog, pinned source updates and qualification before model admission.
+
+Optional [visual assets](docs/VISUAL_ASSETS.md) keep approved styling and check editable SVGs. [Higgsfield jobs](docs/HIGGSFIELD.md) use a separate, explicit credit-budget workflow; cloud generation is disabled by default.
+
+Optional [project onboarding](docs/PROJECT_ONBOARDING.md) explains selected source and proposes one exercise. [Learning-inspired checks](docs/LEARNHARNESS_ADOPTION.md) cover architecture boundaries and retained context-usage freshness.
+
+Use the optional [interface review workflow](docs/APP_INTERFACE_REVIEW.md) to improve working screens with consistent data, clear states and bounded browser checks.
 
 ## Start here
 
@@ -95,14 +109,15 @@ No free access or automatic offline fallback is implied. Workspace jobs need no
 Node, browser or graphical desktop. [Full native guide](docs/NATIVE_CLAUDE.md).
 
 **`fcc`** runs Claude through the harness-owned FCC proxy. The reviewed full
-environment is Apple Silicon macOS, Python **3.14.7**, FCC **6.16.0** and Claude
+environment is Apple Silicon macOS, Python **3.14.10**, FCC **6.19.72** and Claude
 Code **2.1.267**. Optional desktop tools use Peekaboo **4.5.0**. Source fingerprints,
 not just version strings, are checked. Named cloud routes must pass current
 free-price and capability checks. Inspect availability before a real task.
 [FCC installation](docs/INSTALLATION.md) · [model policy](docs/MODELS.md).
 
 Native `research`/`full` profiles are unavailable because their web adapter
-currently depends on FCC. macOS desktop automation is not Linux GUI support.
+currently depends on FCC. The separate optional [`research-public`](docs/PUBLIC_RESEARCH.md)
+profile uses a pinned Agent-Reach adapter without FCC. macOS desktop automation is not Linux GUI support.
 Other optional profiles retain their documented platform and package requirements.
 
 ## Native Claude quick start
@@ -151,6 +166,16 @@ to `127.0.0.1:18082`; it is separate from other FCC installations. Use
 `bin/proxy status` and `bin/proxy stop` to manage the harness-owned process.
 No saved paid fallback is enabled. A plain `fcc-claude` invocation does not
 automatically get the harness tool configuration or routing guarantees.
+For each eligible FCC chat request, Harness may try up to three other exact
+zero-priced `:free` model routes after a confirmed pre-response failure. See
+`automatic_free_catalog` in `bin/models list` and inspect attempts with
+`bin/models health --run-id RUN_ID`. This does not replay the task or tool call.
+For independent audits, `--model auto-free` explicitly round-robins one
+currently eligible exact-free OpenRouter model per run; North remains the
+default, and each route stays pinned except for bounded pre-response failover.
+The free catalog does not prove provider quality or privacy. See
+[`docs/MODELS.md`](docs/MODELS.md#distribute-independent-runs-across-the-eligible-pool)
+before sending project data to unverified routes.
 
 ## Let Claude coordinate Claude workers
 
@@ -239,6 +264,8 @@ CLI/API names, evidence and commands keep their original meaning in every locale
 - [Static REA](docs/REVERSE_ENGINEERING.md), [on-demand extended REA](docs/REA_EXTENDED.md)
   and [semantic queries](docs/SEMANTIC.md): optional investigation tools with
   separately installed engines and deliberately selected skills.
+- [AceStream protocol study](docs/ACESTREAM_PROTOCOL_STUDY.md): opt-in Ghidra static-analysis and offline-capture workflow, restricted operations, evidence handoff and Freebuff's manual-only boundary.
+- [Human-mediated Freebuff handoff](docs/FREEBUFF_HANDOFF.md): copy a bounded prompt, notify the operator, wait for a marked local report, and review it read-only.
 - [Services](docs/SERVICES.md) and [Git hosts](docs/GIT_HOSTS.md): configured account
   access; writes and messages require the task's explicit authorization.
 
@@ -316,7 +343,9 @@ installation step; pushing does not update a running harness.
 - [Native installation](docs/NATIVE_CLAUDE.md) · [FCC installation](docs/INSTALLATION.md) · [troubleshooting](docs/TROUBLESHOOTING.md)
 - [Localized installation and operation](docs/INDEX.md#start-here-diagrams-and-languages) · [translation policy](docs/INTERNATIONALIZATION.md)
 - [Coordinator API](docs/COORDINATOR_API.md) · [code workflows](docs/CODE_WORKFLOWS.md) · [maintenance campaigns](docs/REPOSITORY_MAINTENANCE.md)
+- [Pull-request repair service](docs/PR_REPAIR.md): persistent CI observation, isolated repair workers, revision-bound publication and Kubernetes recovery. Deployment templates start disabled and require runtime qualification.
 - [Examples](docs/TASK_RECIPES.md) · [validation record](docs/VALIDATION.md) · [changelog](CHANGELOG.md)
+- [24 October upstream review](docs/UPSTREAM_REVIEW_2026_10_24.md): daily/weekly discovery and focused input/reporting improvements.
 
 The source repository is [4alvit/claude-harness](https://github.com/4alvit/claude-harness).
 Local evidence paths referenced by validation reports are historical private
@@ -328,3 +357,20 @@ See [RUNNERS.md](RUNNERS.md) for GitHub-hosted / ephemeral self-hosted switching
 
 - [Recurring tasks, model fallback and Telegram delivery](docs/RECURRING_TASKS.md)
 - [Bounded source audits and independent second review](docs/SOURCE_AUDITS.md)
+
+### Documentation-only CI
+
+Pull requests and pushes use the shared complete-diff classifier before starting
+native, fixture or browser matrices. The lightweight job still runs the real
+documentation and language-entry validator. Ordinary documentation may skip
+those matrices only when classification and documentation checks both pass.
+The executable JSON examples in `docs/PROJECT_ONBOARDING.md`, source fixtures,
+hidden paths, file-mode changes and uncertain history keep full validation. Scheduled and manual runs also remain full; browser qualification
+requires actual target coverage receipts. The classifier reuses the existing locally vendored Toolkit workflow at
+`028cbd550296562c1d3ff94aba9d435d984b0849`; its source lock remains authoritative.
+
+## License
+
+Project-authored material is licensed under the [MIT License](LICENSE).
+See [third-party licenses](THIRD_PARTY_LICENSES.md) for separately licensed
+bundled material and notices that must be preserved.

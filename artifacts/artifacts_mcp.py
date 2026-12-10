@@ -6,6 +6,7 @@ import base64
 from contextlib import contextmanager
 from functools import wraps
 import hashlib
+import importlib.metadata
 import importlib.util
 import io
 import json
@@ -32,6 +33,9 @@ from artifacts.chart_workbooks import chart_workbooks
 from lib.nofollow import open_directory_component
 
 MODULES = ("docx", "openpyxl", "pptx", "reportlab", "pypdf", "PIL")
+# Reviewed advisory baselines, not a claim that newer releases have no defects.
+# pypdf 7.1 includes the GHSA-59jv-x5x2-gg4c object-stream offset fix.
+DEPENDENCY_MINIMUMS = {"Pillow": "13.0.0", "pypdf": "7.1.0"}
 # Resolve identically in the server and its worker, which has a sanitized PATH.
 PDFTOPPM = Path(shutil.which("pdftoppm", path="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin") or "/opt/homebrew/bin/pdftoppm")
 FONT_PATHS = (Path("/System/Library/Fonts/Supplemental/Arial Unicode.ttf"), Path("/System/Library/Fonts/Supplemental/Arial.ttf"), Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"))
@@ -78,11 +82,52 @@ def fail(code, message):
     raise ArtifactError(code, message)
 
 
+def release_version(value):
+    """Accept stable numeric releases/postreleases; reject other metadata."""
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    match = re.fullmatch(r"([0-9]{1,6})\.([0-9]{1,6})(?:\.([0-9]{1,6}))?(?:\.post[0-9]{1,6})?", value)
+    return tuple(int(part or 0) for part in match.groups()) if match else None
+
+
+def dependency_versions():
+    result = {}
+    for package, minimum in DEPENDENCY_MINIMUMS.items():
+        try:
+            raw = importlib.metadata.version(package)
+        except importlib.metadata.PackageNotFoundError:
+            raw, status = None, "missing"
+        except Exception:
+            raw, status = None, "unverified"
+        else:
+            status = "unverified"
+        parsed = release_version(raw)
+        if parsed is not None:
+            status = "accepted" if parsed >= release_version(minimum) else "outdated"
+        result[package] = {"minimum": minimum, "version": raw if parsed is not None else None,
+                           "status": status, "meets_minimum": status == "accepted"}
+    return result
+
+
+def require_document_runtime(name):
+    if name == "artifact_diagram":
+        return
+    blocked = [package + ">=" + entry["minimum"] for package, entry in dependency_versions().items()
+               if not entry["meets_minimum"]]
+    if blocked:
+        fail("ARTIFACT_RUNTIME_INCOMPATIBLE", "Selected artifact Python does not meet the reviewed dependency minima: "
+             + ", ".join(blocked) + ". Select a separately prepared compatible interpreter; no installation was attempted.")
+
+
 def check():
     modules = {name: importlib.util.find_spec(name) is not None for name in MODULES}
+    dependencies = dependency_versions()
     font = next((path for path in FONT_PATHS if path.is_file()), None)
-    return {"compatible": all(modules.values()) and PDFTOPPM.is_file() and os.access(PDFTOPPM, os.X_OK) and font is not None,
+    return {"compatible": all(modules.values()) and all(item["meets_minimum"] for item in dependencies.values())
+                           and PDFTOPPM.is_file() and os.access(PDFTOPPM, os.X_OK) and font is not None,
             "tool_names": list(CATALOG), "python": sys.executable, "modules": modules,
+            "dependency_versions": dependencies, "dependency_policy": "reviewed_minima_not_security_attestation",
+            "stdlib_diagram_available": True,
             "pdftoppm": str(PDFTOPPM), "pdftoppm_available": PDFTOPPM.is_file() and os.access(PDFTOPPM, os.X_OK),
             "pdf_font": str(font) if font else None,
             "network_used": False, "file_roots_required_for_calls": True,
@@ -844,6 +889,7 @@ def validate_arguments(name, args):
 
 def execute(name, args):
     validate_arguments(name, args)
+    require_document_runtime(name)
     roots()
     image = None
     if name == "artifact_create":
@@ -926,6 +972,7 @@ def tool_result(name, args):
     stage = ".artifact-stage-" + secrets.token_hex(12)
     try:
         validate_arguments(name, args)
+        require_document_runtime(name)
         workdir, directory = roots()
         directory_fd = open_directory(directory)
         environment = {"PATH": "/opt/homebrew/bin:/usr/bin:/bin", "LANG": "en_US.UTF-8", "CLAUDE_HARNESS_WORKDIR": str(workdir), "CLAUDE_HARNESS_ARTIFACT_DIR": str(directory), "CLAUDE_HARNESS_ARTIFACT_STAGE": stage}

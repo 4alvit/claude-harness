@@ -7,13 +7,21 @@ image tasks must select an image-capable route explicitly or an image tool.
 from __future__ import annotations
 
 import copy
+import kronos_profile
 
 NATIVE = frozenset({"Read", "Edit", "Write", "Glob", "Grep", "Bash"})
 READ_NATIVE = frozenset({"Read", "Glob", "Grep"})
+GRAPHIFY_READ_TOOLS = ("list_workspaces", "list_repositories", "graph_stats", "graphify_find", "graphify_node",
+                       "graphify_callers", "graphify_callees", "graphify_references", "graphify_trace",
+                       "graphify_file_neighbors", "graphify_impact", "graphify_tests_for", "review_status")
 READ_NAMES = {
+    "kronos": set(kronos_profile.READ_TOOLS),
+    "graphify": set(GRAPHIFY_READ_TOOLS),
     "chrome": {"browser_status", "browser_tabs", "browser_snapshot"},
+    "browsentic": {"browsentic_status", "page_getPageInfo", "page_extractText"},
     "artifacts": {"artifact_inspect", "artifact_sheet_read"},
     "web": {"web_fetch", "web_search"},
+    "reach": {"web_search", "web_fetch", "github_search", "github_read", "youtube_search", "youtube_subtitle"},
     "semantic": {"semantic_outline", "semantic_definition", "semantic_references"},
     "rea": {"rea_analyze", "rea_read_result", "rea_trace", "rea_compare"},
     "rea_extended": {"rea_catalog", "rea_result", "rea_prompt"},
@@ -23,7 +31,7 @@ READ_NAMES = {
 }
 IMAGE_NAMES = {"peekaboo": {"see", "image"}, "artifacts": {"artifact_render_pdf"},
                "headless": {"headless_screenshot"}, "artemis": {"take_screenshot"}}
-SERVERS = frozenset({"peekaboo", "chrome", "artifacts", "web", "services", "semantic", "headless", "evidence", "rea", "rea_extended", "reporting", "artemis"})
+SERVERS = frozenset({"kronos", "graphify", "peekaboo", "chrome", "browsentic", "artifacts", "web", "reach", "services", "semantic", "headless", "evidence", "rea", "rea_extended", "reporting", "artemis"})
 
 
 def describe(name: str, profile: str) -> dict:
@@ -61,12 +69,12 @@ def requirements(profile: str, selected) -> dict:
     servers = sorted({item["server"] for item in details if item["server"]})
     # Full-profile Bash and broad REA execution can touch the GUI. Discovery
     # and retained-result reads do not acquire desktop authority or its lock.
-    desktop = (bool({"peekaboo", "chrome"}.intersection(servers))
+    desktop = (bool({"peekaboo", "chrome", "browsentic"}.intersection(servers))
                or (profile == "full" and "Bash" in selected)
                or "mcp__rea_extended__rea_execute" in selected)
     return {"requires_image": any(item["requires_image"] for item in details),
             "mcp_servers": servers, "desktop_lock": desktop,
-            "native_cli_mode": "standard" if {"Write", "Glob", "Grep"}.intersection(selected) else "bare"}
+            "native_cli_mode": "standard" if "graphify" in servers or {"Write", "Glob", "Grep"}.intersection(selected) else "bare"}
 
 
 def allowed_modes(profile: str, selected) -> list[str]:

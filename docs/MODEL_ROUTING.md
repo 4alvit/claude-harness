@@ -6,15 +6,21 @@ An HTTP response can start successfully and then fail halfway through a stream.
 A complete model response can contain incorrect work. None of these layers can
 substitute for the next one.
 
-The normal FCC route and the optional local model retain their existing behavior.
-The gateway is an explicitly selected experimental route. Native Claude continues
-to use its own authentication and models; it does not inherit this gateway's URL
-or credentials. See [the model policy](MODELS.md),
-[native Claude](NATIVE_CLAUDE.md), and [local models](LOCAL_MODELS.md).
+The FCC route uses catalog-qualified, bounded exact-free request failover for
+eligible OpenRouter chat calls; it never replays a Harness task or uses a paid
+route. See [the model policy](MODELS.md) for eligibility, limits and diagnostics.
+The optional local model remains a separate pinned route. The gateway is an
+explicitly selected experimental route. Native Claude continues to use its own
+authentication and models; it does not inherit this gateway's URL or credentials.
+See [native Claude](NATIVE_CLAUDE.md) and [local models](LOCAL_MODELS.md).
 
 [Temporary model offers](TEMPORARY_MODEL_ROUTES.md) describes qualification,
 price and expiry checks, baseline preservation and the differences between
 Ollama cloud, local inference and direct native Claude.
+
+The [ZenMux promotion](ZENMUX_PROMOTION.md) is a separately bounded FCC route
+with connection and selected-status failover to exact-free OpenRouter models.
+It does not copy provider keys into lease state or switch native Claude tasks.
 
 [Run liveness and bounded retry](RUN_LIVENESS.md) adds optional output watchdogs
 and a separate controller for one fresh read-only attempt. Local stream closure,
@@ -40,10 +46,10 @@ is `.state/models/health.jsonl` under the harness installation. The command only
 reads local records. It does not contact providers, renew a catalog, launch a
 model, retry a request, or select a replacement route.
 
-`--model` accepts a reviewed alias or its exact reference. Gateway routes remain
-separate: `north` filters the ordinary FCC route, while `gateway:north` filters
-the explicitly selected gateway. `--limit` is between 1 and 100 and defaults to
-20 retained observations.
+`--model` accepts a reviewed alias, its exact reference, or an exact `:free`
+catalog ID. Gateway routes remain separate: `north` filters the ordinary FCC
+route, while `gateway:north` filters the explicitly selected gateway.
+`--limit` is between 1 and 100 and defaults to 20 retained observations.
 
 The summary reports:
 

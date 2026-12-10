@@ -59,7 +59,60 @@ between reporting attempts. Omit `next_action` when no next step is needed;
 empty strings and null remain invalid. A reporting error never justifies
 repeating an application mutation.
 
+### Bounded correction hints
+
+For recognized report-argument errors, the unsuccessful tool response also
+contains a compact `correction` object. For example, claiming success without
+observed evidence returns:
+
+```json
+{
+  "field": "/evidence",
+  "rule": "observed_evidence_required",
+  "scope": "report_arguments_only",
+  "repeat_task_actions": false,
+  "preserve_observed_facts": true
+}
+```
+
+`field` is a fixed schema path; the empty string means the whole report.
+`rule` names the failed condition, such as `required_fields`, `bounded_text_list`
+or `source_citation_schema`. These values never echo submitted property names,
+source text or model prose. They are hints for the existing limited correction
+attempts, not a new automatic retry loop or additional permission.
+
+Preserve the observations while correcting their representation. If evidence
+was not obtained, choose an accurate non-success outcome; do not invent
+evidence. If blockers remain, do not remove them to make `succeeded` validate.
+Only arguments change between these attempts; task actions are not replayed.
+
+Missing required evidence claims receive a field hint, but receipt integrity,
+context identity and existing-report errors do not. A missing hint is not
+permission to keep retrying. Successful responses and report schemas are
+unchanged, so the extra metadata consumes context only on an applicable error.
+It improves error localization; it does not establish that a model will repair
+its report, or that a valid report is factually correct. The guidance flags are
+not an enforcement mechanism for revised prose or otherwise permitted tool
+calls; existing host acceptance and tool permissions still govern those checks.
+
 ## Runner behavior and review
+
+Every non-interactive run exposes `mcp__reporting__report_result` as a separate
+completion control tool, including when the selected task tools are read-only.
+It is outside the task-tool permission set and grants no task capability. The
+runner prompt names this exception and supplies the exact report fields; a
+plain final response still does not satisfy the report contract.
+
+When a process exits normally without a valid report, the runner preserves its
+final response in a separate private `unverified-output.json` sidecar, bounded
+to 8 KiB of UTF-8. The sidecar identifies the source run, includes the full
+response hash and byte counts, and marks the text untrusted and not independently
+accepted. The coordinator verifies it against the exact retained terminal
+event before exposing `result.unverified_output` and its path in
+`result.references`. This is context for human review, not a worker report,
+evidence of correctness, or permission to repeat task actions. Existing raw
+run evidence remains unchanged. No sidecar is made for context-admission
+failures, nonzero worker exits, or invalid structured reports.
 
 ### Evidence-selected reports
 
@@ -188,6 +241,8 @@ with `code`, `source`, `retryable_unchanged: false`, and `next_action`:
 - `invalid_worker_report`: stored report validation failed.
 - `missing_worker_report`: normal process completion supplied neither a valid
   stored report nor valid legacy final JSON; task outcome stays `unverified`.
+  A separately retained, bounded `unverified-output.json` may be available for
+  review; its contents are untrusted and never promoted to a worker report.
 
 These codes use terminal/report evidence, never a keyword in successful prose.
 Unknown provider errors remain unclassified. Diagnostic text does not echo raw

@@ -1,0 +1,10 @@
+{
+  "repository": "https://github.com/imshaikot/browsentic",
+  "tag": null,
+  "commit": "9c0892a457e86cf2a5c3d1f4a8eea7eeb0900632",
+  "package": "browsentic",
+  "version": "0.9.2",
+  "integrity": "sha512-H/fh4CHpwe1HiaTu1cxbTkGHp5Wqobs2AXMvpvCZ6m+guCmi6WzhAjSwpRMDXwtSKWDEfo3V4foWYTFtYfss3A==",
+  "metadata_source": "https://registry.npmjs.org/browsentic/0.9.2",
+  "qualification": "Official npm metadata and exact integrity; local Node/package readiness and synthetic protocol checks; live browser/extension qualification is separate."
+}

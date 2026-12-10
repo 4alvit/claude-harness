@@ -1,0 +1,6 @@
+{
+  "name": "claude-harness-browsentic",
+  "private": true,
+  "description": "Optional pinned Browsentic runtime; never installed by normal harness setup",
+  "dependencies": { "browsentic": "0.9.2" }
+}

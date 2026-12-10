@@ -34,10 +34,21 @@ BOOL = {"type": "boolean"}
 FALSE = {"type": "boolean", "const": False}
 OPEN_OBJECT = {"type": "object", "additionalProperties": True}
 TEXT = {"type": "string", "maxLength": 65536}
+UNVERIFIED_OUTPUT = schema({
+    "schema_version": {"const": 1}, "kind": {"const": "unverified_worker_output"},
+    "run_id": string(80), "source": {"const": "claude_result.result"},
+    "source_sha256": string(64, pattern="^[0-9a-f]{64}$"),
+    "source_bytes": integer(0, 2 ** 31 - 1), "retained_bytes": integer(0, 8192),
+    "text": string(8192), "truncated": BOOL, "untrusted": {"const": True},
+    "independently_accepted": FALSE, "artifact_path": string(4096),
+}, ("schema_version", "kind", "run_id", "source", "source_sha256", "source_bytes",
+    "retained_bytes", "text", "truncated", "untrusted", "independently_accepted", "artifact_path"))
 JOB_PROPERTIES = {
     "job_id": string(80), "run_id": string(80), "state": string(40), "profile": string(40),
     "mode": string(enum=["read", "edit", "act"]), "created_at": string(80), "updated_at": string(80),
     "cancel_requested": BOOL, "reason": nullable(TEXT), "independently_accepted": FALSE,
+    "max_output_tokens": nullable(integer(1024, 81920)),
+    "model": nullable(string(200)), "selected_model": nullable(string(200)),
 }
 JOB_SUMMARY = schema(JOB_PROPERTIES, JOB_PROPERTIES)
 SUBMIT_OUTPUT = schema({**JOB_PROPERTIES, "deduplicated": BOOL}, [*JOB_PROPERTIES, "deduplicated"])
@@ -49,6 +60,7 @@ RESULT_OUTPUT = schema({**JOB_PROPERTIES, "result": nullable(schema({
     "process_status": string(40), "task_outcome": string(40), "independently_accepted": FALSE,
     "worker_report": nullable(schema({"outcome": string(40), "summary": TEXT, "evidence": array(TEXT),
                                       "changes": array(TEXT), "blockers": array(TEXT)}, additional=True)),
+    "unverified_output": nullable(UNVERIFIED_OUTPUT),
 }, additional=True)), "provenance": schema({
     "source_workdir": string(4096), "execution_workdir": nullable(string(4096)), "model": nullable(string(160)),
     "only_tools": array(string(120), 32), "request_sha256": string(64), "resolved_request_sha256": string(64),
@@ -100,14 +112,15 @@ OPERATIONS = (
         "topic": string(enum=["summary", "profile", "models", "jobs", "memory", "skills", "recipes", "operations", "runtime"]),
         "profile": string(40), "repo": string(4096), "query": string(256), "name": string(120),
         "limit": integer(1, 10), "offset": integer(0, 10000)}), CAPABILITIES_OUTPUT, None, read_only=True),
-    Operation("coordinator.submit", "Queue a bounded worker using the configured execution backend. Reuse the same idempotency key for retries. Read workspace tasks cannot edit; edit tasks use a clean Git worktree. Results need independent acceptance.", schema({
+    Operation("coordinator.submit", "Queue a bounded worker using the configured execution backend. FCC auto-free defaults to a 32,768-token per-response cap to widen eligible routes; an optional max_output_tokens may set a different cap for an exact free route. Reuse the same idempotency key for retries. Read workspace tasks cannot edit; edit tasks use a clean Git worktree. Results need independent acceptance.", schema({
         "idempotency_key": string(128), "task": string(32768), "workdir": string(4096),
         "profile": string(40), "mode": string(enum=["read", "edit", "act"]),
         "only_tools": {**array(string(120), 32, 1), "uniqueItems": True},
         "model": string(160), "timeout": {"type": "number", "minimum": 1, "maximum": 7200},
         "skills": {**array(string(63), 8), "uniqueItems": True}, "recipe": string(63),
         "evidence_contract": CONTRACT_SCHEMA,
-        "max_turns": integer(1, 100), "acceptance_criteria": string(8192), "base_commit": string(64),
+        "max_turns": integer(1, 100), "max_output_tokens": integer(1024, 81920),
+        "acceptance_criteria": string(8192), "base_commit": string(64),
         "continue_browser_from": string(80), "handoff_from": string(80), "candidate_id": string(80)},
         ("idempotency_key", "task", "workdir", "acceptance_criteria")), SUBMIT_OUTPUT, None, idempotent=True),
     Operation("coordinator.wait", "Wait up to 20 seconds for job events after cursor. Keep the returned cursor; reconnect using the same job ID.", schema({

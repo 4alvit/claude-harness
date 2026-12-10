@@ -1,5 +1,615 @@
 # Validation records
 
+## 2026-11-17 — Local command diagnostics and resolved PR notices
+
+Synthetic regressions verify that `doctor` uses each selected MCP server's
+effective `PATH`, including an empty override, and that an unsuccessful provider
+login returns wrapper status 1 while retaining the original signed provider
+exit code and unverified authentication state. A fresh, explicit CI-only waiting
+action or approval with an empty blocker list clears an older notice for the
+same PR. Missing, malformed, mixed-blocker and unrelated evidence preserves it.
+The CLI regressions also run in the native-only lane.
+
+The focused Python 3.11 run passed 72 tests. Documentation checked 168 Markdown
+files with no issues; architecture and whitespace checks passed. Two complete
+Python 3.14.7 native runs each exercised 2,003 tests with nine optional skips,
+but remained failed: the first had two failures and three errors in four existing
+fixture methods; the second had two readiness failures and one outer-process
+timeout in two different existing methods. All six methods passed separate
+isolated controls with unchanged limits. Those controls do not establish the
+original failure causes or relabel either full run green. No timeout, assertion,
+test selection or production guard was relaxed. These are synthetic source
+checks, not live authentication, Telegram delivery or installed-service acceptance.
+
+## 2026-11-03 — ZenMux denial diagnostics
+
+The route health summary now exposes only the closed-vocabulary ZenMux error
+type/parameter fields already retained by the local health journal, plus a
+32-hex `X-ZenMux-RequestId` when present. The regression uses the documented
+HTTP 403 shape (`code: "403", type: "access_denied"`), preserves that primary
+status when the guarded client response is a local 400, and confirms the
+provider's free-form message is absent. A second regression checks that health
+summaries show only allowlisted fields and reject arbitrary message-shaped or
+request-ID values at the journal and summary boundaries. This improves
+diagnosis; it does not establish the
+provider-side reason for an account denial or test live billing/entitlement.
+The focused FCC Python 3.14.7 runs passed: 27 runtime tests (one skipped), 33
+health-summary tests, 10 bounded-error metadata tests and two fallback
+conversation regressions. All transports were synthetic.
+
+## 2026-10-27 — browser navigation qualification follow-up
+
+PR #64's first private CI run passed both native Python versions, the fixture
+suite (2,796 tests with 20 optional skips), and the Chromium/Firefox Workbench
+and Chromium extension suites.
+WebKit rejected one language-persistence scenario in its after-hook. Its trace
+recorded a same-origin `/api/state` access-control page error about 13 ms after
+reload began; subsequent document and language assertions passed. The retained
+failure is not reclassified as a pass or an unhandled application promise.
+
+The test reporter lost Node's nested after-hook cause. Two regressions failed
+before bounded cause-chain reporting and all 15 reporter tests passed afterward,
+including a real `t.after` failure that remains rejected. The language fixture
+now controls its unrelated polling clock while preserving its actual reload and
+all page-error assertions. Separate scenarios cover the owned state-read abort,
+no departed-page polling or terminal reconnect, restoration, real reload,
+navigation cancellation/supersession and preservation of an in-flight Access
+panel read. Review caught and corrected an overly broad read cancellation and
+an unguarded terminal reconnect before publication.
+
+Seven scoped scenarios passed on each of Chromium, Firefox and WebKit with the
+existing Playwright 1.64.0 runtime on macOS arm64: 21 browser checks total.
+Twenty-one UI unit tests passed. A virtual build of the original application
+failed the new abort regression; source files were not swapped. The final
+minified app grew by 650 bytes, or 226 bytes gzipped. No packages or browsers
+were installed and no production service was changed for these tests.
+
+WebKit can begin a `page.reload()` replacement before delivering a Navigation
+API event or `pagehide`; the tests do not claim to repair that engine boundary.
+The real reload scenario checks that the owned server sees the old response
+close before sending it and that the new document gets fresh state. A separate
+controlled lifecycle scenario proves the application's AbortSignal behavior.
+Browsers without the Navigation API exercise departure/restoration fallback,
+not invented early-navigation support. These targeted local results do not
+stand in for the pending full Linux CI qualification or local installation.
+
+## 2026-10-27 — inventory completion lock and explicit read-only recovery
+
+After PR #62 was installed, a read-only collection retained all 112 repository
+observations and 54 scanning observations, with no collection errors or actions.
+The scheduler nevertheless failed to commit its result with
+`sqlite3.OperationalError: database is locked`; interrupted-attempt recovery
+correctly left that occurrence uncertain and deferred dependent model reviews.
+The published pair is collection evidence, not a successful scheduler receipt.
+
+A real SQLite regression reproduced the cause without GitHub requests: selecting
+an inventory first from a due review backlog left the selection cursor open
+across execution. Its read lock survived connection closure and blocked the
+completion transaction on a second connection. Three tests failed before the
+fix and passed after explicitly closing the cursor, including concurrent
+operator pause preservation. No production timeout or lease was weakened.
+
+The live failure also produced a source-health notice and a redundant generic
+completion notice for each configured recipient. Fourteen offline regressions
+cover exact-source suppression after durable handoff, retry after enqueue or
+cursor failure, preserved CI/action/social findings, legacy results, unrelated
+schedules and rejected forged metadata. Historical delivery records remain
+unchanged. Seventeen recovery tests cover explicit read-only reconciliation,
+every forbidden mutation flag, immutable policy validation, ownership, lease
+and active-work guards, private evidence, idempotence, preserved history and
+finite run limits. Two retained disabled retry-wait jobs in the live store
+revealed an overly broad active-reference guard. Recovery now preserves valid
+dormant references while rejecting enabled, missing, mismatched or foreign
+occurrences. Recovery itself performs no network call or task dispatch.
+
+The combined scheduler, GitHub, review and Telegram regression set passed
+**335 tests in 9.513 seconds** on native Python 3.14 with external network
+connections disabled. A subsequent independent review found that a source
+notice for occurrence A could suppress occurrence B without an intervening
+healthy tick. Two additional regressions reproduced that gap; explicit durable
+occurrence bindings fixed it while preserving legacy notice bytes and delivery
+history. The earlier review record was retained with a correction. After both
+refinements the same combined regression set passed **340 tests in 9.078
+seconds**. Architecture checks, 44 structure/release tests and validation of
+154 Markdown files also passed. These local checks do not claim that the
+follow-up is installed or that a new live collection has completed.
+
+## 2026-10-27 — independent cron audit and source-health regression checks
+
+The manual metadata audit covered 108 active repositories across the four
+configured owners, 84 open pull requests and 43 open issues. It was supplemented
+by selected source and failed-job log reviews, not a complete source audit.
+Two empty personal repositories had no default-branch commit. Scanning was
+available for 54 of the 60 Venus/HA repositories. Tool-specific source triage
+distinguished policy/test findings from confirmed defects and existing fixes.
+
+The broad inventory schedule was disabled and uncertain while its dependent
+reviews reread the October 25 snapshot. The sole retained historical write was
+independently confirmed merged at its recorded PR head. Its uncertain scheduler
+handoff was preserved, rather than reclassified as a successful occurrence.
+
+Combined targeted checks passed 90 tests after source-health, notification
+ownership and selected-FCC preparation changes. Cases include a running source
+becoming uncertain before selection, corrupt snapshot/report containers, manual
+pause preservation, durable notice handoff, quiet recovery, action-only delivery
+and independent GitHub/native progress when FCC preparation fails. Fixtures use
+synthetic transports and do not send Telegram messages.
+
+An initial native pass covered 1,263 tests with nine optional skips. After the
+additional guards, the first 1,290-test native run had three errors during the
+unchanged Higgsfield fixture's initial `version` probe, before the tested
+expiry/credit assertions. The two-second fixture startup budget expired under
+host load. Only that normal fixture budget changed to ten seconds; explicit
+0.2-second deadline tests, clock-based expiry cases and every assertion remain
+unchanged. All 26 Higgsfield fixtures then passed with Python 3.14 and the offline
+guard in 12.587 seconds. Production timeouts did not change. The failing log is
+retained; the focused pass alone is not a claim that the full native run passed.
+
+The full local suite subsequently passed **2,751 tests with nine optional skips**
+in 681.679 seconds using the reviewed FCC runtime and Claude CLI 2.1.267.
+All 72 recorded runtime source hashes stayed unchanged during that run. The
+separate native recheck then passed **1,290 tests with nine optional skips** in
+180.485 seconds on Python 3.14.7 without FCC installed in that interpreter.
+
+The first separate real read-only Harness collection retained 106 of 108
+repository observations and all 54 requested scanning observations, with two
+repository request errors. Fresh requests and the exact collector path later
+succeeded for both repositories; the original generic errors do not establish
+a specific network cause. Their partial snapshot/report pair remains retained.
+One subsequent full collection succeeded: all 108 repositories and 54 scanning
+targets were observed, with zero collection errors. The observation timestamp
+was retained rather than replaced by the collection's completion time. Its 258
+workflow change events were compared with the prior snapshot; none had an
+unchanged workflow signal, confirming that new descriptive fields alone did
+not cause these events.
+
+Three live `north` reviews used that fixed partial pair: all three selected
+repositories were freshly observed and neither request error affected them.
+Inputs were 5,466, 7,533 and 7,245 bytes; the v3 prompt was 1,634 bytes. Each
+completed on its first attempt, in 21.323, 25.499 and 32.158 seconds respectively,
+with verified full input reads and local worker/stream closure. No retry or
+fallback was used and all three host notification decisions remained false.
+Local closure does not establish upstream provider identity or remote execution
+completion. The collector for this pair started before scanner-context fields
+were added, so missing tool/ref/commit values remain missing in this evidence.
+
+Semantic review did **not** grant autonomous acceptance: the quiet repository
+still received generic monitoring advice and a synthesized actions-page URL;
+the second report over-advised intervention on an open PR/pending CI; the third
+called a medium-severity finding critical. The numerical observations and input
+reads do not excuse those narrative defects. Host-owned delivery policy kept
+these drafts local. Future comparisons must preserve these reports and check
+severity labels, exact supplied URLs and the need for intervention separately.
+
+A second two-repository comparison used the completed collection with actual
+scanner/revision context and the same prompt. Both first attempts completed
+(39.507 and 44.432 seconds), read all 17,150 input bytes and remained quiet.
+The medium-to-critical inflation did not recur, but severity was omitted and
+generic monitoring plus an invented overview URL remained. Other fleet metadata
+also changed between snapshots; this is not a controlled causal comparison.
+The final prompt therefore explicitly preserves reported severity, disallows
+invented/generalized URLs and omits generic monitoring when no intervention is
+supported. This wording-only change followed the full/native test runs above;
+its separate regression and live comparison results are recorded independently.
+
+After updating the existing wording assertion, all **136 targeted regressions**
+passed in 2.386 seconds. The final prompt is 1,772 UTF-8 bytes. Two fixed-input
+live comparisons with that prompt completed on their first attempts in 33.937
+and 18.888 seconds. Both still failed semantic acceptance: the quiet repository
+received unsupported Scorecard/engagement advice, and the other report called
+retained medium-severity findings high severity and omitted concrete URLs.
+All seven live pilot runs verified input reads and local closure, and all seven
+remained silent for automatic delivery. None received autonomous semantic
+acceptance. No additional sampling was used to hide these failures. This audit
+supports the host-owned delivery boundary; it does not establish that prompt
+wording can make this model an autonomous reviewer or repair approver.
+
+A final static inspection found no contract requiring invented next actions:
+`next_action` is optional and the captured instructions allow its omission.
+It did find blanket wording that treated every false observation flag as
+unknown. The appended task guidance and evidence warning now distinguish
+`code_scanning_requested=false` (outside scope) from false/null freshness flags
+(freshness unconfirmed). All **174 related regressions** passed in 4.855 seconds.
+No new live sampling followed this wording correction, and the seven retained
+semantic failures remain failures.
+
+Documentation validation checked 154 Markdown files without issues; selected
+architecture boundaries passed. The updated recurring-maintenance SVG was
+rendered and visually checked. Operator documentation and diagrams do not enter
+the default worker context or add JavaScript to the interface bundle.
+
+## 2026-10-26 — recurring review closure and notification recovery
+
+The four reported review incidents were checked against retained schedule,
+runner and liveness records. Two ended with `process_inspection_unavailable`,
+one with `liveness_seal_failed`, and one with `proxy_stream_closure_unverified`.
+The older generic inspection/seal errors do not identify their precise cause.
+The final case included terminal HTTP 529 requests with no upstream dispatch;
+the previous transport accounting left their local closure unknown.
+
+Sixteen request-owned transport tests passed on macOS arm64 with Python
+3.14.7 and FCC 6.16.0. The real FCC conversion/admission stack received only
+synthetic HTTP responses: an upstream overload established a recovery cooldown,
+and the next request returned 529 without another upstream dispatch. Its local
+closure was verified only when the host attested complete observation of that
+OpenRouter route. The same test without that guarantee remained unknown.
+Failed resource cleanup, cancellation-resistant dispatch and existing streaming,
+redirect and proxy behavior retained their conservative checks.
+
+New scheduler/notification fixtures exercise closed-only model rotation, retained
+final reasons and exact occurrence inspection, as well as 106 matching repository
+failures producing one alert. Reservation/enqueue interruptions replay identical
+notice bytes; distinct reasons and cooldown expiry remain separately eligible.
+These tests do not send Telegram messages or call a live model. Historical
+uncertainty remains retained, and a successful report is not independent acceptance.
+
+At `b947528c9bd4c659f6b54e52cec6c8099a6b84ba`, the complete local fixture suite
+passed **2,688 tests with nine optional skips** in 654.786 seconds. It used the
+reviewed FCC environment with Pillow 13.0.0 / pypdf 6.21.2 and exercised the
+installed Claude CLI 2.1.267 against synthetic loopback providers. A separate
+Python 3.14.7 environment with no FCC package passed the native lane:
+**1,227 tests with nine optional skips** in 231.209 seconds. Neither run sent
+live Telegram messages or made paid model requests.
+
+A subsequent fixture-only adjustment keeps intermediate recovery probes fast
+but holds the terminal cooldown for 30 seconds, removing a one-second scheduling
+race in the test. The second request deliberately waits longer than the former
+window. All **16 transport tests passed again** in 27.193 seconds. Production
+source was unchanged from the full/native runs above. Remaining optional skips
+cover LibreOffice, installed REA and Serena integrations; they are not claims
+of live acceptance for those integrations.
+
+## 2026-10-25 — dependency source and installed-runtime audit
+
+A read-only advisory review distinguished repository pins from the selected
+interpreter. The source requires Pillow 13.0.0 and pypdf 6.21.2, while the
+existing shared FCC environment had Pillow 12.3.0 / pypdf 6.19.0 and the default
+bundled artifact environment had Pillow 12.3.0 / pypdf 6.10.0. Those versions
+match fetched advisory ranges. Version matches do not establish that every
+vulnerability is reachable on this platform. Passing earlier ordinary PDF/PNG
+fixtures did not establish that those environments were patched.
+
+The artifact adapter now reports a single reviewed minimum-version policy and
+checks it before document/image work in both the server and worker. Protocol
+initialization, discovery and the stdlib SVG path remain available. The doctor
+uses the selected profile's command and environment for both the diagnostic
+and MCP handshake. Seventy focused tests passed with the prepared application
+runtime, including real synthetic documents, blocked old metadata, explicit
+interpreter selection, native behavior and inherited client environments.
+Preparation and source checks do not mean running services have been migrated.
+
+REA's explicit Zod 4.6.6 override was verified against official npm metadata and
+SHA-512 integrity. REA 6.7.0, Ajv 8.20.0 and fast-uri 3.1.9 remain unchanged.
+A clean offline Zod-only install and a complete-lock dry-run passed; this is not
+a claim of a fresh full REA installation. The actual MCP SDK validator compiled
+all 414 input/output schemas and accepted all 217 supplied ordinary examples
+before and after the change. Independent comparison of the 207-tool catalog
+found only nullable primitive union serialization, generated output-schema
+identifiers, and 24 timestamp patterns changing to require explicit seconds.
+The eight affected input fields belong to `compare_web_captures`; ordinary
+upstream producers include seconds. The reviewed catalog hash was updated
+only after this comparison. All names, descriptions and six prompt templates
+were retained. Three real protocol tests passed with the new contract; these
+read metadata/prompts and do not establish target-analysis or engine acceptance.
+
+
+## 2026-10-25 — optional ARTEMIS decoder overlay qualification
+
+The pinned upstream ARTEMIS lock contains Pillow 12.3.0. The managed installer
+now requires a separately supplied, reviewed Pillow 13.0.0 CPython 3.12 wheel.
+Its filename, size, SHA-256 and host compatibility are checked before state
+creation or an existing installation is changed. The upstream lock hash is
+checked around the unchanged frozen sync and the offline, no-dependency wheel
+overlay. The receipt records both identities; managed launch checks actual
+installed versions. Full readiness and direct screenshot operations reject old
+Pillow before target configuration or screenshot transport access; direct
+metadata discovery and text-only helper operations remain independent of it.
+
+The lifecycle, MCP, protocol, targeting and helper-runner modules passed
+**108 tests with zero skips** on the prepared application runtime. A separate
+CPython 3.12.14 arm64 environment installed the official wheel offline with
+hash verification; **eight real PNG/runtime tests passed**, and the native
+extension was confirmed as Mach-O arm64. Independent review found and fixed
+wrong-host wheel acceptance before mutation; **seven additional targeted
+checks passed with site-packages disabled**. Unknown OS/libc versions are
+conservatively rejected. These results do not claim an actual managed ARTEMIS
+installation, Linux wheel execution, helper deployment or device acceptance.
+The separate running pilot and all devices were left untouched.
+
+The first combined archive at `9c68b95223fa4630cbb8fa778e11b725a7c9e60f`
+passed 2,644 full-environment tests with 20 skips, but its clean native lane
+reported 18 failures among 1,171 tests (nine skips). The new unconditional
+Pillow startup check had also blocked stdlib catalog discovery and text-only
+helper operations. That archive was not accepted for publication. The corrected
+boundary preserves lazy metadata and text-only calls, while screenshot requests
+check the decoder before configuration/dispatch and again at image access.
+Missing or old Pillow returns `not_dispatched` rather than an uncertain action.
+The affected five-module suite then passed 112 tests in both environments:
+zero skips with the prepared runtime and the same two optional PNG skips in the
+clean native runtime. Explicit `-I -S` regressions exercise discovery, image
+refusal and real loopback text transport without site-packages.
+
+## 2026-10-25 — desktop policy fixture lifecycle correction
+
+The full suite at `7a23aeefa949e9e16a80034ce971bcf2f9b8b09e` ran 2,555 tests
+with 20 skips and one failure: the synthetic desktop policy exchange reported
+`MCP transport closed: TimeoutError`. The tracked source did not change during
+that run. Forty ordinary isolated repetitions passed. A controlled 3.25-second
+fake-native startup reproduced the same failure because the fixture immediately
+closed client stdin, starting the production transport's three-second EOF grace.
+Keeping stdin open until replies arrived passed the same delayed case. The
+original full-run scheduling delay was not captured, so that exact cause is not
+claimed as proven.
+
+The fixture now receives its expected replies before closing stdin, retaining
+its existing eight-second absolute deadline and bounded failure cleanup. The
+production transport and its timeout are unchanged. A delayed-start regression
+was added. The desktop policy, clipboard-output and action-receipt modules
+passed **30 tests, zero skips**, independently repeated in **5.617 seconds**
+using the qualified dependency environment and treating `ResourceWarning` as
+an error. Separate EOF-expiry, queued-reply and chatter-bound tests remain
+unchanged. All peers were synthetic; no desktop or hardware was operated.
+
+
+## 2026-10-25 — optional Browsentic source integration
+
+Integrated `c65d0202a60d7d7f2cd01250ac10479c0327fffd` on top of `64a3d4b`.
+All existing CLI profile definitions and the common `CLAUDE.md` were preserved;
+the seven-tool Browsentic profile remains explicitly selected and excluded
+from default setup and `full`. The native test list retains all 66 modules
+from `7a23aeefa949e9e16a80034ce971bcf2f9b8b09e` and adds exactly three
+Browsentic modules, with no duplicates. Both sides of the documentation
+conflicts and the existing five-language README content were retained.
+
+The adapter, profile, installer, shared MCP client, native-installation,
+runtime-identity, worker-configuration, capability, instruction and model-policy
+modules passed **135 tests, zero skips, in 19.560 seconds**, using the existing
+Python network guard and treating `ResourceWarning` as an error. Documentation
+validation checked **153 Markdown files with zero issues**. The SVG parsed;
+this integration did not repeat its earlier rendered visual inspection.
+
+This was a source-only integration: no Browsentic package was installed here,
+no browser was paired or controlled, and no model or external provider was
+called. These synthetic tests do not qualify live Firefox behavior or browser
+extension compatibility. The adapter has no per-task tab ownership or enforced
+origin firewall; the operator guide preserves those limits. Remote CI, the
+full combined suite and host installation acceptance are separate checks.
+
+## 2026-10-25 — source-audit and report-feedback integration
+
+Integrated the focused changes from `464ff0e50f4dc951dbe0691b52c42f9cd87ff7a2`
+on top of the residual integration at `fd47bd4`, preserving both branches'
+documentation and the current shared `nofollow.open_directory_component`
+implementation. AST comparison with `7a23aeefa949e9e16a80034ce971bcf2f9b8b09e`
+confirmed that the report directory-opening function and public report schema
+remained unchanged. All ten added regression methods were retained: six for
+source-input budgets and four for report-correction behavior.
+
+With the existing Python network guard and `ResourceWarning` treated as an
+error, `test_source_audit`, `test_run_reports`, `test_reporting_mcp` and
+`test_nofollow` passed **61 tests, zero skips, in 5.308 seconds** on the local
+macOS FCC Python environment. The documentation check covered **152 Markdown
+files with zero issues**. This is focused local validation, not a full-suite
+rerun, Linux or remote CI qualification, a live-model benchmark, or host
+installation acceptance. No JavaScript or dependency was added by this merge.
+
+## Python dependency compatibility qualification (2026-10-25)
+
+The dependency successor was qualified in a new worktree-local `.venv` using
+CPython 3.14.7 on macOS arm64. The installation used the reviewed FCC 6.16.0
+archive and its pinned SHA-256, plus PyPI packages through direct networking.
+The installed versions included Pillow 13.0.0 (the CPython 3.14 macOS arm64 wheel)
+and pypdf 6.21.2. `pip check` reported no broken requirements. The full resolved
+123-package graph, archive origins and download hashes were retained in the
+local installation report; dependencies were not changed in the installed
+harness or shared FCC environment.
+
+Twenty-two focused software tests passed, with no skips. These exercised real
+PDF creation and Unicode text extraction, real Poppler PDF-to-PNG rendering,
+image bytes/dimensions/hashes, office document round trips, and the synthetic
+ARTEMIS screenshot transport. Four new regressions verify rejection of encrypted
+PDFs (including empty passwords), the 300/301-page boundary, preservation of
+RGBA PNG payloads and rejection of a bad PNG image-data checksum.
+
+This is dependency compatibility evidence from macOS arm64. It does not establish
+Linux wheel compatibility, physical-device acceptance, live provider readiness,
+or a full-suite result. The ARTEMIS fixture used a synthetic local transport and
+made no device calls. The new module is discovered by the full fixture suite;
+it is not added to the native-only lane that intentionally omits these packages.
+
+These are the optional test/runtime environment pins. The separately installed
+ARTEMIS helper retains its upstream-verified Pillow 12.3.0 lock; this change
+does not rewrite the helper environment or claim that every installation uses
+Pillow 13.0.0.
+
+The reverse adapter lock changes only `fast-uri` from 3.1.8 to 3.1.9; REA 6.7.0
+and Ajv 8.20.0 remain unchanged. The retained official 3.1.9 tarball matched both
+the lockfile SHA-512 and retained registry metadata. A clean, URI-only offline
+`npm ci --ignore-scripts` succeeded. For integration checks, the previously
+qualified dependency tree was copied into an isolated checkout, all 174 unchanged
+installed package versions were checked, and only fast-uri was replaced from
+that verified install. Fourteen URI/Ajv checks passed, including Ajv's actual
+default resolver. Three real REA protocol tests passed, including all six prompt
+templates, without opening a target.
+
+This was differential offline qualification, **not a fresh full reverse
+`npm ci`**. Direct registry requests failed before HTTP with `ENOTCONN`. A
+separate, read-only GitHub-hosted resolver did not start because of the account
+payment/spending restriction; it produced no test or dependency-cache evidence.
+No private runner was used for that resolver. The temporary resolver workflow
+is absent from this source change. The installed/shared environments remain
+unchanged. A full suite and final CI result must be recorded separately.
+
+## Integrated software delivery — 2026-10-25
+
+The integrated source at `b9933cfa4008718d89c3c3720086455494cc9b88`
+preserves seventeen reviewed branch heads and current main. Independent conflict
+review checked polling, stale-response rejection, snapshot rollback, optional
+mobile setup and both sides of the documentation changes. Native tests passed
+1,052 cases with 9 skips; Chromium 156, Firefox 157 and WebKit 27.2 each passed
+43 built-interface tests using Playwright 1.64.0. The 21 JavaScript/i18n/polling
+checks and 149 Markdown-file checks passed. Full offline and required GitHub CI
+are recorded separately on the final PR; this entry does not claim their outcome.
+
+Physical ARTEMIS qualification was not performed in this delivery scope, as
+requested by the maintainer. Targeted input remains experimental, opt-in and
+not device-qualified. Historical device failures and pending text-entry/clear
+checks below remain unchanged. The optional mobile profile is excluded from
+default/full setup; no device helper is installed automatically. Host
+installation of this integrated source has not been performed at this checkpoint.
+
+## 2026-10-25 — completion of the test-wrapper cancellation audit
+
+Independent follow-up found two windows missing from the initial cancellation
+fixtures: a first signal inside process creation, or while owned-group cleanup
+was already running. Controlled SIGTERM/SIGINT probes demonstrated that the
+child could finish naturally without a group stop. The wrapper now defers
+both stop signals while acquiring the process handle or cleaning up, restores
+both previous handlers, and propagates the first signal after retaining
+failure diagnostics. A later signal cannot replace the first cancellation.
+
+The complete focused headless suite passed **26 tests, zero skips, in 5.792
+seconds**, independently run with the offline guard and `ResourceWarning` as
+an error. Regressions exercise real synthetic processes, both signals in both
+windows, original-handler restoration, first-signal preservation and reaping.
+No production adapter timeout, browser scope or physical-device behavior was
+changed. Earlier 18/22-case results below describe their earlier revisions;
+they did not cover these newly identified windows.
+
+## 2026-10-25 — cancellation of the headless test wrapper
+
+A later independent subprocess probe found a gap in the bounded-capture
+follow-up below: terminating the Python wrapper with SIGTERM could leave its
+separate child process group running. The wrapper now retains cancellation,
+cleans up the owned group before reaping, prints the bounded failure log and
+restores the previous signal handler. SIGTERM during process creation waits
+for the owned process handle. The default signal exit and Ctrl-C interruption
+remain distinguishable from ordinary test failures.
+
+Both new process-group cancellation regressions failed against `d57b05ed` and
+passed after the fix. The complete focused headless Python suite passed
+**22 tests, zero skips**, independently repeated in **5.695 seconds**, with
+`ResourceWarning` treated as an error. Additional tests cover restoration of a
+custom handler and cancellation during process creation. Synthetic children
+were confirmed stopped; no physical devices or external browser sessions were
+used. This changes the test wrapper, not production browser behavior, and does
+not establish a total Node/Chromium memory limit or Linux qualification.
+
+## 2026-10-24 — bounded headless test capture, local follow-up
+
+This separate test-only follow-up starts from `3f07a0620e05d184f6b11e6940ad00b2c8880407`.
+The first revision passed 13 local tests, but a subsequent independent probe
+found a cleanup defect: an exit-7 leader was reaped at EOF before its silent
+descendant received a group signal. That finding supersedes the initial static
+review's no-findings conclusion. The new regression failed on the first
+revision. Exit observation now uses `waitid` with `WNOWAIT`; abnormal leaders
+remain waitable until group cleanup. Loss of child ownership prevents signaling.
+
+On macOS with Python 3.14.7,
+`python3 -W error::ResourceWarning -m unittest discover -s tests -p 'test_headless*.py' -v`
+passed all **18 tests in 5.334 seconds**, including the unchanged pair of Node
+fixture suites through their Python wrapper. Real subprocess cases cover quiet
+and partial-output timeouts, output overflow, exact-limit success, nonzero and
+signal exit, spawn failure, EOF before process exit, inherited output pipes and
+silent descendants using `DEVNULL`. The latter checks actual waitable-leader
+ownership at signal time and that the descendant stops. Additional cases check
+competing reaping, missing process controls and a denied group signal without
+losing the original failure or leaving the direct child unreaped. The retained
+bytes, private permissions, bounded diagnostics and successful-log removal are
+also checked. On this Mac, signaling a group containing only an exited zombie
+can return `PermissionError`; it remains a visible cleanup error, not proof of
+successful group cleanup. A second static review of the updated implementation,
+regressions and documentation found no further issues; that reviewer did not
+independently rerun the tests.
+
+The documentation check passed across 143 Markdown files; `git diff --check`
+passed. This is focused local validation, not a full FCC-suite rerun, live
+Chromium acceptance or Linux CI qualification. The installed runtime and frozen
+runner-qualification revisions are unchanged. The 8 MiB retained-log ceiling
+bounds captured output; it does not measure or limit Node, Chromium or Pod RSS.
+No memory savings or new runner resource limit is established by these tests.
+
+## 2026-10-24 — upstream input budgets and report feedback
+
+The daily/weekly [upstream review](UPSTREAM_REVIEW_2026_10_24.md) produced two
+focused Python changes: an optional exact input-file budget and error-only
+report correction hints. The focused reporting run passed **86 tests**; the
+source-audit run passed **20 tests**. Independent review found no production
+blocker and corrected an older size test to exercise the actual budget branch
+rather than fail at argument validation.
+
+The complete native lane on macOS with Python 3.14.7 and no FCC package in
+that interpreter completed **928 tests in 143.152 seconds**: 919 passed and
+nine optional installed-integration tests were skipped. The documentation
+check covered 144 Markdown files with no issues.
+
+The full fixture suite then completed **2,343 tests in 518.166 seconds** in
+the FCC 6.16.0 environment on the same arm64 Mac with Python 3.14.7:
+2,315 passed and 28 were skipped. These suites overlap and must not be added
+as counts of unique tests. The suite used its existing offline Python network
+guard and synthetic fixtures; it is not a new live-model benchmark or Linux CI
+result. Runtime and test files remained unchanged throughout both full runs.
+The skipped checks require explicitly enabled installed-CLI, office-conversion,
+REA or semantic-server fixtures; those integrations were not requalified here.
+
+A host CLI smoke prepared the changed source-audit implementation and tests:
+28,868 source bytes plus the scope manifest made **30,105 UTF-8 input bytes**.
+The 32,768-byte budget accepted that complete package. Repeating preparation
+into a new destination with a 28,000-byte budget returned exit code 2, reported
+the same measured size and created no destination. Neither command enqueued
+a task or invoked a model. These measurements depend on the selected files,
+revision and absolute repository path recorded in the manifest.
+
+The reporting schema constants and schema-building function were compared by
+Python AST with base `3f07a0620e05d184f6b11e6940ad00b2c8880407`; they are
+unchanged. No JavaScript, default worker instruction or dependency changed.
+The new metadata appears only on applicable error responses. The documentation
+diagram was rendered and inspected; its flow is conceptual,
+not a model-performance benchmark.
+
+Local evidence is retained under
+`output/github-trending-20261024/validation/` in the operator workspace, outside
+the source checkout. This work does not claim improved live-model accuracy,
+remote CI qualification, merge or installation.
+
+## 2026-10-25 — optional Browsentic profile
+
+The isolated integration worktree starts from `9d1fbab4`. It adds seven text
+MCP tools only to the explicitly selected `browsentic` profile. The existing
+Workbench JavaScript and common `CLAUDE.md` are unchanged; the selected profile
+adds a 1,938-byte UTF-8 instruction file. This is a source-size observation,
+not a tokenizer, latency or model-quality benchmark.
+
+The full `bash scripts/test-native.sh` run completed **952 tests in 98.595 s**:
+**943 passed, 9 skipped, no failures or errors**. The skips remain unexecuted
+coverage; this run does not claim live native CLI, browser or provider acceptance.
+The focused adapter, profile, installer and shared MCP client run passed
+**44 tests**. A separate reviewer confirmed the schemas against upstream
+`v0.9.0` and found a Node readiness defect, which was fixed: local readiness
+now requires a bounded successful Node 20+ version probe. Synthetic subprocess
+checks cover rejected tools/arguments, confirmation errors, cancellation,
+timeouts without replay, output budgets and invalid upstream responses.
+
+`bin/setup-browsentic` successfully installed the locked **0.9.0** package in
+this worktree; `bin/browsentic check` reported Node **26.8.2**, local compatibility,
+`browser_verified: false` and `network_used: false`. The direct npm endpoint
+returned `ENOTCONN` from the tool environment. The same package was obtained
+through Yarn's npm mirror, verified against the lock's SHA-512 and placed in
+the npm cache; the actual installer then used that cache. This does not prove
+uncached direct npm connectivity. The lock retains the canonical npm tarball URL.
+
+The packaged upstream `tools` command, which does not start the bridge,
+returned **52 page actions**. All six selected page action names and their
+adapted argument names were present; status is a separate upstream MCP tool.
+No model, real browser operation, pairing, bridge startup or shared service
+change was used as validation. Browser/extension compatibility and independent
+end-to-end task acceptance remain to be checked during an authorized deployment.
+
+Documentation validation checked **144 Markdown files with zero issues**;
+local wiki export produced **14 pages**, without publishing them. The new SVG
+was rendered to PNG and inspected for layout. Source and package attribution
+are retained with the [adapter provenance](../browsentic/source.json).
+
 ## 2026-10-24 — compact triage, delivery reconciliation and smaller backups
 
 CI review found an obsolete assertion requiring exactly 20 Workbench browser
@@ -987,6 +1597,101 @@ These checks establish the prompt integration and the tested adapter paths.
 They do not certify every operation, external analysis engine, live device,
 paid application or model's interpretation of the guidance. See
 [the prompt guide](REA_PROMPTS.md) for installation, examples and limitations.
+
+## 2026-10-20 — combined experiment and temporary-route integration
+
+The staged merge of the bounded-experiment branch (`1a0718d`) with the
+integrated temporary-model/liveness branch (`fa913723`) passed the guarded
+full fixture suite on Apple Silicon macOS: **1,979 tests, 1,972 passed and
+seven optional skips**, exit 0, in **522.284 seconds**. The source manifest
+contained 604 tracked files; every recorded SHA-256 and file mode still matched
+after the run. Independent merge review confirmed that both branches' changes,
+localized README links and all native test modules were preserved.
+
+The seven skips cover three LibreOffice fixtures, three installed-REA fixtures
+and one live Serena fixture. Installed Claude CLI 2.1.267 loopback checks ran,
+including the read/write/report context fixture and both temporary-model output
+ceilings: 4,096 tokens for the conservative preset and 8,192 for the reasoning
+preset. These are synthetic local provider checks, not new cloud-model calls
+or evidence of automatic retry quality.
+
+This validation record was added after the frozen run; runtime and test files
+were not changed afterward. The integration's GitHub checks and merge status
+are separate from this local result. No installed harness or primary runtime
+was changed by the merge preparation. Detailed local logs and the source
+manifest are retained in the operator's `harness-finalization-20261020`
+artifact directory.
+
+## 2026-10-20 — bounded strategy experiments
+
+This follow-up adds the optional host-driven experiment controller described in
+[HARNESS_EXPERIMENTS.md](HARNESS_EXPERIMENTS.md), on top of the consolidated
+source-preview candidate. It compares fixed, reviewed strategy variants with a
+retained baseline; it does not implement automatic recursive self-modification,
+install a winning strategy, or certify model self-reports as independent
+acceptance. No frontend JavaScript, dependency or default MCP catalog changes
+are part of this addition.
+
+The platform is Apple Silicon macOS with Python 3.14.7. After the compatibility
+correction, the plain-Python native entry point completed
+**528 tests: 522 passed and 6 skipped**, in 106.506 seconds.
+The six optional skips are the two installed-Claude catalog checks, two
+installed-REA checks and two Pillow-dependent image fixtures. The new experiment,
+boundary, CLI and synthetic-project modules contribute **36 passing tests** to
+that lane. Before the final correction, a separate coordinator regression run completed **72 tests** in
+63.021 seconds, using the reviewed FCC 6.16.0 environment with aiohttp 3.14.4.
+An earlier focused workflow/check/experiment run passed 78 tests before the last
+ten experiment regressions were added; that smaller count is not the final
+experiment inventory. The earlier 524-test native run also passed with six skips;
+its log remains separate from the final 528-test run.
+
+The final full FCC fixture lane completed **1,849 tests: 1,842 passed and
+7 skipped**, in 444.474 seconds, using the reviewed FCC/artifact interpreter and
+Claude CLI 2.1.267. The skips are three optional LibreOffice conversion
+fixtures, three installed-REA fixtures and one live Serena fixture. The Claude
+CLI checks used the synthetic loopback provider; this result is not a live
+model-quality comparison. Runtime source hashes were retained with the logs.
+
+The new checks exercise real local workflow transitions with synthetic workers,
+fixed source commits, repeated and composed variants, bounded reservations,
+idempotency after source movement, lost acknowledgements, concurrent drivers,
+cancellation, changed contracts and skills, failed trials and explicit abstention.
+Independent review found and reproduced a receipt-deletion race: selection or
+workflow review could enter the check execution path after evidence disappeared.
+Both now require existing receipts under the check lease. Counter-command
+regressions verify that deleting evidence cannot execute the check again.
+The CLI and fixture generator also received a separate independent review.
+
+An additional compatibility audit reproduced three regressions in the first
+implementation: inserting empty optional fields changed the fingerprints of
+existing workflows and campaigns, and could interrupt pending-child recovery.
+The correction omits only the three new fields when they have their historical
+no-op defaults. It neither rewrites old records nor relaxes verification of
+actual changes. The first full-suite run was deliberately interrupted with
+exit 130 before this source correction; its log is retained and is not a
+completed validation result.
+
+The synthetic tariff-window verifier rejects the original overnight-window
+defect and accepts a corrected candidate over all **13,824 input combinations**.
+That is deterministic fixture validation, not a model-quality benchmark.
+The first attempted native cohort retained four prelaunch failures because its
+fresh checkout lacked generated workspace MCP configuration. Its recorded
+decision is `insufficient_evidence`; no worker model was launched. After local
+setup, `doctor` found no direct Claude login in the isolated native environment.
+The ordinary CLI's user-settings-based token and endpoint do not establish
+direct native authentication. No routing credential was copied, no authentication
+guard was bypassed, and no live strategy-quality improvement is claimed.
+
+An additional Python 3.11.16 run on this Mac failed the existing native runtime
+admission check: 24 setup errors and four CLI failures, with four unrelated
+checks passing. Native execution requires Python 3.13+ on macOS, or 3.11+ on
+Linux with the documented process-control primitives. This failed attempt is
+retained and is not evidence of Linux acceptance.
+
+Local logs and the failed pilot's private receipts are retained in the operator
+artifact directory `harness-experiments-20261020`. The installed primary harness
+and its coordinator state were not upgraded. Remote CI and live model-quality
+comparison remain separate acceptance steps; this record does not claim either.
 
 ## 2026-10-20 — bounded liveness observation and one read-only retry
 
@@ -2083,6 +2788,252 @@ No worker instruction, MCP tool schema, JavaScript bundle, external dependency,
 provider route or running installation was changed. Source publication and
 remote CI acceptance are separate from installing this revision; pending runner
 qualification and physical Android checks are outside this iteration.
+
+## 2026-10-25 — local visual identity and optional Higgsfield jobs
+
+Developed from `e750a74` in a separate worktree. Two agents implemented the
+local identity/verification workflow and optional operator media adapter; a
+third reviewed both. Review found and corrected alternate-encoding SVG parsing,
+ambiguous create/status response shapes, descendant cleanup, and stale approval
+retention after a failed requote. A real two-process fake-CLI race confirmed one
+create attempt. No Higgsfield installation, login, upload or generation ran.
+
+The focused new modules pass **44 tests** (21 visual-asset checks and 23 media
+job checks). The complete plain-Python native lane ran **272 tests in 38.996
+seconds: 268 passed, four skipped**, on macOS with Python 3.14.7. Optional CLI
+catalog/live prerequisites represented by skips were not exercised.
+
+The full FCC dependency-environment suite ran **1,570 tests in 354.816 seconds:
+1,546 passed, 24 skipped**, with no failures or errors. Optional live/provider
+and platform-specific checks represented by skips remain unverified. Expected
+negative TLS fixture diagnostics appeared in the log without test failures.
+This suite ran against frozen implementation files; subsequent edits only
+completed documentation and validation records.
+
+The documented local walkthrough was executed in a disposable directory.
+Both SVGs passed source checks. Changing the typography slot then made only
+the release card stale; the symbol remained current and neither file was
+rewritten. The card includes English, Russian, German, Spanish and French.
+A fresh headless Chrome context rendered the static architecture diagram and
+card from local markup with page network requests blocked. The final images
+were visually inspected; this validates these fixtures on this Mac, not font
+availability or rendering on every installation. Quick Look cropped its
+thumbnail and ImageMagick lacked a default font, so neither was used as final
+layout evidence. The existing Chrome binary was used because the separately
+pinned Playwright headless runtime was absent; no browser was downloaded.
+
+The selected skill is **1,724 UTF-8 bytes**. No JavaScript, default worker
+instruction file, mandatory dependency or MCP tool catalog was changed.
+Byte size is not a token count. Documentation/link checks passed with zero
+issues. Cloud response compatibility, billing, media quality and a live
+Higgsfield round trip remain unverified; the operator guide labels those
+limits and requires separate qualification.
+
+## 2026-10-25 — LearnHarness adoption follow-up audit
+
+A three-agent audit of `9bcfd89` found and fixed concrete gaps in the new
+observation, dependency-checking and onboarding contracts. Compaction start and
+the first explicit model identity now make prior response usage historical.
+Local Python package directories, including standard-library name collisions,
+are explicitly rejected by the flat-module checker. JavaScript import scanning
+no longer copies the remaining token list for each export.
+
+The published MCP onboarding example now supplies `acceptance_criteria` and is
+exercised through the public operation registry; the FCC example omits the
+native-only `--auth` flag. All **53 focused tests** passed. An independent
+comparison of **208 mixed-syntax and real-source cases** found identical import
+references and dynamic-import detections before and after the scanning change.
+The native stdlib lane ran **281 tests in 35.129 seconds**: 277 passed and four
+optional cases were skipped, with no failures or errors.
+
+The full frozen-source fixture suite ran **1,579 tests in 353.264 seconds**:
+1,555 passed and 24 optional cases were skipped, with no failures or errors.
+
+Documentation validation checked **120 Markdown files with zero issues**; the
+architecture command checked six selected Python and eight browser files with
+no violations. No live model call, browser bundle change or installed-service
+update was made by this follow-up. These checks do not establish all possible
+runtime imports or the size of a future model request.
+
+## 2026-10-25 — selected LearnHarness adoption
+
+Developed from `e750a74` in an isolated worktree. Two implementation agents and
+an independent reviewer covered selected architecture import boundaries,
+read-only context observations and optional project onboarding. The reviewer
+found a malformed completion-metadata type error; it was fixed before the
+final frozen-source run. No LearnHarness source or prompt bundle was copied.
+
+The full fixture suite ran **1,572 tests in 340.064 seconds**: 1,548 passed and
+24 optional cases were skipped, with no failures or errors. The plain-Python
+native lane ran **274 tests in 34.590 seconds**: 270 passed and four skipped.
+All **46 targeted tests** passed independently. The architecture command checked
+six selected Python files and eight browser files with no violations; it is a
+bounded static dependency guard, not a runtime or side-effect audit.
+
+A separate native workspace configuration in this development checkout passed
+the onboarding command's `--dry-run`. It selected only `Read`, `Glob` and `Grep`,
+240 seconds, twelve turns, and the 1,757-byte skill. Total explicit instruction
+and task payload was 8,330 UTF-8 bytes in that example; this is not the model's
+token count or complete context. No model process was launched. A synthetic
+completed response followed by compaction retained its historical usage while
+leaving current context and window unknown. A read-only retained FCC sample
+with 809 events also correctly remained unmeasured because it lacked explicit
+completion markers. These observations do not establish teaching quality or
+provider billing accuracy.
+
+Documentation validation checked **120 Markdown files with zero issues**.
+No Workbench JavaScript, runtime dependency or default worker instruction was
+added. Generated configuration and dry-run evidence remain private and ignored.
+The installed harness and running MCP services were not changed; source
+publication, CI, installation and live acceptance remain separate steps.
+
+## 2026-10-25 — Workbench snapshot and plan-session audit
+
+A three-agent follow-up to `8dbdeb4` fixed malformed snapshots advancing the
+refresh timestamp or corrupting retained state, and late plan-detail/action
+responses modifying a reopened dialog after authentication changed. Snapshot
+admission checks record shapes; failed rendering restores the prior data,
+workspace selection and timestamp. Data views render before terminal
+reconciliation, preserving established connections when a snapshot is rejected.
+
+The production-build browser suite passed **29 tests in 14.754 seconds**,
+including five new cases. They cover invalid rows and nested fields, partial
+render rollback, terminal continuity, late plan details and late plan actions.
+All **16 localization/static tests** passed. Independent review reran six
+focused browser cases and a separate two-terminal scenario: the selected second
+terminal kept its original socket, received a status event and accepted input
+after rollback; no unexpected API mutation occurred. New race tests wait for
+the relevant response and UI state instead of network-wide idleness.
+
+The full fixture suite ran **1,526 tests in 344.683 seconds**: 1,502 passed and
+24 optional cases were skipped, with no failures or errors.
+
+The retained/stale desktop screenshot was inspected. The complete initial
+JavaScript graph is **344,039 bytes**, or **89,629 bytes gzip**: **1,711 bytes
+(0.50%)** and **626 bytes (0.70%)** above `e750a74`, respectively. See the
+[capture and method](UI_PERFORMANCE.md). Documentation checks covered
+**119 Markdown files with zero issues**.
+
+Browser checks used the existing pinned Playwright 1.62.1 and Chromium shell
+1234, synthetic loopback data and no live jobs/models. This establishes the
+tested snapshot and session behavior, not transactional recovery from failures
+inside the terminal engine itself. The installed Workbench and MCP services
+were unchanged.
+
+## 2026-10-25 — Taste-inspired working-screen review
+
+Developed from `e750a74` in a separate worktree after reviewing Taste Skill
+v2.1.5 at `12af471f627f866411b4bd785b19646d3672784c`. Three agents covered
+upstream research, interface changes, browser regressions and independent
+review. No upstream executable code, large prompt bundle, style library or
+browser driver was imported.
+
+The full frozen-source fixture suite ran **1,526 tests in 323.218 seconds**:
+1,502 passed and 24 optional cases were skipped, with no failures or errors.
+
+All **24 production-build browser tests passed** in 13.171 seconds, including
+four new cases. They check the workspace heading and keyboard-operable action
+before the attention queue at 1440/768/390 px, filtered attention counts,
+honest empty-view copy, and retention of rows and snapshot time during pending,
+failed or malformed refreshes. Recovery, stale-state language switching and
+timestamp clearing after authentication loss are also covered. Independent
+review reran six focused browser cases and all **16 localization/static tests**,
+with no remaining blocking findings. A later change only added an empty-view
+screenshot; that case was rerun successfully.
+
+The tests used the existing pinned Playwright 1.62.1 and its matching Chromium
+headless shell 1234 from the installed checkout's `.vendor/playwright` directory.
+An initial launch using the default browser cache failed before any test body;
+setting the correct existing browser path resolved it without a download,
+dependency change or version substitution. The fixture serves the production
+build on loopback with synthetic data; it does not run models or modify live
+jobs. Desktop/mobile, stale-state and translated screenshots were inspected.
+The accessible workflow SVG was rendered and inspected separately.
+
+The initial JavaScript import graph grew by **905 bytes (0.26%)**, or **300
+bytes with per-file gzip (0.34%)**; see [measurements](UI_PERFORMANCE.md).
+The optional skill loaded successfully at 1,958 UTF-8 bytes; an empty skill
+selection remains empty. Documentation validation checked **119 Markdown
+files with zero issues**. The preceding architecture checker also accepted
+this tree's selected six Python and eight browser files.
+
+These results establish the stated fixtures and observed layouts, not a general
+visual-quality benchmark or complete accessibility certification. Upstream
+`inspect.mjs` was reviewed but not executed. The installed harness and active
+MCP/Workbench services were not changed. Source push, CI, deployment and live
+acceptance remain separate steps.
+
+## 2026-10-25 — directory identity checks and CI failure follow-up
+
+An isolated checkout of `56fc0f86fbe212196c469ef2b4ee2c6170ece1c3` received
+the existing directory-identity fix from `3d49b23`, then applied the same
+helper to headless file transport, run-report directories and Workbench
+artifact scans. Two agents independently reviewed the failed-callsite mapping;
+one also reviewed the final implementation delta. No security checks were
+disabled. The architecture guide documents the single-component contract and
+trusted-root assumptions.
+
+The original CI fixture run recorded eight failed directory-link rejection
+checks. The failures establish a compatibility problem in flag-dependent
+directory opens; they do not identify a proven gVisor implementation defect.
+The candidate keeps the original flags and adds independent nonfollowing
+metadata checks against the opened descriptor. This local validation does not
+qualify the target container runtime or its memory profile.
+
+**174 targeted tests passed** on macOS with Python 3.14.7 in the existing FCC
+dependency environment, in 15.082 seconds, with no failures, errors or skips.
+The suite covers the shared helper, evidence search and receipts, skills,
+stage handoff, verified memory, guest workspace, worker instructions,
+headless transport, run reports and Workbench/document artifacts. The headless
+wrapper exercised its ordinary offline Node checks; opt-in real-browser cases
+were not enabled. A preliminary plain-Python invocation could not import the
+Workbench test module because `aiohttp` was absent; the dependency-complete
+rerun above resolved that environment error. Tests used synthetic local
+fixtures, with no live-runtime vulnerability reproduction, CI dispatch or
+installed-harness changes.
+
+The complete plain-Python native lane ran **228 tests in 33.051 seconds**:
+224 passed and four were skipped, with no failures or errors. Documentation
+validation checked 118 Markdown files with zero issues. No Workbench JavaScript,
+model prompt payload or dependency was added by this fix. Target-runtime CI and
+memory qualification remain pending; no local result is presented as their
+substitute.
+
+For [PR #38](https://github.com/4alvit/claude-harness/pull/38), the follow-up
+was then applied to its existing `4d1c1b1` head, preserving the isolated runner
+fixture's explicit `nofollow.py` dependency. The combined implementation
+`ecb20ac` passed **247 tests in 75.012 seconds**: all 73 runner tests and the
+174 targeted checks above, with no failures, errors or skips at the Python
+suite level. Optional live-browser checks remained disabled. An independent
+integration review confirmed that the preserved fixture dependency was the
+only tree difference from the earlier candidate. The PR can be updated by
+fast-forward without replacing its branch or duplicating the original fix.
+
+## 2026-10-24 — optional graph context
+
+The opt-in adapter was developed in a separate worktree from `56fc0f8`.
+Twenty-three synthetic tests pass for file/hash/revision binding, malformed input,
+scope and symlink rejection, coverage exclusions and the 30,000-byte output cap.
+They do not run Graphify, a model, a production worker or an installer.
+
+Two retained Graphify 0.9.95 public-repository extractions were read without
+re-extracting source or network access. The adapter checked the original file
+hash inventory and preserved the extraction's producer-asserted commit:
+
+- `ha-homelab/terraform-cloudflare-home-assistant` at
+  `febb03b9fd56bb51a0c4d12d845a1a4e21abd6ae`, selecting `main.tf`: 12 relations,
+  8,904 output bytes, 0.0402 seconds. One missing module endpoint location and
+  five unsupported relations were omitted explicitly.
+- `4alvit/dbus-service-template` at
+  `23b80c0aae94f9b57c706dde1df954f41611eb18`, selecting
+  `scripts/render_template.py`: 10 relations, 8,231 output bytes, 0.1215 seconds.
+  Forty-one unsupported relations and 18 unaccepted origins were omitted.
+
+These single-run timings measure local context conversion and two source hash
+passes, not extraction speed or model quality. Source locations are verified;
+graph semantics, complete call coverage and authenticated upstream provenance
+are not established by the adapter. No installed harness source, running pool,
+MCP configuration or existing CI was changed for these checks.
 
 ## 2026-10-15 — installer recovery, five languages and documentation
 
@@ -5043,3 +5994,143 @@ applicable. At this October 3 checkpoint, live task-quality equivalence and
 model-aware admission remained separate validation/engineering work. The
 October 5 update above implements conservative admission; general live
 task-quality equivalence remains unproven.
+
+## 2026-10-29 — REA 6.8.0 and Apple Silicon Ghidra provider
+
+Upgraded the pinned optional REA package from 6.7.0 to **6.8.0**, refreshed its
+229-operation contract, eight guide hashes, six-prompt source hashes and Node
+compatibility gate. The lockfile integrity matched the published npm metadata;
+`npm ls --prefix reverse --depth=0` reported only `rea-agents@6.8.0` with no
+dependency errors. REA's bundled Node requirement is `^22.23.4 || ^24.22.1 ||
+>=26.12.1`; the Apple Silicon Mac now uses Node 26.12.1 from the private
+application-data runtime, selected by `REA_NODE_PATH` for both npm setup and
+adapter launches.
+
+Installed Eclipse Temurin JDK **21.0.13+9** and Ghidra **12.1.4** in the private
+application-data engines directory. Archive SHA-256 values are recorded in
+[the REA engine guide](REA_EXTENDED.md#host-readiness-checked-2026-10-29).
+Ghidra 12.1.4's macOS arm64 decompiler was built from the matching source because
+the official archive did not contain that native binary. REA 6.8.0 then opened
+a synthetic arm64 Mach-O and returned pseudocode for its `_multiply` function.
+This verifies one native analysis path without running a user or proprietary
+binary; it does not establish support for every format or provider.
+
+The complete REA-targeted test set passed **83 tests in 15.598 seconds** with
+`HARNESS_TEST_REA=1`. It included the live 229-operation MCP catalog check, six
+real packaged prompts, the static JavaScript fixture, provider configuration,
+the REA transport, and the configured Node path's symlink and path validation.
+`python3 reverse/reverse_mcp.py check` and
+`python3 reverse/extended_mcp.py check` both passed. The reverse-extended MCP
+profile was regenerated; `python3 bin/doctor --profile reverse-extended`
+reported the profile ready after restoring its owned proxy on port 18082.
+
+The provider inventory reports Ghidra 12.1.4 ready and Kuna 1.833 installed and
+available. Kuna remains `version_unverified` on macOS because REA's recorded
+real-provider verification is Linux-specific. Hopper and IDA are not installed,
+so the complete four-provider matrix is not ready. These missing optional
+providers do not block the Ghidra-backed path.
+
+## 2026-10-31 — fail closed on unscoped Freebuff review
+
+The Freebuff watcher now verifies and retains a stable report snapshot without
+starting a Harness model review. Claude's built-in `Read`, `Glob` and `Grep`
+tools are not constrained to the selected project by `--workdir`; automatic
+review remains disabled until every read can be enforced within that project.
+The state `report_ready_unreviewed` and exit code 3 for `start`/`watch` make the
+saved-but-unreviewed result explicit; `status` for this state exits 0. A status
+query for a `legacy_unconfined` review persists its scope warning and exits 3.
+Legacy already-assigned reviews are only reconciled and are identified as
+unscoped; this change does not stop an already-running legacy process.
+
+The focused suite passed **7 tests** with
+`python3 -m unittest discover -s tests -p 'test_freebuff_handoff.py' -v`.
+Coverage includes prompt preparation without model dispatch, stable snapshot
+retention without launching a review, direct fail-closed guards before run-ID
+allocation or subprocess creation, rejection of a report state that claims a
+run, active and completed legacy-run reconciliation without replay, and CLI
+start/watch/status exit behavior.
+`git diff --check` passed. These are local synthetic fixtures: no Freebuff
+session was started and no report or project contents were sent to a model.
+
+## 2026-11-03 — ZenMux diagnostics fixture closure
+
+The first PR #71 offline-fixture run exposed an isolated `test_runner.py`
+fixture that copied `model_health.py` without its new
+`provider_error_metadata.py` dependency. The 138 related runner failures were
+fixture import failures, not ZenMux response or runtime regressions. Added the
+missing module to the fixture's explicit copy list. The focused runner suite
+then passed **80 tests in 59.601 seconds** with the installed FCC Python 3.14.7.
+`git diff --check` passed. A fresh full PR CI run is required after this fix;
+the previous full run did not pass.
+
+## 2026-11-03 — workflow resume brief and repeated-finding halt
+
+Added host-only `coordinator-workflow brief WORKFLOW_ID`. It renders a bounded
+Markdown view from the persisted workflow specification and checkpoint: goal,
+acceptance criteria, phase, budgets, configured model IDs, candidate/job
+references, checks/findings, completed rounds and the next safe action. It does
+not load worker transcripts, advance state or dispatch a job. The brief labels
+subscription usage as unmeasured and model IDs as configuration rather than
+proof of independent review. Long task text is previewed at 3,072 UTF-8 bytes;
+`--full-task` opts in to the complete stored task.
+
+Code workflows now halt after a repair when a changed candidate retains the
+same nonempty finding details and host-check results as the previous round.
+Changed finding evidence or check results permit another bounded round. The
+reason asks the parent to inspect evidence and choose a different approach; it
+does not claim the task is impossible. Cancellation is rechecked when publishing
+the halt, so a concurrent cancel remains terminally visible. The compact worker contract also requires
+failed/blocked reports to identify checks actually run, distinguish observed
+facts from hypotheses, and suggest one bounded next experiment.
+
+Validation: all **39 coordinator-workflow tests passed in 91.452 seconds** using
+the installed FCC Python. New fixtures cover read-only brief generation,
+single-snapshot rendering, task-output privacy/authority wording, long-task
+clipping/full-task opt-in, stopping a repeated finding after one repair,
+continuing when finding evidence or failed-check output changes, and preserving
+cancellation during final review. `python3 scripts/docs.py check` checked
+159 Markdown files with **0 issues**; the CLI help check and `git diff --check`
+passed. No live model/provider run or subscription-usage measurement was
+performed. The change is pushed to `feat/workflow-resume-brief`; GitHub showed no
+CI runs for the branch when checked. Merge, release and deployment remain
+separate steps. The feature resumes saved coordinator workflows only; it does
+not recover arbitrary decisions or transcript history from parent chats.
+
+
+## Saved research profiles and host observations — 2026-11-07
+
+Three bounded FCC CLI trials used only saved `watchlist_brief` and
+`forecast_quality` reads against the existing SSH service, with no new forecast.
+Both North trials and the Lightning trial lost required information in model
+summaries despite reporting success. The failures differed: generic summary,
+missing targets/caveats and lost percent units/UTC offsets. These observations
+are not an upstream-identity attestation or a reliability benchmark.
+
+The host projection replays the actual linked tool responses, preserves joint-valid
+counts/quantiles and original timestamp precision/offsets, and marks naive times
+as timezone-unspecified. Coordinator results rederive it from the transcript;
+forged stored host blobs are ignored. The model report and independent acceptance
+are unchanged. Independent review found and reproduced global-ID/role ambiguity,
+post-scaling overflow and FIFO blocking; regression fixtures cover the corrections.
+
+Broader qualification also exposed an outdated artifact interpreter (`pypdf`
+6.21.2 versus the reviewed 6.21.4 minimum) and the existing Reach cancellation
+fixture's delayed marker. That marker alone did not prove a process survived
+cancellation: its timer started before readiness and the cancel request. The
+fixture now identifies a blocked descendant through a private Unix socket and
+nonce/PID/process-group handshake, checks that it is live before cancellation,
+and requires EOF within the previous cleanup allowance. An uncancelled positive
+control releases it and observes its marker. Production cancellation behavior and
+timeouts are unchanged; the historical failure's exact timing cause remains unknown.
+
+Native fixtures run separately without FCC; live native-Claude authentication,
+new inference, shared-parent refresh and general provider reliability are separate
+acceptance boundaries. See [Kronos qualification](KRONOS.md#qualification-boundaries).
+
+Final frozen-code qualification on Python 3.14.7 passed 1,665 native cases with
+nine optional skips (1,656 passes) in a fresh environment without FCC, and 3,270
+FCC cases with 28 optional skips (3,242 passes) in a compatible isolated environment.
+The latter used the declared pypdf 6.21.4 minimum; the shared installation was not
+modified to obtain that result. Installed-Claude catalog, real LibreOffice/REA and
+Serena checks remain separately scoped where skipped. Both completed runs recorded
+an unchanged staged source fingerprint. Documentation was checked separately.

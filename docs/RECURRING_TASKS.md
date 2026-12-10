@@ -73,8 +73,8 @@ It never selects arbitrary catalog candidates or silently substitutes a paid
 route. The installed proxy and applicable credentials must be ready. On an FCC host,
 run `bin/proxy start`, then check `bin/models select --profile evidence --model north`.
 On macOS, install the timer with `--ensure-fcc-proxy` to start the same owned cloud proxy
-after reboot and before ticks; it never replaces a foreign process or downloads
-a local model. Omit this option on native-only hosts. Linux requires a separately
+after reboot when an FCC model attempt is selected; it never replaces a foreign
+process or downloads a local model. Omit this option on native-only hosts. Linux requires a separately
 managed persistent proxy; starting it inside the oneshot timer cgroup would cause
 systemd to terminate it when the tick exits. The flag is therefore rejected on Linux. Expired
 promotions do not become paid requests. The chain accepts explicit model routes, but verified local stream closure is
@@ -123,6 +123,26 @@ unverified closure and uncertain GitHub writes stop automatic replay and pause
 the job. Inspect the retained occurrence and actual remote state. Creating a
 new key is not a way to erase uncertainty or manufacture acceptance.
 
+Local cleanup has its own bounded recovery. Each process-group check allows at
+most three inspection attempts within the existing eight-second cleanup deadline.
+Closure still requires a complete valid process listing containing the owned,
+unreaped leader and no live members of its group. The runner retries a liveness
+seal at most once, using the same run identity and nonce, only when its bounded
+lock acquisition reports contention. Invalid records and other errors fail
+closed. These local checks do not repeat model requests or task actions.
+
+For the ordinary OpenRouter route, the host explicitly records that its
+request-owned transport observes every dispatch. A finished request rejected
+by FCC's admission cooldown before any dispatch can then close locally without
+inventing a remote response. Routes without this observation guarantee remain
+unknown; dispatched requests still need all owned resources to close. Local
+closure never claims provider-side cancellation or remote completion.
+
+Runner receipts preserve the result before a cleanup failure overrides it,
+along with the specific inspection or seal error. A successful worker report
+cannot override unverified cleanup. Historical receipts may lack that detail;
+do not infer that an old generic error was a transient timeout.
+
 ## Run, inspect, pause and resume
 
 Replace `SCHEDULE_ID` with the ID returned by `create`.
@@ -132,6 +152,7 @@ python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules list
 python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules run SCHEDULE_ID
 python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules status SCHEDULE_ID
 python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules runs --limit 20
+python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules inspect OCCURRENCE_ID
 python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules pause SCHEDULE_ID
 python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules resume SCHEDULE_ID
 ```
@@ -141,6 +162,10 @@ bypass a pending retry delay. `tick` executes at most one due attempt. Progress
 shows the job, attempt, requested route and outcome; the final JSON retains
 input digests, runner IDs, requested versus observed routing and failure reasons.
 An exhausted or uncertain job cannot be resumed as if nothing happened.
+`inspect OCCURRENCE_ID` reads that exact retained occurrence and its attempts,
+even after the schedule advances. It does not dispatch work or reconcile the
+result. Use it for an alert's occurrence ID rather than assuming that the
+schedule's latest run is the incident being investigated.
 
 ## Install a timer and connect Telegram
 
@@ -161,7 +186,11 @@ python3 bin/harness-schedule-service start
 
 Omit `--telegram-config` for local-only operation. Add `--ensure-fcc-proxy`
 on a macOS FCC host when the timer should ensure the owned cloud proxy is running.
-A proxy-start failure blocks dispatch and still processes pending notifications.
+Proxy preparation runs only for a selected FCC model attempt, within its remaining
+execution deadline and with a maximum 30-second startup wait. A startup failure
+records a replay-safe `prelaunch_rejected` attempt without dispatching a model;
+the normal bounded retry/model chain applies. GitHub inventory and native-Claude
+attempts do not depend on this proxy, and pending notifications still run.
 Stop the timer before intentionally stopping that proxy for maintenance. `install` records the exact
 checkout/interpreter and ticks every 60 seconds. macOS uses one per-user
 `local.claude-harness.schedule` LaunchAgent. Linux installs a matching user
@@ -193,6 +222,8 @@ active work and inspect all uncertain writes. Finish or explicitly retire pendin
 `retry_wait` occurrences before replacing the runtime; an input snapshot does
 not pin every executable across an upgrade. Keep the schedule database, input
 snapshots, runner receipts and Telegram outbox together in the private backup.
+Include the `review-alerts` journal and delivery cursor so a restore preserves
+reserved notice text and suppression decisions.
 Do not copy a live SQLite database as a complete backup. Changing the install
 path requires uninstall/reinstall of the timer; do not overwrite a conflicting
 existing unit.
@@ -238,6 +269,49 @@ unchanged. Resume enables a **new occurrence**, not replay of the old one. Finit
 evidence is rejected. This command cannot reconcile GitHub writes or Telegram
 delivery, which require their own exact remote-state checks.
 
+An upgrade does not reconcile old uncertain occurrences or resume their jobs.
+An expired occurrence deadline is not renewed. Preserve unrelated paused jobs
+and the prior enablement of other schedules during maintenance; reconcile only
+the inspected model occurrences whose local stop evidence is established.
+
+## Reconcile a stopped read-only inventory
+
+An inventory may finish collecting and still fail to commit its scheduler
+result. A published snapshot/report pair does not turn an uncertain occurrence
+into a successful one. Preserve both the pair and the original run evidence.
+
+For a `github-maintenance` schedule whose immutable specification has
+`apply_renovate`, `auto_review_pins` and `cleanup_merged_branches` all disabled,
+an operator can unblock future collection after verifying that the collector
+and its owned `gh`/`git` children have stopped. Stop the timer first and record
+the exact schedule, occurrence, process checks, timestamps and retained evidence
+in a private UTF-8 file (mode `600`, at most 8 KiB, without credentials).
+This collector-only recovery does not require stopping an unrelated model proxy.
+
+```bash
+python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules \
+  reconcile-github-readonly SCHEDULE_ID --occurrence OCCURRENCE_ID \
+  --evidence-file /ABSOLUTE/PRIVATE/collector-stop-verification.txt \
+  --acknowledge-workers-stopped
+# After correcting the cause, explicitly enable a new collection:
+python3 bin/harness-schedule --state-dir /ABSOLUTE/PRIVATE/schedules resume SCHEDULE_ID
+```
+
+The acknowledgement is an operator attestation of stopped collectors, not
+automatic process discovery or proof of remote request completion.
+The command validates the immutable task policy, exact latest uncertain
+occurrence and ownership, idle global execution lease and absence of active
+schedule work. It appends a receipt containing the evidence digest, OS user and
+time, leaves the schedule disabled, and preserves original run/attempt results
+and completion order. Matching repeated evidence is idempotent; replacement
+evidence is rejected. An exhausted finite `max_runs` budget remains exhausted.
+Unrelated disabled `retry_wait` jobs may retain references to their own
+`retry_wait` occurrences; those dormant records are preserved. Enabled retries,
+running work and inconsistent occurrence references block recovery.
+Resume permits a new occurrence; it neither accepts nor replays the old result.
+This path rejects every schedule with GitHub mutation permissions and cannot
+reconcile Telegram delivery or model work.
+
 ## One recurring model review per repository
 
 The optional host job factory `bin/harness-project-reviews` reads a completed
@@ -253,8 +327,9 @@ Create a private policy file with the actual inventory schedule ID:
 ```json
 {
   "github_job_id": "SCHEDULE_ID",
-  "generation": "v5",
-  "review_format": "triage-v2",
+  "generation": "v6",
+  "review_format": "triage-v3",
+  "max_inventory_age_seconds": 43200,
   "models": [
     {"backend": "fcc", "model": "north"},
     {"backend": "fcc", "model": "omni"}
@@ -298,6 +373,60 @@ selecting work; the inventory job remains enabled. Re-enabling discovery does
 not silently resume paused jobs: resume them explicitly after review.
 Observation quality flags distinguish freshly collected metadata from retained
 unavailable sections; the inventory attempt timestamp alone is not freshness.
+
+### Source health and dated triage
+
+The service checks the inventory source before selecting model work. A disabled,
+uncertain or exhausted source, missing/invalid inventory, an expired observation,
+or mismatched snapshot/report defers its dependent reviews. This selection gate
+does not consume attempts, alter paused jobs or rewrite their retained evidence.
+The inventory refresh itself remains eligible; the service checks source health
+again after every scheduling tick, including recovery of an interrupted attempt.
+A source that is still running silently defers its dependent reviews. A live
+execution lease remains busy; an abandoned attempt becomes uncertain before any
+dependent review can start. Malformed snapshot/report containers are source
+failures and leave independent schedules eligible. Other independent schedules
+remain eligible as well.
+
+`max_inventory_age_seconds` defaults to 43,200 seconds (12 hours); allowed values
+are 60–604,800 seconds. Use a limit longer than the planned collection interval
+and normal collection duration. Timestamps require a timezone and may not be in
+the future. The limit validates the observation date, not the date on which a
+model last reread it. A partial collection still identifies unavailable sections
+as unknown. Never infer fresh data from an attempt timestamp alone.
+
+This guard is enforced by the service using `--project-reviews-config`.
+Directly running a retained review without that configuration is an operator
+action on a historical input; it does not refresh GitHub or prove present health.
+See [manual audit and recovery](CRON_AUDIT.md) before retrying a stopped source.
+
+For newly finalized failures, a generic completion notice for the exact latest
+source occurrence is suppressed only after its source-health notice has been
+durably handed to the Telegram outbox. Concrete GitHub findings and social
+events still retain their own notifications. Existing frozen results and outbox
+entries are not reinterpreted or resent. The source notice identifies a
+read-only collection and gives the exact local occurrence-inspection command
+when available; it does not claim a remote write merely because a run stopped.
+
+`triage-v3` adds fixed collection/expiry dates and distinguishes scanning that was
+not requested from scanning whose result could not be established. Each bounded
+workflow group prioritizes matching open-PR heads, then default-branch rows,
+then other revisions, with recency as a tie-breaker. These relationships apply
+within the snapshot: the collector does not verify the current default-branch
+commit or fetch failed job logs in this phase. The prompt asks for the observation
+date, at most three supported actions, exact supplied links and the smallest
+next verification step. It explicitly separates a failed run from a proven code
+defect or runner outage, and allows a finding of no actionable signal.
+
+Issue numbers and update dates, workflow IDs, trigger events and run dates are
+retained by new collections. Adding these fields to an old baseline does not
+reannounce an unchanged workflow failure. A new attempt, changed revision or
+changed outcome still counts as a real change. Fixed dates, rather than a
+continuously changing age, keep the evidence digest stable between collections.
+Scanning rows also preserve the tool and observed ref/commit, with higher
+security severities displayed first. These describe the scanner's observations,
+not independently reproduced defects. Tool/revision context alone does not
+reannounce an unchanged finding.
 
 Each repository review allows three attempts, 180 seconds per attempt and 1,800
 seconds total. Optional `max_turns` sets the worker turn limit to an integer from
@@ -364,21 +493,43 @@ blockers and observation failures remain visible.
 
 The host composes the notice from every attempt in the occurrence, preserving a
 problem first seen before a retry advanced the inventory snapshot. It deduplicates
-repeated facts and accounts for explicit resolution in a later attempt. Remote
+repeated facts and accounts for explicit resolution in a later attempt. A fresh
+action showing only CI waiting, or approval with an explicit empty blocker list,
+clears an earlier blocker notice for that same PR, even when the notification
+delta is empty. Missing, incomplete or unrelated evidence does not clear it. Remote
 text cannot supply arbitrary links: links are constructed from validated repository
 names and positive GitHub identifiers. Model prose, counters of old failures and
 unrelated successful runs are not included. Completion freezes the text in
 `host_github_alert_text` with `host_github_alert_version`; delivery retries reuse
 those bytes instead of rendering a different message for the same outbox key.
 
-Factory review execution failures are separate operational incidents. Their
-`host_notification` version 2 policy, `inventory_owned_review`, records the state
-and host reason. The first incident or a changed reason notifies; consecutive
-identical failures stay quiet, including after a restart. A successful review
-clears that incident baseline. The notice identifies the review problem and
-links to the repository; it does not label the repository's code as defective.
-Executor-supplied notification fields are discarded. Arbitrary manually created
-model tasks retain their existing completion policy.
+Factory review execution failures are separate operational incidents. New
+`host_notification` version 3 records use the `inventory_owned_review` policy and
+retain the host reason, attempts used and allowed, final-attempt reason, retry
+state and recognized cleanup detail. A notice explains whether review retries
+are paused or finished, gives the next recovery step and includes an exact local
+`inspect OCCURRENCE_ID` command. It describes a review execution problem, not a
+verified defect in repository code. Raw worker prose and private diagnostics
+are not forwarded. Executor-supplied notification fields are discarded.
+
+Intermediate attempts and successful factory reviews stay quiet. A closed
+read-only failure can therefore advance through its configured model chain
+without sending a notice for each attempt. The first terminal incident or a
+changed host reason or recognized cleanup subtype can notify; consecutive
+identical failures for that schedule stay quiet, including after a restart.
+Historical version 2 decisions retain their original state/reason comparison.
+A successful review clears that
+schedule's incident baseline.
+
+Recognized worker/connection stop failures also share a one-hour notice window
+across repositories when their host reason and recognized cleanup subtype match.
+The first eligible occurrence supplies the representative notice; every
+occurrence remains in local history. Different or unrecognized reasons are not
+combined. Matching codes do not establish a shared root cause. This grouping
+does not suppress GitHub inventory findings or change retry eligibility. See
+[review incident delivery](TELEGRAM.md#review-incident-delivery) for the durable
+reservation and recovery behavior. Arbitrary manually created model tasks
+retain their existing completion policy.
 
 Suppressed completions still advance the durable delivery cursor. The policy
 applies to new completions. Historical results and already queued outbox text
