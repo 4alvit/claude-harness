@@ -5,6 +5,10 @@ Before broad repository listings or exploratory file searches, call
 `list_workspaces` and verify the intended workspace, then `list_repositories`
 and `graph_stats` for the exact repository. For the household fleet the intended
 workspace is `org-4alvit`; do not silently query a different workspace.
+Use the exact `repositoryId` returned for the requested full repository name,
+never the workspace handle. If that repository is absent or not queryable, stop
+graph discovery and report the limitation; do not search unrelated repositories.
+Use `graphify_node` to inspect a returned match when needed.
 
 Find symbols with short fragments through `graphify_find`. Follow relationships
 with `graphify_callers`, `graphify_callees`, `graphify_references`,
