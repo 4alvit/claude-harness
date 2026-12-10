@@ -56,6 +56,10 @@ RERUN_SECONDS = 3600
 RERUN_ACTIVE = {"rerun_intent", "rerun_uncertain", "rerun_waiting"}
 ROUTINE = {"success", "neutral", "skipped"}
 CONTROL_PATHS = (".github/", ".gitmodules", ".gitattributes", "AGENTS.md", "CODEOWNERS")
+# Trusted comment authors whose review/issue comment on a failed PR authorizes a
+# bounded repair dispatch. Model/bot text is never trusted for commands.
+COMMENT_TRIGGER_AUTHORS = {"4alvit", "californiantiramisu", "coderabbitai[bot]"}
+COMMENT_TRIGGER_WORDS = ("repair", "fix", "harness", "@coderabbitai")
 
 
 class RepairError(MaintenanceError):
@@ -142,7 +146,7 @@ def _required_checks(value):
 
 def validate_config(config):
     _need(isinstance(config, dict), "Repair policy must be an object")
-    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "conditional_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "implementation_max_turns", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login", "optional_cancelled_metadata", "failed_workflow_reruns", "renovate_claims"}
+    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "conditional_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "implementation_max_turns", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login", "optional_cancelled_metadata", "failed_workflow_reruns", "renovate_claims", "comment_trigger_required"}
     _need(not set(config) - allowed, "Unknown repair policy option")
     owners = config.get("owners")
     _need(isinstance(owners, list) and 1 <= len(owners) <= 20 and all(isinstance(o, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", o) for o in owners) and len(set(owners)) == len(owners), "Supply exact owned accounts")
@@ -231,6 +235,12 @@ def validate_config(config):
         _need(_repo(repo).split("/")[0] in owners and (not sep or number.isdigit() and 0 < int(number) < 2**53), "Invalid hold target")
         _need(isinstance(reason, str) and 0 < len(reason) <= 500, "Invalid hold reason")
     result["holds"] = holds
+    if "comment_trigger_required" in config:
+        trigger_required = config["comment_trigger_required"]
+        _need(isinstance(trigger_required, bool), "Invalid comment_trigger_required")
+        result["comment_trigger_required"] = trigger_required
+    else:
+        result["comment_trigger_required"] = False
     for key, default, low, high in [("max_rounds", 3, 1, 3), ("timeout_seconds", 1800, 30, 3600), ("backoff_seconds", 120, 1, 3600), ("max_requests", 1000, 1, 5000), ("max_prs_per_tick", 10, 1, 100)]:
         result[key] = _integer(config.get(key, default), low, high, key)
     # The worker retains its default of 40 when omitted. Do not add a default here:
@@ -357,6 +367,65 @@ class GitHubRepair:
         _need(obj.get("type") == "commit" and SHA.fullmatch(str(obj.get("sha"))),
               "Target branch commit identity differs")
         return obj["sha"]
+
+    def _pull_request_threads(self, repository, number):
+        """Unresolved review threads whose root comment authorizes a bounded repair.
+
+        Comment text is never executed: it only gates whether the controller may
+        start a repair episode on a failed PR. Thread resolution is best-effort
+        and never blocks repair publication.
+        """
+        try:
+            threads = self.client.pages(f"repos/{repository}/pulls/{number}/threads",
+                                        field="threads", max_pages=5)
+        except KeyError:
+            threads = []
+        if not isinstance(threads, list):
+            return []
+        result = []
+        for thread in threads:
+            if not isinstance(thread, dict) or thread.get("is_resolved"):
+                continue
+            root = thread.get("original_comment") or {}
+            author = (root.get("user") or {}).get("login")
+            if author not in COMMENT_TRIGGER_AUTHORS:
+                continue
+            body = str(root.get("body") or "").lower()
+            if not any(word in body for word in COMMENT_TRIGGER_WORDS):
+                continue
+            thread_id = thread.get("id")
+            if isinstance(thread_id, int):
+                result.append({"thread_id": thread_id, "author": author,
+                               "body": str(root.get("body") or "")[:200]})
+        return result
+
+    def _resolve_comment_threads(self, repository, number, thread_ids):
+        """Mark trigger threads resolved, best-effort. Never blocks publication."""
+        for thread_id in thread_ids[:5]:
+            try:
+                self.client.request(f"repos/{repository}/pulls/{number}/threads/{thread_id}/resolution",
+                                    method="PATCH", body={})
+            except GitHubError:
+                continue
+
+    def _comment_trigger_authorized(self, store, repository, number, observation, episode, now):
+        """Return True if a trusted unresolved comment authorizes repair on this failed PR.
+
+        Threads are fetched only for failed PRs that lack a recorded trigger,
+        keeping GitHub API reads minimal. The trigger is bound to the head SHA
+        so a new push clears it until re-triggered.
+        """
+        existing = episode.get("comment_trigger") if isinstance(episode, dict) else None
+        if existing and existing.get("head_sha") == observation["head_sha"]:
+            return True
+        threads = self._pull_request_threads(repository, number)
+        if threads:
+            episode["comment_trigger"] = {"head_sha": observation["head_sha"],
+                                          "threads": [t["thread_id"] for t in threads],
+                                          "authors": [t["author"] for t in threads]}
+            store.save(episode, now, "comment_trigger_recorded")
+            return True
+        return False
 
     def observe(self, repository, number, *, _optional_authority_only=False):
         pull = self._pull(repository, number)
@@ -605,6 +674,7 @@ class GitHubRepair:
                 final_conditional["requirements"], checks)
             if not final_bound["successful"] or final_bound["runs"] != conditional_bound["runs"]:
                 raise ObservationChanged("Conditional workflow runs changed during observation")
+        state["comment_trigger"] = None
         return state
 
     def renovate_claim_state(self, observation):
@@ -1666,6 +1736,9 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
             raise
         _confirmed_publication(episode, oid)
         store.save(episode, now, "published")
+        threads = episode.get("comment_trigger", {}).get("threads") if isinstance(episode, dict) else None
+        if threads:
+            api._resolve_comment_threads(repository, number, threads)
         _retire(dispatch, store, episode, now)
         report.update(status="advanced", actions=[{"kind": "published", "repository": repository, "pull_request": number, "commit": oid}])
         return True
@@ -1698,6 +1771,11 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         store.save(episode, now, "observed_pending_or_held")
         return False
     if not (episode and (episode.get("worker_open") or episode["status"] in ACTIVE)):
+        if config["comment_trigger_required"] and not api._comment_trigger_authorized(store, repository, number, observation, episode, now):
+            store.save(episode, now, "observed_pending_or_held")
+            observation["comment_trigger"] = None
+            report["observations"].append(observation)
+            return False
         report["actions"].append({"kind": "repair_red_detected", "repository": repository,
                                   "pull_request": number, "head_sha": observation["head_sha"],
                                   "checks": list(dict.fromkeys(

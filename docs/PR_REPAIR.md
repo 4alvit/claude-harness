@@ -167,7 +167,7 @@ terminal status and the host reason code) under
 when the stored episode still matches that terminal status and round. Worker
 prose is never included in either notice.
 
-## Branch updates for behind PRs
+## Comment-triggered repair
 
 When an observed open PR is behind its base branch (`mergeable_state` is
 `behind` on the freshest pull read), the controller asks GitHub to update the

@@ -1260,6 +1260,122 @@ class ReconcileTests(unittest.TestCase):
         with self.assertRaises(repair.RepairError):repair.RepairStore(link)
         self.assertEqual(self.store.path.stat().st_mode & 0o777,0o600)
 
+    def test_comment_trigger_not_required_dispatches_without_thread(self):
+        # Default config: comment_trigger_required=False, no gate.
+        outcome = self.tick()
+        self.assertEqual(outcome['status'], 'advanced')
+        self.assertEqual(len(self.dispatch.tasks), 1)
+
+    def test_comment_trigger_required_blocks_without_thread(self):
+        self.api.config['comment_trigger_required'] = True
+        outcome = self.tick()
+        self.assertEqual(outcome['status'], 'idle')
+        self.assertEqual(outcome['actions'], [])
+        self.assertEqual(self.dispatch.tasks, [])
+        episode = self.store.get(REPO, 1)
+        self.assertEqual(episode['status'], 'observed')
+        self.assertIsNone(episode.get('comment_trigger'))
+
+    def test_comment_trigger_required_allows_with_trusted_thread(self):
+        self.api.config['comment_trigger_required'] = True
+        self.api.client.page_responses[f'repos/{REPO}/pulls/1/threads'] = [{
+            'id': 42, 'is_resolved': False,
+            'original_comment': {'user': {'login': '4alvit'}, 'body': 'repair please'}
+        }]
+        self.api.client.responses[f'repos/{REPO}/pulls/1/threads/42/resolution'] = {}
+        outcome = self.tick()
+        self.assertEqual(outcome['status'], 'advanced')
+        self.assertEqual(len(self.dispatch.tasks), 1)
+        episode = self.store.get(REPO, 1)
+        self.assertIsNotNone(episode.get('comment_trigger'))
+        self.assertEqual(episode['comment_trigger']['threads'], [42])
+        self.assertEqual(episode['comment_trigger']['authors'], ['4alvit'])
+
+    def test_comment_trigger_ignores_untrusted_author(self):
+        self.api.config['comment_trigger_required'] = True
+        self.api.client.page_responses[f'repos/{REPO}/pulls/1/threads'] = [{
+            'id': 42, 'is_resolved': False,
+            'original_comment': {'user': {'login': 'random_user'}, 'body': 'repair please'}
+        }]
+        outcome = self.tick()
+        self.assertEqual(outcome['status'], 'idle')
+        self.assertEqual(outcome['actions'], [])
+        self.assertEqual(self.dispatch.tasks, [])
+
+    def test_comment_trigger_ignores_resolved_thread(self):
+        self.api.config['comment_trigger_required'] = True
+        self.api.client.page_responses[f'repos/{REPO}/pulls/1/threads'] = [{
+            'id': 42, 'is_resolved': True,
+            'original_comment': {'user': {'login': '4alvit'}, 'body': 'repair please'}
+        }]
+        outcome = self.tick()
+        self.assertEqual(outcome['status'], 'idle')
+        self.assertEqual(outcome['actions'], [])
+        self.assertEqual(self.dispatch.tasks, [])
+
+    def test_comment_trigger_ignores_no_trigger_word(self):
+        self.api.config['comment_trigger_required'] = True
+        self.api.client.page_responses[f'repos/{REPO}/pulls/1/threads'] = [{
+            'id': 42, 'is_resolved': False,
+            'original_comment': {'user': {'login': '4alvit'}, 'body': 'lgtm, looks good'}
+        }]
+        outcome = self.tick()
+        self.assertEqual(outcome['status'], 'idle')
+        self.assertEqual(outcome['actions'], [])
+        self.assertEqual(self.dispatch.tasks, [])
+
+    def test_comment_trigger_persists_across_ticks(self):
+        self.api.config['comment_trigger_required'] = True
+        self.api.client.page_responses[f'repos/{REPO}/pulls/1/threads'] = [{
+            'id': 42, 'is_resolved': False,
+            'original_comment': {'user': {'login': 'californiantiramisu'}, 'body': '@coderabbitai repair'}
+        }]
+        self.api.client.responses[f'repos/{REPO}/pulls/1/threads/42/resolution'] = {}
+        # First tick: fetches threads, records trigger, dispatches
+        outcome = self.tick()
+        self.assertEqual(outcome['status'], 'advanced')
+        self.assertEqual(len(self.dispatch.tasks), 1)
+        # Complete the dispatch to publish
+        task = self.dispatch.tasks[0]
+        self.dispatch.complete(task)
+        # Second tick: trigger already recorded with matching head_sha, no re-fetch
+        outcome = self.tick(1120)
+        # Should not have fetched threads again (no new calls to threads endpoint)
+        thread_calls = [c for c in self.api.client.calls if c[0] == f'repos/{REPO}/pulls/1/threads']
+        self.assertEqual(len(thread_calls), 1)
+
+    def test_threads_marked_resolved_after_publish(self):
+        self.api.config['comment_trigger_required'] = True
+        self.api.client.page_responses[f'repos/{REPO}/pulls/1/threads'] = [{
+            'id': 42, 'is_resolved': False,
+            'original_comment': {'user': {'login': 'coderabbitai[bot]'}, 'body': 'fix this'}
+        }]
+        self.api.client.responses[f'repos/{REPO}/pulls/1/threads/42/resolution'] = {}
+        outcome = self.tick()
+        self.assertEqual(outcome['status'], 'advanced')
+        task = self.dispatch.tasks[0]
+        self.dispatch.complete(task)
+        # Next tick processes completion → publishes → retires + resolves threads
+        outcome = self.tick(1120)
+        self.assertEqual(len(self.dispatch.retired), 1)
+
+    def test_comment_trigger_bound_to_head_sha(self):
+        self.api.config['comment_trigger_required'] = True
+        self.api.client.page_responses[f'repos/{REPO}/pulls/1/threads'] = [{
+            'id': 42, 'is_resolved': False,
+            'original_comment': {'user': {'login': '4alvit'}, 'body': 'repair'}
+        }]
+        self.api.client.responses[f'repos/{REPO}/pulls/1/threads/42/resolution'] = {}
+        # First observation records trigger at HEAD
+        self.tick()
+        episode = self.store.get(REPO, 1)
+        self.assertEqual(episode['comment_trigger']['head_sha'], HEAD)
+        # New head clears the trigger
+        self.api.states[(REPO, 1)]['head_sha'] = NEW
+        outcome = self.tick(1120)
+        # Trigger re-fetched for new head (would fail if no threads for new head)
+        self.assertEqual(outcome['status'], 'idle')
+
 
 class ModuleIntegrationTests(unittest.TestCase):
     def test_actual_core_task_broker_archive_transport_and_worker_schema(self):

@@ -6,6 +6,19 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — Comment-triggered repair
+
+- Setting `comment_trigger_required: true` in repair policy gates repair dispatch
+  on an unresolved review/issue thread from a trusted actor
+  (`4alvit`, `californiantiramisu`, `coderabbitai[bot]`) containing a trigger word
+  (`repair`, `fix`, `harness`, `@coderabbitai`). Comment text is never executed;
+  it only gates whether the bounded repair controller may start an episode on a
+  failed eligible PR. Trigger threads are fetched only for failed PRs without a
+  recorded trigger, bound to the head SHA, and marked resolved on successful
+  publication. With `comment_trigger_required: false` (default) behavior is
+  unchanged: the controller dispatches repairs autonomously on failed eligible
+  PRs.
+
 ## Unreleased — FCC 6.19.72 compatibility
 
 - Pin FCC to reviewed commit `c75de5aef096828c8f7bf93b3155c9942cb279a0`
