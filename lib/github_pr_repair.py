@@ -1771,17 +1771,27 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         store.save(episode, now, "observed_pending_or_held")
         return False
     if not (episode and (episode.get("worker_open") or episode["status"] in ACTIVE)):
-        if config["comment_trigger_required"] and not api._comment_trigger_authorized(store, repository, number, observation, episode, now):
-            store.save(episode, now, "observed_pending_or_held")
-            observation["comment_trigger"] = None
-            report["observations"].append(observation)
-            return False
-        report["actions"].append({"kind": "repair_red_detected", "repository": repository,
-                                  "pull_request": number, "head_sha": observation["head_sha"],
-                                  "checks": list(dict.fromkeys(
-                                      [c.get("name") for c in observation.get("checks", [])
-                                       if c.get("conclusion") == "failure" and c.get("name")]
-                                      + [f.get("name") for f in observation.get("failures", []) if f.get("name")]))})
+        if config["comment_trigger_required"]:
+            triggered = api._comment_trigger_authorized(store, repository, number, observation, episode, now)
+            if triggered:
+                report["actions"].append({"kind": "repair_red_detected", "repository": repository,
+                                          "pull_request": number, "head_sha": observation["head_sha"],
+                                          "checks": list(dict.fromkeys(
+                                              [c.get("name") for c in observation.get("checks", [])
+                                               if c.get("conclusion") == "failure" and c.get("name")]
+                                              + [f.get("name") for f in observation.get("failures", []) if f.get("name")]))})
+            else:
+                store.save(episode, now, "observed_pending_or_held")
+                observation["comment_trigger"] = None
+                report["observations"].append(observation)
+                return False
+        else:
+            report["actions"].append({"kind": "repair_red_detected", "repository": repository,
+                                      "pull_request": number, "head_sha": observation["head_sha"],
+                                      "checks": list(dict.fromkeys(
+                                          [c.get("name") for c in observation.get("checks", [])
+                                           if c.get("conclusion") == "failure" and c.get("name")]
+                                          + [f.get("name") for f in observation.get("failures", []) if f.get("name")]))})
     if not _ensure_renovate_claim(api, store, episode, config, observation, now, report):
         return True
     if _try_retry(api, store, episode, config, observation, now, report):
