@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""Observe GitHub PR checks and drive isolated, revision-bound repair episodes."""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import selectors
+import signal
+import stat
+import subprocess
+import sys
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+from github_maintenance import GitHubClient, GitHubError, GitHubBudgetError
+from github_pr_repair import GitHubRepair, RepairStore, reconcile, validate_config, actionable_log_excerpt, publication_notice, branch_update_notice, repair_dispatch_notice, repair_stopped_notice, repair_red_detected_notice
+from pr_repair_kubernetes import BrokerServer, KubernetesDispatch, atomic_json, validate_image_pull_secrets, validate_worker_serial_domain, validate_worker_queue_timeout
+from telegram_delivery import DeliveryError, TelegramOutbox
+
+
+def redact_log(text):
+    """Best-effort secondary redaction; source CI must still mask its secrets."""
+    text = re.sub(r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b", "[REDACTED_GITHUB_TOKEN]", text)
+    text = re.sub(r"(?im)(\bauthorization\s*[:=]\s*)(?:bearer|basic|token)\s+[^\s,;]+", r"\1[REDACTED]", text)
+    text = re.sub(r"(?i)(https?://)[^\s/@:]+:[^\s/@]+@", r"\1[REDACTED]@", text)
+    return text
+
+
+def strip_terminal_controls(text):
+    """Discard terminal commands and their payloads in one bounded linear scan."""
+    output = []
+    state = "text"
+    osc = False
+    for char in text:
+        code = ord(char)
+        # surrogateescape retains raw 8-bit C1 introducers without confusing
+        # bytes inside valid UTF-8. Other invalid bytes become visible U+FFFD.
+        if 0xDC80 <= code <= 0xDCFF:
+            char = chr(code - 0xDC00) if code <= 0xDC9F else "\ufffd"
+            code = ord(char)
+        if state in {"string", "string_escape"}:
+            if code == 0x9C or (osc and char == "\a") or (state == "string_escape" and char == "\\"):
+                state = "text"
+            else:
+                state = "string_escape" if char == "\x1b" else "string"
+        elif char == "\x1b":
+            state = "escape"
+        elif code == 0x9B:
+            state = "csi"
+        elif code in {0x90, 0x98, 0x9D, 0x9E, 0x9F}:
+            osc = code == 0x9D
+            state = "string"
+        elif state == "csi":
+            if 0x40 <= code <= 0x7E:
+                state = "text"
+        elif state == "escape":
+            if char == "[":
+                state = "csi"
+            elif char in "]PX^_":
+                osc = char == "]"
+                state = "string"
+            elif 0x30 <= code <= 0x7E:
+                state = "text"
+        elif char in "\n\r\t" or (code >= 0x20 and not 0x7F <= code <= 0x9F):
+            output.append(char)
+    # CR must not allow a later fragment to overwrite an earlier diagnostic.
+    return "".join(output).replace("\r\n", "\n").replace("\r", "\n")
+
+
+class RepairGitHubClient(GitHubClient):
+    def job_log(self, repository, job_id):
+        """Read actual job output as untrusted evidence, within fixed byte/time caps."""
+        from github_maintenance import _repo
+        _repo(repository)
+        if type(job_id) is not int or job_id <= 0:
+            raise GitHubError("Invalid failed job identity")
+        if self.requests >= self.max_requests or time.time() >= self.deadline:
+            raise GitHubBudgetError("GitHub request budget exhausted")
+        self.requests += 1
+        end = time.monotonic() + min(30, self.deadline - time.time())
+        child = subprocess.Popen(["gh", "api", "--hostname", "github.com", "--allow-escape-sequences",
+            f"repos/{repository}/actions/jobs/{job_id}/logs"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+        selector = selectors.DefaultSelector()
+        raw = bytearray()
+        try:
+            os.set_blocking(child.stdout.fileno(), False)
+            selector.register(child.stdout, selectors.EVENT_READ)
+            while selector.get_map():
+                if time.monotonic() >= end:
+                    raise GitHubError("Job log read deadline")
+                for key, _ in selector.select(min(.2, max(0, end - time.monotonic()))):
+                    chunk = os.read(key.fd, 65536)
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                        break
+                    raw.extend(chunk)
+                    if len(raw) > 8 * 1024 * 1024:
+                        raise GitHubError("Job log exceeds evidence limit")
+            if child.wait(timeout=max(.01, end - time.monotonic())) != 0:
+                raise GitHubError("Job log unavailable")
+        finally:
+            if child.returncode is None:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                child.wait(timeout=4)
+            selector.close()
+            child.stdout.close()
+        # Sanitize the full bounded capture: truncating inside OSC/DCS would
+        # expose its payload. Strip before redaction so colored tokens rejoin.
+        if time.monotonic() >= end:
+            raise GitHubError("Job log read deadline")
+        safe = redact_log(strip_terminal_controls(raw.decode("utf-8", errors="surrogateescape"))).encode("utf-8")
+        if time.monotonic() >= end:
+            raise GitHubError("Job log read deadline")
+        # Select before either evidence cap can discard the failure amid cleanup.
+        # Hash only the fully sanitized input, never raw credentials/control data.
+        text = actionable_log_excerpt(safe.decode("utf-8"), 96000, provenance=True)
+        if time.monotonic() >= end:
+            raise GitHubError("Job log read deadline")
+        return text
+
+
+def configuration(path):
+    # Kubernetes ConfigMap projection uses symlinks. Validate the opened file,
+    # not a separate path stat, and cap the read even if it grows concurrently.
+    with path.open("rb") as source:
+        metadata = os.fstat(source.fileno())
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > 2 * 1024 * 1024:
+            raise ValueError("Configuration must be a bounded regular file")
+        raw = source.read(2 * 1024 * 1024 + 1)
+    if len(raw) > 2 * 1024 * 1024:
+        raise ValueError("Configuration exceeds limit")
+    config = json.loads(raw)
+    if set(config) != {"policy", "runtime"}:
+        raise ValueError("Configuration needs exactly policy and runtime")
+    policy = validate_config(config["policy"])
+    runtime = config["runtime"]
+    required = {"namespace", "worker_image", "proxy_credentials_secret", "broker_url"}
+    if not isinstance(runtime, dict) or not required <= set(runtime) or set(runtime) - required - {"worker_node_selector", "worker_runtime_class", "worker_image_pull_secrets", "worker_serial_domain", "worker_queue_timeout_seconds"}:
+        raise ValueError("Invalid runtime configuration")
+    validate_image_pull_secrets(runtime.get("worker_image_pull_secrets", []))
+    validate_worker_serial_domain(runtime)
+    validate_worker_queue_timeout(runtime)
+    runtime_class = runtime.get("worker_runtime_class")
+    if runtime_class is not None and (not isinstance(runtime_class, str) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,62}", runtime_class)):
+        raise ValueError("Invalid worker runtime class")
+    for key in required:
+        if not isinstance(runtime[key], str) or not runtime[key]:
+            raise ValueError("Missing runtime value")
+    return policy, runtime
+
+
+def log_time():
+    """Human-readable UTC timestamp for controller log lines (no epoch ms)."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def deliver_publications(result, store, state_dir, telegram_config):
+    """Enqueue idempotently per verified commit, then flush pending outbox rows.
+
+    Failures here never affect repair state; the outbox retains pending rows
+    for a later tick and never replays uncertain sends.
+    """
+    outbox = TelegramOutbox(state_dir / "telegram", telegram_config)
+    observations = {(o.get("repository"), o.get("pull_request")): o for o in result.get("observations", [])}
+    for action in result.get("actions", []):
+        if action.get("kind") == "dispatched":
+            repository, number = action.get("repository"), action.get("pull_request")
+            observation = observations.get((repository, number))
+            if observation is None or not action.get("head_sha") or observation.get("head_sha") != action.get("head_sha"):
+                continue
+            key = f"pr-repair-start:{repository}/{number}:{action.get('head_sha')}:{action.get('round')}"
+            try:
+                outbox.enqueue(key, repair_dispatch_notice(observation, action.get("round", 0)))
+            except (DeliveryError, OSError, ValueError):
+                continue
+            continue
+        if action.get("kind") == "repair_stopped":
+            repository, number = action.get("repository"), action.get("pull_request")
+            observation = observations.get((repository, number))
+            episode = store.get(repository, number) if repository and number else None
+            if observation is None or not action.get("head_sha") or observation.get("head_sha") != action.get("head_sha"):
+                continue
+            if episode is None or episode.get("status") != action.get("status") or episode.get("round") != action.get("round"):
+                continue
+            key = f"pr-repair-stopped:{repository}/{number}:{action.get('head_sha')}:{action.get('round')}:{action.get('status')}"
+            try:
+                outbox.enqueue(key, repair_stopped_notice(observation, action))
+            except (DeliveryError, OSError, ValueError):
+                continue
+            continue
+        if action.get("kind") == "repair_red_detected":
+            repository, number = action.get("repository"), action.get("pull_request")
+            observation = observations.get((repository, number))
+            if observation is None or not action.get("head_sha") or observation.get("head_sha") != action.get("head_sha"):
+                continue
+            key = f"pr-repair-red:{repository}/{number}:{action.get('head_sha')}"
+            try:
+                outbox.enqueue(key, repair_red_detected_notice(observation))
+            except (DeliveryError, OSError, ValueError):
+                continue
+            continue
+        if action.get("kind") == "branch_updated":
+            repository, number = action.get("repository"), action.get("pull_request")
+            observation = observations.get((repository, number))
+            if observation is None or not action.get("head_sha") or observation.get("head_sha") != action.get("head_sha"):
+                continue
+            key = f"pr-branch-update:{repository}/{number}:{action.get('head_sha')}"
+            try:
+                outbox.enqueue(key, branch_update_notice(observation))
+            except (DeliveryError, OSError, ValueError):
+                continue
+            continue
+        if action.get("kind") not in {"published", "publication_reconciled"}:
+            continue
+        repository, number, commit = action.get("repository"), action.get("pull_request"), action.get("commit")
+        observation = observations.get((repository, number))
+        episode = store.get(repository, number) if repository and number else None
+        publication = (episode or {}).get("publication") or {}
+        if observation is None or publication.get("commit") != commit:
+            continue
+        key = f"pr-repair:{repository}/{number}:{commit}"
+        try:
+            outbox.enqueue(key, publication_notice(observation, publication))
+        except (DeliveryError, OSError, ValueError):
+            continue
+    return outbox.flush(limit=5)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--state-dir", type=Path, required=True)
+    parser.add_argument("--telegram-config", type=Path)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("check-config")
+    commands.add_parser("once")
+    serve = commands.add_parser("serve")
+    serve.add_argument("--port", type=int, default=8080)
+    serve.add_argument("--interval", type=int, default=120)
+    args = parser.parse_args(argv)
+    os.umask(0o077)
+    policy, runtime = configuration(args.config)
+    if args.command == "check-config":
+        print(json.dumps({"valid": True, "apply": policy["apply"], "owners": policy["owners"]}))
+        return 0
+    if args.state_dir.is_symlink():
+        raise ValueError("State directory must not be a symlink")
+    args.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    token_file = os.environ.pop("GH_TOKEN_FILE", None)
+    if token_file:
+        path = Path(token_file)
+        if not path.is_file() or path.stat().st_size > 4096:
+            raise ValueError("Invalid GitHub credential file")
+        os.environ["GH_TOKEN"] = path.read_text().strip()
+    os.environ.pop("GH_DEBUG", None)
+    lock = os.open(args.state_dir / "controller.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    store = RepairStore(args.state_dir / "repair.sqlite3")
+    dispatch = KubernetesDispatch(args.state_dir, runtime)
+    stopped = threading.Event()
+    server = None
+    if args.command == "serve":
+        if not 60 <= args.interval <= 3600 or not 1024 <= args.port <= 65535:
+            raise ValueError("Invalid server limits")
+        server = BrokerServer(("0.0.0.0", args.port), dispatch.handler())
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        signal.signal(signal.SIGTERM, lambda *_: stopped.set())
+        signal.signal(signal.SIGINT, lambda *_: stopped.set())
+    try:
+        while not stopped.is_set():
+            try:
+                client = RepairGitHubClient(deadline=time.time() + 900, max_requests=policy["max_requests"])
+                result = reconcile(GitHubRepair(client, policy), store, dispatch, policy, now=time.time())
+                atomic_json(args.state_dir / "latest.json", result)
+                telegram = []
+                if args.telegram_config:
+                    try:
+                        telegram = deliver_publications(result, store, args.state_dir, args.telegram_config)
+                    except (DeliveryError, OSError, ValueError) as error:
+                        print(json.dumps({"event": "telegram_failed", "type": type(error).__name__}), flush=True)
+                # The detailed private report remains on the controller volume.
+                print(json.dumps({"event": "reconciled", "at": log_time(), "apply": policy["apply"], "telegram": telegram}, ensure_ascii=False), flush=True)
+            except Exception as error:
+                atomic_json(args.state_dir / "latest-error.json", {"at": log_time(), "type": type(error).__name__})
+                print(json.dumps({"event": "reconciliation_failed", "type": type(error).__name__}), flush=True)
+                if args.command == "once":
+                    raise
+            if args.command == "once":
+                return 0
+            stopped.wait(args.interval)
+    finally:
+        if server:
+            server.shutdown()
+            server.server_close()
+            thread.join(35)
+        store.close()
+        os.close(lock)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

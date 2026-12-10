@@ -7,6 +7,8 @@ from pathlib import Path
 import runpy
 import select
 import signal
+import socket
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -153,16 +155,52 @@ class ReachTests(unittest.TestCase):
             time.sleep(1)
             self.assertFalse(marker.exists())
 
-    def caption_child(self, root):
+    def control_descendant(self, root, endpoint, nonce):
+        return f'''import json,os,pathlib,socket
+with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as channel:
+    channel.connect({str(endpoint)!r})
+    channel.sendall((json.dumps({{'nonce':{nonce!r},'pid':os.getpid(),'pgid':os.getpgrp()}})+'\\n').encode())
+    if channel.recv(1)==b'R':
+        pathlib.Path({str(root / 'escaped')!r}).write_text('orphan')
+'''
+
+    def descendant_handshake(self, listener, deadline, nonce):
+        remaining = deadline - time.monotonic()
+        self.assertGreater(remaining, 0, 'descendant readiness allowance exhausted')
+        listener.settimeout(remaining)
+        channel, _ = listener.accept()
+        try:
+            payload = b''
+            while not payload.endswith(b'\n'):
+                remaining = deadline - time.monotonic()
+                self.assertGreater(remaining, 0, 'descendant handshake exceeded readiness allowance')
+                channel.settimeout(remaining)
+                chunk = channel.recv(256)
+                self.assertTrue(chunk, 'descendant closed before handshake')
+                payload += chunk
+                self.assertLessEqual(len(payload), 512)
+            identity = json.loads(payload)
+            self.assertEqual(identity['nonce'], nonce)
+            self.assertIs(type(identity['pid']), int)
+            self.assertIs(type(identity['pgid']), int)
+            self.assertEqual(os.getpgid(identity['pid']), identity['pgid'])
+            return channel, identity
+        except BaseException:
+            channel.close()
+            raise
+
+    def caption_child(self, root, endpoint=None, nonce=None):
         """Exercise the real bootstrap temp shim without an installed package."""
+        descendant = (self.control_descendant(root, endpoint, nonce) if endpoint is not None else
+            'import pathlib,time;time.sleep(1);pathlib.Path(' + repr(str(root / 'escaped')) + ').write_text("orphan")')
         return f'''import json,os,pathlib,runpy,subprocess,sys,time,types
 shim = runpy.run_path({str(ROOT / 'web/reach_runner.py')!r})
 youtube = types.SimpleNamespace(_ytdlp_argv=lambda *args: [sys.executable, '-m', 'yt_dlp', *args])
 shim['install_youtube_shims'](youtube)
 with youtube.private_temporary_directory(prefix='agent-reach-subs-') as caption:
     pathlib.Path(caption, 'video.en.vtt.part').write_text('partial caption')
-    subprocess.Popen([sys.executable, '-c', {('import pathlib,time;time.sleep(1);pathlib.Path(' + repr(str(root / 'escaped')) + ').write_text("orphan")')!r}])
-    pathlib.Path({str(root / 'ready')!r}).write_text(json.dumps({{'scratch':os.environ['HARNESS_REACH_SCRATCH'],'pid':os.getpid(),'home':os.environ.get('HOME')}}))
+    descendant=subprocess.Popen([sys.executable, '-c', {descendant!r}])
+    pathlib.Path({str(root / 'ready')!r}).write_text(json.dumps({{'scratch':os.environ['HARNESS_REACH_SCRATCH'],'pid':os.getpid(),'home':os.environ.get('HOME'),'descendant':descendant.pid}}))
     time.sleep(20)
 '''
 
@@ -180,12 +218,19 @@ with youtube.private_temporary_directory(prefix='agent-reach-subs-') as caption:
 
     def test_signal_mcp_cancel_and_disconnect_stop_descendants_and_remove_captions(self):
         for mode in ('signal', 'notification', 'disconnect', 'overflow_cancel', 'overflow_disconnect'):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+            with (self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder,
+                  tempfile.TemporaryDirectory(prefix='reach-control-', dir='/tmp') as control_folder,
+                  socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener):
                 root = Path(folder)
+                endpoint = Path(control_folder) / 'control'
+                nonce = secrets.token_hex(16)
+                listener.bind(str(endpoint))
+                endpoint.chmod(0o600)
+                listener.listen(1)
                 outer = f'''import importlib.util,sys
 spec=importlib.util.spec_from_file_location('reach',{str(ROOT / 'web/reach_mcp.py')!r})
 reach=importlib.util.module_from_spec(spec);spec.loader.exec_module(reach)
-command=[sys.executable,'-c',{self.caption_child(root)!r}]
+command=[sys.executable,'-c',{self.caption_child(root, endpoint, nonce)!r}]
 '''
                 if mode == 'signal':
                     outer += 'reach.run_json(command,20)\n'
@@ -195,6 +240,7 @@ command=[sys.executable,'-c',{self.caption_child(root)!r}]
                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                            text=True, start_new_session=True)
                 child_pid = None
+                channel = None
                 try:
                     if mode != 'signal':
                         process.stdin.write(json.dumps({'jsonrpc':'2.0','id':7,'method':'tools/call','params':{'name':'youtube_subtitle'}}) + '\n')
@@ -205,6 +251,11 @@ command=[sys.executable,'-c',{self.caption_child(root)!r}]
                     self.assertTrue((root / 'ready').exists(), 'caption child did not start')
                     ready = json.loads((root / 'ready').read_text())
                     child_pid = ready['pid']
+                    channel, identity = self.descendant_handshake(listener, deadline, nonce)
+                    self.assertEqual(identity['pid'], ready['descendant'])
+                    self.assertEqual(identity['pgid'], child_pid)
+                    self.assertFalse((root / 'escaped').exists())
+                    self.assertFalse(select.select([channel], [], [], 0)[0], 'descendant must be waiting before cancellation')
                     if mode.startswith('overflow_'):
                         process.stdin.write(''.join(json.dumps({'jsonrpc':'2.0','id':100+i,'method':'ping'}) + '\n' for i in range(20)))
                         if mode == 'overflow_cancel':
@@ -237,9 +288,15 @@ command=[sys.executable,'-c',{self.caption_child(root)!r}]
                         self.assertEqual(json.loads(reply['result']['content'][0]['text'])['code'], 'CANCELLED')
                     self.assertFalse(Path(ready['scratch']).exists())
                     self.assertEqual(ready['home'], os.environ.get('HOME'))
-                    time.sleep(1.1)
+                    # The identified descendant owns this socket and blocks on
+                    # our release byte, which cancellation never sends. EOF
+                    # therefore observes its exit, independent of outer pipes.
+                    channel.settimeout(1.1)
+                    self.assertEqual(channel.recv(1), b'', 'descendant survived cancellation')
                     self.assertFalse((root / 'escaped').exists())
                 finally:
+                    if channel is not None:
+                        channel.close()
                     if process.poll() is None:
                         os.killpg(process.pid, signal.SIGKILL)
                         process.communicate()
@@ -248,6 +305,38 @@ command=[sys.executable,'-c',{self.caption_child(root)!r}]
                             os.killpg(child_pid, signal.SIGKILL)
                         except (ProcessLookupError, PermissionError):
                             pass
+
+    def test_descendant_control_positive_release_produces_marker(self):
+        with (tempfile.TemporaryDirectory() as folder,
+              tempfile.TemporaryDirectory(prefix='reach-control-', dir='/tmp') as control_folder,
+              socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener):
+            root = Path(folder)
+            endpoint = Path(control_folder) / 'control'
+            nonce = secrets.token_hex(16)
+            listener.bind(str(endpoint))
+            endpoint.chmod(0o600)
+            listener.listen(1)
+            process = subprocess.Popen([sys.executable, '-c', self.control_descendant(root, endpoint, nonce)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+            channel = None
+            try:
+                channel, identity = self.descendant_handshake(listener, time.monotonic() + 5, nonce)
+                self.assertEqual(identity['pid'], process.pid)
+                self.assertEqual(identity['pgid'], process.pid)
+                self.assertFalse((root / 'escaped').exists())
+                self.assertFalse(select.select([channel], [], [], 0)[0], 'probe must wait for release')
+                channel.sendall(b'R')
+                _, stderr = process.communicate(timeout=3)
+                self.assertEqual(process.returncode, 0, stderr)
+                self.assertEqual((root / 'escaped').read_text(), 'orphan')
+                channel.settimeout(1.1)
+                self.assertEqual(channel.recv(1), b'')
+            finally:
+                if channel is not None:
+                    channel.close()
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.communicate()
 
     def test_subprocess_protocol_and_limits(self):
         value = {"schema_version": 1, "ok": True}

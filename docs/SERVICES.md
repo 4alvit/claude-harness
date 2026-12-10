@@ -274,8 +274,11 @@ bin/services login gitlab
 ```
 
 These operator-only commands launch the provider login for the configured host
-and require an interactive terminal. A login exit code is not a fresh identity
-probe; check the selected service afterward.
+and require an interactive terminal. If the provider CLI fails or is interrupted,
+the wrapper exits with status 1 and retains the provider's original
+`login_exit_code` in its JSON result. A successful login command still leaves
+`authenticated` unverified; check the selected service afterward with
+`bin/services status SERVICE --probe`.
 
 Slack, Confluence, Terraform, Telegram, and IRC use explicit references. An
 environment reference stores only a variable name:

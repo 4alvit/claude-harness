@@ -47,6 +47,7 @@ ISOLATION_ENVIRONMENT = {
     "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS": "4096",
 }
 OUTPUT_BUDGET_ENV = "CLAUDE_HARNESS_OUTPUT_TOKEN_BUDGET"
+READ_BUDGET_ENV = "CLAUDE_HARNESS_READ_TOKEN_BUDGET"
 INHERITED_CUSTOMIZATION_VARIABLES = (
     "CLAUDE_CODE_SIMPLE",
     "CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS_EXCEPT",
@@ -70,6 +71,19 @@ def output_token_budget(base_env):
     return number
 
 
+def read_token_budget(base_env):
+    """Allow a host to lower the isolated Read ceiling, never raise it."""
+    value = base_env.get(READ_BUDGET_ENV)
+    if value is None:
+        return 4096
+    if not isinstance(value, str) or not value.isascii() or not value.isdigit():
+        raise ModelPolicyError("Harness Read-token budget must be an ASCII integer")
+    digits = value.lstrip("0")
+    if len(digits) != 4 or not 1024 <= int(digits) <= 4096:
+        raise ModelPolicyError("Harness Read-token budget is outside the supported bounds")
+    return int(digits)
+
+
 def build_harness_env(*, proxy_root_url, auth_token, base_env):
     model = base_env.get("CLAUDE_HARNESS_MODEL")
     run_id = base_env.get("CLAUDE_HARNESS_CURRENT_RUN_ID")
@@ -79,6 +93,7 @@ def build_harness_env(*, proxy_root_url, auth_token, base_env):
     if not known_model_ref(model):
         raise ModelPolicyError("The harness launcher requires a reviewed CLAUDE_HARNESS_MODEL")
     output_budget = output_token_budget(base_env)
+    read_budget = read_token_budget(base_env)
     if output_budget is not None and (is_local_model(model) or is_gateway_model(model)
                                      or temporary.is_temporary(model)):
         raise ModelPolicyError("The explicit output-token budget is limited to automatic free FCC routes")
@@ -93,6 +108,7 @@ def build_harness_env(*, proxy_root_url, auth_token, base_env):
     environment = fcc_build_env(proxy_root_url=proxy_root_url, auth_token=auth_token,
                                 base_env=worker_environment(base_env, require_config=is_gateway_model(model)))
     environment.pop(OUTPUT_BUDGET_ENV, None)
+    environment.pop(READ_BUDGET_ENV, None)
     if output_budget is not None:
         environment["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(output_budget)
     # These switches select a different Claude transport even when an
@@ -104,6 +120,7 @@ def build_harness_env(*, proxy_root_url, auth_token, base_env):
     for variable in INHERITED_CUSTOMIZATION_VARIABLES:
         environment.pop(variable, None)
     environment.update(ISOLATION_ENVIRONMENT)
+    environment["CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"] = str(read_budget)
     is_temporary = temporary.is_temporary(model)
     if is_local_model(model) or is_gateway_model(model) or is_temporary:
         for variable in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
@@ -161,7 +178,7 @@ def compatibility():
     """Check the installed launcher's environment contract without loading secrets."""
     from free_claude_code.cli.launchers import claude, runner
     from free_claude_code.cli.launchers.common import run_client_process
-    base = {"CLAUDE_HARNESS_MODEL": "open_router/cohere/north-mini-code:free", "CLAUDE_HARNESS_CURRENT_RUN_ID": "compatibility-check", "ANTHROPIC_CUSTOM_HEADERS": "X-Unrelated: forbidden", "ANTHROPIC_API_KEY": "forbidden", **{name: "1" for name in PROVIDER_SELECTOR_VARIABLES}, **{name: "1" for name in INHERITED_CUSTOMIZATION_VARIABLES}}
+    base = {"CLAUDE_CONFIG_DIR": "/synthetic/claude-config", "CLAUDE_HARNESS_MODEL": "open_router/cohere/north-mini-code:free", "CLAUDE_HARNESS_CURRENT_RUN_ID": "compatibility-check", "ANTHROPIC_CUSTOM_HEADERS": "X-Unrelated: forbidden", "ANTHROPIC_API_KEY": "forbidden", **{name: "1" for name in PROVIDER_SELECTOR_VARIABLES}, **{name: "1" for name in INHERITED_CUSTOMIZATION_VARIABLES}}
     expected = custom_headers({"fcc_model": base["CLAUDE_HARNESS_MODEL"]}, base["CLAUDE_HARNESS_CURRENT_RUN_ID"])
     env = build_harness_env(proxy_root_url="http://127.0.0.1:18082", auth_token="synthetic-check-token", base_env=base)
     selectors_removed = all(name not in env for name in PROVIDER_SELECTOR_VARIABLES)
@@ -199,7 +216,7 @@ def compatibility():
                     auth_token=context.auth_token, base_env=base,
                 )
             )
-        except (AttributeError, TypeError, ValueError):
+        except (AttributeError, TypeError, ValueError, runner.LaunchError):
             launcher_contract = False
     compatible = launcher_contract and env.get("ANTHROPIC_CUSTOM_HEADERS") == expected and "ANTHROPIC_API_KEY" not in env and env.get("ANTHROPIC_BASE_URL") == "http://127.0.0.1:18082" and selectors_removed and isolation_applied
     return {"compatible": compatible, "launcher_contract": "native-harness-runner", "process_local_overlay": True, "routing_headers_preserved": env.get("ANTHROPIC_CUSTOM_HEADERS") == expected, "provider_selectors_removed": selectors_removed, "isolation_environment_applied": isolation_applied, "installed_fcc_modified": False}
