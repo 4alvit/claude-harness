@@ -167,7 +167,7 @@ terminal status and the host reason code) under
 when the stored episode still matches that terminal status and round. Worker
 prose is never included in either notice.
 
-## Comment-triggered repair
+## Branch updates for behind PRs
 
 When an observed open PR is behind its base branch (`mergeable_state` is
 `behind` on the freshest pull read), the controller asks GitHub to update the
@@ -200,6 +200,24 @@ Rules:
 - An update failure (for example a merge conflict) is recorded in the tick
   report errors and never breaks the scan. Budget exhaustion still aborts the
   tick as `budget_exhausted`.
+
+## Comment-triggered repair
+
+With `comment_trigger_required: true` in repair policy, the controller does not
+start a bounded repair episode on a failed eligible PR until an unresolved
+review or issue thread authorizes it. The thread's root comment must come from a
+trusted actor (`4alvit`, `californiantiramisu`, `coderabbitai[bot]`) and contain
+one trigger word (`repair`, `fix`, `harness`, `@coderabbitai`). Comment text is
+never executed: it only gates whether dispatch may begin, and the patch still
+goes through the same trusted checks, publication preflight and round limits.
+
+Threads are read only for failed PRs that have no recorded trigger, which keeps
+the GitHub read budget predictable. The recorded trigger is bound to the head
+SHA, so a new push clears it until the thread or a fresh comment re-triggers
+repair. Once publication succeeds, the trigger threads are marked resolved on a
+best-effort basis; resolution failures never block the publication or the next
+tick. `comment_trigger_required: false` (the default) preserves the autonomous
+dispatch behavior described above.
 
 ## Scope and admission
 
