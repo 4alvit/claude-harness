@@ -118,9 +118,13 @@ Register a lease before starting the owned FCC proxy. If the proxy was already
 running, drain active work and use the documented
 [proxy readiness procedure](TEMPORARY_MODEL_ROUTES.md#provider-credentials-and-proxy-readiness);
 check the loaded lease IDs afterward. Source publication does not upgrade a
-live process. Temporary preferences apply only to omitted models in selected
-FCC profiles. Explicit model selections, including a workflow's normalized
-implementation/review models, keep their pinned route.
+live process. Temporary preferences apply to omitted models in selected FCC
+profiles. New FCC workflows resolve each omitted `implement_model` or
+`review_model` using the active `workspace` preference; omitting both can select
+the temporary route for both roles. Explicit role fields and saved workflow
+specifications keep their pinned routes. The separate PR-repair service uses
+its configured `policy.model` and `policy.review_model`, without inheriting the
+profile preference.
 
 An expired or disabled explicit selector stops; it does not silently fall back
 or replay partial work. Preserve the affected run and inspect its state before
@@ -949,8 +953,8 @@ using the intended `HARNESS_ARTIFACT_PYTHON`. Generated native profiles invoke
 Python directly: use their `mcpServers.artifacts.command` with
 `artifacts/artifacts_mcp.py check` from the checkout. Compare the executable and
 dependency report with the selected profile's command and environment.
-The reviewed baseline is Pillow 13.0.0 and pypdf 6.21.4; missing, older or
-unrecognized versions cannot establish compatibility. Initialization and tool
+The reviewed baseline is Pillow 13.0.0 and pypdf 7.1.0; missing, older or
+unrecognized versions cannot establish compatibility. The previous pypdf 6.21.4 baseline is within the affected range of [GHSA-59jv-x5x2-gg4c](https://github.com/py-pdf/pypdf/security/advisories/GHSA-59jv-x5x2-gg4c); it must not be reused as a qualified document runtime for this source. Initialization and tool
 discovery do not establish document-processing readiness. The stdlib diagram
 tool does not parse documents or images.
 

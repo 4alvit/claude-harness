@@ -2,11 +2,11 @@
 import importlib.machinery
 import importlib.util
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -129,26 +129,48 @@ class TerminalLogTests(unittest.TestCase):
 
     def test_control_string_begins_before_raw_tail_boundary(self):
         result = self.capture("b'prefix\\x1b]52;c;' + b'HIDDEN' * 20000 + b'\\x1b\\\\visible failure'")
-        self.assertEqual(result, "[Earlier log bytes omitted]\nprefixvisible failure")
+        self.assertIn("prefixvisible failure", result)
+        self.assertNotIn("HIDDEN", result)
+        self.assertIn("input_sha256=", result)
 
     def test_raw_c1_payload_is_removed_without_corrupting_utf8(self):
         result = self.capture("b'\\x9dhidden\\x9c\\x90also hidden\\x9c\\xff' + 'Ошибка 😀'.encode()")
-        self.assertEqual(result, "\ufffdОшибка 😀")
+        self.assertTrue(result.endswith("\ufffdОшибка 😀"))
+        self.assertIn("input_sha256=", result)
 
     def test_redaction_precedes_tail_even_for_cross_boundary_token(self):
         result = self.capture("b'ghp_' + b'X' * 100000 + b'\\nlast failure'")
-        self.assertEqual(result, "[Earlier log bytes omitted]\n[REDACTED_GITHUB_TOKEN]\nlast failure")
+        self.assertIn("[REDACTED_GITHUB_TOKEN]\nlast failure", result)
+        self.assertNotIn("X" * 30, result)
 
     def test_visible_tail_is_bounded_and_unicode_valid(self):
         result = self.capture("('😀' * 30000).encode()")
-        marker = "[Earlier log bytes omitted]\n"
-        self.assertTrue(result.startswith(marker))
-        self.assertEqual(len(result[len(marker):].encode()), 96000)
+        self.assertTrue(result.startswith("[UNTRUSTED_LOG input_sha256="))
+        self.assertLessEqual(len(result.encode()), 96000)
+        self.assertIn("omitted input bytes", result)
         self.assertNotIn("\ufffd", result)
 
     def test_capture_accepts_exact_eight_mib(self):
         result = self.capture("b'x' * (8 * 1024 * 1024)")
-        self.assertEqual(result, "[Earlier log bytes omitted]\n" + "x" * 96000)
+        self.assertLessEqual(len(result.encode()), 96000)
+        self.assertIn("input_bytes=8388608", result)
+        self.assertIn("omitted input bytes", result)
+
+    def test_actual_transport_keeps_failure_before_large_vm_cleanup(self):
+        token = "ghp_" + "X" * 36
+        text = "setup\n" * 20000 + "::error::AssertionError: genuine_failure " + token + "\n" + "VM cleanup\n" * 20000
+        # Generate the stream in the child: Linux CI rejected the expanded
+        # fixture argument with E2BIG, independently of the 8 MiB output cap.
+        expression = ("b'setup\\n' * 20000 + "
+                      + repr(("::error::AssertionError: genuine_failure " + token + "\n").encode())
+                      + " + b'VM cleanup\\n' * 20000")
+        result = self.capture(expression)
+        self.assertIn("genuine_failure", result)
+        self.assertNotIn(token, result)
+        safe = cli.redact_log(cli.strip_terminal_controls(text))
+        import hashlib
+        self.assertIn(hashlib.sha256(safe.encode()).hexdigest(), result)
+        self.assertLessEqual(len(result.encode()), 96000)
 
     def test_capture_rejects_over_eight_mib_without_retry(self):
         with self.assertRaisesRegex(cli.GitHubError, "evidence limit"):
@@ -170,9 +192,199 @@ class TerminalLogTests(unittest.TestCase):
             result = original(text)
             elapsed[0] = 31
             return result
-        with mock.patch.object(cli, "strip_terminal_controls", side_effect=late):
-            with self.assertRaisesRegex(cli.GitHubError, "deadline"):
-                self.capture("b'finished'", clock=lambda: elapsed[0])
+        with mock.patch.object(cli, "strip_terminal_controls", side_effect=late), \
+                self.assertRaisesRegex(cli.GitHubError, "deadline"):
+            self.capture("b'finished'", clock=lambda: elapsed[0])
+
+
+class TelegramPublicationTests(unittest.TestCase):
+    def test_deliver_publications_enqueues_verified_commit_and_flushes(self):
+        commit = "d" * 40
+        enqueued = []
+
+        class FakeOutbox:
+            def __init__(self, root, config):
+                self.root = root
+
+            def enqueue(self, key, text):
+                enqueued.append((key, text))
+
+            def flush(self, limit=5):
+                return [{"key": key, "state": "sent"} for key, _ in enqueued]
+
+        class Store:
+            def get(self, repository, number):
+                return {"publication": {"commit": commit, "files": 1}}
+
+        result = {
+            "actions": [{"kind": "published", "repository": "owner/repo", "pull_request": 7, "commit": commit}],
+            "observations": [{"repository": "owner/repo", "pull_request": 7, "title": "Fix tests",
+                              "checks": [{"name": "unit", "conclusion": "failure"}]}],
+        }
+        with mock.patch.object(cli, "TelegramOutbox", FakeOutbox):
+            receipts = cli.deliver_publications(result, Store(), Path("/state"), Path("/telegram.json"))
+        self.assertEqual(len(enqueued), 1)
+        key, text = enqueued[0]
+        self.assertEqual(key, f"pr-repair:owner/repo/7:{commit}")
+        self.assertIn("Fix tests", text)
+        self.assertIn("https://github.com/owner/repo/pull/7", text)
+        self.assertIn(f"https://github.com/owner/repo/commit/{commit}", text)
+        self.assertEqual(receipts[0]["state"], "sent")
+
+    def test_deliver_publications_skips_unverified_commit_but_still_flushes(self):
+        enqueued = []
+
+        class FakeOutbox:
+            def __init__(self, root, config):
+                pass
+
+            def enqueue(self, key, text):
+                enqueued.append((key, text))
+
+            def flush(self, limit=5):
+                return []
+
+        class Store:
+            def get(self, repository, number):
+                return {"publication": {"commit": "e" * 40, "files": 1}}
+
+        result = {
+            "actions": [{"kind": "publication_reconciled", "repository": "owner/repo", "pull_request": 7, "commit": "d" * 40}],
+            "observations": [{"repository": "owner/repo", "pull_request": 7, "title": "Fix tests", "checks": []}],
+        }
+        with mock.patch.object(cli, "TelegramOutbox", FakeOutbox):
+            self.assertEqual(cli.deliver_publications(result, Store(), Path("/state"), Path("/telegram.json")), [])
+        self.assertEqual(enqueued, [])
+
+    def test_deliver_branch_update_enqueues_on_matching_head(self):
+        head = "a" * 40
+        enqueued = []
+
+        class FakeOutbox:
+            def __init__(self, root, config):
+                pass
+
+            def enqueue(self, key, text):
+                enqueued.append((key, text))
+
+            def flush(self, limit=5):
+                return [{"key": key, "state": "sent"} for key, _ in enqueued]
+
+        class Store:
+            def get(self, repository, number):
+                return None
+
+        result = {
+            "actions": [{"kind": "branch_updated", "repository": "owner/repo", "pull_request": 7, "head_sha": head}],
+            "observations": [{"repository": "owner/repo", "pull_request": 7, "title": "Fix tests",
+                              "head_sha": head, "head_ref": "feat/x"}],
+        }
+        with mock.patch.object(cli, "TelegramOutbox", FakeOutbox):
+            receipts = cli.deliver_publications(result, Store(), Path("/state"), Path("/telegram.json"))
+        self.assertEqual(len(enqueued), 1)
+        key, text = enqueued[0]
+        self.assertEqual(key, f"pr-branch-update:owner/repo/7:{head}")
+        self.assertIn("Fix tests", text)
+        self.assertIn("https://github.com/owner/repo/pull/7", text)
+        self.assertIn("feat/x", text)
+        self.assertEqual(receipts[0]["state"], "sent")
+
+    def test_deliver_branch_update_skips_mismatched_head(self):
+        enqueued = []
+
+        class FakeOutbox:
+            def __init__(self, root, config):
+                pass
+
+            def enqueue(self, key, text):
+                enqueued.append((key, text))
+
+            def flush(self, limit=5):
+                return []
+
+        class Store:
+            def get(self, repository, number):
+                return None
+
+        result = {
+            "actions": [{"kind": "branch_updated", "repository": "owner/repo", "pull_request": 7, "head_sha": "a" * 40}],
+            "observations": [{"repository": "owner/repo", "pull_request": 7, "title": "Fix tests",
+                              "head_sha": "b" * 40, "head_ref": "feat/x"}],
+        }
+        with mock.patch.object(cli, "TelegramOutbox", FakeOutbox):
+            self.assertEqual(cli.deliver_publications(result, Store(), Path("/state"), Path("/telegram.json")), [])
+        self.assertEqual(enqueued, [])
+
+
+    def _deliver(self, result, episode):
+        enqueued = []
+
+        class FakeOutbox:
+            def __init__(self, root, config):
+                pass
+
+            def enqueue(self, key, text):
+                enqueued.append((key, text))
+
+            def flush(self, limit=5):
+                return [{"key": key, "state": "sent"} for key, _ in enqueued]
+
+        class Store:
+            def get(self, repository, number):
+                return episode
+
+        with mock.patch.object(cli, "TelegramOutbox", FakeOutbox):
+            cli.deliver_publications(result, Store(), Path("/state"), Path("/telegram.json"))
+        return enqueued
+
+    def test_deliver_dispatched_enqueues_attempt_notice(self):
+        head = "a" * 40
+        result = {
+            "actions": [{"kind": "dispatched", "repository": "owner/repo", "pull_request": 7,
+                         "round": 2, "head_sha": head, "task_id": "t1"}],
+            "observations": [{"repository": "owner/repo", "pull_request": 7, "title": "Fix tests",
+                              "head_sha": head, "checks": [{"name": "unit", "conclusion": "failure"}]}],
+        }
+        enqueued = self._deliver(result, None)
+        self.assertEqual(len(enqueued), 1)
+        key, text = enqueued[0]
+        self.assertEqual(key, f"pr-repair-start:owner/repo/7:{head}:2")
+        self.assertIn("Attempt 2 dispatched", text)
+        self.assertIn("unit", text)
+
+    def test_deliver_repair_stopped_enqueues_terminal_notice(self):
+        head = "a" * 40
+        result = {
+            "actions": [{"kind": "repair_stopped", "repository": "owner/repo", "pull_request": 7,
+                         "round": 1, "head_sha": head, "status": "held",
+                         "reason": "worker_result_not_accepted"}],
+            "observations": [{"repository": "owner/repo", "pull_request": 7, "title": "Fix tests",
+                              "head_sha": head, "checks": []}],
+        }
+        enqueued = self._deliver(result, {"status": "held", "round": 1})
+        self.assertEqual(len(enqueued), 1)
+        key, text = enqueued[0]
+        self.assertEqual(key, f"pr-repair-stopped:owner/repo/7:{head}:1:held")
+        self.assertIn("worker_result_not_accepted", text)
+        # A non-terminal stored episode must not produce the stopped notice.
+        self.assertEqual(self._deliver(result, {"status": "running", "round": 1}), [])
+
+    def test_deliver_red_detected_enqueues_notice(self):
+        head = "a" * 40
+        result = {
+            "actions": [{"kind": "repair_red_detected", "repository": "owner/repo", "pull_request": 7,
+                         "head_sha": head, "checks": ["unit"]}],
+            "observations": [{"repository": "owner/repo", "pull_request": 7, "title": "Fix tests",
+                              "head_sha": head, "checks": [{"name": "unit", "conclusion": "failure"}]}],
+        }
+        enqueued = self._deliver(result, None)
+        self.assertEqual(len(enqueued), 1)
+        key, text = enqueued[0]
+        self.assertEqual(key, f"pr-repair-red:owner/repo/7:{head}")
+        self.assertIn("PR Repair: Required checks failing", text)
+        self.assertIn("Fix the failing required checks", text)
+        self.assertIn("https://github.com/owner/repo/pull/7", text)
+        self.assertIn("unit", text)
 
 
 if __name__ == "__main__":

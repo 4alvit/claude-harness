@@ -23,6 +23,7 @@ task = sys.stdin.read()
 keys = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL',
         'ANTHROPIC_CUSTOM_HEADERS', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_OAUTH_TOKEN',
         'CLAUDE_CODE_PLUGIN_DIRS', 'CLAUDE_CODE_SIMPLE', 'FCC_PYTHON', 'HOST', 'PORT',
+        'MCP_TIMEOUT', 'MCP_TOOL_TIMEOUT', 'MCP_CONNECTION_NONBLOCKING',
         'CLAUDE_CODE_DISABLE_CLAUDE_MDS', 'CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS']
 pathlib.Path('received.json').write_text(json.dumps({'argv': sys.argv[1:], 'task': task,
     'env': {key: os.environ.get(key) for key in keys}}))
@@ -155,6 +156,38 @@ class NativeRunnerTests(unittest.TestCase):
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(result.stderr, '')
         return result, json.loads(result.stdout)
+
+    def test_kronos_native_launch_has_exact_read_grants_and_profile_timeouts(self):
+        (self.root / 'mcp.kronos.json').write_text('{"mcpServers":{"kronos":{"command":"/unused/ssh"}}}')
+        process, status = self.run_task('--profile', 'kronos')
+        self.assertEqual(process.returncode, 0, status)
+        received = json.loads((self.root / 'received.json').read_text())
+        self.assertEqual(received['env']['MCP_TIMEOUT'], '180000')
+        self.assertEqual(received['env']['MCP_TOOL_TIMEOUT'], '900000')
+        self.assertEqual(received['env']['MCP_CONNECTION_NONBLOCKING'], '0')
+        argv = received['argv']
+        grants = argv[argv.index('--allowedTools') + 1]
+        self.assertIn('mcp__kronos__watchlist_brief', grants)
+        self.assertNotIn('mcp__kronos__forecast,', grants + ',')
+        self.assertEqual(argv[argv.index('--tools') + 1], '')
+        self.assertIn('mcp__kronos__forecast', argv[argv.index('--disallowedTools') + 1].split(','))
+
+    def test_kronos_host_projection_preserves_model_report_separately(self):
+        from test_kronos_profile import saved_events
+        events = repr(json.dumps(saved_events()))
+        injected = "task = sys.stdin.read()\nfor event in json.loads(" + events + "):\n    print(json.dumps(event), flush=True)"
+        self.fixture.write_text(FIXTURE.replace('task = sys.stdin.read()', injected))
+        (self.root / 'mcp.kronos.json').write_text('{"mcpServers":{"kronos":{"command":"/unused/ssh"}}}')
+        process, status = self.run_task('--profile', 'kronos')
+        self.assertEqual(process.returncode, 0, status)
+        self.assertTrue(status['host_observations']['available'])
+        self.assertIn('+0.1831%', status['host_observations']['summary'])
+        run = Path(status['artifacts'])
+        result = json.loads((run / 'result.json').read_text())
+        self.assertEqual(result['worker_report']['summary'], 'Native fixture finished')
+        self.assertEqual(result['host_observations'], status['host_observations'])
+        self.assertFalse(result['independently_accepted'])
+        self.assertFalse(result['host_observations']['independently_accepted'])
 
     def test_native_only_install_executes_without_fcc_catalog_or_proxy(self):
         process, status = self.run_task('--only-tools', 'Read')

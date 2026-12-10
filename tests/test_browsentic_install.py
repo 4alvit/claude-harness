@@ -76,12 +76,18 @@ class BrowsenticInstallTests(unittest.TestCase):
     def test_checked_in_lock_has_one_exact_optional_dependency(self):
         package = json.loads((ROOT / 'browsentic/package.json').read_text())
         lock = json.loads((ROOT / 'browsentic/package-lock.json').read_text())
-        self.assertEqual(package['dependencies'], {'browsentic': '0.9.0'})
+        self.assertEqual(package['dependencies'], {'browsentic': '0.9.2'})
         self.assertEqual(set(lock['packages']), {'', 'node_modules/browsentic'})
         pinned = lock['packages']['node_modules/browsentic']
-        self.assertEqual(pinned['version'], '0.9.0')
-        self.assertTrue(pinned['integrity'].startswith('sha512-'))
-        self.assertEqual(pinned['resolved'], 'https://registry.npmjs.org/browsentic/-/browsentic-0.9.0.tgz')
+        self.assertEqual(pinned['version'], '0.9.2')
+        self.assertEqual(lock['lockfileVersion'], 3)
+        self.assertEqual(lock['packages']['']['dependencies'], package['dependencies'])
+        self.assertEqual(pinned['integrity'], 'sha512-H/fh4CHpwe1HiaTu1cxbTkGHp5Wqobs2AXMvpvCZ6m+guCmi6WzhAjSwpRMDXwtSKWDEfo3V4foWYTFtYfss3A==')
+        source = json.loads((ROOT / 'browsentic/source.json').read_text())
+        self.assertEqual(source['version'], '0.9.2')
+        self.assertEqual(source['integrity'], pinned['integrity'])
+        self.assertEqual(source['commit'], '9c0892a457e86cf2a5c3d1f4a8eea7eeb0900632')
+        self.assertEqual(pinned['resolved'], 'https://registry.npmjs.org/browsentic/-/browsentic-0.9.2.tgz')
 
 
 if __name__ == '__main__':

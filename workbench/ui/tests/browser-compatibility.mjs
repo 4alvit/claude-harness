@@ -1,10 +1,12 @@
 /** Run the existing built-UI suite and bind successful results to the shared runtime. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { acceptanceTimeoutMs, completedScenarios } from './compatibility-reporter.mjs';
+import { publishTraces } from './evidence-traces.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = path.resolve(process.env.CI_BROWSER_DIAGNOSTICS || '.compatibility/workbench');
@@ -13,11 +15,14 @@ fs.mkdirSync(output, { recursive: true });
 fs.rmSync(evidence, { force: true });
 const probe = path.join(output, 'workbench-browser.json');
 fs.rmSync(probe, { force: true });
+// Keep per-scenario traces out of the published evidence directory; only traces
+// of failed scenarios are published (see evidence-traces.mjs).
+const traceDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-traces-'));
 const timeout = acceptanceTimeoutMs(process.platform, process.env.CI_BROWSER_ENGINE || 'chromium');
 const started = performance.now();
-const test = spawnSync(process.execPath, ['--test', '--test-reporter=' + fileURLToPath(new URL('./compatibility-reporter.mjs', import.meta.url)),
+const test = spawnSync(process.execPath, ['--test', '--test-reporter=' + new URL('./compatibility-reporter.mjs', import.meta.url).href,
   fileURLToPath(new URL('./result-panels.mjs', import.meta.url))], {
-  cwd: root, env: { ...process.env, CI_BROWSER_DIAGNOSTICS: output, WORKBENCH_BROWSER_PROBE: probe },
+  cwd: root, env: { ...process.env, CI_BROWSER_DIAGNOSTICS: output, WORKBENCH_BROWSER_PROBE: probe, WORKBENCH_TRACE_DIR: traceDirectory },
   encoding: 'utf8', timeout, maxBuffer: 10 * 1024 * 1024,
 });
 fs.writeFileSync(path.join(output, 'test-timing.json'), JSON.stringify({
@@ -29,6 +34,8 @@ const events = (test.stdout || '').split('\n').filter(Boolean).map(line => JSON.
 const outcomes = events.filter(event => event.type === 'test:pass' || event.type === 'test:fail');
 for (const event of outcomes) console.log(`${event.type === 'test:pass' ? 'PASS' : 'FAIL'} ${event.name}${event.error ? ': ' + event.error : ''}`);
 if (test.status !== 0) for (const event of events.filter(event => event.message)) console.error(event.message);
+const traces = publishTraces({ traceDirectory, output, outcomes, status: test.status, error: test.error });
+if (traces.length) console.log(`Published ${traces.length} failed-scenario trace(s): ${traces.join(', ')}`);
 assert.equal(test.error, undefined, 'The UI test process must complete within its deadline');
 assert.equal(test.status, 0, test.stderr || 'The UI suite or fixture cleanup failed');
 const scenarios = completedScenarios(events);

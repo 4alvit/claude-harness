@@ -34,7 +34,8 @@ from lib.nofollow import open_directory_component
 
 MODULES = ("docx", "openpyxl", "pptx", "reportlab", "pypdf", "PIL")
 # Reviewed advisory baselines, not a claim that newer releases have no defects.
-DEPENDENCY_MINIMUMS = {"Pillow": "13.0.0", "pypdf": "6.21.4"}
+# pypdf 7.1 includes the GHSA-59jv-x5x2-gg4c object-stream offset fix.
+DEPENDENCY_MINIMUMS = {"Pillow": "13.0.0", "pypdf": "7.1.0"}
 # Resolve identically in the server and its worker, which has a sanitized PATH.
 PDFTOPPM = Path(shutil.which("pdftoppm", path="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin") or "/opt/homebrew/bin/pdftoppm")
 FONT_PATHS = (Path("/System/Library/Fonts/Supplemental/Arial Unicode.ttf"), Path("/System/Library/Fonts/Supplemental/Arial.ttf"), Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"))

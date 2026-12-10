@@ -1,9 +1,11 @@
 """Source-derived NUC admission constraints and actual controller lifecycle."""
 import base64
+import contextlib
 import copy
 import hashlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -43,6 +45,37 @@ def job(conf=None):
 
 
 class SerialDomainTests(unittest.TestCase):
+    def test_shared_policy_only_changes_the_annotation_guard(self):
+        default = r.render(IMAGE)
+        self.assertEqual(default, r.render(IMAGE, worker_serial_domain="nuc-kvm"))
+        self.assertEqual(hashlib.sha256(r.canonical(default).encode()).hexdigest(),
+                         "aa6afbe8473b26d4ce3d6758e9b12dc26dca7ef23510af092ca80f59e3800192")
+        validation = default["items"][0]["spec"]["validations"][1]
+        self.assertTrue(validation["expression"].startswith(r.pod_annotation_expression() + " && "))
+        legacy = "(!has(object.metadata.annotations) || size(object.metadata.annotations) == 0)"
+        validation["expression"] = legacy + validation["expression"].removeprefix(r.pod_annotation_expression())
+        self.assertEqual(hashlib.sha256(r.canonical(default).encode()).hexdigest(),
+                         "ddf29ef7cdafa67cea504334fbc881c4167898f4136efe4790fd8819f35cea4b")
+
+    def test_canonical_cli_accepts_only_the_two_exact_domains(self):
+        for domain in ("nuc-kvm", "harness-pr-repair-nuc"):
+            out = io.StringIO()
+            with mock.patch.object(r.sys, "argv", ["render", "--image", IMAGE, "--source", r.SOURCE,
+                                                   "--worker-serial-domain", domain]), contextlib.redirect_stdout(out):
+                r.main()
+            self.assertEqual(json.loads(out.getvalue()), r.render(IMAGE, worker_serial_domain=domain))
+        with mock.patch.object(r.sys, "argv", ["render", "--image", IMAGE, "--source", r.SOURCE,
+                                               "--worker-serial-domain", "other"]), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                r.main()
+            self.assertEqual(error.exception.code, 2)
+        for domain in (None, True, "", "other", "harness-pr-repair-nuc-other", [], {}):
+            for operation in (lambda: r.render(IMAGE, worker_serial_domain=domain),
+                              lambda: r.templates(IMAGE, worker_serial_domain=domain),
+                              lambda: r.accepts({}, IMAGE, worker_serial_domain=domain)):
+                with self.subTest(domain=domain), self.assertRaises(ValueError):
+                    operation()
+
     def test_default_mp_manifest_only_adds_node_active_deadline_to_bc68_baseline(self):
         plan = job(config(False))
         self.assertEqual(plan["spec"]["template"]["spec"].pop("activeDeadlineSeconds"), 420)
@@ -54,6 +87,49 @@ class SerialDomainTests(unittest.TestCase):
         self.assertEqual(plan["spec"]["template"]["metadata"]["labels"][r.SERIAL_LABEL], "nuc-kvm")
         self.assertEqual(plan["spec"]["template"]["spec"]["affinity"], r.SERIAL_AFFINITY)
         self.assertEqual(plan["spec"]["activeDeadlineSeconds"], 420)
+
+    def test_dedicated_domain_changes_only_both_labels_and_own_selector(self):
+        legacy = job()
+        dedicated = job(dict(config(), worker_serial_domain="harness-pr-repair-nuc"))
+        expected = json.loads(json.dumps(legacy))  # Separate the two label dictionaries.
+        expected["metadata"]["labels"][r.SERIAL_LABEL] = "harness-pr-repair-nuc"
+        expected["spec"]["template"]["metadata"]["labels"][r.SERIAL_LABEL] = "harness-pr-repair-nuc"
+        term = expected["spec"]["template"]["spec"]["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"][0]
+        term["labelSelector"]["matchLabels"][r.SERIAL_LABEL] = "harness-pr-repair-nuc"
+        self.assertEqual(dedicated, expected)
+        k.KubernetesDispatch._check_job(copy.deepcopy(dedicated), dedicated)
+        # Existing submissions and the qualified legacy VAP cannot adopt a new lane.
+        with self.assertRaises(ValueError):
+            k.KubernetesDispatch._check_job(dedicated, legacy)
+        with self.assertRaises(ValueError):
+            k.KubernetesDispatch._check_job(legacy, dedicated)
+        self.assertFalse(r.accepts(dedicated["spec"]["template"], IMAGE))
+
+    def test_both_domains_retain_exact_nuc_placement_guards(self):
+        for domain in ("nuc-kvm", "harness-pr-repair-nuc"):
+            for key, value in [("namespace", "other"),
+                               ("worker_runtime_class", "victron-reserve"),
+                               ("worker_runtime_class", "other"),
+                               ("worker_node_selector", {"kubernetes.io/hostname": "mp", "kubernetes.io/arch": "amd64"}),
+                               ("worker_node_selector", {"kubernetes.io/hostname": "nuc", "kubernetes.io/arch": "arm64"}),
+                               ("worker_node_selector", {"kubernetes.io/hostname": "nuc"}),
+                               ("worker_node_selector", {"kubernetes.io/hostname": "nuc", "kubernetes.io/arch": "amd64", "extra": "value"})]:
+                conf = dict(config(), worker_serial_domain=domain); conf[key] = value
+                with self.subTest(domain=domain, key=key, value=value), self.assertRaises(ValueError):
+                    job(conf)
+        for domain in ("harness-pr-repair-nuc-other", "nuc-kvm-other", True, [], {}):
+            with self.subTest(domain=domain), self.assertRaises(ValueError):
+                job(dict(config(), worker_serial_domain=domain))
+
+    def test_actual_cli_accepts_dedicated_domain_without_changing_runtime(self):
+        outer = json.loads((ROOT / "deployments/pr-repair/config.example.json").read_text())
+        outer["runtime"] = dict(config(), worker_serial_domain="harness-pr-repair-nuc")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"; path.write_text(json.dumps(outer))
+            actual = cli.configuration(path)[1]
+        self.assertEqual(actual["worker_serial_domain"], "harness-pr-repair-nuc")
+        self.assertEqual(actual["worker_runtime_class"], r.RUNTIME)
+        self.assertEqual(actual["worker_node_selector"], config()["worker_node_selector"])
 
     def test_direct_generator_rejects_missing_unknown_or_misplaced_domain(self):
         for key, value in [("worker_serial_domain", None), ("worker_serial_domain", "other"), ("worker_serial_domain", ""),
@@ -256,6 +332,46 @@ class GuardTests(unittest.TestCase):
         self.reject(lambda p: p["spec"]["containers"][0]["securityContext"]["capabilities"].update(add=["SYS_ADMIN"]))
         self.reject(lambda p: p["spec"]["containers"][0]["securityContext"].update(readOnlyRootFilesystem=False))
 
+    def test_nuc_capacity_seal_lifecycle(self):
+        old = copy.deepcopy(self.pod)
+        old["metadata"]["uid"] = "c51b0cfb-f7df-44c7-b71f-e550723caf4d"
+        sealed = copy.deepcopy(old)
+        seal = {r.CAPACITY_SEAL: old["metadata"]["uid"]}
+        sealed["metadata"]["annotations"] = seal
+        worker = "system:node:nuc"
+
+        def allows(before, after, actor=worker, subresource="", operation="UPDATE"):
+            return r.accepts(after, IMAGE, operation=operation, old_pod=before,
+                             username=actor, subresource=subresource)
+
+        self.assertTrue(allows(None, old, operation="CREATE"))
+        self.assertTrue(allows(old, old, subresource="status"))
+        for actor in (r.CAPACITY_CONTROLLER, worker):
+            self.assertFalse(allows(None, sealed, actor, operation="CREATE"))
+        self.assertTrue(allows(old, sealed, r.CAPACITY_CONTROLLER))
+        self.assertFalse(allows(old, sealed, r.CAPACITY_CONTROLLER + "-other"))
+        for subresource in ("status", "ephemeralcontainers"):
+            self.assertFalse(allows(old, sealed, r.CAPACITY_CONTROLLER, subresource))
+        status = copy.deepcopy(sealed)
+        status["status"] = {"phase": "Running"}
+        for subresource in ("", "status", "ephemeralcontainers"):
+            self.assertTrue(allows(sealed, status, subresource=subresource))
+
+        for annotations in ({}, {r.CAPACITY_SEAL: "wrong"}, {**seal, "runtime/override": "1"}):
+            altered = copy.deepcopy(sealed)
+            altered["metadata"]["annotations"] = annotations
+            for actor in (r.CAPACITY_CONTROLLER, worker):
+                self.assertFalse(allows(sealed, altered, actor))
+        changed = copy.deepcopy(sealed)
+        changed["metadata"]["uid"] = "different-pod"
+        changed["metadata"]["annotations"] = {r.CAPACITY_SEAL: "different-pod"}
+        self.assertFalse(allows(old, changed, r.CAPACITY_CONTROLLER))
+        for mutate in (lambda p: p["spec"].update(activeDeadlineSeconds=999),
+                       lambda p: p["metadata"]["labels"].update({"job-name": "different"})):
+            changed = copy.deepcopy(sealed)
+            mutate(changed)
+            self.assertFalse(allows(old, changed, r.CAPACITY_CONTROLLER))
+
     def test_execution_hooks_and_extra_probes_rejected(self):
         for key in ("lifecycle", "livenessProbe", "readinessProbe"):
             self.reject(lambda p, key=key: p["spec"]["initContainers"][1].update({key: {"exec": {"command": ["sh"]}}}))
@@ -382,6 +498,19 @@ class QualificationTests(unittest.TestCase):
             patch = mock.patch.object(r, name, hashlib.sha256(data).hexdigest()); patch.start(); self.addCleanup(patch.stop)
         self.cm["data"]["admission.json"] = r.canonical({"authorized": False, "build_receipt_sha256": None,
             "contract_sha256": r.CONTRACT_SHA, "image": None, "runtime_smoke_receipt_sha256": None, "schema_version": 1, "task_id": self.task})
+
+    def test_seal_preserves_both_profiles_on_both_serial_domains(self):
+        for domain in ("nuc-kvm", "harness-pr-repair-nuc"):
+            for pod in r.templates(IMAGE, self.cm, domain):
+                with self.subTest(domain=domain, name=pod["metadata"].get("name")):
+                    pod["metadata"]["uid"] = "55a10e12-2a51-488b-9d70-c952833f3575"
+                    sealed = copy.deepcopy(pod)
+                    sealed["metadata"]["annotations"] = {r.CAPACITY_SEAL: pod["metadata"]["uid"]}
+                    self.assertTrue(r.accepts(sealed, IMAGE, self.cm, "UPDATE", domain,
+                                              old_pod=pod, username=r.CAPACITY_CONTROLLER))
+                    self.assertTrue(r.accepts(sealed, IMAGE, self.cm, "UPDATE", domain,
+                                              old_pod=sealed, username="system:node:nuc", subresource="status"))
+                    self.assertFalse(r.accepts(sealed, IMAGE, self.cm, worker_serial_domain=domain))
 
     def test_synthetic_profile_only_with_exact_immutable_programs(self):
         objects = r.render(IMAGE, qualification=self.cm, contract_sha256=r.CONTRACT_SHA)["items"]
@@ -544,6 +673,43 @@ class QualificationTests(unittest.TestCase):
         self.assertFalse(r.accepts(production, IMAGE, self.cm))
         expression = r.render(IMAGE, qualification=self.cm, contract_sha256=r.CONTRACT_SHA)["items"][0]["spec"]["validations"][-1]["expression"]
         self.assertIn('!("harness-qualification" in object.metadata.labels)', expression)
+
+    def test_dedicated_policy_changes_only_exact_domain_predicates(self):
+        legacy = r.render(IMAGE, qualification=self.cm, contract_sha256=r.CONTRACT_SHA)
+        dedicated = r.render(IMAGE, qualification=self.cm, contract_sha256=r.CONTRACT_SHA,
+                             worker_serial_domain="harness-pr-repair-nuc")
+        expected = copy.deepcopy(legacy)
+        for index in (1, 3):
+            expression = expected["items"][0]["spec"]["validations"][index]["expression"]
+            expected["items"][0]["spec"]["validations"][index]["expression"] = expression.replace(
+                "'nuc-kvm'", "'harness-pr-repair-nuc'").replace('"nuc-kvm"', '"harness-pr-repair-nuc"')
+        self.assertEqual(dedicated, expected)
+        legacy_pods = r.templates(IMAGE, self.cm)
+        dedicated_pods = r.templates(IMAGE, self.cm, "harness-pr-repair-nuc")
+        for old, new in zip(legacy_pods, dedicated_pods):
+            expected = copy.deepcopy(old)
+            expected["metadata"]["labels"][r.SERIAL_LABEL] = "harness-pr-repair-nuc"
+            expected["spec"]["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"][0]["labelSelector"]["matchLabels"][r.SERIAL_LABEL] = "harness-pr-repair-nuc"
+            self.assertEqual(new, expected)
+            self.assertTrue(r.accepts(new, IMAGE, self.cm, worker_serial_domain="harness-pr-repair-nuc"))
+            self.assertFalse(r.accepts(new, IMAGE, self.cm))
+            self.assertFalse(r.accepts(old, IMAGE, self.cm, worker_serial_domain="harness-pr-repair-nuc"))
+
+    def test_dedicated_production_and_qualification_keep_isolation_guards(self):
+        for original in r.templates(IMAGE, self.cm, "harness-pr-repair-nuc"):
+            for site in ("label", "selector", "scope", "topology", "runtime", "image", "memory", "namespace"):
+                pod = copy.deepcopy(original)
+                term = pod["spec"]["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"][0]
+                if site == "label": pod["metadata"]["labels"][r.SERIAL_LABEL] = "nuc-kvm"
+                elif site == "selector": term["labelSelector"]["matchLabels"][r.SERIAL_LABEL] = "nuc-kvm"
+                elif site == "scope": del term["namespaceSelector"]
+                elif site == "topology": term["topologyKey"] = "other"
+                elif site == "runtime": pod["spec"]["runtimeClassName"] = "victron-private-nuc-kvm"
+                elif site == "image": pod["spec"]["containers"][0]["image"] = IMAGE.replace("1" * 64, "2" * 64)
+                elif site == "memory": pod["spec"]["containers"][0]["resources"]["limits"]["memory"] = "3Gi"
+                else: pod["metadata"]["namespace"] = "other"
+                with self.subTest(site=site, profile=original["metadata"]["name"]):
+                    self.assertFalse(r.accepts(pod, IMAGE, self.cm, worker_serial_domain="harness-pr-repair-nuc"))
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ instructions, npm dependency or Workbench JavaScript from this integration.
 
 ## What is integrated
 
-The adapter targets the published **Browsentic 0.9.0** npm package and exposes
+The adapter targets the published **Browsentic 0.9.2** npm package and exposes
 seven reviewed text tools through server name `browsentic`:
 
 - `browsentic_status`: inspect upstream connection status.
@@ -32,8 +32,8 @@ Browsentic's own extension also provides a side panel, a visible action timeline
 an element picker and Firefox support. Those are **upstream UI features**, not a
 new harness Workbench panel. Upstream side-panel conversations use their own
 orchestrator and approvals. They do not become harness jobs or inherit harness
-acceptance, retry or scheduling rules. The later DeepSeek beta adapter on
-upstream `main` is outside this 0.9.0 integration.
+acceptance, retry or scheduling rules. Upstream model/provider integrations are outside the reviewed seven-tool
+harness surface.
 
 ## Install the optional runtime
 
@@ -64,7 +64,7 @@ Then, when ready to configure the browser, explicitly run upstream setup:
 
 Keep `--no-self-update`: upstream setup otherwise checks for and can replace its
 CLI with a newer release, which would invalidate this integration's version pin.
-Follow the [upstream pairing guide](https://github.com/imshaikot/browsentic/blob/v0.9.0/docs/guide/install.md).
+Follow the [upstream pairing guide](https://github.com/imshaikot/browsentic/blob/9c0892a457e86cf2a5c3d1f4a8eea7eeb0900632/docs/guide/install.md).
 Review the extension's permissions and select the intended browser/profile.
 Browsentic requests broader browser access than our per-origin Chrome extension,
 including all-site access and additional Chromium permissions. Browser stores
@@ -157,11 +157,11 @@ speech service. This harness profile does not expose voice or screenshot tools.
 Do not treat local transport, secret filtering or page-text fencing as proof
 that arbitrary private page contents cannot reach a model.
 
-The upstream [security model](https://github.com/imshaikot/browsentic/blob/v0.9.0/SECURITY.md)
+The upstream [security model](https://github.com/imshaikot/browsentic/blob/9c0892a457e86cf2a5c3d1f4a8eea7eeb0900632/SECURITY.md)
 uses the local OS account as its trust boundary. The adapter's small catalog is
 not an OS sandbox. See also upstream
-[MCP limits](https://github.com/imshaikot/browsentic/blob/v0.9.0/docs/guide/mcp-clients.md)
-and [known limitations](https://github.com/imshaikot/browsentic/blob/v0.9.0/docs/guide/limits.md).
+[MCP limits](https://github.com/imshaikot/browsentic/blob/9c0892a457e86cf2a5c3d1f4a8eea7eeb0900632/docs/guide/mcp-clients.md)
+and [known limitations](https://github.com/imshaikot/browsentic/blob/9c0892a457e86cf2a5c3d1f4a8eea7eeb0900632/docs/guide/limits.md).
 
 ## Troubleshooting and removal
 
@@ -205,7 +205,7 @@ access or a model's task quality. A live qualification must separately record
 the bridge/extension versions, chosen browser, exact task, observed effects and
 independent acceptance. Source changes alone do not deploy the integration.
 
-Upstream source and npm package: `imshaikot/browsentic`, tag `v0.9.0`, Apache-2.0.
+Upstream source and npm package: `imshaikot/browsentic`, npm version `0.9.2`, gitHead `9c0892a457e86cf2a5c3d1f4a8eea7eeb0900632`, Apache-2.0.
 The [provenance record](../browsentic/source.json),
 [notice](../browsentic/NOTICE) and [license](../browsentic/UPSTREAM-LICENSE)
 identify the adapted tool schemas and locked package.

@@ -16,6 +16,53 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[1]
 
+HEADLESS_INSTALL_STEP = "      - name: Install the pinned headless fixture runtime\n"
+_INSTALL_BOUND = re.compile(r"^timeout --kill-after=\S+ (\d+[smh]) ")
+_INSTALL_ONE_LINERS = ("set ", "unset ", "export ")
+_INSTALL_BLOCK_WORDS = ("else", "fi")
+
+
+def install_seconds(spec):
+    return int(spec[:-1]) * {"s": 1, "m": 60, "h": 3600}[spec[-1]]
+
+
+def headless_install_step(workflow):
+    """Return the text of the fixtures job's headless install step."""
+    fixtures = workflow.split("  fixtures:\n", 1)[1]
+    fixtures = fixtures[:re.search(r"(?m)^  [a-z0-9_-]+:\s*$", fixtures).start()]
+    if HEADLESS_INSTALL_STEP not in fixtures:
+        raise AssertionError("the fixtures job no longer installs the headless runtime")
+    return fixtures.split(HEADLESS_INSTALL_STEP, 1)[1].split("\n      - ", 1)[0]
+
+
+def install_budget_seconds(step):
+    """The install step's own timeout-minutes, in seconds."""
+    budget = re.search(r"(?m)^\s+timeout-minutes: (\d+)$", step)
+    if budget is None:
+        raise AssertionError("the headless install step needs its own timeout-minutes")
+    return int(budget.group(1)) * 60
+
+
+def bounded_install_commands(step):
+    """[(command, seconds)] for every command in the step; an unbounded one raises."""
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    commands = []
+    for raw in script.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith(_INSTALL_ONE_LINERS):
+            continue
+        if line in _INSTALL_BLOCK_WORDS or line.startswith("elif "):
+            continue
+        if line.startswith("if "):
+            line = line[3:].split("; then", 1)[0].strip().lstrip("!").strip()
+            if line.startswith(("[", "test ")):
+                continue
+        bound = _INSTALL_BOUND.match(line)
+        if bound is None:
+            raise AssertionError(f"headless install command is unbounded: {line}")
+        commands.append((line, install_seconds(bound.group(1))))
+    return commands
+
 
 class BrowserCIGateTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for browser reporter fixtures")
@@ -140,7 +187,10 @@ class BrowserCIGateTests(unittest.TestCase):
         self.assertNotIn("    if:", scope)
         self.assertIn("required-paths: '[\"docs/PROJECT_ONBOARDING.md\"]'", scope)
         self.assertEqual(workflow.count("      force-full: true"), 2)
-        self.assertIn("uses: ./.github/workflows/toolkit-change-scope-028cbd550296562c1d3ff94aba9d435d984b0849.yml", scope)
+        scope_revision = json.loads(
+            (ROOT / ".github/ci-toolkit-workflows.lock.json").read_text(),
+        )["calls"][".github/workflows/tests.yml"]["scope"].rsplit("@", 1)[1]
+        self.assertIn(f"uses: ./.github/workflows/toolkit-change-scope-{scope_revision}.yml", scope)
         self.assertIn("egress-policy: audit", scope)
         self.assertFalse((ROOT / "scripts/change_scope.py").exists())
         for name in ("native-core", "fixtures", "browser-compatibility", "workbench-browser"):
@@ -367,6 +417,29 @@ class BrowserCIGateTests(unittest.TestCase):
                 server.server_close()
             for thread in threads:
                 thread.join(timeout=2)
+
+    def test_headless_install_bounds_each_command_within_its_step_budget(self):
+        workflow = (ROOT / ".github/workflows/tests.yml").read_text()
+        step = headless_install_step(workflow)
+        commands = bounded_install_commands(step)
+        self.assertGreaterEqual(len(commands), 4, "the install step must bound each command it runs")
+        self.assertLessEqual(sum(seconds for _, seconds in commands), install_budget_seconds(step),
+                             "install commands may outlive the step budget that bounds them")
+        job_budget = int(re.search(r"(?m)^    timeout-minutes: (\d+)$",
+                                   workflow.split("  fixtures:\n", 1)[1]).group(1)) * 60
+        self.assertLess(install_budget_seconds(step), job_budget,
+                        "the install step must leave room in its job budget")
+
+    def test_headless_install_guard_rejects_a_dropped_budget_or_bound(self):
+        step = headless_install_step((ROOT / ".github/workflows/tests.yml").read_text())
+        with self.assertRaises(AssertionError):
+            install_budget_seconds(re.sub(r"(?m)^\s+timeout-minutes: \d+\n", "", step, count=1))
+        for command, _ in bounded_install_commands(step):
+            with self.subTest(command=command):
+                unbounded = re.sub(r"^timeout --kill-after=\S+ \d+[smh] ", "", command)
+                self.assertNotEqual(unbounded, command)
+                with self.assertRaises(AssertionError):
+                    bounded_install_commands(step.replace(command, unbounded, 1))
 
     def test_direct_npm_helper_requires_a_writable_github_env_file(self):
         helper = ROOT / "scripts/ci/with-direct-npm-env.sh"

@@ -100,7 +100,7 @@ no requieren Node, navegador ni escritorio gráfico. No hay sustitución automá
 por una ruta gratuita o local cuando falla internet.
 
 **`fcc`** utiliza un proxy propio. El entorno completo verificado es Apple Silicon
-macOS, Python **3.14.7**, FCC **6.16.0**, Claude Code **2.1.267** y, para el escritorio,
+macOS, Python **3.14.10**, FCC **6.19.72**, Claude Code **2.1.267** y, para el escritorio,
 Peekaboo **4.5.0**. Se verifican huellas del código además de versiones. Las rutas
 deben superar las comprobaciones actuales de precio cero y capacidades.
 [Política de modelos](docs/MODELS.md).
@@ -316,3 +316,9 @@ Consulta [RUNNERS.md](RUNNERS.md) para cambiar entre GitHub-hosted y runners sel
 
 - [Tareas periódicas, cambio de modelo y entrega por Telegram](docs/RECURRING_TASKS.md)
 - [Auditoría de archivos seleccionados y segunda revisión independiente](docs/SOURCE_AUDITS.md) — guía en inglés.
+
+## Licencia
+
+El material original del proyecto se distribuye bajo la [licencia MIT](LICENSE).
+Las [licencias de terceros](THIRD_PARTY_LICENSES.md) describen el material
+incluido con condiciones propias y los avisos que deben conservarse.
