@@ -118,9 +118,13 @@ Register a lease before starting the owned FCC proxy. If the proxy was already
 running, drain active work and use the documented
 [proxy readiness procedure](TEMPORARY_MODEL_ROUTES.md#provider-credentials-and-proxy-readiness);
 check the loaded lease IDs afterward. Source publication does not upgrade a
-live process. Temporary preferences apply only to omitted models in selected
-FCC profiles. Explicit model selections, including a workflow's normalized
-implementation/review models, keep their pinned route.
+live process. Temporary preferences apply to omitted models in selected FCC
+profiles. New FCC workflows resolve each omitted `implement_model` or
+`review_model` using the active `workspace` preference; omitting both can select
+the temporary route for both roles. Explicit role fields and saved workflow
+specifications keep their pinned routes. The separate PR-repair service uses
+its configured `policy.model` and `policy.review_model`, without inheriting the
+profile preference.
 
 An expired or disabled explicit selector stops; it does not silently fall back
 or replay partial work. Preserve the affected run and inspect its state before
@@ -243,8 +247,12 @@ effects, and submit a deliberately narrower task with a new idempotency key.
 Reserve the old key for reconnecting to the original unchanged submission.
 
 For `missing_worker_report`, normal process completion supplied only prose or
-invalid legacy output. Inspect the saved transcript, independently check its
-claims, and keep the result unverified unless those checks establish acceptance.
+invalid legacy output. Inspect `result.unverified_output` and the referenced
+`unverified-output.json` sidecar when available. The response is bounded and
+marked untrusted; independently check every claim and keep the task unverified
+unless those checks establish acceptance. The runner exposes the report control
+tool separately from read-only task tools, so this status means the worker did
+not publish a valid report, not that the reporting tool was excluded.
 Do not replay changes solely to obtain a report. Failed or unverified jobs are
 not eligible `handoff_from` sources: prepare a new task from independently checked
 facts and exact remaining ranges instead. See the
@@ -945,8 +953,8 @@ using the intended `HARNESS_ARTIFACT_PYTHON`. Generated native profiles invoke
 Python directly: use their `mcpServers.artifacts.command` with
 `artifacts/artifacts_mcp.py check` from the checkout. Compare the executable and
 dependency report with the selected profile's command and environment.
-The reviewed baseline is Pillow 13.0.0 and pypdf 6.21.4; missing, older or
-unrecognized versions cannot establish compatibility. Initialization and tool
+The reviewed baseline is Pillow 13.0.0 and pypdf 7.1.0; missing, older or
+unrecognized versions cannot establish compatibility. The previous pypdf 6.21.4 baseline is within the affected range of [GHSA-59jv-x5x2-gg4c](https://github.com/py-pdf/pypdf/security/advisories/GHSA-59jv-x5x2-gg4c); it must not be reused as a qualified document runtime for this source. Initialization and tool
 discovery do not establish document-processing readiness. The stdlib diagram
 tool does not parse documents or images.
 

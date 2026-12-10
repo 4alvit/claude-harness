@@ -6,6 +6,108 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — Comment-triggered repair
+
+- Setting `comment_trigger_required: true` in repair policy gates repair dispatch
+  on an unresolved review/issue thread from a trusted actor
+  (`4alvit`, `californiantiramisu`, `coderabbitai[bot]`) containing a trigger word
+  (`repair`, `fix`, `harness`, `@coderabbitai`). Comment text is never executed;
+  it only gates whether the bounded repair controller may start an episode on a
+  failed eligible PR. Trigger threads are fetched only for failed PRs without a
+  recorded trigger, bound to the head SHA, and marked resolved on successful
+  publication. With `comment_trigger_required: false` (default) behavior is
+  unchanged: the controller dispatches repairs autonomously on failed eligible
+  PRs.
+
+## Unreleased — FCC 6.19.72 compatibility
+
+- Pin FCC to reviewed commit `c75de5aef096828c8f7bf93b3155c9942cb279a0`
+  (upstream tag `v6.19.72`) with a verified archive checksum and Python
+  3.14.10. Adapt the harness adapters to the upstream provider runtime:
+  history-cache-aware runtime/provider factories, the four-argument
+  OpenRouter provider loader, `ApiServices.integrations`, per-provider
+  settings, retry-delay relocation, and transport-level endpoint context for
+  temporary models. Refresh the vision converter pins and web helper hashes.
+
+## Unreleased — Telegram notice for behind-branch updates
+
+- An issued branch update (rebase onto the latest base) now also enqueues a
+  Telegram notification when delivery is configured: PR title, link and head
+  branch, keyed idempotently by the pre-update head SHA and only sent when the
+  tick observation matches the action. Repair-completion notices are
+  unchanged.
+
+## Unreleased — Telegram notices for started and stopped repair attempts
+
+- Telegram delivery now also reports repair attempts that do not publish:
+  `PR Repair Started` on each dispatch (attempt number, failing checks) and
+  `PR Repair Stopped` when an attempt terminates without publication
+  (worker rejected/failed, evidence or CI changed, preflight rejected,
+  cancelled stale task, round limit exhausted), with the terminal status and
+  host reason code. Both are idempotent per head/round and cross-checked
+  against the tick observation and stored episode; worker prose is never
+  included. Previously only successful publications and branch updates
+  notified, so failed attempts were invisible in the chat.
+
+## Unreleased — behind-branch updates sweep during inventory
+
+- The repair tick now attempts behind-branch updates during the inventory
+  scan: each open PR in a scanned repository gets one cheap pull read, and
+  eligible behind PRs are updated immediately without consuming a
+  deep-observation slot. The deep path still checks queued PRs, so a behind
+  PR updates in the first tick whose scan reaches its repository instead of
+  waiting for its turn in the bounded observation queue.
+
+## Unreleased — behind PRs no longer fail actions-evidence binding
+
+- Optional actions evidence required `pull.base.sha` to equal the live base
+  target. GitHub's REST `base.sha` lags the live tip exactly for behind PRs,
+  so `observe()` raised on every attempt, the PR sat in permanent read
+  backoff, and the behind-branch update never fired. The pull binding now
+  requires only a well-formed base SHA; the live target stays bound by the
+  default-ref snapshot and merge-parent checks.
+
+## Unreleased — update behind Renovate branches too
+
+- Behind-branch updates no longer skip `renovate/` branches: a dependency PR
+  whose Renovate configuration does not rebase on its own now gets the same
+  base update and CI rerun as any other eligible PR, with the usual Telegram
+  notice.
+
+## Unreleased — update behind PR branches without repair dispatch
+
+- When an eligible open PR is behind its base branch, the repair controller
+  now asks GitHub to update the branch instead of starting a repair episode.
+  The update restarts CI against the current base; a red result on the merged
+  head then engages the existing bounded repair flow. Held, ineligible,
+  Renovate-owned and actively-repaired PRs are skipped, `apply: false` never
+  updates, repeats are throttled by `backoff_seconds`, and failures are
+  recorded without breaking the tick scan. See
+  [Branch updates for behind PRs](docs/PR_REPAIR.md#branch-updates-for-behind-prs).
+
+## Unreleased — optional saved research scenarios
+
+- Add explicit `kronos` and `kronos-forecast` profiles for the existing SSH
+  research service, with coordinator capability metadata and native/FCC routing.
+  Default setup and `full` do not inherit them. Saved-result reads explicitly
+  deny `forecast`; new inference requires a separate direct request and capacity.
+- Add conditional reporting instructions for joint-valid OHLCVA populations,
+  timestamp precision, unmeasured outcome quality and compact numeric summaries.
+  A model's successful self-report is not independent acceptance.
+- Derive a separate bounded host observation report from linked saved MCP
+  responses, preserving percent units and timestamp offsets without rewriting
+  the model report or granting independent acceptance.
+- Document setup, SSH prerequisites, deadlines, existing HA access and the
+  separation between saved reads, new inference and shared-parent installation.
+
+## Unreleased — deterministic cancellation evidence
+
+- Strengthen the public-research subprocess fixture with an identified,
+  release-gated descendant and a positive control. Observe socket EOF after
+  cancellation instead of attributing a pre-request timed marker to a surviving
+  process. Preserve the original cancellation responses, cleanup checks and
+  timeout allowances; no production cancellation behavior changes.
+
 ## Unreleased — workflow resume briefs and stalled-review stop
 
 - Add a host-only, read-only `coordinator-workflow brief` command that renders
@@ -22,6 +124,19 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 - Tighten the compact worker contract: a blocked/failing conclusion must list
   checks actually run, separate observations from hypotheses and name one
   bounded next experiment. No repeated failed attempt is allowed unchanged.
+
+## Unreleased — compact product showcase skill
+
+- Add an opt-in `product-showcase` workflow for illustrative product UI stills
+  and short React/CSS demos. It reuses the project's stack and distinguishes
+  staged visuals from real product interactions and visual checks.
+- Ignore paths matching `A*S.md` in this source checkout.
+
+## Unreleased — cold-start budget for browser scope checks
+
+- Give the private browser scope gate up to 10 minutes to provision its pinned
+  Node 22 runtime on a cold runner. The gate keeps all existing coverage checks;
+  the browser acceptance timeout and selected targets do not change.
 
 ## Unreleased — release-candidate source bundles
 

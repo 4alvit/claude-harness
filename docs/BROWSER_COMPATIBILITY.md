@@ -8,7 +8,11 @@ a missing, failed, skipped or cancelled dependency cannot pass the gate.
 ## Diagnose browser and cleanup failures
 
 Download the failed target's diagnostics artifact and inspect `test-events.jsonl`,
-`test-stderr.txt`, `test-timing.json` and its per-scenario Playwright trace. The
+`test-stderr.txt`, `test-timing.json` and the `traces/` entry for each failed
+scenario. Traces are collected under the runner temporary directory and only the
+failing ones are published, so a green target carries no trace archive at all and
+a failed one carries one file per failed scenario (at most three when the suite
+dies before reporting per-scenario outcomes). The
 reporter retains a bounded chain of nested error causes, including failures in
 `t.after` hooks. A scenario whose assertions finish but whose cleanup detects a
 page error still fails qualification; neither a generated trace nor exit from
@@ -38,21 +42,77 @@ not redefine the upstream WebKit error as harmless or remove the page-error guar
 ## Runner selection and reproducible workflow sources
 
 The browser jobs call local copies of the shared TypeScript workflow and its
-change-scope dependency. The authoritative source remains toolkit commit
-`872b9d2e96f30473e88d378cd1b457e15e11a0d5`; the original references and generated
-SHA-256 hashes are recorded in
-[the workflow lock](../.github/ci-toolkit-workflows.lock.json). This keeps jobs
+change-scope dependency. The pinned toolkit commit, the original references and
+the generated SHA-256 hashes are recorded in
+[the workflow lock](../.github/ci-toolkit-workflows.lock.json); the lock is the
+authoritative pair of source references and generated hashes. This keeps jobs
 under the caller's owner when selecting private runners. Never edit the generated
 `toolkit-*.yml` files directly.
+
+`auto-approve.yml` and `auto-merge.yml` reference generated bundles that carry
+reviewed local corrections. The lock records them under `local`, and the generator
+leaves those files byte-identical instead of rewriting or deleting them, so a
+vendoring run never needs the callers parked by hand. A bundle cannot be both
+generated and locally patched, and an undeclared local reference still fails.
 
 Regenerate or verify the copies with the toolkit's existing
 `scripts/vendor_workflows.py`, its hash-locked generator dependencies, and
 `--toolkit-repository /path/to/toolkit`; add `--check` for read-only verification.
 The toolkit checkout must contain the source commit recorded in the lock.
 
+`tests/test_toolkit_pin.py` holds the pin to what the lock declares: callers may
+only pass inputs the pinned workflow defines, every locally patched bundle must be
+declared and referenced, and the evidence upload must bound its retention with the
+caller's input in every status. It also reads the pinned commit itself and fails
+when that commit's generator cannot honour the lock's `local` bundles. The CI jobs
+that run the suites fetch the pin first with
+[the composite action](../.github/actions/fetch-toolkit-pin/action.yml), so the
+check never skips there; a bare local run uses `CI_TOOLKIT_REPOSITORY` or a sibling
+checkout and only skips when neither exists.
+
+That module also renders the distributed bundles with the generator from the
+pinned commit (`scripts/vendor_workflows.py --check`) when
+`CI_TOOLKIT_GENERATOR_PYTHON` names an interpreter with the toolkit's
+`ruamel.yaml`. Both suite jobs install that dependency first with
+`scripts/install-pinned-generator.sh`, which takes the version and hashes from the
+pinned checkout, and export the variable, so the rendering runs in CI rather than
+being skipped for a missing package. The offline suites themselves keep no
+network access and no extra package.
+
+`scripts/check-toolkit-pin.sh` runs that check without a CI runner. It reads
+`upstream` and every pinned commit from the lock, fetches each anonymously and
+shallowly into a temporary directory, checks out the generator commit, and runs
+`tests/test_toolkit_pin.py` against that checkout with `GITHUB_ACTIONS=true`, so a
+clone that cannot answer fails instead of skipping. That module then runs the
+generator from the same clone, reading any older pinned sources from the commits
+already fetched, so a pin whose generator would render different bundles fails
+here instead of during regeneration. The interpreter is
+`HARNESS_GENERATOR_PYTHON`, or an interpreter with `ruamel.yaml` already, or a
+temporary environment filled by the same installer the suite jobs use. The
+directory, including that environment, is removed on exit and the working tree is
+untouched.
+
+The script repeats the composite action's fetch rather than calling it, because
+the action only publishes `CI_TOOLKIT_REPOSITORY` through `$GITHUB_ENV` inside a
+job. Both fetch the same locked SHA with `--depth 1`, so the script proves the
+same pin the CI jobs do; the plumbing differs - `HARNESS_PYTHON`, falling back
+to `python3`, instead of the runner's `python`, and `$TMPDIR` instead of
+`$RUNNER_TEMP`.
+
 Linux browser jobs use the existing `CI_RUNNER_MODE` and `CI_RUNNER_LABELS`.
 The final `CI gate` uses `CI_RUNNER_AUTOMATION_LABELS` for trusted private jobs.
 Provisioning and runtime admission remain separate; see [RUNNERS.md](../RUNNERS.md).
+
+### Browser report retention
+
+Both ordinary browser callers set `browser-success-report-retention-days: 1`.
+Every ordinary target report - successful, failed or cancelled - expires after
+one day, because a failed target must not outlive its caller's retention and
+consume the account's shared artifact quota. Release qualification reports and
+qualification receipts keep 14 days. A later post-action or downstream-gate
+failure does not retroactively extend an uploaded report's retention. Inspect an
+ordinary run promptly when its evidence is needed. Selected targets and
+acceptance gates are unchanged.
 
 ### Hosted budget and selected acceptance
 
@@ -82,6 +142,12 @@ qualified. The inventories and browser/version pins remain intact.
 An explicit documentation-only receipt can pass without browser scenarios, and
 the gate reports that they were not exercised. This requires successful reusable
 checks and an exact empty-scope receipt, not a missing or skipped required job.
+
+The final scope-verification job allows 10 minutes for its pinned Node 22
+tool-cache setup on private runners; a cold download has taken longer than the
+previous five-minute job budget. This changes only setup allowance. It does not
+extend browser acceptance tests, alter the selected matrix or relax the coverage
+receipt checks.
 
 The owner explicitly permits reduced Linux acceptance while hosted minutes are
 unavailable. A green current-source Linux run can therefore make this PR ready;
@@ -134,7 +200,8 @@ The HTTP server serves only preloaded, hashed build assets. API and terminal
 responses are synthetic; no provider, personal session or installed native
 service is contacted. Unexpected outbound requests, page errors, skipped tests
 and fixture cleanup failures fail acceptance. Each target retains test events,
-traces, actual browser/version metadata and hashes of the bytes served. This
+actual browser/version metadata and hashes of the bytes served, plus a Playwright
+trace only for a failed scenario. This
 checks UI compatibility; native backend integration remains separate.
 
 To reproduce one installed target from the repository root:

@@ -31,6 +31,7 @@ import model_policy
 import model_health
 import run_reports
 import service_profiles
+import kronos_profile
 import worker_instructions
 import launch_lifetime
 import tool_capabilities
@@ -47,7 +48,6 @@ DEFAULT_LOCK = Path.home() / ".local/state/claude-harness/desktop.lock"
 OBSERVE_TOOLS = ("app", "window", "menu", "dialog", "permissions", "inspect_ui", "see", "image", "sleep", "verify_state", "space", "dock")
 DESKTOP_TOOLS = OBSERVE_TOOLS + ("click", "type", "press", "scroll", "move", "drag", "set_value", "action", "paste", "clipboard")
 WORKSPACE_TOOLS = ("Read", "Edit", "Write", "Glob", "Grep", "Bash")
-STANDARD_NATIVE_TOOLS = {"Write", "Glob", "Grep"}
 CHROME_TOOLS = (
     "browser_status", "browser_tabs", "browser_open", "browser_navigate",
     "browser_group", "browser_group_update", "browser_activate", "browser_close",
@@ -69,12 +69,16 @@ HEADLESS_TOOLS = ("headless_open", "headless_snapshot", "headless_act", "headles
 RUN_ID_PATTERN = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
 ACTIVE_STATUSES = {"starting", "running"}
 FINISHED_STATUSES = {"completed", "failed", "blocked", "invalid_output", "timeout", "interrupted", "cancelled", "interactive_closed"}
+GRAPHIFY_TOOLS = tool_capabilities.GRAPHIFY_READ_TOOLS
 PROFILES = {
+    "kronos": {"config": "mcp.kronos.json", "native": (), "mcp": {"kronos": kronos_profile.READ_TOOLS}},
+    "kronos-forecast": {"config": "mcp.kronos-forecast.json", "native": (), "mcp": {"kronos": kronos_profile.FORECAST_TOOLS}},
     "observe": {"config": "mcp.observe.json", "native": (), "mcp": {"peekaboo": OBSERVE_TOOLS}},
     "desktop": {"config": "mcp.json", "native": (), "mcp": {"peekaboo": DESKTOP_TOOLS}},
     "workspace": {"config": "mcp.workspace.json", "native": WORKSPACE_TOOLS, "mcp": {}},
     "browser": {"config": "mcp.browser.json", "native": (), "mcp": {"chrome": CHROME_TOOLS}},
     "browsentic": {"config": "mcp.browsentic.json", "native": (), "mcp": {"browsentic": BROWSENTIC_TOOLS}},
+    "graphify": {"config": "mcp.graphify.json", "native": (), "mcp": {"graphify": GRAPHIFY_TOOLS}},
     "semantic": {"config": "mcp.semantic.json", "native": (), "mcp": {"semantic": SEMANTIC_TOOLS}},
     "reverse": {"config": "mcp.reverse.json", "native": (), "mcp": {"rea": REA_TOOLS}},
     "reverse-extended": {"config": "mcp.reverse-extended.json", "native": (), "mcp": {"rea_extended": REA_EXTENDED_TOOLS}},
@@ -198,6 +202,7 @@ def parser() -> argparse.ArgumentParser:
         run = commands.add_parser(mode, help=help_text)
         if mode == "run":
             run.add_argument("--report-only", action="store_true", help="report recovery with zero task tools; workspace/evidence, at most 3 turns, no skill/history/browser context")
+            run.add_argument("--review-candidate-sha256", metavar="SHA256", help="fixed structured PR review; requires workspace and only Read,Glob,Grep")
             run.add_argument("--evidence-contract", type=Path, help="host-authored JSON requirements pinned before launch; requires the selected evidence tools")
             run.add_argument("--run-id", help="preassigned coordinator run ID; existing evidence is never reused")
             run.add_argument("--deadline", type=absolute_deadline,
@@ -224,7 +229,7 @@ def parser() -> argparse.ArgumentParser:
         if mode == "run":
             run.add_argument("--max-turns", type=bounded_turns, default=20)
             run.add_argument("--max-output-tokens", type=bounded_output_tokens,
-                         help="per-response FCC output cap; use auto-free or an exact :free model route")
+                         help="per-response FCC output cap; use auto-free, an exact :free route, or its reviewed alias")
             run.add_argument("--context-from", metavar="RUN_ID", help="include bounded historical task/report context from a finished run; starts a fresh Claude session")
             run.add_argument("--first-output-timeout", type=positive_timeout,
                              help="Opt-in FCC deadline for first nonempty model output; headers and pings do not count")
@@ -277,18 +282,33 @@ def worker_model_argument(args: argparse.Namespace) -> str:
     return model
 
 
+def review_output_schema(args: argparse.Namespace) -> dict | None:
+    candidate = getattr(args, "review_candidate_sha256", None)
+    if candidate is None:
+        return None
+    if (args.command != "run" or args.profile != "workspace"
+            or set(selected_tools(args.profile, args.only_tools)) != {"Read", "Glob", "Grep"}
+            or getattr(args, "report_only", False) or getattr(args, "skill", None)
+            or getattr(args, "skills_file", None) or getattr(args, "context_from", None)
+            or getattr(args, "continue_browser", False) or getattr(args, "evidence_contract", None)):
+        raise ValueError("structured review requires an isolated read-only workspace run")
+    from pr_repair_worker import review_schema
+    return review_schema(candidate)
+
+
 def build_command(args: argparse.Namespace, instructions: str) -> list[str]:
+    review_schema = review_output_schema(args)
     selected = () if getattr(args, "report_only", False) else selected_tools(args.profile, args.only_tools)
     omitted = tuple(name for name in permitted_tools(args.profile) if name not in selected)
     # --tools defines the native catalog exactly. MCP server catalogs still
     # contain omitted tools, so those also need explicit CLI denials.
-    denied = tuple(name for name in omitted if name.startswith('mcp__'))
+    denied = tuple(name for name in omitted if name.startswith('mcp__')) + (('mcp__kronos__forecast',) if args.profile == 'kronos' else ())
     command = [
         resolve_executable(args.executable),
         "--model", worker_model_argument(args),
         # This Claude release's bare mode excludes Write/Glob/Grep.
         # The launcher supplies explicit isolation guards for standard mode.
-        *([] if getattr(args, "backend", "fcc") == "claude-native" or STANDARD_NATIVE_TOOLS.intersection(selected) else ["--bare"]),
+        *([] if getattr(args, "backend", "fcc") == "claude-native" or tool_capabilities.requirements(args.profile, selected)["native_cli_mode"] == "standard" else ["--bare"]),
         "--no-chrome", "--disable-slash-commands",
         "--setting-sources", "",
         "--settings", '{"disableAllHooks":true}',
@@ -303,6 +323,8 @@ def build_command(args: argparse.Namespace, instructions: str) -> list[str]:
         command[1:1] = ["--print", "--output-format", "stream-json", "--verbose",
                         "--max-turns", str(args.max_turns), "--no-session-persistence",
                         "--permission-prompts", "none"]
+    if review_schema is not None:
+        command += ["--json-schema", json.dumps(review_schema, separators=(",", ":"))]
     return command
 
 
@@ -838,10 +860,13 @@ def run_task(args: argparse.Namespace) -> int:
     args.backend, args.auth = policy["backend"], policy["auth"]
     native = args.backend == "claude-native"
     requested_output_tokens = getattr(args, "max_output_tokens", None)
+    reviewed_alias = model_policy.REGISTRY.get(args.model) if isinstance(args.model, str) else None
     selected_free_route = (isinstance(args.model, str)
-                           and model_policy.is_exact_free_model_id(args.model.removeprefix("open_router/")))
+                           and (model_policy.is_exact_free_model_id(args.model.removeprefix("open_router/"))
+                                or (reviewed_alias is not None
+                                    and model_policy.is_exact_free_model_id(reviewed_alias["id"]))))
     if requested_output_tokens is not None and (native or (args.model != "auto-free" and not selected_free_route)):
-        raise ValueError("--max-output-tokens is supported only for FCC auto-free or an exact :free catalog route")
+        raise ValueError("--max-output-tokens requires FCC auto-free, an exact :free catalog route, or a reviewed alias for one")
     liveness_enabled = (getattr(args, "first_output_timeout", None) is not None
                         or getattr(args, "idle_output_timeout", None) is not None)
     if liveness_enabled and (native or args.command != "run"):
@@ -869,9 +894,10 @@ def run_task(args: argparse.Namespace) -> int:
             or getattr(args, "evidence_contract", None)):
         raise ValueError("report-only requires workspace/evidence, at most 3 turns and no tools, skills or prior context")
     task = load_task(args)
+    review_schema = review_output_schema(args)
     selected = () if getattr(args, "report_only", False) else selected_tools(args.profile, args.only_tools)
     omitted = tuple(name for name in permitted_tools(args.profile) if name not in selected)
-    denied = tuple(name for name in omitted if name.startswith('mcp__'))
+    denied = tuple(name for name in omitted if name.startswith('mcp__')) + (('mcp__kronos__forecast',) if args.profile == 'kronos' else ())
     instructions, instruction_metadata = worker_instructions.load(
         ROOT, args.profile, selected, continued_browser=bool(args.continue_browser))
     if args.skills_file and args.skill:
@@ -928,11 +954,14 @@ def run_task(args: argparse.Namespace) -> int:
                                               if args.model == "auto-free" else 0)
         args.model_ref = selection["fcc_model"]
     if requested_output_tokens is not None:
+        completion_limit = selection.get("context_limits", {}).get("max_completion_tokens")
+        if completion_limit is not None and requested_output_tokens > completion_limit:
+            raise ValueError("Requested output exceeds the advertised model completion limit")
         selection["requested_output_tokens"] = requested_output_tokens
     if args.proxy_port is None:
         args.proxy_port = (18083 if not native and model_policy.is_local_model(args.model_ref) else
                            18084 if not native and model_policy.gateway_policy.is_gateway_model(args.model_ref) else 18082)
-    cli_mode = 'standard' if native or STANDARD_NATIVE_TOOLS.intersection(selected) else 'bare'
+    cli_mode = requirements['native_cli_mode']
     proxy_state = proxy_preflight(args.proxy_port, selection) if not native and not args.dry_run else None
     if liveness_enabled and not args.dry_run:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
@@ -947,7 +976,7 @@ def run_task(args: argparse.Namespace) -> int:
         raise ValueError("absolute deadline expired during runner preflight; no worker was started")
     instructions += (
         f"\n\nThis run uses the {args.profile!r} capability profile. Only the explicitly "
-        f"permitted tools may be used: {', '.join(selected)}. "
+        f"selected task tools may be used for task actions: {', '.join(selected)}. "
         f"Your working directory is {str(workdir)!r}. Project CLAUDE.md files and "
         "memory are not automatically loaded; read relevant project instructions "
         "explicitly when the task authorizes working in a project. This working "
@@ -955,6 +984,12 @@ def run_task(args: argparse.Namespace) -> int:
         "tool or permission, stop and report the specific blocker. The final "
         "report must distinguish verified outcomes from attempted actions."
     )
+    if not interactive:
+        instructions += (
+            " A separate control tool, mcp__reporting__report_result, is available in every "
+            "automated run, including read-only runs. It may be used only to submit the required "
+            "completion report and does not expand the selected task tools or grant task permissions."
+        )
     instructions += f" This run is pinned to model {args.model_ref!r}. Do not change the model or launch another worker."
     if args.profile == "workspace":
         needed_profile = "an appropriate desktop or browser profile" if native else "a full-profile run"
@@ -1014,14 +1049,22 @@ def run_task(args: argparse.Namespace) -> int:
         if native:
             configuration["mcpServers"]["reporting"]["env"] = {"HARNESS_REPORTING_PYTHON": sys.executable}
         instructions += (
-            " On completion publish exactly one report through mcp__reporting__report_result with outcome, summary, "
-            "evidence, changes and blockers. This control tool records your self-report only and "
+            " On completion publish exactly one report through mcp__reporting__report_result with exactly the required "
+            "fields outcome, summary, evidence, changes and blockers; include evidence_claims when retained-evidence "
+            "tools are selected. This control tool records your self-report only and "
             "does not grant any additional task permissions. Include nonempty blockers for "
             "blocked or needs_input outcomes. Do not invent evidence or repeat actions to produce "
             "a success report. If input validation returns INVALID_REPORT with recorded:false, "
             "correct only the report arguments, with at most two corrections; never repeat task "
             "actions to fix reporting. Omit optional next_action when there is no next action; "
             "do not send an empty string or null. After a successful report call, finish with a brief final response."
+        ) if review_schema is None else (
+            " Independently inspect the candidate using the permitted read-only tools. Complete the review through "
+            "StructuredOutput with exactly verdict, findings and candidate_sha256 as defined by its schema. "
+            "If the review is incomplete, use request_changes and describe the unresolved findings; never invent approval. "
+            "The reporting control tool remains available but is optional for this advisory review. If you use it, "
+            "its fully typed report must describe observed evidence, no changes, and serialize the identical verdict "
+            "in summary; a malformed or conflicting report blocks the review. Do not substitute final prose for StructuredOutput."
         )
     native_input = execution_backend.validate_native_input(instructions, input_text) if native else None
     write_json(args.mcp_config_path, configuration)
@@ -1047,6 +1090,7 @@ def run_task(args: argparse.Namespace) -> int:
                              "CLAUDE_HARNESS_CLI_MODE": cli_mode,
                              "CLAUDE_HARNESS_WORKDIR": str(workdir),
                              "CLAUDE_HARNESS_ARTIFACT_DIR": str(artifact_directory)}
+    environment_overrides.update(kronos_profile.worker_environment(args.profile))
     if requested_output_tokens is not None:
         environment_overrides["CLAUDE_HARNESS_OUTPUT_TOKEN_BUDGET"] = str(requested_output_tokens)
     if not native:
@@ -1166,6 +1210,27 @@ def run_task(args: argparse.Namespace) -> int:
             if outcome == "succeeded" and not contract_passed:
                 outcome = "unverified"
         diagnostic = run_reports.result_diagnostic(status, event, report, report_error)
+        unverified_output_artifact = None
+        unverified_output_artifact_error = None
+        if (diagnostic and diagnostic.get("code") == "missing_worker_report"
+                and isinstance(event, dict) and event.get("is_error") is not True
+                and isinstance(event.get("result"), str)):
+            try:
+                retained = run_reports.store_unverified_output(directory, run_id, event["result"])
+                if retained is not None:
+                    unverified_output_artifact = {
+                        "path": str(directory / run_reports.UNVERIFIED_OUTPUT_FILE),
+                        "source_sha256": retained["source_sha256"],
+                        "source_bytes": retained["source_bytes"],
+                        "retained_bytes": retained["retained_bytes"],
+                        "truncated": retained["truncated"],
+                        "untrusted": True,
+                        "independently_accepted": False,
+                    }
+            except run_reports.ReportError as error:
+                # Retention is supplemental. Preserve the original process and
+                # report classification if this separate artifact cannot be made.
+                unverified_output_artifact_error = error.code
         if not cleanup_failed and diagnostic and diagnostic["code"] == "context_budget_exceeded":
             reason = "harness context admission rejected accumulated input; inspect evidence and narrow the next task"
         elif not cleanup_failed and diagnostic and diagnostic["code"] == "missing_worker_report":
@@ -1181,6 +1246,16 @@ def run_task(args: argparse.Namespace) -> int:
                         report_error=report_error, diagnostic=diagnostic, independently_accepted=False,
                         evidence_verification=verification, transport_observations=transport,
                         finished_at=now(), exit_code=exit_code, reason=reason)
+        if unverified_output_artifact is not None:
+            metadata["unverified_output_artifact"] = unverified_output_artifact
+        if unverified_output_artifact_error is not None:
+            metadata["unverified_output_artifact_error"] = unverified_output_artifact_error
+        host_observations = {}
+        if not interactive and not args.dry_run and kronos_profile.projects_saved_report(args.profile, selected):
+            saved = kronos_profile.saved_observations(directory / 'stdout.jsonl')
+            write_json(directory / 'host-saved-research.json', saved)
+            host_observations = {'host_observations': saved}
+            metadata.update(host_observations)
         metadata.update(contract_fields)
         write_json(directory / "status.json", metadata)
         write_json(directory / "result.json", {"status": status, "task_outcome": outcome,
@@ -1189,6 +1264,11 @@ def run_task(args: argparse.Namespace) -> int:
                                                "diagnostic": diagnostic,
                                                "evidence_verification": verification,
                                                "transport_observations": transport,
+                                               **host_observations,
+                                               **({"unverified_output_artifact": unverified_output_artifact}
+                                                  if unverified_output_artifact is not None else {}),
+                                               **({"unverified_output_artifact_error": unverified_output_artifact_error}
+                                                  if unverified_output_artifact_error is not None else {}),
                                                **({"cleanup": metadata["cleanup"]} if "cleanup" in metadata else {}),
                                                **({"result_before_cleanup_override": metadata["result_before_cleanup_override"]}
                                                   if "result_before_cleanup_override" in metadata else {}),

@@ -9,7 +9,7 @@ import {createRequire} from 'node:module';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
-export const VERSION = '1.62.1';
+export const VERSION = '1.65.0';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MAX_LINE = 128 * 1024;
 const MAX_OUTPUT = 256 * 1024;
@@ -236,7 +236,12 @@ export class Session {
         try {if (policy?.action==='accept') await dialog.accept(policy.prompt || ''); else await dialog.dismiss();} catch {}
       });
       this.page.on('download',download=>download.cancel().catch(()=>{}));
-    } catch (error) {await this.close(); throw error;}
+    } catch (error) {
+      await this.close();
+      if (error instanceof HeadlessError) throw error;
+      // Startup precedes every navigation, so no page action can have occurred.
+      throw new HeadlessError('BROWSER_START_FAILED','The reviewed Chromium headless shell could not start on this host. Run headless-mcp.mjs --check and follow docs/HEADLESS_BROWSER.md.');
+    }
   }
   async close() {
     this.closed=true;

@@ -20,17 +20,41 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  native-core:
+  scope:
+    name: Change scope
+    uses: ./.github/workflows/toolkit-change-scope-10a0c4d62d3e97d943ac1398ce1e1053a8ac393c.yml
+    with:
+      required-paths: '["docs/PROJECT_ONBOARDING.md"]'
+  docs-check:
+    name: Documentation and language entry points
     runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
-    timeout-minutes: 10
-    strategy:
-      matrix:
-        python: ['3.11', '3.14.7']
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+      - name: Test reviewed merge against the actual default branch
+        run: python3 -I .github/scripts/test_renovate_merge_base.py
+      - name: Validate documentation and language entry points
+        run: python3 scripts/docs.py check
+  native-core:
+    needs: [scope, docs-check]
+    if: ${{ needs.scope.outputs.run != 'false' || needs.scope.outputs.reason != 'documentation-only' }}
+    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
+    timeout-minutes: 25
+    strategy:
+      matrix:
+        python: ['3.11', '3.14.10']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        timeout-minutes: 10
         with:
           python-version: ${{ matrix.python }}
       - name: Create an isolated Python environment
@@ -42,7 +66,16 @@ jobs:
           python -I -m venv "$ci_venv"
           printf '%s/bin\n' "$ci_venv" >> "$GITHUB_PATH"
           printf 'PYTHONPATH=\nPYTHONHOME=\n' >> "$GITHUB_ENV"
+      - uses: ./.github/actions/fetch-toolkit-pin
+      - name: Install the pinned generator dependency
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          generator_python="$(command -v python)"
+          bash scripts/install-pinned-generator.sh "$generator_python"
+          printf 'CI_TOOLKIT_GENERATOR_PYTHON=%s\n' "$generator_python" >> "$GITHUB_ENV"
       - name: Verify native core without FCC or provider packages
+        timeout-minutes: 10
         run: |
           python -c 'import importlib.util; assert importlib.util.find_spec("free_claude_code") is None'
           HARNESS_PYTHON="$(command -v python)" bash scripts/test-native.sh -v
@@ -54,19 +87,22 @@ jobs:
             "$RUNNER_TEMP"/harness-python.*) rm -rf -- "$HARNESS_CI_VENV" ;;
           esac
   fixtures:
+    needs: [scope, docs-check]
+    if: ${{ needs.scope.outputs.run != 'false' || needs.scope.outputs.reason != 'documentation-only' }}
     runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
-    timeout-minutes: 25
+    # Keep setup and cleanup outside the full headless/REA fixture budget.
+    timeout-minutes: 60
     env:
       npm_config_proxy: ''
       npm_config_https_proxy: ''
       npm_config_registry: https://registry.npmjs.org
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
-          python-version: '3.14.7'
+          python-version: '3.14.10'
       - name: Create an isolated Python environment
         shell: bash
         run: |
@@ -76,11 +112,17 @@ jobs:
           python -I -m venv "$ci_venv"
           printf '%s/bin\n' "$ci_venv" >> "$GITHUB_PATH"
           printf 'PYTHONPATH=\nPYTHONHOME=\n' >> "$GITHUB_ENV"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
-      - name: Validate documentation and language entry points
-        run: python scripts/docs.py check
+      - uses: ./.github/actions/fetch-toolkit-pin
+      - name: Install the pinned generator dependency
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          generator_python="$(command -v python)"
+          bash scripts/install-pinned-generator.sh "$generator_python"
+          printf 'CI_TOOLKIT_GENERATOR_PYTHON=%s\n' "$generator_python" >> "$GITHUB_ENV"
       - name: Set up Java for optional helper regressions
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         timeout-minutes: 5
@@ -104,17 +146,32 @@ jobs:
           fi
           command -v pdftoppm pdftotext tmux soffice fc-match
           test "$(fc-match --format '%{family}' 'DejaVu Sans')" = 'DejaVu Sans'
-          SETUPTOOLS_SCM_PRETEND_VERSION=6.16.0 python -m pip install -r requirements-test.txt
+          SETUPTOOLS_SCM_PRETEND_VERSION=6.19.72 python -m pip install -r requirements-test.txt
       - name: Install the pinned headless fixture runtime
         working-directory: headless
+        # A stalled package mirror or an unattended dpkg prompt must not hold the
+        # one self-hosted worker for the whole job budget, so every command here
+        # is bounded and the step fails when its own budget expires. The bounds
+        # must also fit inside this step's budget; tests/test_browser_ci_gate.py
+        # recomputes that arithmetic and fails when a bound is dropped.
+        timeout-minutes: 24
         run: |
           unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
           export NO_PROXY='*' no_proxy='*'
-          npm ci --ignore-scripts
+          export DEBIAN_FRONTEND=noninteractive
+          timeout --kill-after=30s 3m npm ci --ignore-scripts
           if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
-            npx --no-install playwright install --with-deps chromium --only-shell
+            timeout --kill-after=60s 4m npx --no-install playwright install --with-deps chromium --only-shell
           else
-            npx --no-install playwright install chromium --only-shell
+            timeout --kill-after=60s 4m bash ../scripts/ci/install-browser-system-deps.sh chromium
+            timeout --kill-after=60s 4m npx --no-install playwright install chromium --only-shell
+          fi
+          # A packaged browser is not readiness. The self-hosted worker image is
+          # outside this repository's reviewed runtime, so prove the pinned shell
+          # starts and add its reviewed OS packages only when the image lacks them.
+          if ! timeout --kill-after=15s 90s node headless-mcp.mjs --check; then
+            timeout --kill-after=60s 3m npx --no-install playwright install-deps chromium
+            timeout --kill-after=15s 90s node headless-mcp.mjs --check
           fi
       - name: Install pinned static REA runtime
         working-directory: reverse
@@ -131,6 +188,7 @@ jobs:
           npm run check
           npm run build
       - name: Run offline fixtures
+        timeout-minutes: 30
         run: |
           FCC_PYTHON="$(command -v python)"
           export FCC_PYTHON
@@ -149,32 +207,43 @@ jobs:
           esac
 
   browser-compatibility:
+    needs: [scope, docs-check]
+    if: ${{ needs.scope.outputs.run != 'false' || needs.scope.outputs.reason != 'documentation-only' }}
     name: Extension browser acceptance
-    uses: ./.github/workflows/toolkit-typescript-ci-872b9d2e96f30473e88d378cd1b457e15e11a0d5.yml
+    uses: ./.github/workflows/toolkit-typescript-ci-10a0c4d62d3e97d943ac1398ce1e1053a8ac393c.yml
     permissions:
       contents: read
     with:
       node-version: '24'
       run-node-ci: false
+      force-full: true
+      browser-success-report-retention-days: 1
       browser-matrix-file: .github/browser-compatibility.json
       browser-prepare-command: >-
-        scripts/ci/with-direct-npm-env.sh node --check browser/acceptance.cjs
+        scripts/ci/with-direct-npm-env.sh bash -e -o pipefail -c
+        "scripts/ci/install-browser-system-deps.sh '${CI_BROWSER_CHANNEL:-$CI_BROWSER_ENGINE}' &&
+        node --check browser/acceptance.cjs"
       browser-test-command: node browser/acceptance.cjs
       browser-extended: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
   workbench-browser:
+    needs: [scope, docs-check]
+    if: ${{ needs.scope.outputs.run != 'false' || needs.scope.outputs.reason != 'documentation-only' }}
     name: Workbench browser acceptance
-    uses: ./.github/workflows/toolkit-typescript-ci-872b9d2e96f30473e88d378cd1b457e15e11a0d5.yml
+    uses: ./.github/workflows/toolkit-typescript-ci-10a0c4d62d3e97d943ac1398ce1e1053a8ac393c.yml
     permissions:
       contents: read
     with:
       node-version: '24'
       run-node-ci: false
+      force-full: true
+      browser-success-report-retention-days: 1
       browser-matrix-file: .github/workbench-browser-compatibility.json
       browser-evidence-prefix: workbench-browser
       browser-prepare-command: >-
         scripts/ci/with-direct-npm-env.sh bash -e -o pipefail -c
-        "npm ci --ignore-scripts --prefix workbench/ui &&
+        "scripts/ci/install-browser-system-deps.sh '${CI_BROWSER_CHANNEL:-$CI_BROWSER_ENGINE}' &&
+        npm ci --ignore-scripts --prefix workbench/ui &&
         npm --prefix workbench/ui run build"
       browser-test-command: node workbench/ui/tests/browser-compatibility.mjs
       browser-extended: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
@@ -182,7 +251,7 @@ jobs:
   ci-gate:
     name: CI gate
     if: ${{ !cancelled() }}
-    needs: [native-core, fixtures, browser-compatibility, workbench-browser]
+    needs: [scope, docs-check, native-core, fixtures, browser-compatibility, workbench-browser]
     runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_AUTOMATION_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
     timeout-minutes: 5
     steps:
@@ -195,11 +264,26 @@ jobs:
           import json, os
           from pathlib import Path
           results = json.loads(os.environ['CHECK_RESULTS'])
-          if set(results) != {'native-core', 'fixtures', 'browser-compatibility', 'workbench-browser'}:
+          if set(results) != {'scope', 'docs-check', 'native-core', 'fixtures', 'browser-compatibility', 'workbench-browser'}:
               raise SystemExit('Required check inventory differs')
-          failed = {name: job['result'] for name, job in results.items() if job['result'] != 'success'}
+          scope = results['scope']
+          if scope.get('result') != 'success':
+              raise SystemExit('Change classification did not succeed')
+          outputs = scope.get('outputs', {})
+          docs = outputs.get('run') == 'false' and outputs.get('reason') == 'documentation-only'
+          if not docs and outputs.get('run') != 'true':
+              raise SystemExit('Invalid change classification outputs')
+          wanted = {name: ('skipped' if docs and name not in {'scope', 'docs-check'} else 'success') for name in results}
+          failed = {name: job.get('result') for name, job in results.items() if job.get('result') != wanted[name]}
           if failed:
               raise SystemExit(f'Required checks did not succeed: {failed}')
+          if docs:
+              text = 'Documentation checks passed. Native, fixture and browser acceptance were not exercised.\n'
+              print(text)
+              if os.environ.get('GITHUB_STEP_SUMMARY'):
+                  with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as output:
+                      output.write(text)
+              raise SystemExit(0)
           summary = ['## Selected browser acceptance', '']
           for name in ('browser-compatibility', 'workbench-browser'):
               raw = results[name].get('outputs', {}).get('browser-coverage', '')
@@ -207,10 +291,6 @@ jobs:
                   coverage = json.loads(raw)
               except (TypeError, ValueError):
                   raise SystemExit(f'{name}: missing browser coverage receipt') from None
-              documentation_only = {'schema': 1, 'status': 'documentation-only', 'selectedTargetIds': [], 'skippedTargets': []}
-              if coverage == documentation_only:
-                  summary.extend([f'{name}: documentation-only; browser scenarios were not exercised.', ''])
-                  continue
               if not isinstance(coverage, dict) or coverage.get('schema') != 1 or coverage.get('status') != 'selected-targets-passed' or not coverage.get('selectedTargetIds') or not isinstance(coverage.get('skippedTargets'), list):
                   raise SystemExit(f'{name}: incomplete browser coverage receipt')
               if os.environ.get('CI_HOSTED_RUNNERS_ENABLED') == 'false' and (coverage.get('hostedRunnersEnabled') is not False or coverage.get('platformScope') != 'linux'):

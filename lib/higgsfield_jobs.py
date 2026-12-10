@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from functools import lru_cache
 import fcntl
 import hashlib
 import json
@@ -9,8 +10,8 @@ import math
 import os
 from pathlib import Path
 import re
+import runpy
 import selectors
-import signal
 import stat
 import subprocess
 import time
@@ -144,9 +145,20 @@ def require_fresh_approval(record):
         raise ValueError("Approval or quote expired; obtain a fresh quote and approval")
 
 
+@lru_cache(maxsize=1)
+def _process_cleanup():
+    # Share the runner's bounded, unreaped-leader process-group contract.
+    return runpy.run_path(str(Path(__file__).resolve().parents[1] / "bin" / "harness"),
+                         run_name="media_process_cleanup")["terminate_group"]
+
+
 def run_cli(path, args, timeout):
     """Read bounded pipes without retaining or printing provider diagnostics."""
     number(timeout, "timeout", .05, 120)
+    if (not callable(getattr(os, "waitid", None))
+            or not all(hasattr(os, name) for name in ("WNOWAIT", "P_PID", "WEXITED", "WNOHANG"))):
+        raise ValueError("Safe CLI process-group cleanup requires waitid/WNOWAIT support")
+    cleanup = _process_cleanup()  # Resolve before creating any owned process.
     environment = {"HOME": os.path.expanduser("~"), "PATH": os.defpath + ":/opt/homebrew/bin:/usr/local/bin",
                    "LANG": "en_US.UTF-8", "NO_COLOR": "1"}
     child = subprocess.Popen([path, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -172,25 +184,31 @@ def run_cli(path, args, timeout):
                         raise ValueError("CLI output exceeded 64 KiB; output was discarded")
                     if key.fileobj is child.stdout:
                         output.extend(chunk)
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise ValueError("CLI deadline exceeded")
-            code = child.wait(timeout=remaining)
-        if code:
-            raise ValueError(f"CLI failed with exit status {code}; provider diagnostics were not retained")
-        return bytes(output)
-    except subprocess.TimeoutExpired as exc:
-        raise ValueError("CLI deadline exceeded; inspect retained job state before retrying") from exc
+            # Observe exit without reaping: reserve this PID until the final
+            # group signal, including when descendants closed their pipes.
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ValueError("CLI deadline exceeded")
+                if os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
+                    break
+                time.sleep(min(.025, remaining))
     finally:
-        # Descendants can outlive a leader which has already exited. These are
-        # dedicated short CLI calls; never leave their process group running.
         try:
-            os.killpg(child.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        child.wait()
-        child.stdout.close()
-        child.stderr.close()
+            receipt = cleanup(child, verify=True)
+            if (not isinstance(receipt, dict)
+                    or any(receipt.get(key) is not True for key in
+                           ("cleanup_complete", "owned_group_stopped", "leader_reaped"))
+                    or type(child.returncode) is not int):
+                raise ValueError("CLI process-group cleanup could not be verified")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            raise ValueError("CLI process-group cleanup could not be verified") from None
+        finally:
+            child.stdout.close()
+            child.stderr.close()
+    if child.returncode:
+        raise ValueError(f"CLI failed with exit status {child.returncode}; provider diagnostics were not retained")
+    return bytes(output)
 
 
 class JobStore:

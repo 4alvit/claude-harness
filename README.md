@@ -19,6 +19,8 @@ Use **Claude Code alone** on macOS or Linux, or the **FCC backend** with explici
 selected free cloud routes and an optional local model on Apple Silicon macOS.
 Native Claude does not require FCC, OpenCode, agy or a gateway.
 
+Optional [Kronos research profiles](docs/KRONOS.md) read saved scenarios through the existing SSH MCP service. New forecast generation is a separate explicit action; neither profile is enabled by default.
+
 Optional [ARTEMIS Android tools](docs/ARTEMIS.md) add scoped device observation and interaction through `mobile-observe` and `mobile`. They require explicit installation and target configuration; default profiles and worker context stay unchanged.
 
 [Measure evidence output and compare native/FCC results](docs/EVIDENCE_EFFICIENCY.md).
@@ -107,7 +109,7 @@ No free access or automatic offline fallback is implied. Workspace jobs need no
 Node, browser or graphical desktop. [Full native guide](docs/NATIVE_CLAUDE.md).
 
 **`fcc`** runs Claude through the harness-owned FCC proxy. The reviewed full
-environment is Apple Silicon macOS, Python **3.14.7**, FCC **6.16.0** and Claude
+environment is Apple Silicon macOS, Python **3.14.10**, FCC **6.19.72** and Claude
 Code **2.1.267**. Optional desktop tools use Peekaboo **4.5.0**. Source fingerprints,
 not just version strings, are checked. Named cloud routes must pass current
 free-price and capability checks. Inspect availability before a real task.
@@ -341,6 +343,7 @@ installation step; pushing does not update a running harness.
 - [Native installation](docs/NATIVE_CLAUDE.md) · [FCC installation](docs/INSTALLATION.md) · [troubleshooting](docs/TROUBLESHOOTING.md)
 - [Localized installation and operation](docs/INDEX.md#start-here-diagrams-and-languages) · [translation policy](docs/INTERNATIONALIZATION.md)
 - [Coordinator API](docs/COORDINATOR_API.md) · [code workflows](docs/CODE_WORKFLOWS.md) · [maintenance campaigns](docs/REPOSITORY_MAINTENANCE.md)
+- [Pull-request repair service](docs/PR_REPAIR.md): persistent CI observation, isolated repair workers, revision-bound publication and Kubernetes recovery. Deployment templates start disabled and require runtime qualification.
 - [Examples](docs/TASK_RECIPES.md) · [validation record](docs/VALIDATION.md) · [changelog](CHANGELOG.md)
 - [24 October upstream review](docs/UPSTREAM_REVIEW_2026_10_24.md): daily/weekly discovery and focused input/reporting improvements.
 
@@ -354,3 +357,20 @@ See [RUNNERS.md](RUNNERS.md) for GitHub-hosted / ephemeral self-hosted switching
 
 - [Recurring tasks, model fallback and Telegram delivery](docs/RECURRING_TASKS.md)
 - [Bounded source audits and independent second review](docs/SOURCE_AUDITS.md)
+
+### Documentation-only CI
+
+Pull requests and pushes use the shared complete-diff classifier before starting
+native, fixture or browser matrices. The lightweight job still runs the real
+documentation and language-entry validator. Ordinary documentation may skip
+those matrices only when classification and documentation checks both pass.
+The executable JSON examples in `docs/PROJECT_ONBOARDING.md`, source fixtures,
+hidden paths, file-mode changes and uncertain history keep full validation. Scheduled and manual runs also remain full; browser qualification
+requires actual target coverage receipts. The classifier reuses the existing locally vendored Toolkit workflow at
+`028cbd550296562c1d3ff94aba9d435d984b0849`; its source lock remains authoritative.
+
+## License
+
+Project-authored material is licensed under the [MIT License](LICENSE).
+See [third-party licenses](THIRD_PARTY_LICENSES.md) for separately licensed
+bundled material and notices that must be preserved.

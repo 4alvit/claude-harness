@@ -25,7 +25,7 @@ for raw in sys.stdin:
     if 'id' not in request: continue
     method=request['method']
     if method=='initialize':
-        result={'serverInfo':{'name':'browsentic','version':'1.0.0' if mode=='version' else '0.9.0'}}
+        result={'serverInfo':{'name':'browsentic','version':'1.0.0' if mode=='version' else '0.9.2'}}
         if mode=='bad-init': result={'serverInfo':None}
     elif method=='tools/list':
         names=['browsentic_status','page_getPageInfo','page_extractText','page_navigate','page_clickElement','page_fillInput','page_scrollTo','page_runCode','page_solveCaptcha']
@@ -70,7 +70,7 @@ class BrowsenticTests(unittest.TestCase):
             (pkg / 'dist/cli.js').write_text('')
             (pkg / 'package.json').write_text('{"name":"browsentic","version":"1.0.0"}')
             self.assertFalse(adapter.readiness(self.root)['compatible'])
-            (pkg / 'package.json').write_text('{"name":"browsentic","version":"0.9.0"}')
+            (pkg / 'package.json').write_text('{"name":"browsentic","version":"0.9.2"}')
             result = adapter.readiness(self.root)
             self.assertTrue(result['compatible'])
             self.assertFalse(result['browser_verified'])
@@ -109,7 +109,7 @@ class BrowsenticTests(unittest.TestCase):
         package = self.root / 'browsentic/node_modules/browsentic'
         (package / 'dist').mkdir(parents=True)
         (package / 'dist/cli.js').write_text('')
-        (package / 'package.json').write_text('{"name":"browsentic","version":"0.9.0"}')
+        (package / 'package.json').write_text('{"name":"browsentic","version":"0.9.2"}')
         for body in ('print("18.20.0")', 'raise SystemExit(1)', 'print("22.0.0")'):
             with mock.patch.object(adapter.shutil, 'which', return_value=self.node_binary(body)):
                 result = adapter.readiness(self.root)
@@ -127,7 +127,7 @@ class BrowsenticTests(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 1)
         metadata.unlink()
         original = self.root / 'original.json'
-        original.write_text('{"name":"browsentic","version":"0.9.0"}')
+        original.write_text('{"name":"browsentic","version":"0.9.2"}')
         metadata.symlink_to(original)
         self.assertFalse(adapter.readiness(self.root)['compatible'])
 

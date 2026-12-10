@@ -7,8 +7,9 @@ export PYTHONPATH="$task_root/tests/offline_network:$task_root/tests:$task_root/
 cd "$task_root"
 exec "$task_python" -m unittest "$@" \
   test_native_install test_native_runner test_native_coordinator test_native_coordinator_runtime \
-  test_native_catalog test_native_recovery test_worker_config test_artifact_runtime \
+  test_native_catalog test_native_recovery test_worker_config test_kronos_profile test_artifact_runtime \
   test_coordinator_maintenance test_coordinator_legacy_result test_runtime_identity test_mcp_client \
+  test_github_pr_repair test_pr_repair_turn_policy test_pr_repair_failed_workflow_retry test_pr_repair_requirements test_pr_repair_conditional test_pr_repair_actions test_pr_repair_optional_metadata test_pr_repair_target_metadata test_pr_repair_worker test_pr_repair_trusted_synopsis test_pr_repair_diagnostic_synopsis test_pr_repair_structured_review test_pr_repair_structured_review_peer test_pr_repair_preflight test_pr_repair_integration test_pr_repair_transport test_pr_repair_kubernetes test_pr_repair_cli test_pr_repair_nuc_runtime test_pr_repair_deployment test_controller_overlay \
   test_repository_research test_learning_review test_skills test_coordinator_campaigns \
   test_coordinator_experiments test_experiment_boundaries test_coordinator_experiment_cli test_strategy_fixture test_strategy_evaluation test_reach_mcp \
   test_local_model_policy test_local_model_runtime test_local_model_lifecycle test_local_model_import test_local_fcc_registration \
@@ -20,10 +21,10 @@ exec "$task_python" -m unittest "$@" \
   test_backup_plan test_source_audit test_graph_context \
   test_unorouter_pilot test_provider_discovery test_temporary_model_policy test_temporary_model_cli \
   test_liveness_store test_run_liveness test_harness_retry test_runner_liveness test_runner_cleanup_diagnostics test_harness_console \
-  test_report_completion test_report_completion_review \
+  test_report_completion test_report_completion_review test_cli_local_contracts \
   test_rea_extended_integration test_rea_extended test_rea_transport test_rea_prompts \
   test_artemis_mcp test_artemis_lifecycle test_artemis_protocol test_artemis_targeted test_artemis_helper_runner \
   test_delivery_evaluation test_evidence_receipts test_evidence_usage test_evidence_output_benchmark \
   test_release_source \
   test_visual_assets test_higgsfield_jobs \
-  test_architecture_checks test_context_observation test_project_onboarding
+  test_architecture_checks test_context_observation test_project_onboarding test_toolkit_pin

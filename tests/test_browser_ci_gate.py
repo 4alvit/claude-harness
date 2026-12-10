@@ -16,6 +16,53 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[1]
 
+HEADLESS_INSTALL_STEP = "      - name: Install the pinned headless fixture runtime\n"
+_INSTALL_BOUND = re.compile(r"^timeout --kill-after=\S+ (\d+[smh]) ")
+_INSTALL_ONE_LINERS = ("set ", "unset ", "export ")
+_INSTALL_BLOCK_WORDS = ("else", "fi")
+
+
+def install_seconds(spec):
+    return int(spec[:-1]) * {"s": 1, "m": 60, "h": 3600}[spec[-1]]
+
+
+def headless_install_step(workflow):
+    """Return the text of the fixtures job's headless install step."""
+    fixtures = workflow.split("  fixtures:\n", 1)[1]
+    fixtures = fixtures[:re.search(r"(?m)^  [a-z0-9_-]+:\s*$", fixtures).start()]
+    if HEADLESS_INSTALL_STEP not in fixtures:
+        raise AssertionError("the fixtures job no longer installs the headless runtime")
+    return fixtures.split(HEADLESS_INSTALL_STEP, 1)[1].split("\n      - ", 1)[0]
+
+
+def install_budget_seconds(step):
+    """The install step's own timeout-minutes, in seconds."""
+    budget = re.search(r"(?m)^\s+timeout-minutes: (\d+)$", step)
+    if budget is None:
+        raise AssertionError("the headless install step needs its own timeout-minutes")
+    return int(budget.group(1)) * 60
+
+
+def bounded_install_commands(step):
+    """[(command, seconds)] for every command in the step; an unbounded one raises."""
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    commands = []
+    for raw in script.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith(_INSTALL_ONE_LINERS):
+            continue
+        if line in _INSTALL_BLOCK_WORDS or line.startswith("elif "):
+            continue
+        if line.startswith("if "):
+            line = line[3:].split("; then", 1)[0].strip().lstrip("!").strip()
+            if line.startswith(("[", "test ")):
+                continue
+        bound = _INSTALL_BOUND.match(line)
+        if bound is None:
+            raise AssertionError(f"headless install command is unbounded: {line}")
+        commands.append((line, install_seconds(bound.group(1))))
+    return commands
+
 
 class BrowserCIGateTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for browser reporter fixtures")
@@ -31,6 +78,7 @@ class BrowserCIGateTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/tests.yml").read_text()
         gate = workflow.split("  ci-gate:\n", 1)[1]
         cls.needs = re.search(r"needs: \[([^\]]+)\]", gate).group(1).split(", ")
+        cls.job_condition = re.search(r"(?m)^    if: (.+)$", gate).group(1)
         cls.script = textwrap.dedent(gate.split("python3 - <<'PYTHON'\n", 1)[1].split("          PYTHON", 1)[0])
 
     def execute(self, results):
@@ -41,6 +89,7 @@ class BrowserCIGateTests(unittest.TestCase):
 
     def passing_results(self):
         results = {job: {"result": "success"} for job in self.needs}
+        results["scope"]["outputs"] = {"run": "true", "reason": "non-documentation-change"}
         for name in ("browser-compatibility", "workbench-browser"):
             results[name]["outputs"] = {"browser-coverage": json.dumps({
                 "schema": 1, "status": "selected-targets-passed", "hostedRunnersEnabled": False,
@@ -79,15 +128,74 @@ class BrowserCIGateTests(unittest.TestCase):
                 results[name]["outputs"]["browser-coverage"] = json.dumps(receipt | changes)
                 self.assertNotEqual(self.execute(results).returncode, 0)
 
-    def test_explicit_documentation_only_receipt_is_not_browser_acceptance(self):
+    def test_full_validation_rejects_a_documentation_only_browser_receipt(self):
         results = self.passing_results()
         receipt = {"schema": 1, "status": "documentation-only", "selectedTargetIds": [], "skippedTargets": []}
         for name in ("browser-compatibility", "workbench-browser"):
             results[name]["outputs"]["browser-coverage"] = json.dumps(receipt)
-            result = self.execute(results)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn(f"{name}: documentation-only; browser scenarios were not exercised.", result.stdout)
-            self.assertNotIn(f"{name}: 0 selected targets passed.", result.stdout)
+            self.assertNotEqual(self.execute(results).returncode, 0)
+
+    def test_documentation_only_requires_exact_skip_vector_and_real_docs_check(self):
+        results = {job: {"result": "skipped"} for job in self.needs}
+        results["scope"] = {"result": "success", "outputs": {"run": "false", "reason": "documentation-only"}}
+        results["docs-check"] = {"result": "success"}
+        passed = self.execute(results)
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+        self.assertIn("Documentation checks passed", passed.stdout)
+        for job in self.needs:
+            for state in ("failure", "cancelled"):
+                bad = json.loads(json.dumps(results))
+                bad[job]["result"] = state
+                self.assertNotEqual(self.execute(bad).returncode, 0)
+        for outputs in ({}, {"run": "false", "reason": ""}, {"run": "true"}):
+            bad = json.loads(json.dumps(results))
+            bad["scope"]["outputs"] = outputs
+            self.assertNotEqual(self.execute(bad).returncode, 0)
+
+    def test_docs_result_cannot_hide_unvalidated_docs_or_partly_executed_matrices(self):
+        results = {job: {"result": "skipped"} for job in self.needs}
+        results["scope"] = {"result": "success", "outputs": {"run": "false", "reason": "documentation-only"}}
+        results["docs-check"] = {"result": "success"}
+        for name in self.needs:
+            bad = json.loads(json.dumps(results))
+            bad[name]["result"] = "skipped" if name in {"scope", "docs-check"} else "success"
+            self.assertNotEqual(self.execute(bad).returncode, 0)
+
+    def gate_admitted(self, cancelled):
+        # Model only the two explicit GitHub status functions relevant to this
+        # regression; this is not an Actions scheduler or runner-capacity model.
+        conditions = {"${{ !cancelled() }}": not cancelled, "${{ always() }}": True}
+        return conditions[self.job_condition]
+
+    def test_docs_skipped_dependencies_still_admit_the_uncancelled_gate(self):
+        self.assertEqual(self.job_condition, "${{ !cancelled() }}")
+        self.assertTrue(self.gate_admitted(cancelled=False))
+        results = {job: {"result": "skipped"} for job in self.needs}
+        results["scope"] = {"result": "success", "outputs": {"run": "false", "reason": "documentation-only"}}
+        results["docs-check"] = {"result": "success"}
+        result = self.execute(results)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Documentation checks passed", result.stdout)
+
+    def test_cancelled_workflow_does_not_admit_an_automation_gate(self):
+        self.assertFalse(self.gate_admitted(cancelled=True))
+
+    def test_documentation_validator_stays_unconditional_and_browser_qualification_full(self):
+        workflow = (ROOT / ".github/workflows/tests.yml").read_text()
+        scope = workflow.split("  scope:\n", 1)[1].split("  native-core:\n", 1)[0]
+        self.assertIn("run: python3 scripts/docs.py check", scope)
+        self.assertNotIn("    if:", scope)
+        self.assertIn("required-paths: '[\"docs/PROJECT_ONBOARDING.md\"]'", scope)
+        self.assertEqual(workflow.count("      force-full: true"), 2)
+        scope_revision = json.loads(
+            (ROOT / ".github/ci-toolkit-workflows.lock.json").read_text(),
+        )["calls"][".github/workflows/tests.yml"]["scope"].rsplit("@", 1)[1]
+        self.assertIn(f"uses: ./.github/workflows/toolkit-change-scope-{scope_revision}.yml", scope)
+        self.assertIn("egress-policy: audit", scope)
+        self.assertFalse((ROOT / "scripts/change_scope.py").exists())
+        for name in ("native-core", "fixtures", "browser-compatibility", "workbench-browser"):
+            section = workflow.split(f"  {name}:\n", 1)[1].split("\n\n", 1)[0]
+            self.assertIn("needs: [scope, docs-check]", section)
 
     def test_documentation_only_cannot_mix_in_browser_results_or_missing_fields(self):
         receipt = {"schema": 1, "status": "documentation-only", "selectedTargetIds": [], "skippedTargets": []}
@@ -105,7 +213,7 @@ class BrowserCIGateTests(unittest.TestCase):
         lock = json.loads((ROOT / ".github/ci-toolkit-workflows.lock.json").read_text())
         self.assertEqual(lock["schema"], 1)
         callers = lock["calls"][".github/workflows/tests.yml"]
-        self.assertEqual(set(callers), {"browser-compatibility", "workbench-browser"})
+        self.assertEqual(set(callers), {"scope", "browser-compatibility", "workbench-browser"})
         workflow = (ROOT / ".github/workflows/tests.yml").read_text()
         for source in callers.values():
             match = re.fullmatch(
@@ -121,6 +229,18 @@ class BrowserCIGateTests(unittest.TestCase):
                 hashlib.sha256((ROOT / relative).read_bytes()).hexdigest(), metadata["sha256"],
                 f"Regenerate the edited workflow instead of changing it manually: {relative}",
             )
+
+    def test_browser_scope_gate_allows_private_runner_cold_node_setup(self):
+        lock = json.loads((ROOT / ".github/ci-toolkit-workflows.lock.json").read_text())
+        relative = next(
+            path for path, metadata in lock["files"].items()
+            if metadata["source_path"] == ".github/workflows/typescript-ci.yml"
+        )
+        workflow = (ROOT / relative).read_text()
+        gate = workflow.split("  browser-gate:\n", 1)[1].split("\n  browser-verdict:", 1)[0]
+        timeout = re.search(r"(?m)^    timeout-minutes: (\d+)$", gate)
+        self.assertIsNotNone(timeout)
+        self.assertGreaterEqual(int(timeout.group(1)), 10)
 
     def test_browser_prepare_commands_use_the_caller_owned_direct_npm_helper(self):
         workflow = (ROOT / ".github/workflows/tests.yml").read_text()
@@ -297,6 +417,29 @@ class BrowserCIGateTests(unittest.TestCase):
                 server.server_close()
             for thread in threads:
                 thread.join(timeout=2)
+
+    def test_headless_install_bounds_each_command_within_its_step_budget(self):
+        workflow = (ROOT / ".github/workflows/tests.yml").read_text()
+        step = headless_install_step(workflow)
+        commands = bounded_install_commands(step)
+        self.assertGreaterEqual(len(commands), 4, "the install step must bound each command it runs")
+        self.assertLessEqual(sum(seconds for _, seconds in commands), install_budget_seconds(step),
+                             "install commands may outlive the step budget that bounds them")
+        job_budget = int(re.search(r"(?m)^    timeout-minutes: (\d+)$",
+                                   workflow.split("  fixtures:\n", 1)[1]).group(1)) * 60
+        self.assertLess(install_budget_seconds(step), job_budget,
+                        "the install step must leave room in its job budget")
+
+    def test_headless_install_guard_rejects_a_dropped_budget_or_bound(self):
+        step = headless_install_step((ROOT / ".github/workflows/tests.yml").read_text())
+        with self.assertRaises(AssertionError):
+            install_budget_seconds(re.sub(r"(?m)^\s+timeout-minutes: \d+\n", "", step, count=1))
+        for command, _ in bounded_install_commands(step):
+            with self.subTest(command=command):
+                unbounded = re.sub(r"^timeout --kill-after=\S+ \d+[smh] ", "", command)
+                self.assertNotEqual(unbounded, command)
+                with self.assertRaises(AssertionError):
+                    bounded_install_commands(step.replace(command, unbounded, 1))
 
     def test_direct_npm_helper_requires_a_writable_github_env_file(self):
         helper = ROOT / "scripts/ci/with-direct-npm-env.sh"

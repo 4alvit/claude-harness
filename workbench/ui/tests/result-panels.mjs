@@ -7,6 +7,7 @@ import http from 'node:http';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { traceName } from './traces.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const runtime = process.env.CI_PLAYWRIGHT_MODULE || process.env.HEADLESS_PLAYWRIGHT_ROOT || fileURLToPath(new URL('../../../headless/node_modules/playwright/', import.meta.url));
@@ -166,11 +167,14 @@ async function fixture(t, setup = {}) {
     return setup.websocket(route);
   });
   page.setDefaultTimeout(10000);
-  const diagnostics = process.env.CI_BROWSER_DIAGNOSTICS;
-  if (diagnostics) await context.tracing.start({ screenshots: true, snapshots: true });
+  // Traces are triage evidence for failed scenarios only. They are written outside
+  // the published evidence directory; the acceptance wrapper copies just the
+  // failing ones, so a green run does not upload tens of megabytes of traces.
+  const traces = process.env.WORKBENCH_TRACE_DIR;
+  if (traces) { await fs.mkdir(traces, { recursive: true, mode: 0o700 }); await context.tracing.start({ screenshots: true, snapshots: true }); }
   t.after(async () => {
     try {
-      if (diagnostics) await context.tracing.stop({ path: path.join(diagnostics, 'workbench-' + createHash('sha256').update(t.name).digest('hex').slice(0, 16) + '.zip') });
+      if (traces) await context.tracing.stop({ path: path.join(traces, traceName(t.name)) });
     } finally {
       await context.close(); server.closeAllConnections(); await new Promise((resolve) => server.close(resolve));
     }
@@ -560,7 +564,7 @@ test('observed quiet time updates without inventing progress or losing keyboard 
   assert.equal(await page.locator('#attention-count').textContent(), '0');
   await card.focus();
   job.observation.elapsed_seconds = 95; job.observation.quiet_seconds = 95;
-  await page.waitForFunction(() => document.querySelector('#job-list').textContent.includes('1m elapsed'));
+  await page.waitForFunction(() => document.querySelector('#job-list .job-card .job-observation-timing')?.textContent?.startsWith('1m elapsed · '));
   assert.equal(await card.evaluate((node) => node === document.activeElement), true);
   await card.press('Enter'); await page.waitForSelector('#job-detail-dialog[open]');
   assert.match(await page.locator('#job-detail-observation').textContent(), /No output observed for 1m/);

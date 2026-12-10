@@ -26,3 +26,9 @@ htmlcov/
 
 # Disposable browser acceptance evidence.
 .compatibility/
+A*S.md
+# Ignored third-party checkouts fetched on demand by harness tooling. They are
+# source caches, not harness state, and must never enter the repository.
+/.state/*/source/
+
+AGENTS.md

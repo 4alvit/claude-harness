@@ -1,4 +1,4 @@
-"""Worker MCP configuration is bounded, unambiguous and local-only."""
+"""Worker MCP configuration is bounded, unambiguous and explicitly scoped."""
 import json
 import os
 from pathlib import Path
@@ -33,6 +33,29 @@ class WorkerConfigTests(unittest.TestCase):
                   "env": {"RUNTIME_PATH": "/some runtime", "lower_case": ""}}
         self.write({"mcpServers": {"fixture": server}})
         self.assertEqual(self.load(), {"mcpServers": {"fixture": server}})
+
+    def test_graphify_accepts_only_reviewed_http_endpoint(self):
+        self.write({"mcpServers": {"graphify": dict(worker_config.GRAPHIFY_SERVER)}})
+        self.assertEqual(worker_config.load(self.path, {"graphify"})["mcpServers"]["graphify"],
+                         worker_config.GRAPHIFY_SERVER)
+        variants = [
+            {"type": "http", "url": "http://api.graphify.com/mcp"},
+            {"type": "http", "url": "https://api.graphify.com.evil.invalid/mcp"},
+            {"type": "http", "url": "https://api.graphify.com/mcp?token=private-value"},
+            {"type": "http", "url": "https://private-value@api.graphify.com/mcp"},
+            worker_config.GRAPHIFY_SERVER | {"headers": {"Authorization": "private-value"}},
+            worker_config.GRAPHIFY_SERVER | {"command": "private-value"},
+            {"command": "private-value"}, None,
+        ]
+        for server in variants:
+            with self.subTest(server=server):
+                self.write({"mcpServers": {"graphify": server}})
+                with self.assertRaises(ValueError) as error:
+                    worker_config.load(self.path, {"graphify"})
+                self.assertNotIn("private-value", str(error.exception))
+        self.write({"mcpServers": {"fixture": dict(worker_config.GRAPHIFY_SERVER)}})
+        with self.assertRaises(ValueError):
+            self.load()
 
     def test_generated_profiles_from_both_backends_preserve_service_policy(self):
         setup = runpy.run_path(str(ROOT / "bin/setup"))

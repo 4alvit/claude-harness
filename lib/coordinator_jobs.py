@@ -29,6 +29,7 @@ import uuid
 
 import code_candidates
 import execution_backend
+import kronos_profile
 import evidence_task_contracts
 import launch_lifetime
 import model_policy
@@ -1076,9 +1077,53 @@ class Store:
                 if isinstance(report.get("next_action"), str):
                     compact["next_action"] = report["next_action"][:512]
                     compact["truncated"] = compact["truncated"] or len(report["next_action"]) > 512
+            unverified_output = None
+            final_event = result.get("claude_result")
+            status_output = status.get("unverified_output_artifact")
+            result_output = result.get("unverified_output_artifact")
+            if ((status_output is not None or result_output is not None)
+                    and (not isinstance(status_output, dict) or status_output != result_output)):
+                raise ValueError("Runner unverified-output status and result metadata disagree")
+            if (status["status"] == "completed" and report is None and result.get("report_error") is None
+                    and isinstance(final_event, dict) and final_event.get("is_error") is not True
+                    and isinstance(final_event.get("result"), str)):
+                try:
+                    artifact = run_reports.read_unverified_output(
+                        directory, row["run_id"], final_event["result"])
+                except run_reports.ReportError as error:
+                    raise ValueError("Runner unverified-output artifact failed validation") from error
+                if artifact is not None:
+                    expected_metadata = {
+                        "path": str(directory / run_reports.UNVERIFIED_OUTPUT_FILE),
+                        "source_sha256": artifact["source_sha256"],
+                        "source_bytes": artifact["source_bytes"],
+                        "retained_bytes": artifact["retained_bytes"],
+                        "truncated": artifact["truncated"],
+                        "untrusted": True,
+                        "independently_accepted": False,
+                    }
+                    if status_output is not None and status_output != expected_metadata:
+                        raise ValueError("Runner unverified-output metadata does not match its sidecar")
+                    unverified_output = {
+                        **artifact,
+                        "artifact_path": str(directory / run_reports.UNVERIFIED_OUTPUT_FILE),
+                    }
+                elif status_output is not None:
+                    raise ValueError("Runner reported an unverified-output sidecar that is missing")
+            references = {name: str(directory / name) for name in
+                          ("status.json", "result.json", "stdout.jsonl", "worker-report.json")
+                          if (directory / name).exists()}
+            if unverified_output is not None:
+                references[run_reports.UNVERIFIED_OUTPUT_FILE] = unverified_output["artifact_path"]
+            host_observations = {}
+            if kronos_profile.projects_saved_report(request['profile'], status.get('permitted_tools', [])):
+                # Derive again from linked tool responses, never a model-supplied blob.
+                host_observations = {'host_observations': kronos_profile.saved_observations(directory / 'stdout.jsonl')}
             return {"finished": True, "process_status": status["status"], "exit_code": status.get("exit_code"),
                     "runner_model": status["model"], "resolved_upstream_model": None,
                     "task_outcome": outcome, "worker_report": compact,
+                    **host_observations,
+                    "unverified_output": unverified_output,
                     "evidence_verification": verification,
                     "task_verification": task_verification,
                     # Derive from terminal evidence, including older runs that
@@ -1086,8 +1131,7 @@ class Store:
                     "diagnostic": run_reports.result_diagnostic(status["status"], result.get("claude_result"),
                                                                  report, result.get("report_error")),
                     "independently_accepted": False, "reason": str(result.get("reason", ""))[:2000],
-                    "references": {name: str(directory / name) for name in
-                                   ("status.json", "result.json", "stdout.jsonl", "worker-report.json") if (directory / name).exists()},
+                    "references": references,
                     "artifacts_directory": str(directory / "artifacts")}
         return {"finished": False, "process_status": status.get("status")}
 

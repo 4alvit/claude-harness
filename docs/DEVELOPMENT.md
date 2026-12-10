@@ -76,7 +76,7 @@ tests plus a bundle-size comparison; operator docs must not enter worker context
 Native-only core changes must also pass `bash scripts/test-native.sh -v` in a
 plain Python environment with no FCC package installed (3.13+ on macOS or
 3.11+ on Linux, with the required `waitid` process controls). Set
-`HARNESS_PYTHON` to that interpreter. CI selects Python 3.11 and 3.14.7 for this
+`HARNESS_PYTHON` to that interpreter. CI selects Python 3.11 and 3.14.10 for this
 lane, with a fresh per-job virtual environment and no provider packages;
 optional installed-Claude catalog
 tests are skipped there and remain a separate local loopback check. Workbench
@@ -204,11 +204,13 @@ system libraries required by the pinned Chromium version. Jobs verify these
 prerequisites without sudo or OS-package installation on self-hosted workers.
 GitHub-hosted workers install the same dependencies and Chromium system packages
 in their disposable machine. The runner also needs
-Python 3.11 and 3.14.7 through `setup-python`, Node 24, Git, pinned Actions and
+Python 3.11 and 3.14.10 through `setup-python`, Node 24, Git, pinned Actions and
 a writable toolcache. The fixture job installs isolated Python requirements
 and the pinned headless Chromium binary, then builds/tests the UI. npm uses
 the official registry directly, with inherited proxy settings cleared.
-The native job has a 10-minute limit; the fixture job has a 25-minute limit,
+The native job gives Python setup and the native test step separate
+10-minute limits. Its 25-minute overall limit also covers checkout,
+environment creation and cleanup. The fixture job has a 30-minute limit
 including setup. Toolchain downloads still need network access even though
 the tests use synthetic providers.
 
