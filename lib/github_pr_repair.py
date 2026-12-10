@@ -1957,13 +1957,13 @@ def reconcile(github, store, dispatch, config, now=None):
                         queue.append((repository, number))
                         if len(queue) >= config["max_prs_per_tick"]:
                             break
+                    # Advance the cursor past this repository whether or not it
+                    # had open PRs, so repos alphabetically later are not
+                    # starved by a single repo with many pull requests.
+                    index = repositories.index(repository)
+                    store.set_cursor([repositories[(index+1) % len(repositories)], 0])
                     if len(queue) >= config["max_prs_per_tick"]:
                         break
-                    # Empty/end-of-repo scans also advance, avoiding starvation in
-                    # large fleets with most repositories having no open PRs.
-                    if not queue:
-                        index = repositories.index(repository)
-                        store.set_cursor([repositories[(index+1) % len(repositories)], 0])
         for repository, number in queue:
             episode = store.get(repository, number)
             previous_cursor = store.cursor()
