@@ -48,7 +48,9 @@ bin/harness run --profile workspace --model auto-free --max-output-tokens 32768 
 ```
 
 The cap is per assistant response, not a cumulative run-token budget. It is
-accepted only with FCC `auto-free` or an exact `:free` route and is enforced by
+accepted only with FCC `auto-free`, an exact `:free` route, or a reviewed registry
+alias that resolves to an exact free route. Catalog eligibility and advertised
+completion limits still apply. The cap is enforced by
 the worker environment and the proxy's context admission. Omitting it on the
 direct CLI preserves the 81,920-token default. The fresh catalog on 2026-10-29 admitted 3 routes at that
 default and 11 routes for a typical roughly 45,000-token host estimate with a

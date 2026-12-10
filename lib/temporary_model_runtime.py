@@ -645,7 +645,7 @@ class TemporaryTransport(httpx2.AsyncBaseTransport):
             raise failure
 
 
-def runtime_factory(settings, registry, *, leases=None, provider_constructor=None):
+def runtime_factory(settings, registry, history_cache=None, *, leases=None, provider_constructor=None):
     """Override only lease-specific custom IDs; delegate all ordinary providers."""
     from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
     from free_claude_code.providers.runtime.config import build_provider_config
@@ -674,23 +674,22 @@ def runtime_factory(settings, registry, *, leases=None, provider_constructor=Non
         async def list_model_infos(self):
             return model_infos_from_ids([self._temporary_model])
 
-        def stream_messages(self, request, input_tokens=0, **options):
+        def stream_messages(self, request, call):
             if self._temporary_reasoning is not None:
-                options["reasoning"] = self._temporary_reasoning
+                call = replace(call, reasoning=self._temporary_reasoning)
             current = _CURRENT.get()
             fallback_plan = current.get("fallback_plan") if current is not None else None
             if (current is not None and isinstance(fallback_plan, dict)
                     and fallback_plan.get("enabled")
                     and current["binding"].get("provider") == "zenmux"):
-                from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
                 current["fallback_source_request"] = request.model_copy(deep=True)
-                current["fallback_reasoning"] = options.get("reasoning", DEFAULT_REASONING_POLICY)
-            return super().stream_messages(request, input_tokens, **{**options, "endpoint_context": self})
+                current["fallback_reasoning"] = call.reasoning
+            return self._chat.stream_messages(request, call, endpoint_context=self)
 
-        def stream_responses(self, request, input_tokens=0, **options):
+        def stream_responses(self, request, call):
             if self._temporary_reasoning is not None:
-                options["reasoning"] = self._temporary_reasoning
-            return super().stream_responses(request, input_tokens, **{**options, "endpoint_context": self})
+                call = replace(call, reasoning=self._temporary_reasoning)
+            return self._chat.stream_responses(request, call, endpoint_context=self)
 
         async def cleanup(self):
             try:
@@ -698,13 +697,13 @@ def runtime_factory(settings, registry, *, leases=None, provider_constructor=Non
             finally:
                 await self._temporary_transport.aclose()
 
-    async def constructor(provider_id, current_settings, current_registry, api_key_number):
+    async def constructor(provider_id, current_settings, current_registry, api_key_number, current_history_cache=None):
         lease = leases.get(provider_id)
         if lease is None:
             if policy.is_temporary(provider_id + "/reserved"):
                 raise policy.TemporaryModelError("Unregistered temporary provider identity")
             constructor = provider_constructor or create_provider
-            return await constructor(provider_id, current_settings, current_registry, api_key_number)
+            return await constructor(provider_id, current_settings, current_registry, api_key_number, current_history_cache)
         if api_key_number != 1:
             raise policy.TemporaryModelError("Temporary offers do not rotate credentials")
         config = build_provider_config(PROVIDER_CATALOG[lease["provider"]], current_settings)
@@ -729,4 +728,4 @@ def runtime_factory(settings, registry, *, leases=None, provider_constructor=Non
             options["profile"] = OPENAI_CHAT_PROFILES["ollama_cloud"]
         return TemporaryProvider(config, lease=lease, **options)
 
-    return ProviderRuntime(settings, registry, provider_constructor=constructor)
+    return ProviderRuntime(settings, registry, history_cache, provider_constructor=constructor)

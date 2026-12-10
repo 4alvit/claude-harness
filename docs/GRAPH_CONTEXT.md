@@ -1,5 +1,9 @@
 # Optional Graphify source context
 
+For hosted queries and Graphify-first source discovery, see
+[Graphify Cloud analysis](GRAPHIFY.md). This page describes the separate offline
+attachment converter.
+
 `bin/graph-context` converts an existing Graphify 0.9.95 JSON graph and its
 producer's source manifest into a small advisory review attachment. It runs no
 extractor, model, repository code, dependency installer, daemon or MCP server.

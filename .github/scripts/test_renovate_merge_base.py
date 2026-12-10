@@ -1,18 +1,157 @@
-"""Execute the vendored merger with mocked metadata; never call GitHub."""
-# Narrow actual-ref regressions from Toolkit test_auto_merge.py@76f79dc0efed6766d3d975cf51b4f003ffa7c168.
+"""Execute the vendored merger the caller runs and hold it to the workflow lock."""
+
 import copy
+import hashlib
+import json
 import os
 import re
+import tempfile
 import textwrap
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/toolkit-auto-merge-413248b9fdb724e787097c5c56802412a49e9467.yml"
-text = WORKFLOW.read_text()
-match = re.search(r"python3 (?:-I )?- <<'PY'\n", text)
-assert match, "Missing embedded merger"
-SOURCE = textwrap.dedent(text[match.end():].rsplit("\n          PY", 1)[0])
+TOOLKIT = "victron-venus/venus-os-ci-toolkit"
+SOURCE_PATH = ".github/workflows/auto-merge.yml"
+CALLER_PATH = ".github/workflows/auto-merge.yml"
+TASK = "auto-merge"
+BUNDLE_PREFIX = ".github/workflows/toolkit-"
+ROOT = Path(__file__).resolve().parents[2]
+CALLER = ROOT / CALLER_PATH
+LOCK = ROOT / ".github/ci-toolkit-workflows.lock.json"
+VENDORED = re.compile(
+    r"^[ \t]*uses:[ \t]*\./(\.github/workflows/toolkit-[A-Za-z0-9_-]+\.ya?ml)"
+    r"[ \t]*(?:#.*)?$",
+    re.MULTILINE,
+)
+PINNED = re.compile(re.escape(f"{TOOLKIT}/{SOURCE_PATH}@") + r"([0-9a-f]{40})")
+MARKER = "          TOOLKIT_AUTO_MERGE_SOURCE: |\n"
+RUNNER = (
+    "        run: |\n"
+    "          python3 -I - <<'PY'\n"
+    "          import os\n"
+    "          exec(compile(os.environ.pop('TOOLKIT_AUTO_MERGE_SOURCE'), "
+    "'<stdin>', 'exec'))\n"
+    "          PY\n"
+)
+
+
+def read_lock():
+    """The reviewed map of callers to upstream revisions and generated bundle hashes."""
+    return json.loads(LOCK.read_text())
+
+
+def caller_bundle(path=None):
+    """The single vendored bundle the caller workflow actually runs."""
+    references = VENDORED.findall((path or CALLER).read_text())
+    if len(references) != 1:
+        raise ValueError("Caller must reference exactly one Toolkit auto-merge workflow")
+    return references[0]
+
+
+def caller_pin(path=None):
+    """Cross-check the vendored reference against the one upstream revision in the lock."""
+    reference = caller_bundle(path)
+    calls = read_lock().get("calls", {}).get(CALLER_PATH, {})
+    pins = {match.group(1) for source in calls.values()
+            for match in [PINNED.fullmatch(source)] if match}
+    if len(calls) != 1 or len(pins) != 1:
+        raise ValueError("Caller must pin exactly one Toolkit auto-merge workflow")
+    pin = pins.pop()
+    if reference != f"{BUNDLE_PREFIX}{TASK}-{pin}.yml":
+        raise ValueError("Caller must pin exactly one Toolkit auto-merge workflow")
+    return pin
+
+
+def expected_digest(pin):
+    """Return the reviewed hash for the generated bundle and refuse unrecorded ones."""
+    relative = f"{BUNDLE_PREFIX}{TASK}-{pin}.yml"
+    try:
+        return read_lock()["files"][relative]["sha256"]
+    except KeyError:
+        raise ValueError(f"No recorded Toolkit workflow hash for revision {pin}") from None
+
+
+PIN = caller_pin()
+BUNDLE = ROOT / f"{BUNDLE_PREFIX}{TASK}-{PIN}.yml"
+SOURCE_SHA256 = expected_digest(PIN)
+
+
+def read_workflow():
+    """Read the committed bundle that the caller executes."""
+    return BUNDLE.read_bytes()
+
+
+def validate_workflow(text):
+    """Accept only the canonical env-source launcher shape around the merger."""
+    if text.count(MARKER) != 1 or not text.endswith(RUNNER):
+        raise ValueError("Missing canonical env-source merger transport")
+    body = text.split(MARKER, 1)[1][: -len(RUNNER)]
+    if not body or any(
+        line.strip() and not line.startswith(" " * 12) for line in body.splitlines()
+    ):
+        raise ValueError("Malformed merger source literal")
+    return textwrap.dedent(body).rstrip("\n") + "\n"
+
+
+def load_source(raw=None):
+    """Fail closed unless the pinned source is unchanged and structurally valid."""
+    if raw is None:
+        raw = read_workflow()
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != SOURCE_SHA256:
+        raise ValueError(f"Pinned Toolkit workflow hash differs: {digest}")
+    return validate_workflow(raw.decode("utf-8"))
+
+
+WORKFLOW = Path(f"toolkit-auto-merge-{PIN}.yml")
+RAW = read_workflow()
+text = RAW.decode("utf-8")
+SOURCE = load_source(RAW)
+
+
+class PinnedSourceTests(unittest.TestCase):
+    """Refuse a stale, unrecorded or restructured Toolkit workflow before executing it."""
+
+    def caller(self, *lines):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "auto-merge.yml"
+        path.write_text("jobs:\n  auto-merge:\n" + "".join(lines))
+        return path
+
+    def test_caller_pin_matches_the_recorded_source(self):
+        self.assertEqual(hashlib.sha256(read_workflow()).hexdigest(), SOURCE_SHA256)
+
+    def test_mutable_missing_or_ambiguous_caller_reference_is_refused(self):
+        good = f"    uses: ./.github/workflows/toolkit-auto-merge-{PIN}.yml\n"
+        for lines in (
+            ("    uses: " + f"{TOOLKIT}/{SOURCE_PATH}@main\n",),
+            ("    uses: ./.github/workflows/toolkit-auto-merge-" + "0" * 40 + ".yml\n",),
+            (),
+            (good, good),
+        ):
+            with self.subTest(lines=lines):
+                with self.assertRaisesRegex(ValueError, "exactly one"):
+                    caller_pin(self.caller(*lines))
+
+    def test_unrecorded_revision_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "No recorded Toolkit workflow hash"):
+            expected_digest("0" * 40)
+
+    def test_changed_source_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "hash differs"):
+            load_source(b"# changed\n")
+
+    def test_transport_drift_is_refused(self):
+        for changed in (
+            text.replace(MARKER, "          OTHER_SOURCE: |\n"),
+            text.replace("python3 -I - <<'PY'", "python3 - <<'PY'"),
+        ):
+            with self.subTest(changed=changed[-120:]):
+                with self.assertRaisesRegex(ValueError, "transport"):
+                    validate_workflow(changed)
+
 
 def own_check():
     """Represent the currently registered merger waiting on other checks."""
@@ -29,6 +168,7 @@ def pr(author="californiantiramisu", head="abc", state="SUCCESS"):
     return {
         "state": "OPEN",
         "isDraft": False,
+        "mergeStateStatus": "CLEAN",
         "author": {"login": author},
         "baseRefName": "main",
         "baseRefOid": "base",

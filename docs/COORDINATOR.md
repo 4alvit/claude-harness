@@ -412,3 +412,14 @@ separate reporting-only stage over frozen evidence; no source job is replayed or
 retroactively accepted. The new review coverage manifest strengthens structural
 checks without claiming that a model's file-coverage declaration proves review
 quality. Independent acceptance remains an explicit host responsibility.
+
+### Graph discovery before broad source exploration
+
+For structural questions, route an initial read task to the explicit `graphify`
+profile, narrowing `only_tools` to its advertised read catalog. Verify workspace,
+repository identity and index freshness. Route returned paths to `workspace` for
+targeted source verification; uncommitted changes are not covered by the Cloud
+default-branch index. Missing authentication, unavailable tools or an absent or
+stale repository must produce an explicit limitation and a bounded local or
+Serena fallback, not repeated graph retries or unrelated repository exploration.
+See [Graphify setup and evidence](GRAPHIFY.md).
