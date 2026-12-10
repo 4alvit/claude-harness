@@ -293,7 +293,16 @@ def main(argv=None):
                     except (DeliveryError, OSError, ValueError) as error:
                         print(json.dumps({"event": "telegram_failed", "type": type(error).__name__}), flush=True)
                 # The detailed private report remains on the controller volume.
-                print(json.dumps({"event": "reconciled", "at": log_time(), "apply": policy["apply"], "telegram": telegram}, ensure_ascii=False), flush=True)
+                print(json.dumps({
+                    "event": "reconciled",
+                    "at": log_time(),
+                    "apply": policy["apply"],
+                    "telegram": telegram,
+                    "status": result.get("status"),
+                    "actions": [{"kind": a.get("kind"), "repository": a.get("repository"), "pull_request": a.get("pull_request")} for a in result.get("actions", [])],
+                    "errors": [{"scope": e.get("scope"), "reason": e.get("reason")} for e in result.get("errors", [])],
+                    "observations_count": len(result.get("observations", [])),
+                }, ensure_ascii=False), flush=True)
             except Exception as error:
                 atomic_json(args.state_dir / "latest-error.json", {"at": log_time(), "type": type(error).__name__})
                 print(json.dumps({"event": "reconciliation_failed", "type": type(error).__name__}), flush=True)
