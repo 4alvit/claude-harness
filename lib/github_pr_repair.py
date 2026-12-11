@@ -1774,8 +1774,15 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         store.save(episode, now, "observed_green")
         return False
     if observation["ci_state"] != "failed" or episode["status"] in {"held", "exhausted"}:
-        store.save(episode, now, "observed_pending_or_held")
-        return False
+        # A held PR whose CI is now failed: reactivate observation so repair
+        # can proceed instead of stranding the episode in held forever.
+        if observation["ci_state"] == "failed" and episode["status"] == "held":
+            episode["status"] = "observed"
+            episode.pop("reason", None)
+            store.save(episode, now, "held_reactivated_on_failure")
+        else:
+            store.save(episode, now, "observed_pending_or_held")
+            return False
     if not (episode and (episode.get("worker_open") or episode["status"] in ACTIVE)):
         if config["comment_trigger_required"]:
             triggered = api._comment_trigger_authorized(store, repository, number, observation, episode, now)
