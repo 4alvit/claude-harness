@@ -1811,6 +1811,15 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
             episode["status"] = "observed"
             episode.pop("reason", None)
             store.save(episode, now, "held_reactivated_on_failure")
+        # An exhausted PR whose max_rounds was increased: reactivate observation
+        # so repair can proceed with the new higher limit.
+        elif (observation["ci_state"] == "failed" and episode["status"] == "exhausted"
+              and episode["policy_sha256"] != _policy_digest(config)
+              and config["max_rounds"] > episode["round"]):
+            episode["status"] = "observed"
+            episode["round"] = 0
+            episode.pop("reason", None)
+            store.save(episode, now, "exhausted_reactivated_on_max_rounds_increase")
         else:
             store.save(episode, now, "observed_pending_or_held")
             return False
