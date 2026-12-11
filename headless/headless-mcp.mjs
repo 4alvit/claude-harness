@@ -9,7 +9,7 @@ import {createRequire} from 'node:module';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
-export const VERSION = '1.65.0';
+export const VERSION = '1.66.0';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MAX_LINE = 128 * 1024;
 const MAX_OUTPUT = 256 * 1024;
