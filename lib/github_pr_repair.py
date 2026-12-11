@@ -1511,13 +1511,15 @@ def _try_retry(api, store, episode, config, observation, now, report):
     return True
 
 
-def _repair_stopped(report, episode, observation):
+def _repair_stopped(report, episode, observation, config=None):
     status = episode.get("status")
+    max_rounds = config.get("max_rounds") if config else None
     report["actions"].append({"kind": "repair_stopped", "repository": episode["repository"],
                               "pull_request": episode["pull_request"], "round": episode.get("round", 0),
                               "head_sha": observation.get("head_sha") or episode.get("current_head"),
                               "status": status,
-                              "reason": episode.get("reason") or ("round_limit" if status == "exhausted" else status)})
+                              "reason": episode.get("reason") or ("round_limit" if status == "exhausted" else status),
+                              "max_rounds": max_rounds})
 
 
 def _try_update_branch(api, store, config, observation, episode, now, report):
@@ -1624,9 +1626,16 @@ def repair_dispatch_notice(observation, round_):
 
 def repair_stopped_notice(observation, stopped):
     """Build host-constructed notification text for a terminated attempt."""
-    reason = " ".join(str(stopped.get("reason") or stopped.get("status") or "stopped").split())
-    return _notice_text(observation, "PR Repair Stopped",
-                        f"Attempt {stopped.get('round', 0)} stopped ({stopped.get('status')}): {reason}")
+    status = " ".join(str(stopped.get("status") or "stopped").split())
+    reason = " ".join(str(stopped.get("reason") or status).split())
+    round_num = stopped.get("round", 0)
+    max_rounds = stopped.get("max_rounds")
+    detail = f"Attempt {round_num}" + (f" of {max_rounds}" if max_rounds else "")
+    detail += f" stopped ({status}): {reason}"
+    failing = _failing_check_names(observation)
+    if failing != "none":
+        detail += f"; failing checks: {failing}"
+    return _notice_text(observation, "PR Repair Stopped", detail)
 
 
 def repair_red_detected_notice(observation):
@@ -1672,7 +1681,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
             if reply.get("status") in {"failed", "completed", "cancelled"}:
                 episode.update(status="held", reason="cancelled_stale_or_disabled_task")
                 store.save(episode, now, "cancel_terminal")
-                _repair_stopped(report, episode, observation)
+                _repair_stopped(report, episode, observation, config)
                 _retire(dispatch, store, episode, now)
             else:
                 store.save(episode, now, "cancel_still_pending")
@@ -1689,7 +1698,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
                 _need(reply.get("status") in {"completed", "failed"}, "Worker outcome unknown")
                 episode.update(status="held", reason="cancelled_failed_run_evidence_changed" if observation.get("cancelled_failed_run_fingerprint") != episode.get("cancelled_failed_run_fingerprint") else "optional_metadata_changed" if observation.get("optional_cancelled_metadata_fingerprint") != episode.get("optional_cancelled_metadata_fingerprint") else "conditional_required_policy_changed" if "conditional_required_policy_fingerprint" in observation else "live_actions_changed" if observation.get("live_actions_fingerprint") != episode.get("live_actions_fingerprint") else "live_required_policy_changed")
                 store.save(episode, now, episode["reason"])
-                _repair_stopped(report, episode, observation)
+                _repair_stopped(report, episode, observation, config)
                 _retire(dispatch, store, episode, now)
             return True
         if reply.get("status") == "pending":
