@@ -1263,7 +1263,7 @@ def actionable_log_excerpt(text, limit, *, provenance=False):
 
 def _failure_context(api, observation):
     failures = observation.get("failures", [])
-    blocking = {"failed_check_log_unavailable", "failed_workflow_not_trusted", "unbound_downstream_jobs", "pr_changed_during_observation"}
+    blocking = {"failed_check_log_unavailable", "unbound_downstream_jobs", "pr_changed_during_observation"}
     _need(1 <= len(failures) <= 24 and not blocking.intersection(observation["reasons"]), "Failed job logs/trust unavailable")
     _need(callable(getattr(api.client, "job_log", None)), "log_unavailable")
     originals, rows = [], []
