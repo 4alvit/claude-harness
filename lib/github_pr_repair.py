@@ -1283,10 +1283,10 @@ def _failure_context(api, observation):
     blocking = {"failed_check_log_unavailable", "unbound_downstream_jobs", "pr_changed_during_observation"}
     _need(1 <= len(failures) <= 24 and not blocking.intersection(observation["reasons"]), "Failed job logs/trust unavailable")
     _need(all(isinstance(f.get("url"), str) and isinstance(f.get("name"), str) for f in failures), "Invalid failure metadata")
-    _need(callable(getattr(api.client, "job_log", None)), "log_unavailable")
     originals, rows = [], []
     for failure in failures:
         if failure.get("job_id") is not None:
+            _need(callable(getattr(api.client, "job_log", None)), "log_unavailable")
             text = api.client.job_log(observation["repository"], failure["job_id"])
             _need(isinstance(text, str) and text.strip(), "log_unavailable")
             originals.append(text.replace("\0", "[NUL]"))
