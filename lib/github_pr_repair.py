@@ -1921,7 +1921,7 @@ def reconcile(github, store, dispatch, config, now=None):
                     _read_succeeded(store, key)
                     numbers = sorted({p["number"] for p in pulls})
                     if repository == cursor[0]:
-                        numbers = [n for n in numbers if n > cursor[1]]
+                        numbers = [n for n in numbers if n >= cursor[1]]
                     for number in numbers:
                         # Cheap behind sweep: one pull read decides the branch
                         # update without a full observe, so behind PRs in
