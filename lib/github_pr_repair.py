@@ -146,7 +146,7 @@ def _required_checks(value):
 
 def validate_config(config):
     _need(isinstance(config, dict), "Repair policy must be an object")
-    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "conditional_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "implementation_max_turns", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login", "optional_cancelled_metadata", "failed_workflow_reruns", "renovate_claims", "comment_trigger_required"}
+    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "conditional_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "implementation_max_turns", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login", "optional_cancelled_metadata", "failed_workflow_reruns", "renovate_claims", "comment_trigger_required", "priority_repositories"}
     _need(not set(config) - allowed, "Unknown repair policy option")
     owners = config.get("owners")
     _need(isinstance(owners, list) and 1 <= len(owners) <= 20 and all(isinstance(o, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", o) for o in owners) and len(set(owners)) == len(owners), "Supply exact owned accounts")
@@ -241,6 +241,13 @@ def validate_config(config):
         result["comment_trigger_required"] = trigger_required
     else:
         result["comment_trigger_required"] = False
+    priority = config.get("priority_repositories", [])
+    _strings(priority)
+    for repo in priority:
+        _repo(repo)
+        if repos and repo not in repos:
+            _need(False, "Priority repository outside repositories allowlist")
+    result["priority_repositories"] = list(priority)
     for key, default, low, high in [("max_rounds", 3, 1, 3), ("timeout_seconds", 1800, 30, 3600), ("backoff_seconds", 120, 1, 3600), ("max_requests", 1000, 1, 5000), ("max_prs_per_tick", 10, 1, 100)]:
         result[key] = _integer(config.get(key, default), low, high, key)
     # The worker retains its default of 40 when omitted. Do not add a default here:
@@ -1898,11 +1905,14 @@ def reconcile(github, store, dispatch, config, now=None):
                     _read_failed(store, "read:inventory", now, config, error, report)
                     return report
                 _read_succeeded(store, "read:inventory")
+                priority = [r for r in config.get("priority_repositories", []) if r in repositories]
+                normal = [r for r in repositories if r not in set(priority)]
                 cursor = store.cursor() or ["", 0]
-                after = [r for r in repositories if r >= cursor[0]]
-                before = [r for r in repositories if r < cursor[0]]
+                after = [r for r in normal if r >= cursor[0]]
+                before = [r for r in normal if r < cursor[0]]
+                ordered = priority + after + before
                 queue = []
-                for repository in (after + before)[:config["max_prs_per_tick"]]:
+                for repository in ordered[:config["max_prs_per_tick"]]:
                     key = "read:pulls:" + repository
                     if not _read_due(store, key, now):
                         continue
