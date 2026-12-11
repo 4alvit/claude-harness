@@ -1263,15 +1263,35 @@ def actionable_log_excerpt(text, limit, *, provenance=False):
 
 def _failure_context(api, observation):
     failures = observation.get("failures", [])
+    if not failures:
+        # Build failure entries from failed check-runs when no workflow job
+        # failures exist. Check-run failures (CI gate, native-core, fixtures)
+        # don't have job IDs, so job_log is unavailable; use check name/URL
+        # as evidence instead. Workflow job failures are already in failures
+        # (from failed_jobs) and are not re-added here.
+        job_url = re.compile(
+            r"https://github\.com/" + re.escape(observation["repository"]) +
+            r"/actions/runs/\d+/job/\d+(?:\?.*)?")
+        failures = [
+            {"job_id": None, "url": c.get("url", ""), "name": c.get("name", "unknown")}
+            for c in observation.get("checks", [])
+            if c.get("status") == "completed"
+            and c.get("conclusion") in FAILED
+            and c.get("url")
+            and not job_url.fullmatch(c.get("url", ""))
+        ]
     blocking = {"failed_check_log_unavailable", "unbound_downstream_jobs", "pr_changed_during_observation"}
     _need(1 <= len(failures) <= 24 and not blocking.intersection(observation["reasons"]), "Failed job logs/trust unavailable")
+    _need(all(isinstance(f.get("url"), str) and isinstance(f.get("name"), str) for f in failures), "Invalid failure metadata")
     _need(callable(getattr(api.client, "job_log", None)), "log_unavailable")
     originals, rows = [], []
     for failure in failures:
-        text = api.client.job_log(observation["repository"], failure["job_id"])
-        _need(isinstance(text, str) and text.strip(), "log_unavailable")
-        _need(all(isinstance(failure[k], str) and len(failure[k]) <= 512 and "\0" not in failure[k] for k in ("url", "name")), "Invalid failure metadata")
-        originals.append(text.replace("\0", "[NUL]"))
+        if failure.get("job_id") is not None:
+            text = api.client.job_log(observation["repository"], failure["job_id"])
+            _need(isinstance(text, str) and text.strip(), "log_unavailable")
+            originals.append(text.replace("\0", "[NUL]"))
+        else:
+            originals.append(f"Check: {failure['name']} | {failure['url']}")
         rows.append(dict(failure, log=""))
     # Escaped metadata and separators consume the SAME original 24KiB budget.
     # Reselect from original transport text, never from an already shortened tail.
