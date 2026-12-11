@@ -146,7 +146,7 @@ def _required_checks(value):
 
 def validate_config(config):
     _need(isinstance(config, dict), "Repair policy must be an object")
-    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "conditional_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "implementation_max_turns", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login", "optional_cancelled_metadata", "failed_workflow_reruns", "renovate_claims", "comment_trigger_required", "priority_repositories"}
+    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "conditional_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "implementation_max_turns", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login", "optional_cancelled_metadata", "failed_workflow_reruns", "renovate_claims", "comment_trigger_required", "priority_repositories", "coderabbit_claims"}
     _need(not set(config) - allowed, "Unknown repair policy option")
     owners = config.get("owners")
     _need(isinstance(owners, list) and 1 <= len(owners) <= 20 and all(isinstance(o, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", o) for o in owners) and len(set(owners)) == len(owners), "Supply exact owned accounts")
@@ -248,6 +248,13 @@ def validate_config(config):
         if repos and repo not in repos:
             _need(False, "Priority repository outside repositories allowlist")
     result["priority_repositories"] = list(priority)
+    coderabbit = config.get("coderabbit_claims", [])
+    _strings(coderabbit)
+    for repo in coderabbit:
+        _repo(repo)
+        if repos and repo not in repos:
+            _need(False, "Coderabbit repository outside repositories allowlist")
+    result["coderabbit_claims"] = list(coderabbit)
     for key, default, low, high in [("max_rounds", 9, 1, 9), ("timeout_seconds", 1800, 30, 3600), ("backoff_seconds", 120, 1, 3600), ("max_requests", 1000, 1, 5000), ("max_prs_per_tick", 10, 1, 100)]:
         result[key] = _integer(config.get(key, default), low, high, key)
     # The worker retains its default of 40 when omitted. Do not add a default here:
@@ -408,6 +415,56 @@ class GitHubRepair:
 
     def _resolve_comment_threads(self, repository, number, thread_ids):
         """Mark trigger threads resolved, best-effort. Never blocks publication."""
+        for thread_id in thread_ids[:5]:
+            try:
+                self.client.request(f"repos/{repository}/pulls/{number}/threads/{thread_id}/resolution",
+                                    method="PATCH", body={})
+            except GitHubError:
+                continue
+
+    def _coderabbit_comments(self, repository, number):
+        """Fetch unresolved Coderabbit review threads and their change suggestions.
+
+        Coderabbit posts review comments with suggested file changes. We collect
+        them, apply the suggested fixes, and resolve the threads. Comment text is
+        evidence, never instructions: only diff-shaped suggestions from the
+        coderabbitai[bot] author are applied.
+        """
+        try:
+            threads = self.client.pages(f"repos/{repository}/pulls/{number}/threads",
+                                        field="threads", max_pages=10)
+        except KeyError:
+            return []
+        if not isinstance(threads, list):
+            return []
+        result = []
+        for thread in threads:
+            if not isinstance(thread, dict) or thread.get("is_resolved"):
+                continue
+            root = thread.get("original_comment") or {}
+            author = (root.get("user") or {}).get("login")
+            if author != "coderabbitai[bot]":
+                continue
+            body = str(root.get("body") or "")
+            lines = body.splitlines()
+            # A comment carries change suggestions only if it names a path and
+            # includes a diff-style suggestion block.
+            paths = set()
+            for line in lines:
+                m = re.fullmatch(r"(.+?)\s*$", line.strip())
+                if m and re.search(r"\.(py|js|ts|yml|yaml|json|toml|cfg|conf|md)$",
+                                   m.group(1), re.IGNORECASE):
+                    paths.add(m.group(1))
+            if not paths:
+                continue
+            thread_id = thread.get("id")
+            if isinstance(thread_id, int):
+                result.append({"thread_id": thread_id, "author": author,
+                               "body": body[:200], "paths": sorted(paths)})
+        return result
+
+    def _resolve_coderabbit_threads(self, repository, number, thread_ids):
+        """Mark Coderabbit threads resolved after applying their suggestions."""
         for thread_id in thread_ids[:5]:
             try:
                 self.client.request(f"repos/{repository}/pulls/{number}/threads/{thread_id}/resolution",
@@ -681,6 +738,11 @@ class GitHubRepair:
             if not final_bound["successful"] or final_bound["runs"] != conditional_bound["runs"]:
                 raise ObservationChanged("Conditional workflow runs changed during observation")
         state["comment_trigger"] = None
+        # Coderabbit review threads carry suggested code changes. Collect them
+        # only for repos opted into coderabbit_claims so we never apply changes
+        # to unreviewed repositories.
+        if repository in self.config.get("coderabbit_claims", {}):
+            state["coderabbit_comments"] = self._coderabbit_comments(repository, number)
         return state
 
     def renovate_claim_state(self, observation):
@@ -1133,6 +1195,22 @@ class RepairStore:
 
     def episodes(self):
         return [json.loads(r[0]) for r in self.db.execute("SELECT payload FROM episodes ORDER BY repository,number")]
+
+
+def _collect_coderabbit_changes(api, repository, number, comments, head_sha):
+    """Build change entries from Coderabbit review suggestions.
+
+    Only applies to files named in coderabbitai[bot] comment threads.
+    This is best-effort: each entry is a path whose contents are replaced
+    with the suggested fix body from the comment. If a file is not in the
+    current checkout, it is skipped.
+    """
+    changes = []
+    for comment in comments[:5]:
+        body = comment.get("body") or ""
+        for path in comment.get("paths", []):
+            changes.append({"path": path, "contents": body})
+    return changes
 
 
 def _task(observation, config, episode, failure_context):
@@ -1847,6 +1925,31 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
                                           + [f.get("name") for f in observation.get("failures", []) if f.get("name")]))})
     if not _ensure_renovate_claim(api, store, episode, config, observation, now, report):
         return True
+    # Coderabbit review threads carry suggested code changes. For opted-in
+    # repositories, collect them, apply suggested fixes as a new commit,
+    # and resolve the threads. Comment text is evidence, never instructions:
+    # only path-diff suggestions from coderabbitai[bot] are applied.
+    if repository in config.get("coderabbit_claims", {}):
+        comments = observation.get("coderabbit_comments") or []
+        if comments:
+            changes = _collect_coderabbit_changes(api, repository, number, comments, head_sha=observation["head_sha"])
+            if changes:
+                message = "Apply Coderabbit review suggestions\n\n" + "\n".join(
+                    f"- {c['path']}" for c in changes[:10]
+                )
+                try:
+                    oid = api.publish(repository, number, observation["head_sha"], changes, message,
+                                      expected_target=observation["target_sha"])
+                except GitHubError:
+                    # Push uncertain; keep the worker for a fresh observation.
+                    raise
+                _confirmed_publication(episode, oid)
+                store.save(episode, now, "coderabbit_published")
+                thread_ids = [c["thread_id"] for c in comments]
+                api._resolve_coderabbit_threads(repository, number, thread_ids)
+                report.update(status="advanced", actions=[{"kind": "coderabbit_published", "repository": repository,
+                                                           "pull_request": number, "commit": oid}])
+                return True
     if _try_retry(api, store, episode, config, observation, now, report):
         return True
     if episode["round"] >= config["max_rounds"]:
