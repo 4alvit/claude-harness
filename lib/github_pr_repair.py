@@ -1358,7 +1358,7 @@ def _failure_context(api, observation):
             and c.get("url")
             and not job_url.fullmatch(c.get("url", ""))
         ]
-    blocking = {"failed_check_log_unavailable", "unbound_downstream_jobs", "pr_changed_during_observation"}
+    blocking = {"unbound_downstream_jobs", "pr_changed_during_observation"}
     _need(1 <= len(failures) <= 24 and not blocking.intersection(observation["reasons"]), "Failed job logs/trust unavailable")
     _need(all(isinstance(f.get("url"), str) and isinstance(f.get("name"), str) for f in failures), "Invalid failure metadata")
     originals, rows = [], []
