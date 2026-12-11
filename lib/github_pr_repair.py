@@ -1814,7 +1814,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         except (MaintenanceError, KeyError, TypeError, ValueError):
             episode.update(status="held", reason="worker_result_not_accepted")
             store.save(episode, now, "worker_rejected")
-            _repair_stopped(report, episode, observation)
+            _repair_stopped(report, episode, observation, config)
             _retire(dispatch, store, episode, now)
             raise
         # Recheck source and CI after the worker; publish() then checks the head
@@ -1823,14 +1823,14 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         if any(fresh.get(key) != episode.get(key) for key in ("live_required_policy_fingerprint", "conditional_required_policy_fingerprint", "live_actions_fingerprint", "optional_cancelled_metadata_fingerprint", "cancelled_failed_run_fingerprint")):
             episode.update(status="held", reason="cancelled_failed_run_evidence_changed" if fresh.get("cancelled_failed_run_fingerprint") != episode.get("cancelled_failed_run_fingerprint") else "optional_metadata_changed" if fresh.get("optional_cancelled_metadata_fingerprint") != episode.get("optional_cancelled_metadata_fingerprint") else "conditional_required_policy_changed" if "conditional_required_policy_fingerprint" in fresh else "live_actions_changed" if fresh.get("live_actions_fingerprint") != episode.get("live_actions_fingerprint") else "live_required_policy_changed")
             store.save(episode, now, episode["reason"])
-            _repair_stopped(report, episode, fresh)
+            _repair_stopped(report, episode, fresh, config)
             _retire(dispatch, store, episode, now)
             return True
         _need(fresh["eligible"] and fresh["head_sha"] == task["base_sha"] and fresh["target_sha"] == task["target_sha"], "Source changed before publication")
         if fresh["ci_state"] != "failed":
             episode.update(status="held", reason="ci_changed_before_publication")
             store.save(episode, now, "ci_changed")
-            _repair_stopped(report, episode, fresh)
+            _repair_stopped(report, episode, fresh, config)
             _retire(dispatch, store, episode, now)
             return True
         message = "Fix failing checks\n\nRepair-Id: " + task["task_id"] + "\nCandidate: " + candidate_digest(changes)
@@ -1863,7 +1863,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
             episode.pop("intent")
             episode.update(status="held", reason="publication_preflight_rejected")
             store.save(episode, now, "publication_preflight_rejected")
-            _repair_stopped(report, episode, observation)
+            _repair_stopped(report, episode, observation, config)
             _retire(dispatch, store, episode, now)
             raise
         except Exception:
@@ -1972,7 +1972,7 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
     if episode["round"] >= config["max_rounds"]:
         episode["status"] = "exhausted"
         store.save(episode, now, "round_limit")
-        _repair_stopped(report, episode, observation)
+        _repair_stopped(report, episode, observation, config)
         return False
     if not config["apply"]:
         report["status"] = "observe_only"
