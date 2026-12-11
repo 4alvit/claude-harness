@@ -1600,6 +1600,7 @@ def _repair_stopped(report, episode, observation, config=None):
     task = episode.get("task") or {}
     failures = [c.get("name") for c in (observation.get("checks") or [])
                 if c.get("conclusion") == "failure" and c.get("name")]
+    task_desc = (task.get("task") or "").split("\n")[0] if task.get("task") else ""
     report["actions"].append({"kind": "repair_stopped",
                               "repository": episode["repository"],
                               "pull_request": episode["pull_request"],
@@ -1612,6 +1613,7 @@ def _repair_stopped(report, episode, observation, config=None):
                                   else status),
                               "max_rounds": max_rounds,
                               "task_id": task.get("task_id"),
+                              "task_description": task_desc,
                               "failures": failures,
                               "target_sha": observation.get("target_sha")})
 
@@ -1726,9 +1728,12 @@ def repair_stopped_notice(observation, stopped):
     max_rounds = stopped.get("max_rounds")
     detail = f"Attempt {round_num}" + (f" of {max_rounds}" if max_rounds else "")
     detail += f" stopped ({status}): {reason}"
-    failing = _failing_check_names(observation)
-    if failing != "none":
-        detail += f"; failing checks: {failing}"
+    failures = stopped.get("failures") or []
+    if failures:
+        detail += "; failing checks: " + ", ".join(failures)
+    task_desc = stopped.get("task_description")
+    if task_desc:
+        detail += "; task: " + task_desc[:120]
     return _notice_text(observation, "PR Repair Stopped", detail)
 
 
