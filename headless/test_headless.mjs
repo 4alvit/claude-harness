@@ -310,7 +310,7 @@ test('startup cancellation closes a browser acquired after cancellation',{skip:!
 test('browser startup failure has its own bounded error and leaks no runtime detail',async()=>{
   const directory=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'harness-headless-start-failure-')));
   const runtime=path.join(directory,'playwright');fs.mkdirSync(runtime);
-  fs.writeFileSync(path.join(runtime,'package.json'),JSON.stringify({name:'playwright',version:'1.65.0',main:'index.js'}));
+  fs.writeFileSync(path.join(runtime,'package.json'),JSON.stringify({name:'playwright',version:'1.66.0',main:'index.js'}));
   fs.writeFileSync(path.join(runtime,'index.js'),"module.exports={chromium:{launch:async()=>{throw new Error('mock launch failure at https://private.example/?token=PRIVATE-CANARY');}}};\n");
   // runtime() reads the process environment, not the Session environment.
   const previous=process.env.HEADLESS_PLAYWRIGHT_ROOT;
