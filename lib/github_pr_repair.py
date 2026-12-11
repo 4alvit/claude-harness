@@ -1367,9 +1367,12 @@ def _failure_context(api, observation):
         _need(callable(getattr(api.client, "job_log", None)), "log_unavailable")
     for failure in failures:
         if failure.get("job_id") is not None:
-            text = api.client.job_log(observation["repository"], failure["job_id"])
-            _need(isinstance(text, str) and text.strip(), "log_unavailable")
-            originals.append(text.replace("\0", "[NUL]"))
+            try:
+                text = api.client.job_log(observation["repository"], failure["job_id"])
+                _need(isinstance(text, str) and text.strip(), "log_unavailable")
+                originals.append(text.replace("\0", "[NUL]"))
+            except Exception:
+                originals.append(f"Check: {failure['name']} | {failure['url']}")
         else:
             originals.append(f"Check: {failure['name']} | {failure['url']}")
         rows.append(dict(failure, log=""))
