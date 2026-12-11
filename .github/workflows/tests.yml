@@ -27,7 +27,7 @@ jobs:
       required-paths: '["docs/PROJECT_ONBOARDING.md"]'
   docs-check:
     name: Documentation and language entry points
-    runs-on: ${{ fromJSON('["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
     timeout-minutes: 5
     steps:
       - name: Harden the runner (Audit all outbound calls)
@@ -44,7 +44,7 @@ jobs:
   native-core:
     needs: [scope, docs-check]
     if: ${{ needs.scope.outputs.run != 'false' || needs.scope.outputs.reason != 'documentation-only' }}
-    runs-on: ${{ fromJSON('["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
     timeout-minutes: 25
     strategy:
       matrix:
@@ -89,7 +89,7 @@ jobs:
   fixtures:
     needs: [scope, docs-check]
     if: ${{ needs.scope.outputs.run != 'false' || needs.scope.outputs.reason != 'documentation-only' }}
-    runs-on: ${{ fromJSON('["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
     # Keep setup and cleanup outside the full headless/REA fixture budget.
     timeout-minutes: 60
     env:
@@ -252,7 +252,7 @@ jobs:
     name: CI gate
     if: ${{ !cancelled() }}
     needs: [scope, docs-check, native-core, fixtures, browser-compatibility, workbench-browser]
-    runs-on: ${{ fromJSON('["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_AUTOMATION_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
     timeout-minutes: 5
     steps:
       - name: Require every check
