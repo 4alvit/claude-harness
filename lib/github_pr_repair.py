@@ -1601,6 +1601,12 @@ def _repair_stopped(report, episode, observation, config=None):
     failures = [c.get("name") for c in (observation.get("checks") or [])
                 if c.get("conclusion") == "failure" and c.get("name")]
     task_desc = (task.get("task") or "").split("\n")[0] if task.get("task") else ""
+    failure_context = task.get("failure_context") or {}
+    failure_context_rows = failure_context.get("failures") or []
+    worker_log_excerpt = ""
+    if failure_context_rows:
+        first = failure_context_rows[0]
+        worker_log_excerpt = str(first.get("log", ""))[:200]
     report["actions"].append({"kind": "repair_stopped",
                               "repository": episode["repository"],
                               "pull_request": episode["pull_request"],
@@ -1615,7 +1621,8 @@ def _repair_stopped(report, episode, observation, config=None):
                               "task_id": task.get("task_id"),
                               "task_description": task_desc,
                               "failures": failures,
-                              "target_sha": observation.get("target_sha")})
+                              "target_sha": observation.get("target_sha"),
+                              "worker_log_excerpt": worker_log_excerpt})
 
 
 def _try_update_branch(api, store, config, observation, episode, now, report):
@@ -1734,6 +1741,9 @@ def repair_stopped_notice(observation, stopped):
     task_desc = stopped.get("task_description")
     if task_desc:
         detail += "; task: " + task_desc[:120]
+    worker_log = stopped.get("worker_log_excerpt")
+    if worker_log:
+        detail += "; worker log: " + worker_log[:200]
     return _notice_text(observation, "PR Repair Stopped", detail)
 
 
