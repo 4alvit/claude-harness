@@ -1371,7 +1371,9 @@ def _failure_context(api, observation):
                 text = api.client.job_log(observation["repository"], failure["job_id"])
                 _need(isinstance(text, str) and text.strip(), "log_unavailable")
                 originals.append(text.replace("\0", "[NUL]"))
-            except Exception:
+            except GitHubError:
+                originals.append(f"Check: {failure['name']} | {failure['url']}")
+            except OSError:
                 originals.append(f"Check: {failure['name']} | {failure['url']}")
         else:
             originals.append(f"Check: {failure['name']} | {failure['url']}")
@@ -1595,12 +1597,23 @@ def _try_retry(api, store, episode, config, observation, now, report):
 def _repair_stopped(report, episode, observation, config=None):
     status = episode.get("status")
     max_rounds = config.get("max_rounds") if config else None
-    report["actions"].append({"kind": "repair_stopped", "repository": episode["repository"],
-                              "pull_request": episode["pull_request"], "round": episode.get("round", 0),
-                              "head_sha": observation.get("head_sha") or episode.get("current_head"),
+    task = episode.get("task") or {}
+    failures = [c.get("name") for c in (observation.get("checks") or [])
+                if c.get("conclusion") == "failure" and c.get("name")]
+    report["actions"].append({"kind": "repair_stopped",
+                              "repository": episode["repository"],
+                              "pull_request": episode["pull_request"],
+                              "round": episode.get("round", 0),
+                              "head_sha": observation.get("head_sha")
+                              or episode.get("current_head"),
                               "status": status,
-                              "reason": episode.get("reason") or ("round_limit" if status == "exhausted" else status),
-                              "max_rounds": max_rounds})
+                              "reason": episode.get("reason")
+                              or ("round_limit" if status == "exhausted"
+                                  else status),
+                              "max_rounds": max_rounds,
+                              "task_id": task.get("task_id"),
+                              "failures": failures,
+                              "target_sha": observation.get("target_sha")})
 
 
 def _try_update_branch(api, store, config, observation, episode, now, report):
@@ -1940,12 +1953,8 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
                 message = "Apply Coderabbit review suggestions\n\n" + "\n".join(
                     f"- {c['path']}" for c in changes[:10]
                 )
-                try:
-                    oid = api.publish(repository, number, observation["head_sha"], changes, message,
-                                      expected_target=observation["target_sha"])
-                except GitHubError:
-                    # Push uncertain; keep the worker for a fresh observation.
-                    raise
+                oid = api.publish(repository, number, observation["head_sha"], changes, message,
+                                  expected_target=observation["target_sha"])
                 _confirmed_publication(episode, oid)
                 store.save(episode, now, "coderabbit_published")
                 thread_ids = [c["thread_id"] for c in comments]
