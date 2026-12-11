@@ -3,5 +3,5 @@
   "private": true,
   "type": "module",
   "description": "Optional reviewed runtime for the task-owned headless adapter",
-  "dependencies": {"playwright": "1.65.0"}
+  "dependencies": {"playwright": "1.66.0"}
 }
