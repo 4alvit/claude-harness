@@ -619,7 +619,7 @@ class GitHubRepair:
             state["reasons"].append("cancelled_check_not_optional")
         meaningful = any(c["status"] == "completed" and c["conclusion"] == "success" for c in qualification_checks)
         state["required_policy_known"] = known
-        state["ci_state"] = "pending" if pending else "unknown" if blocked_cancelled and not cancelled_failure_admitted or optional_evidence and not optional_evidence["known"] else "failed" if failed else "unknown" if missing or not meaningful or not known or state["reasons"] else "green"
+        state["ci_state"] = "pending" if pending else "failed" if failed else "unknown" if blocked_cancelled and not cancelled_failure_admitted or optional_evidence and not optional_evidence["known"] else "unknown" if missing or not meaningful or not known or state["reasons"] else "green"
         if any(not any(matches(c, rule) for c in qualification_checks) for rule in missing):
             state["reasons"].append("required_contexts_missing")
         if any(any(matches(c, rule) and c["conclusion"] in {"neutral", "skipped"} for c in qualification_checks) for rule in missing):
