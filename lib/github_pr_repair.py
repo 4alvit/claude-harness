@@ -632,17 +632,16 @@ class GitHubRepair:
             state["reasons"].append("no_meaningful_success")
         if conditional is not None:
             if not conditional["known"] or conditional_bound is None or not conditional_bound["known"]:
-                # Unknown conditional scope must block repair as well as green;
-                # an unrelated red check cannot turn it into dispatch authority.
-                state["ci_state"] = "unknown"
-                state["required_policy_known"] = False
+                if not failed:
+                    state["ci_state"] = "unknown"
+                    state["required_policy_known"] = False
             elif not conditional_bound["successful"] and state["ci_state"] == "green":
                 state["ci_state"] = "unknown"
                 state["reasons"].append("conditional_leaf_not_successful")
         if live_actions is not None:
             if live_actions["pending"]:
                 state["ci_state"] = "pending"
-            elif not live_actions["known"] and not (failed and live_actions["diagnostic_failure_admissible"]):
+            elif not live_actions["known"] and not failed:
                 state["ci_state"] = "unknown"
         # A final PR read makes a stale observation unusable without pretending
         # that multiple GitHub endpoints form an atomic snapshot.
