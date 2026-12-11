@@ -191,9 +191,7 @@ def deliver_publications(result, store, state_dir, telegram_config):
             episode = store.get(repository, number) if repository and number else None
             if observation is None or not action.get("head_sha") or observation.get("head_sha") != action.get("head_sha"):
                 continue
-            # _retire mutates episode.status after _repair_stopped is emitted, so
-            # cross-check round and head_sha instead of the mutable status field.
-            if episode is None or episode.get("round") != action.get("round"):
+            if episode is None or episode.get("status") != action.get("status") or episode.get("round") != action.get("round"):
                 continue
             key = f"pr-repair-stopped:{repository}/{number}:{action.get('head_sha')}:{action.get('round')}:{action.get('status')}"
             try:
