@@ -245,8 +245,8 @@ def validate_config(config):
     _strings(priority)
     for repo in priority:
         _repo(repo)
-        if not repos or repo not in repos:
-            _need(False, "Priority repository outside owned scope or repositories allowlist")
+        if repos and repo not in repos:
+            _need(False, "Priority repository outside repositories allowlist")
     result["priority_repositories"] = list(priority)
     for key, default, low, high in [("max_rounds", 3, 1, 3), ("timeout_seconds", 1800, 30, 3600), ("backoff_seconds", 120, 1, 3600), ("max_requests", 1000, 1, 5000), ("max_prs_per_tick", 10, 1, 100)]:
         result[key] = _integer(config.get(key, default), low, high, key)
