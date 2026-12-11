@@ -1960,8 +1960,15 @@ def reconcile(github, store, dispatch, config, now=None):
                     # Advance the cursor past this repository whether or not it
                     # had open PRs, so repos alphabetically later are not
                     # starved by a single repo with many pull requests.
-                    index = repositories.index(repository)
-                    store.set_cursor([repositories[(index+1) % len(repositories)], 0])
+                    # But if a PR has unknown CI state (failed read), keep the
+                    # cursor here so we re-observe next tick instead of skipping
+                    # it indefinitely.
+                    if any(o.get("ci_state") == "unknown" for o in report["observations"]
+                           if o.get("repository") == repository):
+                        pass  # keep cursor here until CI state is known
+                    else:
+                        index = repositories.index(repository)
+                        store.set_cursor([repositories[(index+1) % len(repositories)], 0])
                     if len(queue) >= config["max_prs_per_tick"]:
                         break
         for repository, number in queue:
