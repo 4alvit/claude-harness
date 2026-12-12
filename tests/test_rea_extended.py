@@ -478,6 +478,7 @@ class RealExtendedTests(unittest.TestCase):
             self.addCleanup(session.close)
             catalog = session.call("rea_catalog", {"query": "binary_session"})
             self.assertEqual(catalog["total_matches"], 7)
+            self.assertIn("binary_session", [tool["name"] for tool in catalog["tools"]])
             self.assertEqual(len(session.upstream), 255)
             status = session.call("rea_execute", {"tool": "binary_session", "arguments": {}})
             self.assertTrue(status["ok"], status)
