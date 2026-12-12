@@ -38,9 +38,10 @@ class ArtifactRuntimeTests(unittest.TestCase):
                     self.assertNotIn(version, json.dumps(result))
 
     def test_pdf_security_floor_rejects_previous_and_unqualified_releases(self):
-        # 6.x is in GHSA-59jv-x5x2-gg4c's affected range; 7.0.x is below
-        # this adapter's reviewed 7.1.0 baseline. No old parser is executed.
-        for version in ("6.21.4", "6.99.0", "7.0.0", "7.0.1", "7.1.0rc1", "7.1.0+local"):
+        # 6.x is in GHSA-59jv-x5x2-gg4c's affected range; 7.0.x-7.2.x are below
+        # this adapter's reviewed 7.3.1 baseline. No old parser is executed.
+        for version in ("6.21.4", "6.99.0", "7.0.0", "7.0.1", "7.1.0rc1", "7.1.0+local",
+                        "7.1.0", "7.1.0.post1", "7.2.0"):
             with self.subTest(version=version), self.versions({"Pillow": "13.0.0", "pypdf": version}), \
                     mock.patch.object(target, "roots") as roots, \
                     mock.patch.object(target.subprocess, "Popen") as spawn:
@@ -49,7 +50,7 @@ class ArtifactRuntimeTests(unittest.TestCase):
                 self.assertEqual(raised.exception.code, "ARTIFACT_RUNTIME_INCOMPATIBLE")
                 roots.assert_not_called()
                 spawn.assert_not_called()
-        for version in ("7.1.0", "7.1.0.post1", "7.2.0"):
+        for version in ("7.3.1", "7.3.1.post1", "7.4.0"):
             with self.subTest(version=version), self.versions({"Pillow": "13.0.0", "pypdf": version}):
                 self.assertTrue(target.dependency_versions()["pypdf"]["meets_minimum"])
 
