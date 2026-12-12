@@ -441,9 +441,9 @@ class GatewayTests(unittest.TestCase):
 class ExtendedPublishedContractTests(unittest.TestCase):
     def test_published_contract_and_gateway_remain_bounded(self):
         pin = json.loads((ROOT / "reverse/extended-contract.json").read_text())
-        self.assertEqual(pin["version"], "6.8.0")
-        self.assertEqual(len(pin["tool_names"]), 229)
-        self.assertEqual(len(set(pin["tool_names"])), 229)
+        self.assertEqual(pin["version"], "6.9.0")
+        self.assertEqual(len(pin["tool_names"]), 255)
+        self.assertEqual(len(set(pin["tool_names"])), 255)
         self.assertEqual(len(pin["catalog_sha256"]), 64)
         self.assertIn("SKILL.md", pin["guides"])
         self.assertIn("binary_session", pin["tool_names"])
@@ -477,8 +477,8 @@ class RealExtendedTests(unittest.TestCase):
             session = rea.Session(str(root), str(artifacts))
             self.addCleanup(session.close)
             catalog = session.call("rea_catalog", {"query": "binary_session"})
-            self.assertEqual(catalog["total_matches"], 1)
-            self.assertEqual(len(session.upstream), 229)
+            self.assertEqual(catalog["total_matches"], 7)
+            self.assertEqual(len(session.upstream), 255)
             status = session.call("rea_execute", {"tool": "binary_session", "arguments": {}})
             self.assertTrue(status["ok"], status)
             decoded = json.loads(Path(status["path"]).read_text())["decoded_content"]

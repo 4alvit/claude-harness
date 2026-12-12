@@ -336,7 +336,7 @@ class InstalledReaTransportTests(unittest.TestCase):
         self.assertEqual(len(records), 8)
         for record in records:
             with self.subTest(timestamp_field=record["name"]):
-                self.assertEqual(record["valid"], [True, True, False])
+                self.assertEqual(record["valid"], [True, True, True])
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ to the pinned package. The upstream repository's moving `main` may describe
 newer operations. A skill is guidance; executable capabilities come from the
 installed catalog and engine dependencies, not from copying a Markdown file.
 The reviewed contract pins 255 operation names, the complete catalog hash and
-eight bundled guide hashes, six prompt names and the prompt catalog/source hashes in `reverse/extended-contract.json`; the large
+nine bundled guide hashes, six prompt names and the prompt catalog/source hashes in `reverse/extended-contract.json`; the large
 upstream schemas are retrieved from the installed package on demand.
 
 For a narrower native protocol workflow, use the opt-in
@@ -107,7 +107,7 @@ execution, create a JSON object such as this discovery-only policy:
 }
 ```
 
-An omitted `allowed_tools` permits the pinned 229-operation catalog. A list
+An omitted `allowed_tools` permits the pinned 255-operation catalog. A list
 permits only its exact reviewed upstream names; an empty list permits no
 execution. Populate it from `rea_catalog` results, never wildcard patterns.
 `env` accepts only the adapter's reviewed engine-configuration variables as
