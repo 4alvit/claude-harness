@@ -38,14 +38,14 @@ class ExtendedCapabilityTests(unittest.TestCase):
         manifest = json.loads((ROOT / "reverse/package.json").read_text())
         lock = json.loads((ROOT / "reverse/package-lock.json").read_text())
         package = lock["packages"]["node_modules/rea-agents"]
-        self.assertEqual(package["version"], "6.8.0")
+        self.assertEqual(package["version"], "6.9.0")
         self.assertEqual(package["optionalDependencies"]["frida"], "17.23.2")
-        self.assertEqual(lock["packages"]["node_modules/frida"]["version"], "17.23.2")
-        for name, version in (("glob", "14.0.4"), ("minimatch", "11.0.5")):
-            with self.subTest(package=name):
-                self.assertEqual(manifest["overrides"][name], version)
-                installed = lock["packages"][f"node_modules/{name}"]["version"]
-                self.assertEqual(installed, version)
+        self.assertEqual(lock["packages"]["node_modules/rea-agents/node_modules/frida"]["version"], "17.23.2")
+        # The reviewed 6.9.0 tree keeps zod inside the package and satisfies the
+        # minimatch override at the root; docs/REA_EXTENDED.md records why.
+        self.assertEqual(manifest["overrides"], {"zod": "4.6.7", "glob": "14.0.4", "minimatch": "11.0.8"})
+        self.assertEqual(lock["packages"]["node_modules/rea-agents/node_modules/zod"]["version"], "4.6.6")
+        self.assertEqual(lock["packages"]["node_modules/minimatch"]["version"], manifest["overrides"]["minimatch"])
         setup_script = (ROOT / "bin/setup-rea").read_text()
         self.assertIn("ci --ignore-scripts", setup_script)
 
