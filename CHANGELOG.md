@@ -17,7 +17,24 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   recorded trigger, bound to the head SHA, and marked resolved on successful
   publication. With `comment_trigger_required: false` (default) behavior is
   unchanged: the controller dispatches repairs autonomously on failed eligible
-  PRs.
+  PRs. Omitting the option leaves it out of the validated policy, so existing
+  policy digests and immutable Task payloads are unchanged; `priority_repositories`
+  and `coderabbit_claims` follow the same rule.
+
+## Unreleased — PR repair contract restored
+
+- Repair policy keeps the documented fail-closed and identity contracts:
+  an unbound, required, product, stale or unknown metadata cancellation keeps
+  `ci_state` at `unknown` even when an unrelated check failed; unknown
+  conditional or live-Actions scope is never promoted to `failed`; a `held` or
+  `exhausted` episode stays closed when CI later turns red; `budget_exhausted`
+  stops the tick without advancing the durable scan cursor past an unprocessed
+  PR; and a `PR Repair Stopped` notice is only sent when the stored episode still
+  matches the action's terminal status and round. `max_rounds` remains bounded
+  to 1–3 so dispatched tasks satisfy the worker's validated budget.
+- The REA clean-install guard now checks the reviewed 6.9.0 closure
+  (package-local `zod` 4.6.6 and `frida` 17.23.2, root `minimatch` at the
+  declared override) with the other root overrides still declared.
 
 ## Unreleased — FCC 6.19.72 compatibility
 

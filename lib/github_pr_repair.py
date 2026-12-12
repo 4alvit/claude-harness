@@ -235,27 +235,29 @@ def validate_config(config):
         _need(_repo(repo).split("/")[0] in owners and (not sep or number.isdigit() and 0 < int(number) < 2**53), "Invalid hold target")
         _need(isinstance(reason, str) and 0 < len(reason) <= 500, "Invalid hold reason")
     result["holds"] = holds
+    # Absent optional switches stay absent here. Readers default them at the
+    # use site so existing policy digests and immutable Task payloads do not change.
     if "comment_trigger_required" in config:
         trigger_required = config["comment_trigger_required"]
         _need(isinstance(trigger_required, bool), "Invalid comment_trigger_required")
         result["comment_trigger_required"] = trigger_required
-    else:
-        result["comment_trigger_required"] = False
     priority = config.get("priority_repositories", [])
     _strings(priority)
     for repo in priority:
         _repo(repo)
         if repos and repo not in repos:
             _need(False, "Priority repository outside repositories allowlist")
-    result["priority_repositories"] = list(priority)
+    if "priority_repositories" in config:
+        result["priority_repositories"] = list(priority)
     coderabbit = config.get("coderabbit_claims", [])
     _strings(coderabbit)
     for repo in coderabbit:
         _repo(repo)
         if repos and repo not in repos:
             _need(False, "Coderabbit repository outside repositories allowlist")
-    result["coderabbit_claims"] = list(coderabbit)
-    for key, default, low, high in [("max_rounds", 9, 1, 9), ("timeout_seconds", 1800, 30, 3600), ("backoff_seconds", 120, 1, 3600), ("max_requests", 1000, 1, 5000), ("max_prs_per_tick", 10, 1, 100)]:
+    if "coderabbit_claims" in config:
+        result["coderabbit_claims"] = list(coderabbit)
+    for key, default, low, high in [("max_rounds", 3, 1, 3), ("timeout_seconds", 1800, 30, 3600), ("backoff_seconds", 120, 1, 3600), ("max_requests", 1000, 1, 5000), ("max_prs_per_tick", 10, 1, 100)]:
         result[key] = _integer(config.get(key, default), low, high, key)
     # The worker retains its default of 40 when omitted. Do not add a default here:
     # existing policy digests and immutable Task payloads must remain unchanged.
@@ -676,7 +678,7 @@ class GitHubRepair:
             state["reasons"].append("cancelled_check_not_optional")
         meaningful = any(c["status"] == "completed" and c["conclusion"] == "success" for c in qualification_checks)
         state["required_policy_known"] = known
-        state["ci_state"] = "pending" if pending else "failed" if failed else "unknown" if blocked_cancelled and not cancelled_failure_admitted or optional_evidence and not optional_evidence["known"] else "unknown" if missing or not meaningful or not known or state["reasons"] else "green"
+        state["ci_state"] = "pending" if pending else "unknown" if blocked_cancelled and not cancelled_failure_admitted or optional_evidence and not optional_evidence["known"] else "failed" if failed else "unknown" if missing or not meaningful or not known or state["reasons"] else "green"
         if any(not any(matches(c, rule) for c in qualification_checks) for rule in missing):
             state["reasons"].append("required_contexts_missing")
         if any(any(matches(c, rule) and c["conclusion"] in {"neutral", "skipped"} for c in qualification_checks) for rule in missing):
@@ -689,16 +691,17 @@ class GitHubRepair:
             state["reasons"].append("no_meaningful_success")
         if conditional is not None:
             if not conditional["known"] or conditional_bound is None or not conditional_bound["known"]:
-                if not failed:
-                    state["ci_state"] = "unknown"
-                    state["required_policy_known"] = False
+                # Unknown conditional scope must block repair as well as green;
+                # an unrelated red check cannot turn it into dispatch authority.
+                state["ci_state"] = "unknown"
+                state["required_policy_known"] = False
             elif not conditional_bound["successful"] and state["ci_state"] == "green":
                 state["ci_state"] = "unknown"
                 state["reasons"].append("conditional_leaf_not_successful")
         if live_actions is not None:
             if live_actions["pending"]:
                 state["ci_state"] = "pending"
-            elif not live_actions["known"] and not failed:
+            elif not live_actions["known"] and not (failed and live_actions["diagnostic_failure_admissible"]):
                 state["ci_state"] = "unknown"
         # A final PR read makes a stale observation unusable without pretending
         # that multiple GitHub endpoints form an atomic snapshot.
@@ -1883,26 +1886,10 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         store.save(episode, now, "observed_green")
         return False
     if observation["ci_state"] != "failed" or episode["status"] in {"held", "exhausted"}:
-        # A held PR whose CI is now failed: reactivate observation so repair
-        # can proceed instead of stranding the episode in held forever.
-        if observation["ci_state"] == "failed" and episode["status"] == "held":
-            episode["status"] = "observed"
-            episode.pop("reason", None)
-            store.save(episode, now, "held_reactivated_on_failure")
-        # An exhausted PR whose max_rounds was increased: reactivate observation
-        # so repair can proceed with the new higher limit.
-        elif (observation["ci_state"] == "failed" and episode["status"] == "exhausted"
-              and episode["policy_sha256"] != _policy_digest(config)
-              and config["max_rounds"] > episode["round"]):
-            episode["status"] = "observed"
-            episode["round"] = 0
-            episode.pop("reason", None)
-            store.save(episode, now, "exhausted_reactivated_on_max_rounds_increase")
-        else:
-            store.save(episode, now, "observed_pending_or_held")
-            return False
+        store.save(episode, now, "observed_pending_or_held")
+        return False
     if not (episode and (episode.get("worker_open") or episode["status"] in ACTIVE)):
-        if config["comment_trigger_required"]:
+        if config.get("comment_trigger_required"):
             triggered = api._comment_trigger_authorized(store, repository, number, observation, episode, now)
             if triggered:
                 report["actions"].append({"kind": "repair_red_detected", "repository": repository,
@@ -2080,7 +2067,7 @@ def reconcile(github, store, dispatch, config, now=None):
                     _read_succeeded(store, key)
                     numbers = sorted({p["number"] for p in pulls})
                     if repository == cursor[0]:
-                        numbers = [n for n in numbers if n >= cursor[1]]
+                        numbers = [n for n in numbers if n > cursor[1]]
                     for number in numbers:
                         # Cheap behind sweep: one pull read decides the branch
                         # update without a full observe, so behind PRs in
@@ -2116,20 +2103,16 @@ def reconcile(github, store, dispatch, config, now=None):
                         queue.append((repository, number))
                         if len(queue) >= config["max_prs_per_tick"]:
                             break
-                    # Advance the cursor past this repository whether or not it
-                    # had open PRs, so repos alphabetically later are not
-                    # starved by a single repo with many pull requests.
-                    # But if a PR has unknown CI state (failed read), keep the
-                    # cursor here so we re-observe next tick instead of skipping
-                    # it indefinitely.
-                    if any(o.get("ci_state") == "unknown" for o in report["observations"]
-                           if o.get("repository") == repository):
-                        pass  # keep cursor here until CI state is known
-                    else:
-                        index = repositories.index(repository)
-                        store.set_cursor([repositories[(index+1) % len(repositories)], 0])
                     if len(queue) >= config["max_prs_per_tick"]:
                         break
+                    # A repository that contributed no PR to observe advances the
+                    # durable cursor, so large fleets with mostly empty
+                    # repositories rotate instead of starving later owners. A
+                    # repository that did contribute keeps the cursor at its
+                    # queued PRs until they are observed.
+                    if not queue:
+                        index = repositories.index(repository)
+                        store.set_cursor([repositories[(index+1) % len(repositories)], 0])
         for repository, number in queue:
             episode = store.get(repository, number)
             previous_cursor = store.cursor()
