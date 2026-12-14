@@ -320,7 +320,7 @@ class InstalledReaTransportTests(unittest.TestCase):
                 ['network.coverage_started_at', inspection.network.shape.coverage_started_at]
             ];
             const values = ['2026-10-25T12:30:00Z', '2026-10-25T12:30:00.123Z',
-                            '2026-10-25T12:30Z'];
+                            '2026-10-25T12:30Z', '2026-10-25T12:30:00'];
             const records = fields.flatMap(([name, schema]) => ['before', 'after'].map(side => ({
                 name: `${side}.${name}`, valid: values.map(value => schema.safeParse(value).success)
             })));
@@ -336,7 +336,7 @@ class InstalledReaTransportTests(unittest.TestCase):
         self.assertEqual(len(records), 8)
         for record in records:
             with self.subTest(timestamp_field=record["name"]):
-                self.assertEqual(record["valid"], [True, True, False])
+                self.assertEqual(record["valid"], [True, True, True, False])
 
 
 if __name__ == "__main__":
