@@ -56,8 +56,8 @@ test('the real Node runner loads a reporter file URL containing spaces', () => {
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('only Linux WebKit gets the measured four-minute whole-suite budget', () => {
-  assert.equal(acceptanceTimeoutMs('linux', 'webkit'), 240_000);
+test('only Linux WebKit gets the measured five-minute whole-suite budget', () => {
+  assert.equal(acceptanceTimeoutMs('linux', 'webkit'), 300_000);
   const ordinaryTargets = [
     ['linux', 'chromium'], ['linux', 'firefox'], ['linux', undefined],
     ['darwin', 'webkit'], ['win32', 'webkit'], [undefined, 'webkit'],
