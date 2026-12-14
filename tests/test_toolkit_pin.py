@@ -3,9 +3,11 @@
 The lock and the generated bundles are committed together, but the generator that
 reads them lives at the pinned commit, so a pin chosen before a lock feature only
 failed later, during regeneration. These checks run with the rest of the offline
-fixtures: a caller may only pass inputs the pinned workflow declares, every
-locally patched bundle must be declared and referenced, and the evidence upload
-must bound its retention with the caller's input in every status. The pinned
+fixtures: a caller may only pass inputs the pinned workflow declares, the lock
+must always carry its local map (an empty object when nothing is locally
+patched) and every bundle that map declares must be the one its caller
+references, and the evidence upload must bound its retention with the caller's
+input in every status. The pinned
 commit itself is read from the toolkit checkout that CI fetches, and its own
 generator must reproduce the bundles this repository commits.
 """
@@ -112,8 +114,13 @@ class ToolkitPinTests(unittest.TestCase):
                                  f"{source.rsplit('@', 1)[1]}, does not declare")
 
     def test_local_bundles_are_declared_and_referenced(self):
-        local = self.lock.get("local") or {}
-        self.assertTrue(local, "the lock must declare its locally patched bundles")
+        # The map is part of the lock schema: an empty one means this repository
+        # patches nothing, while a missing one means the generator dropped the
+        # declarations it was handed.
+        self.assertIn("local", self.lock,
+                      "the lock must carry its local map, an empty object when nothing is patched")
+        local = self.lock["local"]
+        self.assertIsInstance(local, dict, "the lock's local map must be an object")
         for caller, jobs in local.items():
             for job, patched in jobs.items():
                 reference, _ = self.jobs[caller][job]
