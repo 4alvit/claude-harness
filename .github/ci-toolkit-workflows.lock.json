@@ -7,9 +7,9 @@
       "auto-merge": "victron-venus/venus-os-ci-toolkit/.github/workflows/auto-merge.yml@3fda993253a0beafb8310bf2dc9f7065be05e48e"
     },
     ".github/workflows/tests.yml": {
-      "browser-compatibility": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@5c95cb30c72468e726574f7b525d692dfb097004",
-      "scope": "victron-venus/venus-os-ci-toolkit/.github/workflows/change-scope.yml@5c95cb30c72468e726574f7b525d692dfb097004",
-      "workbench-browser": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@5c95cb30c72468e726574f7b525d692dfb097004"
+      "browser-compatibility": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@3511b85e1f80a17e6e704c1ff02791f585529594",
+      "scope": "victron-venus/venus-os-ci-toolkit/.github/workflows/change-scope.yml@3511b85e1f80a17e6e704c1ff02791f585529594",
+      "workbench-browser": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@3511b85e1f80a17e6e704c1ff02791f585529594"
     }
   },
   "files": {
@@ -23,17 +23,18 @@
       "source_path": ".github/workflows/auto-merge.yml",
       "source_sha": "3fda993253a0beafb8310bf2dc9f7065be05e48e"
     },
-    ".github/workflows/toolkit-change-scope-5c95cb30c72468e726574f7b525d692dfb097004.yml": {
-      "sha256": "b050e41c1555482b94d5c0cfdd5b3ceff97eae6310995ebad7f78a61cae1d90d",
+    ".github/workflows/toolkit-change-scope-3511b85e1f80a17e6e704c1ff02791f585529594.yml": {
+      "sha256": "905bc8d2d1de3c2990b91b54336a1e23b231babd91a9bdcfd46b0a3864e9ff5d",
       "source_path": ".github/workflows/change-scope.yml",
-      "source_sha": "5c95cb30c72468e726574f7b525d692dfb097004"
+      "source_sha": "3511b85e1f80a17e6e704c1ff02791f585529594"
     },
-    ".github/workflows/toolkit-typescript-ci-5c95cb30c72468e726574f7b525d692dfb097004.yml": {
-      "sha256": "fdb353cce34b7b6ca7e3bdd84dbd41bea490a25883f9b7e53be138b30cfefcb2",
+    ".github/workflows/toolkit-typescript-ci-3511b85e1f80a17e6e704c1ff02791f585529594.yml": {
+      "sha256": "32686c6b40f4d40742f530dd19a401f2171e8fe317a80e03cfed3ed471727b8c",
       "source_path": ".github/workflows/typescript-ci.yml",
-      "source_sha": "5c95cb30c72468e726574f7b525d692dfb097004"
+      "source_sha": "3511b85e1f80a17e6e704c1ff02791f585529594"
     }
   },
+  "local": {},
   "schema": 1,
   "upstream": "victron-venus/venus-os-ci-toolkit"
 }
