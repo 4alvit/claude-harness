@@ -1,7 +1,10 @@
 {
   "calls": {
+    ".github/workflows/auto-approve.yml": {
+      "auto-approve": "victron-venus/venus-os-ci-toolkit/.github/workflows/auto-approve-reusable.yml@3fda993253a0beafb8310bf2dc9f7065be05e48e"
+    },
     ".github/workflows/auto-merge.yml": {
-      "auto-merge": "victron-venus/venus-os-ci-toolkit/.github/workflows/auto-merge.yml@07545885900bbf964a1e059cd8e8082f395cd146"
+      "auto-merge": "victron-venus/venus-os-ci-toolkit/.github/workflows/auto-merge.yml@3fda993253a0beafb8310bf2dc9f7065be05e48e"
     },
     ".github/workflows/tests.yml": {
       "browser-compatibility": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@5c95cb30c72468e726574f7b525d692dfb097004",
@@ -10,10 +13,15 @@
     }
   },
   "files": {
-    ".github/workflows/toolkit-auto-merge-07545885900bbf964a1e059cd8e8082f395cd146.yml": {
-      "sha256": "631be26464d238c69656dec27bc5841720208fdfa9d9ce8f9a33c860da48524b",
+    ".github/workflows/toolkit-auto-approve-reusable-3fda993253a0beafb8310bf2dc9f7065be05e48e.yml": {
+      "sha256": "eaf2de69d98dc5968c8290036bda5ca0176b060bcfb8799174f7876f46923b60",
+      "source_path": ".github/workflows/auto-approve-reusable.yml",
+      "source_sha": "3fda993253a0beafb8310bf2dc9f7065be05e48e"
+    },
+    ".github/workflows/toolkit-auto-merge-3fda993253a0beafb8310bf2dc9f7065be05e48e.yml": {
+      "sha256": "033ff8ae344777ee7beeccec671aeea744117e45772a6833f497b7c5ad813312",
       "source_path": ".github/workflows/auto-merge.yml",
-      "source_sha": "07545885900bbf964a1e059cd8e8082f395cd146"
+      "source_sha": "3fda993253a0beafb8310bf2dc9f7065be05e48e"
     },
     ".github/workflows/toolkit-change-scope-5c95cb30c72468e726574f7b525d692dfb097004.yml": {
       "sha256": "b050e41c1555482b94d5c0cfdd5b3ceff97eae6310995ebad7f78a61cae1d90d",
@@ -24,11 +32,6 @@
       "sha256": "fdb353cce34b7b6ca7e3bdd84dbd41bea490a25883f9b7e53be138b30cfefcb2",
       "source_path": ".github/workflows/typescript-ci.yml",
       "source_sha": "5c95cb30c72468e726574f7b525d692dfb097004"
-    }
-  },
-  "local": {
-    ".github/workflows/auto-approve.yml": {
-      "auto-approve": ".github/workflows/toolkit-auto-approve-reusable-de4848ae46c03248095a31edc937cddd523d7ac0.yml"
     }
   },
   "schema": 1,
