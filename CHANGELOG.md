@@ -6,6 +6,20 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — Workbench in a Kubernetes pod
+
+- Workbench `config.json` accepts an optional exact HTTPS `public_origin` for a
+  reverse proxy that preserves `Host` and sends `X-Forwarded-Proto: https`.
+  Proxy requests use the Secure `__Host-harness_workbench` cookie and a separate
+  audience; the public mode refuses `/api/open-ticket` and listens on
+  `0.0.0.0:18787` only when a public origin is configured.
+- Added the Workbench image template (`containers/workbench`) with mandatory
+  digest/checksum pins, a non-root runtime, the built UI and Claude CLI, plus
+  `deployments/workbench` manifests for a single-owner Pod, ReadWriteOnce state
+  PVC, init state preparation, probes, Service and optional HTTPS ingress.
+  Setup, port-forward, reverse-proxy and recovery steps are in
+  `docs/WORKBENCH_K3S.md`.
+
 ## Unreleased — Captain panel in Workbench
 
 - Workbench now has a Captains panel: a form for a goal, acceptance criteria,

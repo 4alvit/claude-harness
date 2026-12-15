@@ -9,16 +9,41 @@ import secrets
 import shutil
 import subprocess
 import sys
+from urllib.parse import urlsplit
 
 from lib.execution_backend import native_model, native_runtime_check, resolve_settings, validate_native_profile
 
 IDENTIFIER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\Z")
+PUBLIC_HOSTNAME = re.compile(
+    r"(?=.{1,253}\Z)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*"
+    r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\Z")
 
 
 def identifier(value):
     if not isinstance(value, str) or not IDENTIFIER.fullmatch(value):
         raise ValueError("Invalid identifier")
     return value
+
+
+def validate_public_origin(value):
+    """Return a canonical https origin for an HTTPS reverse proxy, or None."""
+    if value is None:
+        return None
+    message = "public_origin must be an exact https origin without credentials, path, query or fragment"
+    if (not isinstance(value, str) or not value or any(char in value for char in "?#@")
+            or any(ord(char) <= 32 or ord(char) == 127 for char in value) or value.endswith(":")):
+        raise ValueError(message)
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        raise ValueError(message) from None
+    host = parsed.hostname
+    if (parsed.scheme != "https" or not host or parsed.path or not PUBLIC_HOSTNAME.fullmatch(host)
+            or (port is not None and not 1 <= port <= 65535)):
+        raise ValueError(message)
+    netloc = host.lower() if port in (None, 443) else f"{host.lower()}:{port}"
+    return "https://" + netloc
 
 
 def private_dir(path):
@@ -189,6 +214,8 @@ def read_config(path):
         if not path.is_absolute():
             raise ValueError("coordinator_state_dir must be an absolute path")
         value["coordinator_state_dir"] = str(path)
+    if "public_origin" in value:
+        value["public_origin"] = validate_public_origin(value["public_origin"])
     return value
 
 

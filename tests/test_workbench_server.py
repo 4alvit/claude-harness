@@ -390,8 +390,68 @@ class WorkbenchHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.post("/api/connect", json={"ticket": ticket})).status, 401)
 
 
+class ReverseProxyHTTPTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.origin = "https://workbench.example.test"
+        config = {"version": 1, "projects": {"demo": {"path": str(self.root), "name": "Demo"}},
+                  "commands": {"shell": {"argv": ["/bin/bash"]}},
+                  "providers": {"fixture": {"argv": ["/bin/echo"], "cost_class": "free"}},
+                  "public_origin": self.origin}
+        self.owner = Workbench(self.root / "state", config, 18787, terminals=FakeTerminals(), jobs=FakeJobs())
+        self.client = TestClient(TestServer(self.owner.application()), cookie_jar=CookieJar(unsafe=True))
+        await self.client.start_server()
+        self.owner.port = self.client.port
+        self.options = {"headers": {"Host": "workbench.example.test", "X-Forwarded-Proto": "https", "Origin": self.origin}}
+
+    async def asyncTearDown(self):
+        await self.client.close()
+        self.tmp.cleanup()
+
+    async def test_proxy_requires_exact_host_origin_and_https_header(self):
+        headers = {"Host": "workbench.example.test", "X-Forwarded-Proto": "https"}
+        self.assertEqual((await self.client.get("/api/state", headers=headers)).status, 401)
+        for invalid in ({"Host": "workbench.example.test"},
+                        {"Host": "workbench.example.test", "X-Forwarded-Proto": "http"},
+                        {"Host": "evil.example.test", "X-Forwarded-Proto": "https"}):
+            self.assertEqual((await self.client.get("/api/state", headers=invalid)).status, 403)
+            self.assertEqual((await self.client.post("/api/login", json={"token": self.owner.token}, headers=invalid)).status, 403)
+        self.assertEqual((await self.client.post("/api/login", json={"token": self.owner.token},
+            headers={**headers, "Origin": "https://evil.example.test"})).status, 403)
+        self.assertEqual((await self.client.post("/api/login", json={"token": "incorrect"}, headers=headers)).status, 401)
+
+    async def test_proxy_login_uses_host_cookie_and_rejects_public_tickets(self):
+        response = await self.client.post("/api/login", json={"token": self.owner.token}, **self.options)
+        self.assertEqual(response.status, 200, await response.text())
+        cookie = response.cookies["__Host-harness_workbench"]
+        self.assertTrue(cookie["secure"])
+        self.assertTrue(cookie["httponly"])
+        self.assertEqual(cookie["samesite"], "Strict")
+        self.assertFalse(cookie["domain"])
+        proxy_headers = {key: value for key, value in self.options["headers"].items() if key != "Origin"}
+        proxy_headers["Cookie"] = f"__Host-harness_workbench={cookie.value}"
+        state = await self.client.get("/api/state", headers=proxy_headers)
+        self.assertEqual(state.status, 200)
+        csrf = (await state.json())["csrf_token"]
+        access = await (await self.client.get("/api/access", headers=proxy_headers)).json()
+        session, = access["sessions"]
+        self.assertEqual(session["transport"], "public")
+        self.assertEqual(access["public_url"], self.origin)
+        self.assertEqual((await self.client.post("/api/open-ticket", json={"token": self.owner.token},
+            headers=proxy_headers)).status, 403)
+        self.assertEqual((await self.client.post("/api/terminals", json={"project_id": "demo", "command_id": "shell"},
+            headers=proxy_headers)).status, 403)
+        created = await self.client.post("/api/terminals", json={"project_id": "demo", "command_id": "shell"},
+            headers={**proxy_headers, "X-CSRF-Token": csrf})
+        self.assertEqual(created.status, 201)
+        self.assertEqual((await self.client.post("/api/logout", headers={**proxy_headers, "X-CSRF-Token": csrf})).status, 200)
+        self.assertEqual((await self.client.get("/api/state", headers=proxy_headers)).status, 401)
+        self.assertEqual((await self.client.get("/api/state")).status, 401)
+
+
 class WorkbenchServeTests(unittest.IsolatedAsyncioTestCase):
-    async def exercise_server(self, context=None):
+    async def exercise_server(self, context=None, public_origin=None):
         ports = []
         reservations = [socket.socket() for _ in range(2 if context else 1)]
         try:
@@ -414,7 +474,7 @@ class WorkbenchServeTests(unittest.IsolatedAsyncioTestCase):
 
         app.cleanup_ctx.append(lifetime)
         app.add_routes([web.get("/", handle)])
-        owner = Mock(port=ports[0], lan=None)
+        owner = Mock(port=ports[0], lan=None, public_origin=public_origin)
         owner.application.return_value = app
         if context:
             owner.lan = Mock(host="127.0.0.1", port=ports[1], origin=f"https://127.0.0.1:{ports[1]}", subnet="127.0.0.0/8")
@@ -450,6 +510,9 @@ class WorkbenchServeTests(unittest.IsolatedAsyncioTestCase):
     async def test_prebound_local_listener_serves_and_releases_on_shutdown(self):
         await self.exercise_server()
 
+    async def test_prebound_public_listener_serves_and_releases_on_shutdown(self):
+        await self.exercise_server(public_origin="https://workbench.example.test")
+
     @unittest.skipUnless(shutil.which("openssl"), "TLS listener fixture requires OpenSSL")
     async def test_prebound_tls_listener_preserves_https_and_releases_on_shutdown(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -463,6 +526,22 @@ class WorkbenchServeTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WorkbenchConfigTests(unittest.TestCase):
+    def test_public_origin_accepts_exact_https_origins_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            base = {"version": 1, "projects": {"demo": {"path": directory}}, "commands": {},
+                    "providers": {}, "public_origin": "https://WorkBench.Example.test:443"}
+            write_private(path, json.dumps(base))
+            self.assertEqual(read_config(path)["public_origin"], "https://workbench.example.test")
+            for value in ("http://workbench.example.test", "https://workbench.example.test/",
+                          "https://workbench.example.test/path", "https://user@workbench.example.test",
+                          "https://workbench.example.test?query=1", "https://workbench.example.test#fragment",
+                          "https://workbench.example.test:99999", "https://workbench.example.test:",
+                          "https://bad_host.example.test", ""):
+                write_private(path, json.dumps({**base, "public_origin": value}))
+                with self.assertRaisesRegex(ValueError, "public_origin"):
+                    read_config(path)
+
     def test_no_paid_provider_configuration_and_private_storage(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.json"

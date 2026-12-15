@@ -772,10 +772,11 @@ function updateAccessButtons() {
 }
 function renderAccess() {
   const sessions = accessData.sessions || [], current = sessions.find(currentAccessSession), others = otherAccessSessions();
-  const local = current?.transport === 'local', lan = accessData.lan || {};
-  $('access-transport').textContent = current ? (local ? t('Local · HTTP') : t('LAN · HTTPS')) : t('Not available');
-  $('access-connection-note').textContent = current ? (local ? t('Connected through the host’s local listener. This local address works on the host or through an SSH tunnel.') : t('Connected through the configured HTTPS listener on your local network.')) : t('This browser’s session was not included in the response. Refresh to check its connection.');
-  $('access-local-url').textContent = accessData.local_url || t('Not available');
+  const local = current?.transport === 'local', proxy = current?.transport === 'public', lan = accessData.lan || {};
+  $('access-transport').textContent = current ? (local ? t('Local · HTTP') : proxy ? t('Reverse proxy · HTTPS') : t('LAN · HTTPS')) : t('Not available');
+  $('access-connection-note').textContent = current ? (local ? t('Connected through the host’s local listener. This local address works on the host or through an SSH tunnel.') : proxy ? t('Connected through the configured HTTPS reverse proxy.') : t('Connected through the configured HTTPS listener on your local network.')) : t('This browser’s session was not included in the response. Refresh to check its connection.');
+  $('access-address-label').textContent = proxy ? t('Public address') : t('Local address');
+  $('access-local-url').textContent = (proxy ? accessData.public_url : accessData.local_url) || t('Not available');
   $('access-lan-state').textContent = lan.configured ? t('Configured') : t('Off');
   $('access-lan-state').classList.toggle('configured', lan.configured === true);
   $('access-lan-note').textContent = lan.configured ? t('Use the configured HTTPS address on a trusted device that has the host’s certificate installed. Anyone signed in has the owner’s Workbench permissions.') : t('Other devices cannot connect directly over your local network. Local access on the host remains available.');
@@ -796,7 +797,7 @@ function renderAccess() {
       button.addEventListener('click', () => confirmAccessAction({ kind: 'one', id: session.id, label: session.label || t('Unknown browser') })); head.append(button);
     }
     const meta = el('div', 'access-session-meta');
-    meta.append(el('span', '', session.remember ? t('Remembered') : t('Temporary')), el('span', '', session.transport === 'lan' ? t('LAN · HTTPS') : t('Local · HTTP')));
+    meta.append(el('span', '', session.remember ? t('Remembered') : t('Temporary')), el('span', '', session.transport === 'lan' ? t('LAN · HTTPS') : session.transport === 'public' ? t('Reverse proxy · HTTPS') : t('Local · HTTP')));
     const dates = el('dl', 'access-session-dates');
     for (const [label, value] of [[t('Signed in'), session.created_at], [t('Expires'), session.expires_at]]) {
       const pair = el('div'); pair.append(el('dt', '', label), el('dd', '', accessTime(value))); dates.append(pair);

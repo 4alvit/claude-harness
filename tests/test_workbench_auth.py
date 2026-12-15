@@ -124,14 +124,15 @@ class OwnerAuthTests(unittest.TestCase):
         agent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X) Chrome/123.0 secret-device <script>'
         cookie, _ = self.auth.create_session(True, "local", user_agent=agent)
         other, _ = self.auth.create_session(False, "https://192.168.1.2:18788", user_agent="unknown <script>")
+        public, _ = self.auth.create_session(False, "https://workbench.example.test")
         row = self.auth.sessions[fingerprint(cookie)]
-        values = self.auth.list_sessions(row["id"])
-        self.assertEqual({item["transport"] for item in values}, {"local", "lan"})
+        values = self.auth.list_sessions(row["id"], "https://workbench.example.test")
+        self.assertEqual({item["transport"] for item in values}, {"local", "lan", "public"})
         self.assertEqual(sum(item["current"] for item in values), 1)
         self.assertEqual(row["label"], "Chrome on macOS")
         self.assertEqual(browser_label("unknown <script>"), "Browser")
         serialized = json.dumps(values)
-        for secret in (cookie, other, fingerprint(cookie), row["csrf"], self.token, "secret-device", "<script>"):
+        for secret in (cookie, other, public, fingerprint(cookie), row["csrf"], self.token, "secret-device", "<script>"):
             self.assertNotIn(secret, serialized)
 
     def test_corrupt_store_errors_are_actionable_and_preserve_file(self):
