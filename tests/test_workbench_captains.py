@@ -167,10 +167,7 @@ class CaptainHTTPTests(unittest.IsolatedAsyncioTestCase):
         ]
         for index, value in enumerate(cases):
             with self.subTest(index=index, value=str(value)[:60]):
-                if value.get("project_id") == "missing":
-                    await self.post("/api/captains", value, 400)
-                else:
-                    await self.post("/api/captains", value, 400)
+                await self.post("/api/captains", value, 400)
         with self.assertRaisesRegex(ValueError, "outside"):
             self.owner.captains.create("one", outside, body(idempotency_key="outside-1"))
         with self.assertRaisesRegex(ValueError, "Model route"):
@@ -190,6 +187,11 @@ class CaptainHTTPTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 owner.captains.create("one", self.repo, body(idempotency_key="off-" + reason))
 
+    async def test_empty_index_does_not_call_the_cli(self):
+        with patch.object(self.owner.captains, "_invoke") as invoke:
+            self.assertEqual(self.owner.captains.summaries(), [])
+            invoke.assert_not_called()
+
     async def test_run_starts_one_driver_and_terminal_captain_is_not_driven(self):
         captain_id = (await self.post("/api/captains", body(), 201))["captain_id"]
         started, release, calls = asyncio.Event(), asyncio.Event(), []
@@ -199,9 +201,11 @@ class CaptainHTTPTests(unittest.IsolatedAsyncioTestCase):
             started.set()
             await release.wait()
 
+        self.owner.captains._driver_errors[captain_id] = "Stale driver error"
         with patch.object(self.owner.captains, "_drive", side_effect=fake_drive):
             running = await self.post(f"/api/captains/{captain_id}/run", {})
             self.assertTrue(running["driver_running"])
+            self.assertNotIn("driver_error", running)
             await asyncio.wait_for(started.wait(), 2)
             again = await self.post(f"/api/captains/{captain_id}/run", {})
             self.assertTrue(again["driver_running"])

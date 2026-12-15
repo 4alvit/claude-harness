@@ -400,9 +400,10 @@ select:disabled{opacity:.5}
 .plan-progress{height:3px;width:100%;background:#303e36;border-radius:3px;overflow:hidden}
 .plan-progress>span{height:100%;display:block;background:var(--accent)}
 .plan-summary{font-size:10px;color:#819a8d;line-height:1.7;overflow-wrap:anywhere}
-.job-status.planning,.job-status.starting,.job-status.creating{color:#a6c4e0;background:#263744;border-color:#334a5e}
-.job-status.ready,.job-status.needs-review{color:#dac493;background:#373326;border-color:#51472f}
-.job-status.blocked,.job-status.missing{color:#e1b985;background:#413522;border-color:#66512e}
+.job-status.planning,.job-status.starting,.job-status.creating,.job-status.dispatching{color:#a6c4e0;background:#263744;border-color:#334a5e}
+.job-status.ready,.job-status.needs-review,.job-status.ready-for-review{color:#dac493;background:#373326;border-color:#51472f}
+.job-status.blocked,.job-status.missing,.job-status.needs-host,.job-status.halted{color:#e1b985;background:#413522;border-color:#66512e}
+.job-status.done{color:#a0d9c1;background:#233d31;border-color:#365442}
 .plan-detail-dialog{width:min(810px,calc(100% - 32px))}
 .plan-budget{display:flex;gap:8px 16px;flex-wrap:wrap;padding:13px 0;margin-top:15px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-size:10px;color:#9fb2a8}
 .plan-job-links{display:flex;flex-wrap:wrap;gap:7px;margin-top:14px}

@@ -286,7 +286,7 @@ class CaptainManager:
         target = Path(workdir).expanduser().resolve(strict=True)
         if not target.is_dir():
             raise ValueError("Captain workspace must be an existing directory")
-        roots = [Path(root) for root in status["allowed_roots"]]
+        roots = [Path(root).expanduser().resolve() for root in status["allowed_roots"]]
         if not any(target == root or root in target.parents for root in roots):
             raise ValueError("Workspace is outside the coordinator pool's allowed roots.")
         model = data.get("model")
@@ -357,12 +357,16 @@ class CaptainManager:
         return self._compose(self._invoke("cancel", captain_id), captain_id)
 
     def summaries(self):
-        status = self._pool_status()
-        if not status["available"]:
+        if not self._pool_status()["available"]:
+            return []
+        try:
+            entries = {row["captain_id"]: row for row in self._entries()}
+        except ValueError:
+            return []
+        if not entries:
             return []
         try:
             listing = self._invoke("list", "--limit", "20")
-            entries = {row["captain_id"]: row for row in self._entries()}
         except (OSError, ValueError, RuntimeError):
             return []
         rows = listing.get("captains")
@@ -401,12 +405,12 @@ class CaptainManager:
             except (TypeError, ValueError):
                 remaining = 0.0
             wait = min(86400.0, max(30.0, remaining + 30.0))
+            self._driver_errors.pop(captain_id, None)
             self._drivers[captain_id] = asyncio.create_task(
                 self._drive(captain_id, wait), name="workbench-captain-" + captain_id)
-        return await asyncio.to_thread(self.detail, captain_id)
+        return await asyncio.to_thread(self._compose, status, captain_id)
 
     async def _drive(self, captain_id, wait_timeout):
-        self._driver_errors.pop(captain_id, None)
         try:
             log_dir = private_dir(self.state_dir / "logs")
             log_path = log_dir / (captain_id + ".log")

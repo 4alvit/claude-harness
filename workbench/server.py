@@ -682,7 +682,6 @@ class Workbench:
             async with self.execution_lifecycle():
                 yield
         finally:
-            await self.captains.stop()
             await self.comparisons.stop()
 
     @contextlib.asynccontextmanager
@@ -695,6 +694,8 @@ class Workbench:
             try:
                 yield
             finally:
+                # Stop captain drivers before the job queue they dispatch into.
+                await self.captains.stop()
                 await self.plans.stop()
         finally:
             try:

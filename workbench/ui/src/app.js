@@ -560,7 +560,7 @@ function renderCaptainDetail(captain) {
   $('captain-run').hidden = status !== 'running';
   $('captain-cancel').hidden = !['running', 'cancelling'].includes(status);
   $('captain-run').disabled = captainActionBusy || captain.driver_running === true;
-  $('captain-cancel').disabled = captainActionBusy;
+  $('captain-cancel').disabled = captainActionBusy || status === 'cancelling' || captain.cancel_requested === true;
   formError('captain-detail-error', captain.driver_error || '');
 }
 function renderEnvironments() {
@@ -1021,7 +1021,7 @@ for (const action of ['run', 'cancel', 'accept']) $(`plan-${action}`).addEventLi
 });
 for (const action of ['run', 'cancel']) $(`captain-${action}`).addEventListener('click', async () => {
   if (!selectedCaptain || captainActionBusy) return;
-  const id = selectedCaptain, generation = captainGeneration, auth = authGeneration, previous = renderedCaptain;
+  const id = selectedCaptain, generation = captainGeneration, auth = authGeneration;
   captainActionBusy = true;
   for (const name of ['run', 'cancel']) $(`captain-${name}`).disabled = true;
   formError('captain-detail-error', '');
@@ -1035,9 +1035,9 @@ for (const action of ['run', 'cancel']) $(`captain-${action}`).addEventListener(
   finally {
     if (currentCaptainView(id, generation, auth)) {
       captainActionBusy = false;
-      const current = renderedCaptain || previous || {};
+      const current = renderedCaptain || {};
       $('captain-run').disabled = current.driver_running === true;
-      $('captain-cancel').disabled = false;
+      $('captain-cancel').disabled = current.state === 'cancelling' || current.cancel_requested === true;
     }
   }
 });
