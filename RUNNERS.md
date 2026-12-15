@@ -83,8 +83,11 @@ python3 -m unittest discover -s .github/tests -p test_runner_smoke.py
 
 ## Current route
 
-`CI_RUNNER_LABELS` is `["runcloud-standard-4"]`: this repository's CI stays on the
-run.cloud tier, which the ladder places after GitHub-hosted. The
+`CI_RUNNER_LABELS` is `["self-hosted","jit-pilot-ci"]`, the same `pilot-ci` pool
+the bot jobs use: run.cloud's credit is exhausted this month and its label
+queued every CI job with no runner to take it. The pool is this repository's own
+tenant and no workflow here invokes `docker`, `buildx` or `--privileged`, which
+is why it can run on the broker at all. The
 `private-22cf6f3cf955-ci` and `private-22cf6f3cf955-automation` scale sets were
 deleted with the `arc-private-ci` namespace on 2026-12-14;
 `private-9f95fd05bbfc-arm64` (`arc-private-arm64`) and
