@@ -142,6 +142,42 @@ async def send_error(send, status, message, *, details=None):
     await send({"type": "http.response.body", "body": body})
 
 
+def normalize_system_messages(payload):
+    """Move system-role entries that current Claude CLI versions put in ``messages``.
+
+    Claude CLI sends ``{"role": "system", ...}`` entries inside ``messages`` while
+    the installed FCC converter accepts only user and assistant roles there, so
+    the whole request is refused. The content is kept: text blocks are appended
+    to the top-level system prompt, which the converter already accepts. An empty
+    system-role entry is removed without adding anything.
+    """
+    messages = payload.get("messages")
+    if not isinstance(messages, list):
+        return payload
+    blocks = []
+    kept = []
+    for item in messages:
+        if not (isinstance(item, dict) and item.get("role") == "system"):
+            kept.append(item)
+            continue
+        content = item.get("content")
+        if isinstance(content, str):
+            if content.strip():
+                blocks.append({"type": "text", "text": content})
+        elif isinstance(content, list):
+            blocks.extend(block for block in content if isinstance(block, dict))
+    if not blocks:
+        return payload if len(kept) == len(messages) else {**payload, "messages": kept}
+    system = payload.get("system")
+    if isinstance(system, list):
+        merged = [*system, *blocks]
+    elif isinstance(system, str) and system.strip():
+        merged = [{"type": "text", "text": system}, *blocks]
+    else:
+        merged = blocks
+    return {**payload, "system": merged, "messages": kept}
+
+
 def preview_fcc_request(payload, *, local=False, temporary_selection=None):
     """Use installed FCC's matching provider conversion without provider IO.
 
@@ -385,6 +421,7 @@ class ModelRoutingMiddleware:
             payload = json.loads(raw)
             if not isinstance(payload, dict):
                 raise ModelPolicyError("Request body must be a JSON object")
+            payload = normalize_system_messages(payload)
             if payload.get("extra_body") or any(key in payload for key in ("models", "provider", "plugins", "route", "transforms")):
                 raise ModelPolicyError("Provider overrides, plugins, and routing extensions are disabled")
             for tool in payload.get("tools", []):

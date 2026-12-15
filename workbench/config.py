@@ -181,6 +181,14 @@ def read_config(path):
                 raise ValueError("Only explicitly free or existing subscription providers are supported")
     if type(value.get("max_running", 2)) is not int or not 1 <= value.get("max_running", 2) <= 4:
         raise ValueError("max_running must be 1..4")
+    pool = value.get("coordinator_state_dir")
+    if pool is not None:
+        if not isinstance(pool, str) or "\0" in pool or not pool.strip():
+            raise ValueError("coordinator_state_dir must be a nonempty text path")
+        path = Path(pool).expanduser()
+        if not path.is_absolute():
+            raise ValueError("coordinator_state_dir must be an absolute path")
+        value["coordinator_state_dir"] = str(path)
     return value
 
 
@@ -206,6 +214,7 @@ def initialize(state_dir, harness_root):
     harness = str(Path(harness_root).expanduser().resolve() / "bin" / "harness")
     if settings["backend"] == "claude-native":
         value = {"version": 1, "backend": "claude-native", "max_running": 2,
+                 "coordinator_state_dir": str(Path(harness_root).expanduser().resolve() / ".state/coordinator"),
                  "projects": {"demo": {"name": "Welcome workspace", "path": str(demo)}},
                  "providers": native_providers(harness_root),
                  "commands": {
@@ -253,6 +262,8 @@ def initialize(state_dir, harness_root):
         "opencode": {"name": "OpenCode", "argv": ["/usr/bin/env", *[f"{key}={value}" for key, value in opencode_env.items()], executable("opencode"), "--pure", "--model", "opencode/mimo-v2.6-flash-free"]},
         "agy": {"name": "agy", "argv": [executable("agy"), "--model", "gemini-3.8-flash-low"]},
     }
-    value = {"version": 1, "max_running": 2, "projects": {"demo": {"name": "Welcome workspace", "path": str(demo)}}, "providers": providers, "commands": commands}
+    value = {"version": 1, "max_running": 2,
+             "coordinator_state_dir": str(Path(harness_root).expanduser().resolve() / ".state/coordinator"),
+             "projects": {"demo": {"name": "Welcome workspace", "path": str(demo)}}, "providers": providers, "commands": commands}
     write_private(config_path, json.dumps(value, indent=2) + "\n")
     return config_path
