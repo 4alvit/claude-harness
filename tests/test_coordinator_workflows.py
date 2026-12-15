@@ -606,23 +606,18 @@ class CoordinatorWorkflowTests(unittest.TestCase):
         self.assertEqual(self.job_requests()[1]["only_tools"], ["Grep", "Read"])
 
 
-class WorkflowIntegrationTests(unittest.TestCase):
-    # Four real Git jobs, candidate verification and host checks can exceed 30s
-    # on a busy host. Only result collection gets this allowance; workflow and
-    # per-job execution budgets keep their existing values.
-    COMPLETION_WAIT_SECONDS = 180
+def review_runner_source():
+    """Return the inert runner that edits a real worktree and reviews the candidate.
 
-    def test_real_git_checks_runner_and_reopen_complete_two_rounds(self):
-        import test_coordinator_jobs
-        from test_coordinator_continuation import FAKE_STAGE_RUNNER
-        fixture = test_coordinator_jobs.CoordinatorJobsTests()
-        fixture.setUp()
-        self.addCleanup(fixture.tearDown)
-        fixture.git_repo()
-        runner = FAKE_STAGE_RUNNER.replace(
-            "if 'mutate' in task:\n    pathlib.Path(a.workdir, 'changed.txt').write_text('isolated change')",
-            "if 'Write' in a.only_tools.split(','):\n    pathlib.Path(a.workdir, 'app.py').write_text('value = 1\\n' if 'Fix only' in task else 'value = 0\\n')"
-        ).replace("write('result.json',", r'''review_summary = 'Implementation complete'
+    It produces a genuine workflow round: one implementation job that writes a
+    file, host checks over the retained candidate and a read-only reviewer that
+    approves it. No model or network call is involved.
+    """
+    from test_coordinator_continuation import FAKE_STAGE_RUNNER
+    return FAKE_STAGE_RUNNER.replace(
+        "if 'mutate' in task:\n    pathlib.Path(a.workdir, 'changed.txt').write_text('isolated change')",
+        "if 'Write' in a.only_tools.split(','):\n    pathlib.Path(a.workdir, 'app.py').write_text('value = 1\\n' if 'Fix only' in task else 'value = 0\\n')"
+    ).replace("write('result.json',", r'''review_summary = 'Implementation complete'
 if 'Write' not in a.only_tools.split(','):
     import re
     candidate_id = re.search(r'"candidate_id":"(candidate-[a-f0-9]+)"', task).group(1)
@@ -632,7 +627,21 @@ if 'Write' not in a.only_tools.split(','):
         'findings': [] if fixed else [{'id': 'value', 'priority': 1, 'title': 'Wrong value', 'evidence': 'app.py:1 value must be one', 'location': {'path':'app.py','side':'new','line':1}}],
         'resolved_findings': [{'id': 'value', 'evidence': 'app.py:1 now sets value = 1'}] if fixed else []})
 write('result.json',''').replace("'summary': 'fixture'", "'summary': review_summary")
-        fixture.runner.write_text(runner)
+
+
+class WorkflowIntegrationTests(unittest.TestCase):
+    # Four real Git jobs, candidate verification and host checks can exceed 30s
+    # on a busy host. Only result collection gets this allowance; workflow and
+    # per-job execution budgets keep their existing values.
+    COMPLETION_WAIT_SECONDS = 180
+
+    def test_real_git_checks_runner_and_reopen_complete_two_rounds(self):
+        import test_coordinator_jobs
+        fixture = test_coordinator_jobs.CoordinatorJobsTests()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        fixture.git_repo()
+        fixture.runner.write_text(review_runner_source())
         engine = workflows.WorkflowStore(fixture.store)
         spec = {"task": "Implement app.py with value equal to one", "workdir": str(fixture.workspace),
                 "acceptance_criteria": "app.py contains value = 1", "checks": [{"id": "value-check", "kind": "cli",

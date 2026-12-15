@@ -10,7 +10,7 @@ test('hidden and signed-out views do not schedule background reads', () => {
   }
 });
 test('work in any workspace or an open inspector retains a responsive cadence', () => {
-  for (const key of ['jobs', 'plans']) {
+  for (const key of ['jobs', 'plans', 'captains']) {
     for (const status of ['queued', 'running', 'creating', 'cancelling']) {
       assert.equal(stateRefreshDelay({ ...ready, state: { [key]: [{ project_id: 'another-workspace', status }] } }), 3000);
     }
@@ -30,6 +30,7 @@ test('retained terminal outcomes do not make an idle overview poll rapidly', () 
   const jobs = ['accepted', 'completed', 'uncertain', 'failed', 'cancelled', 'timed_out'].map((status) => ({ status }));
   assert.equal(stateRefreshDelay({ ...ready, state: { jobs, terminals: [{ status: 'closed' }] } }), 15000);
   assert.equal(stateRefreshDelay(ready), 15000);
+  assert.equal(stateRefreshDelay({ ...ready, state: { captains: [{ state: 'ready_for_review' }] } }), 15000);
   assert.equal(stateRefreshDelay({ ...ready, state: { terminals: [{ state: 'running' }] } }), 15000,
     'Persistent shells stream over WebSocket and do not keep metadata polling busy');
 });

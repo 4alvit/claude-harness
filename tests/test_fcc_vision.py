@@ -38,6 +38,31 @@ def images(messages):
     return [part for message in messages if isinstance(message.get("content"), list) for part in message["content"] if part.get("type") == "image_url"]
 
 
+class RequestNormalizationTests(unittest.TestCase):
+    def test_system_role_messages_move_into_the_system_prompt(self):
+        from fcc_vision_server import normalize_system_messages
+        base = {"model": "open_router/example:free", "max_tokens": 16}
+        empty = {**base, "messages": [{"role": "user", "content": "hi"},
+                                      {"role": "system", "content": []}]}
+        self.assertEqual(normalize_system_messages(empty), {**base, "messages": [{"role": "user", "content": "hi"}]})
+        self.assertEqual(normalize_system_messages(base), base)
+        context = {"role": "system", "content": [{"type": "text", "text": "Working directory: /repo"}]}
+        with_text = {**base, "system": "base policy", "messages": [{"role": "user", "content": "hi"}, context]}
+        moved = normalize_system_messages(with_text)
+        self.assertEqual(moved["messages"], [{"role": "user", "content": "hi"}])
+        self.assertEqual(moved["system"], [{"type": "text", "text": "base policy"},
+                                           {"type": "text", "text": "Working directory: /repo"}])
+        self.assertEqual(normalize_system_messages(moved), moved)
+        block_list = {**base, "system": [{"type": "text", "text": "cached"}], "messages": [context]}
+        self.assertEqual(normalize_system_messages(block_list)["system"],
+                         [{"type": "text", "text": "cached"}, {"type": "text", "text": "Working directory: /repo"}])
+        without_system = {**base, "messages": [{"role": "system", "content": "policy"}]}
+        self.assertEqual(normalize_system_messages(without_system)["system"],
+                         [{"type": "text", "text": "policy"}])
+        self.assertEqual(normalize_system_messages({**base, "messages": "text"}),
+                         {**base, "messages": "text"})
+
+
 class VisionTests(unittest.TestCase):
     def test_known_source_includes_native_image_modules(self):
         report = fcc_vision.compatibility()

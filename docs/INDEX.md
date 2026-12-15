@@ -170,6 +170,10 @@ remain the worker's default guidance.
   architecture, context cost and installation boundaries.
 - [Finite campaign scheduler](CAMPAIGNS.md): native host CLI, persisted limits,
   interval scheduling, explicit review and uncertain-execution recovery.
+- [Bounded captain loop](CAPTAIN.md): host CLI captain that plans one goal,
+  dispatches the steps itself, validates model plans and decisions and stops at
+  `ready_for_review` for owner acceptance. It does not accept or publish, and it
+  does not replace campaigns or code workflows.
 - [Workbench result comparison](WORKBENCH_COMPARISONS.md): frozen A/B results,
   criterion-based votes and delayed identity reveal.
 - [Background result return](WORKBENCH_DELIVERIES.md): origin-bound results,
