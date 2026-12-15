@@ -8,7 +8,8 @@
     "ingress.yaml",
     "namespace.yaml",
     "service.yaml",
-    "state.yaml"
+    "state.yaml",
+    "reader-rbac.yaml"
   ],
   "configMapGenerator": [
     {
