@@ -6,6 +6,9 @@
     ".github/workflows/auto-merge.yml": {
       "auto-merge": "victron-venus/venus-os-ci-toolkit/.github/workflows/auto-merge.yml@3fda993253a0beafb8310bf2dc9f7065be05e48e"
     },
+    ".github/workflows/runner-smoke.yml": {
+      "smoke": "victron-venus/venus-os-ci-toolkit/.github/workflows/runner-smoke.yml@d75879d5528b2e83295778e858e64c29e4bde812"
+    },
     ".github/workflows/tests.yml": {
       "browser-compatibility": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@3511b85e1f80a17e6e704c1ff02791f585529594",
       "scope": "victron-venus/venus-os-ci-toolkit/.github/workflows/change-scope.yml@3511b85e1f80a17e6e704c1ff02791f585529594",
@@ -28,13 +31,17 @@
       "source_path": ".github/workflows/change-scope.yml",
       "source_sha": "3511b85e1f80a17e6e704c1ff02791f585529594"
     },
+    ".github/workflows/toolkit-runner-smoke-d75879d5528b2e83295778e858e64c29e4bde812.yml": {
+      "sha256": "edfe0fc8dac8dfe72546d513ffe1537b002139266acb938fc11490a72534deba",
+      "source_path": ".github/workflows/runner-smoke.yml",
+      "source_sha": "d75879d5528b2e83295778e858e64c29e4bde812"
+    },
     ".github/workflows/toolkit-typescript-ci-3511b85e1f80a17e6e704c1ff02791f585529594.yml": {
       "sha256": "32686c6b40f4d40742f530dd19a401f2171e8fe317a80e03cfed3ed471727b8c",
       "source_path": ".github/workflows/typescript-ci.yml",
       "source_sha": "3511b85e1f80a17e6e704c1ff02791f585529594"
     }
   },
-  "local": {},
   "schema": 1,
   "upstream": "victron-venus/venus-os-ci-toolkit"
 }
