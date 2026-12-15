@@ -12,7 +12,7 @@ from workbench.config import read_config, validate_public_origin
 ROOT = Path(__file__).resolve().parents[1]
 CONTAINERS = ROOT / "containers" / "workbench"
 DEPLOYMENTS = ROOT / "deployments" / "workbench"
-IMAGE = "192.168.167.25:5050/harness-workbench@sha256:f09a818793d298cd8f73f8c8b5e2ef6bd544bef95ab12b864d71d011aae74e56"
+IMAGE = "192.168.167.25:5050/harness-workbench@sha256:d70717714d3766670a03546cdd61852dbf90f6eea962ebec30eb57b64fec400e"
 WORKBENCH_PYTHON = "/opt/runtime/bin/python"
 START_SCRIPT = "/opt/harness/containers/workbench/start.py"
 FCC_CLAUDE = "/opt/runtime/bin/fcc-claude"

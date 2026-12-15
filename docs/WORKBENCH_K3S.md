@@ -158,13 +158,14 @@ With `public_origin` set, Workbench listens on `0.0.0.0` inside the Pod. Proxy
 requests must have:
 
 - `Host` exactly equal to the public origin host (and non-default port, if any);
-- `X-Forwarded-Proto: https`;
+- `X-Forwarded-Proto: https`, or `X-Forwarded-Proto: wss` on a WebSocket
+  upgrade (Traefik uses `wss` for WebSocket handshakes);
 - browser `Origin` exactly equal to `public_origin`.
 
 Loopback `Host` (`127.0.0.1:18787` or `localhost:18787`) stays accepted for the
 Pod probes and `kubectl port-forward`; other foreign `Host` values get
-`403 Unrecognized host`. Traefik preserves the original Host and sends
-`X-Forwarded-Proto: https`, and supports WebSocket upgrades for terminals. An
+`403 Unrecognized host`. Traefik preserves the original Host and supports
+WebSocket upgrades for terminals. An
 ingress class that rewrites `Host` to the Service name gets `403 Unrecognized
 host`.
 

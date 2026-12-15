@@ -421,6 +421,23 @@ class ReverseProxyHTTPTests(unittest.IsolatedAsyncioTestCase):
             headers={**headers, "Origin": "https://evil.example.test"})).status, 403)
         self.assertEqual((await self.client.post("/api/login", json={"token": "incorrect"}, headers=headers)).status, 401)
 
+    async def test_proxy_accepts_traefik_wss_only_on_websocket_upgrade(self):
+        websocket_headers = {"Host": "workbench.example.test", "X-Forwarded-Proto": "wss", "Upgrade": "websocket"}
+        self.assertEqual((await self.client.get("/api/state", headers=websocket_headers)).status, 401)
+        self.assertEqual((await self.client.get("/api/state", headers={
+            "Host": "workbench.example.test", "X-Forwarded-Proto": "wss"})).status, 403)
+        self.assertEqual((await self.client.get("/api/state", headers={
+            "Host": "evil.example.test", "X-Forwarded-Proto": "wss", "Upgrade": "websocket"})).status, 403)
+        login = await self.client.post("/api/login", json={"token": self.owner.token}, **self.options)
+        cookie = login.cookies["__Host-harness_workbench"].value
+        proxy_headers = {"Host": "workbench.example.test", "X-Forwarded-Proto": "https",
+                         "Cookie": f"__Host-harness_workbench={cookie}"}
+        csrf = (await (await self.client.get("/api/state", headers=proxy_headers)).json())["csrf_token"]
+        with self.assertRaises(WSServerHandshakeError) as error:
+            await self.client.ws_connect("/api/terminals/one/ws?csrf=" + csrf, headers={
+                **proxy_headers, "X-Forwarded-Proto": "wss", "Origin": self.origin})
+        self.assertEqual(error.exception.status, 400)
+
     async def test_proxy_login_uses_host_cookie_and_rejects_public_tickets(self):
         response = await self.client.post("/api/login", json={"token": self.owner.token}, **self.options)
         self.assertEqual(response.status, 200, await response.text())
