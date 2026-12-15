@@ -1,33 +1,44 @@
 # Workbench in a Kubernetes pod
 
-This is a deployment procedure and template, not a claim that an image has been
-published or that a cluster has been deployed. It runs one single-owner Workbench
-and the native Claude Harness CLI in one Pod, with a persistent state volume and
-either a `kubectl port-forward` or an HTTPS reverse proxy. It does not provide
-multi-user accounts, public-internet hardening or a multi-replica service.
+This is the single-owner Workbench deployment for the `nuc` node in `k3s-heaven`.
+It runs Workbench together with `fcc-server` and `fcc-claude` in one Pod, keeps
+its state on a persistent volume and serves HTTPS at
+`https://workbench.2560801.xyz` through Traefik and cert-manager. It does not
+provide multi-user accounts, public-internet hardening or a multi-replica
+service.
 
 ## Plan and files
 
 1. **Image** — [`containers/workbench/Dockerfile`](../containers/workbench/Dockerfile)
-   builds the Workbench UI in a Node stage, installs Python `aiohttp`, Git, tmux
-   and the pinned Claude Code 2.1.267 CLI, and runs as UID/GID 1000. Build
-   arguments require digest/checksum pins; there are no defaults. The image
-   carries no provider token, SSH key, login token or workspace data.
+   builds the Workbench UI in a Node stage, installs Python `aiohttp`, Git, tmux,
+   the pinned Claude Code 2.1.346 CLI and the pinned Free Claude Code (FCC)
+   6.19.72 package, and runs as UID/GID 1000. FCC requires Python 3.14.10, so
+   the image base is a digest-pinned Python 3.14.10 Slim image. Build arguments
+   require digest/checksum pins; there are no defaults. The image carries no
+   provider token, API key, SSH key, login token or workspace data.
 2. **State** — [`deployments/workbench/state.yaml`](../deployments/workbench/state.yaml)
-   is a `ReadWriteOnce` PVC mounted at `/var/lib/harness-workbench`. The
-   `prepare-state` init container creates private `state`, `workspace`,
-   `coordinator` and `home` directories. `state` is the Workbench `--state-dir`
-   and keeps `login-token`, browser sessions, job/plan/captain/terminal databases
-   and the tmux socket. `workspace` is the persistent project example; mount or
-   add your repository paths as needed.
-3. **Configuration** — [`deployments/workbench/config.example.json`](../deployments/workbench/config.example.json)
+   is a `ReadWriteOnce` 5 GiB PVC with explicit `storageClassName: nfs-synology`.
+   Do not rely on the cluster default `local-path`: the `nuc` capacity policy
+   blocks it. The `prepare-state` init container creates private `state`,
+   `workspace`, `coordinator` and `home` directories. `state` is the Workbench
+   `--state-dir` and keeps `login-token`, browser sessions, job/plan/captain/
+   terminal databases and the tmux socket. `workspace` is the persistent project
+   example.
+3. **FCC configuration** — [`deployments/workbench/config.example.json`](../deployments/workbench/config.example.json)
    is rendered into the read-only `harness-workbench-config` ConfigMap. It uses
-   the native Claude backend and `claude-native` provider/command routes. Edit
-   the project path and `public_origin` before applying, or keep the ConfigMap
-   as a template and manage your own approved configuration Secret/ConfigMap.
+   the FCC backend and `fcc-claude` routes that talk to the local `fcc-server`
+   sidecar on `127.0.0.1:8082`. It sets `public_origin` to
+   `https://workbench.2560801.xyz`. It contains no credentials.
 4. **Access** — the Service is `ClusterIP` and exposes port 80 to the Pod's
-   loopback Workbench port 18787. Port-forward works without a public origin.
-   HTTPS reverse-proxy mode uses the optional `public_origin` setting; see below.
+   Workbench port 18787. [`deployments/workbench/ingress.yaml`](../deployments/workbench/ingress.yaml)
+   publishes it at `https://workbench.2560801.xyz` with IngressClass
+   `traefik-nuc`, cert-manager issuer `letsencrypt-cloudflare`, TLS Secret
+   `harness-workbench-tls` and external-dns annotations. The `traefik-nuc`
+   controller must also be allowed to watch this namespace and reach the Pod:
+   [`deployments/workbench/ingress-rbac.yaml`](../deployments/workbench/ingress-rbac.yaml)
+   creates the Role/RoleBinding, and the cluster NetworkPolicy requires an
+   egress rule for port 18787. Port-forward remains available for local
+   diagnostics.
 
 ## Build and apply
 
@@ -35,7 +46,7 @@ Build from a trusted git archive with explicit platform values:
 
 ```bash
 docker build -f containers/workbench/Dockerfile \
-  --build-arg PYTHON_BASE='<python:3.13-slim@sha256:...>' \
+  --build-arg PYTHON_BASE='python:3.14.10-slim@sha256:<digest>' \
   --build-arg NODE_VERSION=24.x.y \
   --build-arg NODE_ARCH=arm64 \
   --build-arg NODE_SHA256='<64 hex>' \
@@ -44,60 +55,101 @@ docker build -f containers/workbench/Dockerfile \
   -t registry.example/harness-workbench:local .
 ```
 
-The base must be a digest-pinned Linux Python 3.11+ image. Supply the official
-Node 24 tarball checksum and the official Claude platform package checksum; the
-build verifies them before use. The UI is built in a separate stage and the
-build runs a bounded runtime smoke check. Push the image to your private registry and replace the two
-placeholder digests in [`deployments/workbench/deployment.yaml`](../deployments/workbench/deployment.yaml)
-with the resolved image digest. Then apply the bundle:
+The base must be a digest-pinned Linux Python 3.14.10 image. Supply the official
+Node 24 tarball checksum and the official Claude platform package SHA-512; the
+build verifies them before use. FCC is installed from the reviewed upstream
+archive with its SHA-256 and version pin. The UI is built in a separate stage
+and the build runs a bounded runtime smoke check that confirms `fcc-server`,
+`claude` and the Workbench package are available without making model calls.
+Push the image to your private registry and update the image digest in
+[`deployments/workbench/deployment.yaml`](../deployments/workbench/deployment.yaml)
+if it changed. Create the namespace first, then the FCC Secret from the local
+`~/.fcc/.env` configuration, then apply the bundle and the Traefik egress
+policy:
 
 ```bash
+kubectl apply -f deployments/workbench/namespace.yaml
+kubectl -n harness-workbench create secret generic harness-workbench-fcc \
+  --from-file=fcc.env="$HOME/.fcc/.env"
 kubectl apply -k deployments/workbench
+kubectl apply -f deployments/workbench/traefik-nuc-egress.yaml
 ```
+
+The Secret holds the FCC provider API keys and saved model selection
+(`MODEL=open_router/openrouter/free` in the reviewed local configuration). Do
+not commit it, put its values in `config.json`, the image or a ConfigMap, or log
+them. Keep the local `~/.fcc/.env` private. The Deployment reads only the
+`fcc.env` item and mounts it read-only; the startup script copies it to a
+private `0600` file under the container's writable home before starting the
+process.
 
 The Deployment uses `replicas: 1`, strategy `Recreate`, a read-only root
-filesystem, no service-account token and a restricted Pod security context. Do
-not scale it above one replica: the state directory has a single-instance lock.
-The Pod runs no Kubernetes API operations.
+filesystem, no service-account token and a restricted Pod security context. It
+runs two containers: `workbench` and the loopback-only `fcc-server` sidecar.
+The sidecar listens on `127.0.0.1:8082`; the Pod exposes only Workbench port
+18787 through the Service. Do not scale it above one replica: the state
+directory has a single-instance lock. The Pod runs no Kubernetes API operations.
 
-## Claude authentication
+## FCC authentication and model routing
 
-The image contains the `claude` binary but no subscription credential. Either
-provide a `CLAUDE_CODE_OAUTH_TOKEN` from a private Secret or complete Claude
-login into the persistent `HOME=/var/lib/harness-workbench/home` directory. The
-Deployment reads the optional Secret key `token` from `harness-workbench-claude`:
+The image contains the `claude` CLI and `fcc-server`/`fcc-claude` but no
+credentials. The `fcc-server` sidecar reads the mounted `harness-workbench-fcc`
+Secret and provides model/provider routing for `fcc-claude` exactly as configured
+without the harness on the workstation. The Workbench container's `start.py`
+waits for the sidecar health endpoint before serving and copies the same managed
+FCC env into its home for `fcc-claude`. The Workbench providers run
+`fcc-claude --print ... --model sonnet`; FCC maps that alias through its saved
+`MODEL` selection (`open_router/openrouter/free`). The planner route is
+read-only (`--permission-mode plan --allowedTools Read`). No
+`CLAUDE_CODE_OAUTH_TOKEN` is required or accepted.
+
+Claude Code 2.1.346 matches the workstation configuration. Version 2.1.267
+receives FCC's `MID_CONVERSATION_SYSTEM_NOT_SUPPORTED` rejection as a hard
+failure because that build does not retry after a `system` turn appears in
+`messages`.
+
+The Workbench login token is a different secret, created in the persistent state
+directory. Read it from inside the Pod:
 
 ```bash
-kubectl -n harness-workbench create secret generic harness-workbench-claude \
-  --from-file=token=/path/to/private/oauth-token
-```
-
-Do not put the token in `config.json`, the image, a ConfigMap or a log. The
-Workbench login token is a different secret, created in the persistent state
-directory.
-
-## Port-forward access
-
-Keep the local port equal to `18787`; the default Host and Origin checks expect
-`127.0.0.1:18787` or `localhost:18787`:
-
-```bash
-kubectl -n harness-workbench port-forward deploy/harness-workbench 18787:18787
-kubectl -n harness-workbench exec deploy/harness-workbench -- \
+kubectl -n harness-workbench exec deploy/harness-workbench -c workbench -- \
   bin/workbench token --state-dir /var/lib/harness-workbench/state
 ```
 
-Open `http://127.0.0.1:18787` and enter the token once. A remembered browser
-session survives Pod restarts through the state PVC. For port-forward-only
-deployment, remove `public_origin` from the configuration; Workbench then binds
-only loopback inside the Pod. `svc/harness-workbench 18787:80` is equivalent.
+## HTTPS access
 
-## HTTPS reverse proxying
+The included Ingress serves `https://workbench.2560801.xyz` through
+`traefik-nuc` (load balancer `192.168.160.58`). cert-manager obtains the
+certificate with the DNS-01 `letsencrypt-cloudflare` issuer. DNS points to
+`harness.nuc.2560801.xyz`; the external-dns annotations record the intended
+hostname/target for the cluster DNS controller. If the cluster's external-dns
+domain filter does not include `workbench`, create or verify the Cloudflare
+CNAME `workbench.2560801.xyz -> harness.nuc.2560801.xyz` (unproxied) so the
+record resolves to `192.168.160.58`.
 
-Set `public_origin` in `config.json` to the exact HTTPS origin, for example
-`https://workbench.example.com`. It has no path, query, fragment, credentials or
-trailing slash. With a public origin, Workbench listens on `0.0.0.0` inside the
-Pod so the Service or reverse proxy can reach it. Proxy requests must have:
+The cluster must allow `traefik-nuc` to route this Ingress:
+
+- its Deployment argument `--providers.kubernetesingress.namespaces` must include
+  `harness-workbench`;
+- the `traefik-nuc` ServiceAccount needs read access to Ingresses, Services,
+  Endpoints and TLS Secrets plus Ingress status updates in `harness-workbench`;
+  [`deployments/workbench/ingress-rbac.yaml`](../deployments/workbench/ingress-rbac.yaml)
+  provides that Role and RoleBinding;
+- the `NetworkPolicy` `traefik-nuc/traefik-nuc` restricts egress to named
+  Services. [`deployments/workbench/traefik-nuc-egress.yaml`](../deployments/workbench/traefik-nuc-egress.yaml)
+  adds the egress rule for TCP port 18787 to Pods labelled
+  `app.kubernetes.io/name: harness-workbench` in namespace `harness-workbench`;
+  without it Traefik returns `502 Bad Gateway` with `connection refused`.
+  Apply this standalone policy after the namespace bundle because the parent
+  kustomization sets its own namespace.
+
+After adding RBAC or changing the NetworkPolicy, restart `traefik-nuc` if its
+configuration did not refresh. The Cloudflare CNAME
+`workbench.2560801.xyz -> harness.nuc.2560801.xyz` is unproxied and resolves to
+`192.168.160.58`.
+
+With `public_origin` set, Workbench listens on `0.0.0.0` inside the Pod. Proxy
+requests must have:
 
 - `Host` exactly equal to the public origin host (and non-default port, if any);
 - `X-Forwarded-Proto: https`;
@@ -105,23 +157,29 @@ Pod so the Service or reverse proxy can reach it. Proxy requests must have:
 
 Loopback `Host` (`127.0.0.1:18787` or `localhost:18787`) stays accepted for the
 Pod probes and `kubectl port-forward`; other foreign `Host` values get
-`403 Unrecognized host`.
-
-The reverse proxy must terminate TLS, preserve the original `Host` header, set
-`X-Forwarded-Proto: https`, and support WebSocket upgrades for terminals. An
-Nginx, Traefik or other ingress that rewrites `Host` to the Service name gets
-`403 Unrecognized host`. [`deployments/workbench/ingress.example.yaml`](../deployments/workbench/ingress.example.yaml)
-is an optional Ingress template; edit its host and TLS Secret and apply it
-separately after the main bundle.
+`403 Unrecognized host`. Traefik preserves the original Host and sends
+`X-Forwarded-Proto: https`, and supports WebSocket upgrades for terminals. An
+ingress class that rewrites `Host` to the Service name gets `403 Unrecognized
+host`.
 
 Proxy sessions use the Secure `__Host-harness_workbench` cookie with the public
-origin as audience. They do not authenticate the local HTTP listener, and
-single-use `/api/open-ticket` links are refused through the public proxy. Sign
-in at the HTTPS origin with the token from `bin/workbench token` (run inside the
-Pod). HTTPS protects the connection; the Workbench login remains mandatory and
-is still a single-owner shared token, not per-user access control. Restrict Pod
-ingress with a NetworkPolicy, VPN or authenticated gateway; do not expose the
-Pod interface directly to the public Internet.
+origin as audience. Sign in at the HTTPS origin with the token from
+`bin/workbench token` (run inside the Pod). HTTPS protects the connection; the
+Workbench login remains mandatory and is still a single-owner shared token, not
+per-user access control.
+
+## Optional port-forward access
+
+Keep the local port equal to `18787`; the default Host and Origin checks expect
+`127.0.0.1:18787` or `localhost:18787`:
+
+```bash
+kubectl -n harness-workbench port-forward deploy/harness-workbench 18787:18787
+```
+
+Open `http://127.0.0.1:18787` and enter the token once. A remembered browser
+session survives Pod restarts through the state PVC. `svc/harness-workbench
+18787:80` is equivalent.
 
 ## State, restart and recovery
 
@@ -131,6 +189,6 @@ running child processes; jobs that were in flight must be inspected as uncertain
 rather than replayed blindly. Do not delete the state directory or databases to
 fix a login problem: rotate `state/login-token` only after stopping the Pod
 (expected sessions become invalid), then restart and sign in with the new token.
-Back up the PVC before upgrades or destructive changes. The provided manifests
-and image template are not qualified against a live cluster or model account;
-run your own Pod, restart, login, terminal and reverse-proxy checks before use.
+Back up the PVC before upgrades or destructive changes. Rotate an FCC provider
+key by updating `~/.fcc/.env`, recreating the `harness-workbench-fcc` Secret and
+restarting the Deployment; never edit the ConfigMap to add credentials.

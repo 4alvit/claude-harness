@@ -9,6 +9,7 @@
     "accessModes": [
       "ReadWriteOnce"
     ],
+    "storageClassName": "nfs-synology",
     "resources": {
       "requests": {
         "storage": "5Gi"
