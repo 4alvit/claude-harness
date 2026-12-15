@@ -1760,6 +1760,13 @@ not executed and are not evidence of CI acceptance. Pool qualification belongs
 to the existing infrastructure owner; this work did not alter its limits or
 run a worker on `syn`.
 
+`private-22cf6f3cf955-ci` was deleted with the `arc-private-ci` namespace on
+2026-12-14, and self-hosted routing in this repository now resolves to the
+run.cloud tier `["runcloud-standard-4"]`. The jobs above are what that day
+observed, not a route this repository offers: a job that still names the old
+scale set is refused at scheduling, and the same holds for
+`private-22cf6f3cf955-automation`.
+
 ## 2026-10-20 — experimental reasoning capacity preset
 
 This separate source revision adds explicit
