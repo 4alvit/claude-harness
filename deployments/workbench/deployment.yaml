@@ -39,7 +39,7 @@
         "initContainers": [
           {
             "name": "prepare-state",
-            "image": "ghcr.io/example/harness-workbench@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:ab223fc3047df8e17f6f632f982a78e808d7db98d212899e9b9d9a7f7cf28f78",
             "imagePullPolicy": "IfNotPresent",
             "command": [
               "/opt/runtime/bin/python",
@@ -77,10 +77,13 @@
         "containers": [
           {
             "name": "workbench",
-            "image": "ghcr.io/example/harness-workbench@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:ab223fc3047df8e17f6f632f982a78e808d7db98d212899e9b9d9a7f7cf28f78",
             "imagePullPolicy": "IfNotPresent",
             "workingDir": "/opt/harness",
             "command": [
+              "/opt/runtime/bin/python",
+              "/opt/harness/containers/workbench/start.py",
+              "--",
               "/opt/runtime/bin/python",
               "-m",
               "workbench.server",
@@ -108,14 +111,12 @@
                 "value": "1"
               },
               {
-                "name": "CLAUDE_CODE_OAUTH_TOKEN",
-                "valueFrom": {
-                  "secretKeyRef": {
-                    "name": "harness-workbench-claude",
-                    "key": "token",
-                    "optional": true
-                  }
-                }
+                "name": "FCC_ENV_SOURCE",
+                "value": "/run/secrets/fcc/fcc.env"
+              },
+              {
+                "name": "FCC_WAIT_URL",
+                "value": "http://127.0.0.1:8082/health"
               }
             ],
             "ports": [
@@ -182,6 +183,117 @@
               {
                 "name": "tmp",
                 "mountPath": "/tmp"
+              },
+              {
+                "name": "fcc-env",
+                "mountPath": "/run/secrets/fcc",
+                "readOnly": true
+              }
+            ]
+          },
+          {
+            "name": "fcc-server",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:ab223fc3047df8e17f6f632f982a78e808d7db98d212899e9b9d9a7f7cf28f78",
+            "imagePullPolicy": "IfNotPresent",
+            "workingDir": "/opt/harness",
+            "command": [
+              "/opt/runtime/bin/python",
+              "/opt/harness/containers/workbench/start.py",
+              "--",
+              "/opt/runtime/bin/fcc-server"
+            ],
+            "env": [
+              {
+                "name": "HOME",
+                "value": "/var/lib/harness-workbench/fcc-home"
+              },
+              {
+                "name": "HOST",
+                "value": "127.0.0.1"
+              },
+              {
+                "name": "PORT",
+                "value": "8082"
+              },
+              {
+                "name": "FCC_OPEN_BROWSER",
+                "value": "0"
+              },
+              {
+                "name": "FCC_ENV_SOURCE",
+                "value": "/run/secrets/fcc/fcc.env"
+              },
+              {
+                "name": "PYTHONDONTWRITEBYTECODE",
+                "value": "1"
+              },
+              {
+                "name": "TMPDIR",
+                "value": "/tmp"
+              }
+            ],
+            "ports": [
+              {
+                "name": "fcc",
+                "containerPort": 8082
+              }
+            ],
+            "readinessProbe": {
+              "exec": {
+                "command": [
+                  "/opt/runtime/bin/python",
+                  "-c",
+                  "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8082/health', timeout=2).read()"
+                ]
+              },
+              "periodSeconds": 10,
+              "timeoutSeconds": 2,
+              "failureThreshold": 3
+            },
+            "livenessProbe": {
+              "exec": {
+                "command": [
+                  "/opt/runtime/bin/python",
+                  "-c",
+                  "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8082/health', timeout=2).read()"
+                ]
+              },
+              "periodSeconds": 30,
+              "timeoutSeconds": 2,
+              "failureThreshold": 3
+            },
+            "resources": {
+              "requests": {
+                "cpu": "50m",
+                "memory": "256Mi"
+              },
+              "limits": {
+                "cpu": "500m",
+                "memory": "1Gi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "readOnlyRootFilesystem": true,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "fcc-home",
+                "mountPath": "/var/lib/harness-workbench/fcc-home"
+              },
+              {
+                "name": "tmp",
+                "mountPath": "/tmp"
+              },
+              {
+                "name": "fcc-env",
+                "mountPath": "/run/secrets/fcc",
+                "readOnly": true
               }
             ]
           }
@@ -204,6 +316,23 @@
             "name": "tmp",
             "emptyDir": {
               "sizeLimit": "512Mi"
+            }
+          },
+          {
+            "name": "fcc-home",
+            "emptyDir": {}
+          },
+          {
+            "name": "fcc-env",
+            "secret": {
+              "secretName": "harness-workbench-fcc",
+              "defaultMode": 292,
+              "items": [
+                {
+                  "key": "fcc.env",
+                  "path": "fcc.env"
+                }
+              ]
             }
           }
         ]
