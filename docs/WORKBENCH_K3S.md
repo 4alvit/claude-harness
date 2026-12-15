@@ -97,11 +97,15 @@ only loopback inside the Pod. `svc/harness-workbench 18787:80` is equivalent.
 Set `public_origin` in `config.json` to the exact HTTPS origin, for example
 `https://workbench.example.com`. It has no path, query, fragment, credentials or
 trailing slash. With a public origin, Workbench listens on `0.0.0.0` inside the
-Pod so the Service or reverse proxy can reach it, and accepts only:
+Pod so the Service or reverse proxy can reach it. Proxy requests must have:
 
 - `Host` exactly equal to the public origin host (and non-default port, if any);
 - `X-Forwarded-Proto: https`;
 - browser `Origin` exactly equal to `public_origin`.
+
+Loopback `Host` (`127.0.0.1:18787` or `localhost:18787`) stays accepted for the
+Pod probes and `kubectl port-forward`; other foreign `Host` values get
+`403 Unrecognized host`.
 
 The reverse proxy must terminate TLS, preserve the original `Host` header, set
 `X-Forwarded-Proto: https`, and support WebSocket upgrades for terminals. An
