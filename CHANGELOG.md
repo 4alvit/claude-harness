@@ -6,6 +6,36 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — System-role message compatibility
+
+- The FCC proxy now moves `system`-role entries out of `messages` and appends
+  their blocks to the top-level system prompt before the reviewed converter
+  runs. Current Claude CLI versions put the environment block, and hook output,
+  in a `system`-role message, and FCC 6.19.72 accepts only user and assistant
+  roles there, so every FCC worker request was refused with a content-free
+  conversion error. The text is kept, not dropped; only the role changes.
+
+## Unreleased — Bounded captain loop
+
+- `bin/coordinator-captain` turns one host-authored goal into a small plan and
+  dispatches its steps from the coordinator pool. A read-only planner job
+  proposes `read` and `code` steps with dependencies; the captain validates the
+  plan (exact fields, unique IDs, acyclic dependencies, byte and count bounds)
+  and rejects it without repair. `read` steps become ordinary read jobs and
+  `code` steps become existing code workflows with host checks and independent
+  review.
+- After each terminal step a bounded decider job receives compact evidence and
+  returns one validated decision: `continue`, `retry`, `replan`, `ask_host` or
+  `finish`. Model text never selects argv, tools, models, paths or budgets.
+- Job charging is conservative and happens before dispatch: one job for the
+  planner, one per read step, one per decision and four per code step. A
+  per-captain `advance.lock` lease serializes drivers, and every submission
+  intent is recoverable by its idempotency key after a lost acknowledgement.
+- Limits are explicit: the captain never records acceptance, merges, pushes or
+  deploys; `ready_for_review` is its strongest state. Uncertain work stops the
+  captain and is never replayed, only one step runs at a time, and the parent
+  MCP catalog stays at five tools. See [the captain guide](docs/CAPTAIN.md).
+
 ## Unreleased — Comment-triggered repair
 
 - Setting `comment_trigger_required: true` in repair policy gates repair dispatch

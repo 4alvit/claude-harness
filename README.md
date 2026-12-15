@@ -27,6 +27,8 @@ Optional [ARTEMIS Android tools](docs/ARTEMIS.md) add scoped device observation 
 
 [Compare agent strategies](docs/HARNESS_EXPERIMENTS.md): bounded native/FCC experiments with a fixed goal, retained baseline and explicit host selection.
 
+[Run one goal as a captain loop](docs/CAPTAIN.md): a host CLI plans the steps, dispatches them itself and stops at `ready_for_review`; it does not accept or publish work.
+
 [Public research](docs/PUBLIC_RESEARCH.md) adds a separate native/FCC profile for public web, GitHub and YouTube sources. [Read-only strategy feedback](docs/STRATEGY_FEEDBACK.md) compares one instruction change on held-out evidence tasks without creating worktrees.
 
 [Temporary model offers](docs/TEMPORARY_MODEL_ROUTES.md): verify price and expiry, test the route and preserve the normal provider.
