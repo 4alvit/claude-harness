@@ -10,7 +10,7 @@ if (initialTicket !== null) history.replaceState(null, '', location.pathname + l
 await initializeLanguage();
 
 const $ = (id) => document.getElementById(id);
-const state = { projects: [], providers: [], terminals: [], jobs: [], commands: [], plans: [], environments: [], environment_capability: {}, csrf_token: '' };
+const state = { projects: [], providers: [], terminals: [], jobs: [], commands: [], plans: [], captains: [], environments: [], environment_capability: {}, captain_pool: {}, csrf_token: '' };
 let projectId = null, authenticated = false, refreshing = false, refreshAgain = false;
 let lastSnapshotAt = null, snapshotConnected = false;
 let activeTerminal = null, socket = null, terminal = null, fitAddon = null, terminalObserver = null;
@@ -19,6 +19,7 @@ let terminalStatusPresentation = null, terminalOverlayMessage = '';
 let jobPanel = null, jobPanelLoad = null, jobOpenGeneration = 0, closeTerminalId = null, jobAttempt = null, signatures = {};
 let comparisonPanel = null, comparisonLoad = null, jobOrigin = null;
 let selectedPlan = null, planGeneration = 0, planDetailBusy = false, planActionBusy = false, planAttempt = null, planFormProject = null, environmentFormProject = null, environmentAttempt = null;
+let selectedCaptain = null, captainGeneration = 0, captainDetailBusy = false, captainActionBusy = false, captainAttempt = null, captainFormProject = null, renderedCaptain = null;
 let fileEnvironmentId = null;
 let attentionPage = 0, attentionProject = null;
 let authGeneration = 0, accessGeneration = 0, accessData = null, accessLoading = false, accessActionBusy = false, accessConfirmation = null;
@@ -30,11 +31,14 @@ const selectedTerminals = new Map();
 const taskEncoder = new TextEncoder();
 const TASK_MAX_BYTES = 12000;
 const OBJECTIVE_MAX_BYTES = 4096;
+const CAPTAIN_GOAL_MAX_BYTES = 8192;
+const CAPTAIN_CRITERIA_MAX_BYTES = 2048;
 const stoppedTerminalStates = new Set(['closed', 'exited', 'failed', 'terminated', 'stopped']);
 const runningJobStates = new Set(['queued', 'pending', 'running', 'starting', 'cancelling', 'canceling']);
 const completeJobStates = new Set(['completed', 'complete', 'succeeded', 'success', 'process_complete', 'process-complete']);
 const statusLabels = { queued: 'Queued', pending: 'Pending', running: 'Running', starting: 'Starting', cancelling: 'Cancelling', canceling: 'Cancelling', completed: 'Needs review', complete: 'Needs review', succeeded: 'Needs review', success: 'Needs review', process_complete: 'Needs review', 'process-complete': 'Needs review', accepted: 'Accepted', failed: 'Failed', error: 'Failed', cancelled: 'Cancelled', canceled: 'Cancelled', timed_out: 'Timed out', timeout: 'Timed out', uncertain: 'Needs inspection' };
 Object.assign(statusLabels, { planning: 'Planning', ready: 'Ready to run', needs_review: 'Needs review', blocked: 'Blocked', creating: 'Creating', stopped: 'Stopped', missing: 'Missing' });
+Object.assign(statusLabels, { dispatching: 'Dispatching', done: 'Done', ready_for_review: 'Ready for review', needs_host: 'Needs host', halted: 'Halted' });
 
 function el(tag, className, text) {
   const element = document.createElement(tag);
@@ -58,6 +62,7 @@ function project() { return state.projects.find((item) => String(item.id) === St
 function projectTerminals() { return state.terminals.filter((item) => String(item.project_id) === String(projectId)); }
 function projectJobs() { return state.jobs.filter((item) => String(item.project_id) === String(projectId)); }
 function projectPlans() { return state.plans.filter((item) => String(item.project_id) === String(projectId)); }
+function projectCaptains() { return state.captains.filter((item) => String(item.project_id) === String(projectId)); }
 function projectById(id) { return state.projects.find((item) => String(item.id) === String(id)); }
 function projectType(item = project()) { return item?.environment_id || item?.isolation === 'virtual-machine' ? 'vm' : 'host'; }
 function projectReady(item = project()) { return !!item && (projectType(item) === 'host' || state.environments.some((environment) => String(environment.id) === String(item.environment_id || item.id) && environment.status === 'running' && environment.provisioned === true)); }
@@ -208,7 +213,7 @@ function connectionHealth(connected) {
 function showLogin(message = '') {
   clearTimeout(stateRefreshTimer);
   authGeneration++; jobOpenGeneration++; jobPanel?.close(); comparisonPanel?.close(); jobOrigin = null; state.csrf_token = ''; accessData = null;
-  resetPlanView();
+  resetPlanView(); resetCaptainView();
   lastSnapshotAt = null; snapshotConnected = false;
   connectionHealth(false);
   authenticated = false; disposeTerminal(); $('app').hidden = true; $('boot-screen').hidden = true; $('login-screen').hidden = false;
@@ -241,6 +246,7 @@ async function refreshState() {
     $('app').hidden = false; $('boot-screen').hidden = true; $('login-screen').hidden = true; connectionHealth(true);
     jobPanel?.refresh();
     if ($('plan-detail-dialog').open && selectedPlan) refreshPlanDetail();
+    if ($('captain-detail-dialog').open && selectedCaptain) refreshCaptainDetail();
   } catch (error) {
     if (generation !== authGeneration || observationGeneration !== hostObservationGeneration) return;
     stateRefreshFailures++;
@@ -259,20 +265,21 @@ function scheduleStateRefresh() {
   clearTimeout(stateRefreshTimer);
   if (!pageActive) return;
   const delay = stateRefreshDelay({ authenticated, visible: document.visibilityState === 'visible',
-    failures: stateRefreshFailures, inspecting: $('job-detail-dialog').open || $('plan-detail-dialog').open, state });
+    failures: stateRefreshFailures, inspecting: $('job-detail-dialog').open || $('plan-detail-dialog').open || $('captain-detail-dialog').open, state });
   if (delay !== null) stateRefreshTimer = setTimeout(refreshState, delay);
 }
 function workspaceSnapshot(data) {
   const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
   const records = (value) => Array.isArray(value) && value.every(record);
-  const collections = ['projects', 'providers', 'terminals', 'jobs', 'commands', 'plans', 'environments'];
+  const collections = ['projects', 'providers', 'terminals', 'jobs', 'commands', 'plans', 'captains', 'environments'];
   if (!record(data) || collections.some((key) => !records(data[key])) || typeof data.csrf_token !== 'string' || !data.csrf_token
     || [...data.providers, ...data.commands].some((row) => row.project_types != null && !Array.isArray(row.project_types))
     || data.plans.some((row) => typeof row.status !== 'string' || (row.steps != null && !records(row.steps)))) {
     throw new Error(t('The host returned an incomplete workspace snapshot.'));
   }
   return { ...Object.fromEntries(collections.map((key) => [key, data[key]])), csrf_token: data.csrf_token,
-    version: data.version || '', environment_capability: record(data.environment_capability) ? data.environment_capability : {} };
+    version: data.version || '', environment_capability: record(data.environment_capability) ? data.environment_capability : {},
+    captain_pool: record(data.captain_pool) ? data.captain_pool : {} };
 }
 function render() {
   const current = project(), terminals = projectTerminals(), jobs = projectJobs(), name = current?.name || t('No workspace configured');
@@ -286,6 +293,7 @@ function render() {
   for (const id of ['new-job', 'job-add']) $(id).disabled = !projectReady();
   for (const id of ['new-project', 'sidebar-new-project']) $(id).disabled = !state.projects.some((item) => projectType(item) === 'host');
   $('new-plan').disabled = !projectReady() || !projectProviders().some(providerReady);
+  $('new-captain').disabled = !projectReady() || projectType() === 'vm' || state.captain_pool?.available !== true;
   $('compare-results').disabled = !current;
   $('new-environment').disabled = !current || projectType() === 'vm' || state.environment_capability.available === false;
   const hostNotice = document.querySelector('.host-notice span');
@@ -296,7 +304,7 @@ function render() {
   $('workspace-totals').textContent = t("Terminals: {terminals} · Active jobs: {jobs}", { terminals: terminals.length, jobs: activeJobs });
   document.title = current ? `${name} · Harness Workbench` : 'Harness Workbench';
   const attention = attentionItems();
-  renderProjects(attention); renderAttention(attention); renderProviders(); renderJobs(); renderPlans(); renderEnvironments();
+  renderProjects(attention); renderAttention(attention); renderProviders(); renderJobs(); renderPlans(); renderCaptains(); renderEnvironments();
   // Reconcile live terminal connections only after the data-driven renderers succeed.
   renderTerminals();
 }
@@ -450,6 +458,110 @@ function renderPlanDetail(plan) {
   $('plan-run').hidden = status !== 'ready'; $('plan-accept').hidden = status !== 'needs_review'; $('plan-cancel').hidden = !['planning', 'ready', 'running', 'blocked'].includes(status);
   for (const action of ['run', 'accept', 'cancel']) $(`plan-${action}`).disabled = planActionBusy;
   formError('plan-detail-error', ['blocked', 'failed', 'uncertain'].includes(status) ? plan.reason || plan.error_code || '' : '');
+}
+const captainPhaseLabels = { planning: 'Planning', dispatching: 'Dispatching', executing: 'Executing', deciding: 'Deciding', finished: 'Finished' };
+function captainPhase(phase) { return t(captainPhaseLabels[phase] || phase || ''); }
+function captainPoolNote() {
+  const pool = state.captain_pool || {};
+  if (pool.available === true) return t('Coordinator pool: {path}. Workspaces must be inside its allowed roots.', { path: pool.pool || '' });
+  if (pool.reason === 'not_configured') return t('Captains are off: set coordinator_state_dir in the Workbench config.json to a coordinator pool.');
+  if (pool.reason === 'missing_pool') return t('Captains are off: the coordinator pool database was not found at {path}.', { path: pool.pool || '' });
+  return t('Captains are off: the coordinator pool configuration could not be read.');
+}
+function renderCaptains() {
+  const captains = projectCaptains().slice().sort((a, b) => (timestamp(b.created_at)?.getTime() || 0) - (timestamp(a.created_at)?.getTime() || 0));
+  $('captain-count').textContent = captains.length;
+  $('captain-pool-note').textContent = captainPoolNote();
+  if (!changed('captains', [projectId, captains, Math.floor(Date.now() / 60000)])) return;
+  const cards = captains.map((captain) => {
+    const status = captain.state || 'unknown', card = el('button', 'plan-card'), head = el('div', 'job-card-head'), footer = el('div', 'job-card-foot'), bar = el('div', 'plan-progress'), fill = el('span');
+    const used = captain.jobs_used ?? 0, max = captain.max_jobs ?? '—', title = captain.plan_title || captain.goal_preview || t('Captain');
+    card.type = 'button';
+    head.append(statusBadge(status), el('span', 'job-age', age(captain.created_at)));
+    fill.style.width = `${Number.isFinite(Number(max)) && Number(max) > 0 ? Math.min(100, used / Number(max) * 100) : 0}%`;
+    bar.append(fill); bar.setAttribute('aria-hidden', 'true');
+    footer.append(el('span', '', t("{used}/{max} jobs used", { used, max })), icon('arrow'));
+    card.append(head, el('h3', '', title), bar, footer);
+    card.setAttribute('aria-label', `${t(statusLabels[status] || status)}: ${title}`);
+    card.addEventListener('click', () => openCaptain(captain));
+    return card;
+  });
+  if (!cards.length) cards.push(el('p', 'workflow-empty', t('Start with a goal and fixed limits. The host captain plans steps and records decisions; you run it and review the evidence.')));
+  $('captain-list').replaceChildren(...cards);
+}
+function resetCaptainView() { captainGeneration++; selectedCaptain = null; captainDetailBusy = false; captainActionBusy = false; renderedCaptain = null; delete signatures['captain-detail']; }
+function currentCaptainView(id, generation, auth) { return authenticated && auth === authGeneration && generation === captainGeneration && selectedCaptain === id && $('captain-detail-dialog').open; }
+function openCaptain(captain) { resetCaptainView(); selectedCaptain = captain.captain_id; formError('captain-detail-error', ''); renderCaptainDetail(captain); $('captain-detail-dialog').showModal(); refreshCaptainDetail(); scheduleStateRefresh(); }
+async function refreshCaptainDetail() {
+  if (captainDetailBusy || !selectedCaptain) return;
+  const id = selectedCaptain, generation = captainGeneration, auth = authGeneration;
+  captainDetailBusy = true;
+  try {
+    const payload = await api(`/api/captains/${encodeURIComponent(id)}`);
+    if (currentCaptainView(id, generation, auth)) renderCaptainDetail(payload);
+  } catch (error) { if (currentCaptainView(id, generation, auth)) formError('captain-detail-error', error); }
+  finally { if (currentCaptainView(id, generation, auth)) captainDetailBusy = false; }
+}
+function renderCaptainDetail(captain) {
+  renderedCaptain = captain;
+  if (!changed('captain-detail', [selectedCaptain, captain, captainActionBusy])) return;
+  const status = captain.state || 'unknown', limits = captain.limits || {}, steps = Array.isArray(captain.steps) ? captain.steps : [];
+  const decisions = Array.isArray(captain.decisions) ? captain.decisions : [];
+  $('captain-detail-meta').replaceChildren(statusBadge(status), el('span', '', captainPhase(captain.phase)), el('span', '', timestamp(captain.created_at)?.toLocaleString(getLocale()) || ''));
+  $('captain-detail-goal').textContent = captain.goal || '';
+  $('captain-detail-criteria').textContent = captain.acceptance_criteria || '';
+  const budgetParts = [
+    t("{used}/{max} jobs used", { used: captain.jobs_used ?? 0, max: limits.max_jobs ?? '—' }),
+    t("{used}/{max} replans", { used: captain.replans ?? 0, max: limits.max_replans ?? '—' }),
+    t("Step maximum: {max}", { max: limits.max_steps ?? '—' }),
+    t("{minutes} min per job", { minutes: Math.ceil((limits.per_job_timeout ?? 0) / 60) }),
+    t("{minutes} min total budget", { minutes: Math.ceil((limits.total_timeout ?? 0) / 60) }),
+  ];
+  if (Number.isFinite(captain.remaining_seconds)) budgetParts.push(t("Remaining {duration}", { duration: duration(captain.remaining_seconds) }));
+  $('captain-detail-budget').replaceChildren(...budgetParts.map((part) => el('span', '', part)));
+  $('captain-detail-reason').textContent = captain.reason ? t("Saved stop or review note: {reason}", { reason: captain.reason }) : '';
+  $('captain-detail-reason').hidden = !captain.reason;
+  const notes = {
+    running: t('The captain driver advances one transition at a time; closing this view does not stop it.'),
+    cancelling: t('Cancellation was requested. Inspect any step that may still be live.'),
+    ready_for_review: t('Every planned step finished. Inspect each step and its evidence yourself; the captain does not accept work.'),
+    needs_host: t('The captain stopped for a host decision. Read the saved reason and step evidence before deciding what to do next.'),
+    halted: t('The captain time budget was exhausted. Inspect retained evidence and any active step.'),
+    uncertain: t('Execution or evidence is uncertain. Inspect the original step and retained evidence; do not replay it.'),
+    cancelled: t('The captain was cancelled. Inspect any completed effects before starting new work.'),
+  };
+  let note = notes[status] || t('Review the captain state, steps and recorded decisions.');
+  if (status === 'running' && captain.driver_running !== true) note = t('The captain is waiting. Run it to plan and dispatch the next step.');
+  $('captain-detail-note').textContent = note;
+  $('captain-detail-steps').hidden = !steps.length;
+  $('captain-detail-steps-empty').hidden = !!steps.length;
+  $('captain-detail-steps').replaceChildren(...steps.map((step, index) => {
+    const item = el('li', 'plan-step'), head = el('div', 'plan-step-heading');
+    const number = el('span', 'plan-step-number', index + 1); number.setAttribute('aria-hidden', 'true');
+    head.append(number, el('h3', '', step.title || step.id || t('Step')), statusBadge(step.state || 'pending'));
+    const meta = el('p', 'field-help');
+    meta.append(el('strong', '', t('Step')), document.createTextNode(`: ${step.id || ''} · ${step.kind || ''}`));
+    item.append(head, meta, el('p', 'field-help', t("Attempts: {count}", { count: step.attempts ?? 0 })));
+    if (step.candidate_id) item.append(el('p', 'field-help', t("Candidate: {id}", { id: step.candidate_id })));
+    if (step.reason) item.append(el('p', 'plan-step-evidence', step.reason));
+    return item;
+  }));
+  $('captain-detail-decisions').hidden = !decisions.length;
+  $('captain-detail-decisions-empty').hidden = !!decisions.length;
+  $('captain-detail-decisions-note').hidden = captain.decisions_truncated !== true;
+  $('captain-detail-decisions-note').textContent = captain.decisions_truncated === true ? t('Showing the most recent decisions only.') : '';
+  $('captain-detail-decisions').replaceChildren(...decisions.slice().reverse().map((item) => {
+    const entry = el('li', 'plan-step'), head = el('div', 'plan-step-heading');
+    head.append(el('h3', '', t("Decision #{number}: {decision}", { number: item.number ?? '—', decision: item.decision || '' })));
+    entry.append(head, el('p', 'plan-step-evidence', item.reason || ''));
+    if (item.recorded_at) entry.append(el('p', 'field-help', timestamp(item.recorded_at)?.toLocaleString(getLocale()) || String(item.recorded_at)));
+    return entry;
+  }));
+  $('captain-run').hidden = status !== 'running';
+  $('captain-cancel').hidden = !['running', 'cancelling'].includes(status);
+  $('captain-run').disabled = captainActionBusy || captain.driver_running === true;
+  $('captain-cancel').disabled = captainActionBusy;
+  formError('captain-detail-error', captain.driver_error || '');
 }
 function renderEnvironments() {
   $('environment-count').textContent = state.environments.length;
@@ -608,6 +720,26 @@ function updatePlanProviderNote() {
   $('plan-provider-note').textContent = planner && worker ? t("Planner: {planner}. Worker: {worker}. Check account limits before starting.", { planner: providerDescription(planner), worker: providerDescription(worker) }) : t('No provider is available for this workspace.');
 }
 function openPlanForm() { if (!projectReady()) return; planFormProject = projectId; updatePlanProviders(); updatePlanCount(); formError('plan-form-error', ''); $('plan-dialog').showModal(); }
+function updateCaptainCount() {
+  const goalBytes = taskEncoder.encode($('captain-goal').value).byteLength, criteriaBytes = taskEncoder.encode($('captain-criteria').value).byteLength;
+  const goalTooLong = goalBytes > CAPTAIN_GOAL_MAX_BYTES, criteriaTooLong = criteriaBytes > CAPTAIN_CRITERIA_MAX_BYTES;
+  $('captain-goal-count').textContent = t("{used} / {max} bytes", { used: goalBytes.toLocaleString(getLocale()), max: CAPTAIN_GOAL_MAX_BYTES.toLocaleString(getLocale()) });
+  $('captain-goal-count').classList.toggle('over-limit', goalTooLong);
+  $('captain-goal').setCustomValidity(goalTooLong ? t('Goal must be at most 8,192 UTF-8 bytes.') : '');
+  $('captain-goal').setAttribute('aria-invalid', String(goalTooLong));
+  $('captain-criteria-count').textContent = t("{used} / {max} bytes", { used: criteriaBytes.toLocaleString(getLocale()), max: CAPTAIN_CRITERIA_MAX_BYTES.toLocaleString(getLocale()) });
+  $('captain-criteria-count').classList.toggle('over-limit', criteriaTooLong);
+  $('captain-criteria').setCustomValidity(criteriaTooLong ? t('Acceptance criteria must be at most 2,048 UTF-8 bytes.') : '');
+  $('captain-criteria').setAttribute('aria-invalid', String(criteriaTooLong));
+  return { goalBytes, criteriaBytes };
+}
+function openCaptainForm() {
+  const pool = state.captain_pool || {};
+  if (!projectReady() || projectType() === 'vm' || pool.available !== true) return;
+  captainFormProject = projectId; updateCaptainCount();
+  $('captain-workspace-note').textContent = t("Workspace: {name}. It must be inside the coordinator pool's allowed roots.", { name: project().name });
+  formError('captain-form-error', ''); $('captain-dialog').showModal();
+}
 function openEnvironmentForm() { if (!project() || projectType() === 'vm') return; environmentFormProject = projectId; $('environment-project-label').textContent = t("Source: {name}. Only files in the committed HEAD are copied.", { name: project().name }); formError('environment-form-error', ''); $('environment-dialog').showModal(); }
 async function openJob(job) {
   const generation = authGeneration, request = ++jobOpenGeneration;
@@ -784,6 +916,33 @@ actionForm('plan-form', 'plan-form-error', async () => {
   const payload = await api('/api/plans', { method: 'POST', body: { ...body, idempotency_key: planAttempt.key } });
   planAttempt = null; $('plan-objective').value = ''; updatePlanCount(); $('plan-dialog').close(); await refreshState(); openPlan(payload.plan || payload); toast(t('Planner started. Review its proposed steps before running the plan.'));
 });
+actionForm('captain-form', 'captain-form-error', async () => {
+  const bytes = updateCaptainCount();
+  if (bytes.goalBytes > CAPTAIN_GOAL_MAX_BYTES) throw new Error(t('Goal must be at most 8,192 UTF-8 bytes.'));
+  if (bytes.criteriaBytes > CAPTAIN_CRITERIA_MAX_BYTES) throw new Error(t('Acceptance criteria must be at most 2,048 UTF-8 bytes.'));
+  const goal = $('captain-goal').value.trim(), criteria = $('captain-criteria').value.trim(), target = projectById(captainFormProject);
+  if (!goal || !criteria) throw new Error(t('Describe the captain goal and acceptance criteria.'));
+  if (!projectReady(target)) throw new Error(t('Start this environment before planning.'));
+  if (projectType(target) === 'vm') throw new Error(t('Choose a host workspace; virtual machines cannot run captains.'));
+  if (state.captain_pool?.available !== true) throw new Error(t('Captains are off: set coordinator_state_dir in the Workbench config.json to a coordinator pool.'));
+  const maxSteps = Number($('captain-max-steps').value), maxJobs = Number($('captain-max-jobs').value);
+  const retries = Number($('captain-max-retries').value), replans = Number($('captain-max-replans').value);
+  const turns = Number($('captain-max-turns').value), jobTimeout = Number($('captain-job-timeout').value), totalMinutes = Number($('captain-total-minutes').value);
+  if (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 8) throw new Error(t('Choose 1 to 8 steps.'));
+  if (!Number.isInteger(maxJobs) || maxJobs < 3 || maxJobs > 40) throw new Error(t('Choose 3 to 40 jobs.'));
+  if (!Number.isInteger(retries) || retries < 0 || retries > 2) throw new Error(t('Choose 0 to 2 retries per step.'));
+  if (!Number.isInteger(replans) || replans < 0 || replans > 2) throw new Error(t('Choose 0 to 2 replans.'));
+  if (!Number.isInteger(turns) || turns < 1 || turns > 100) throw new Error(t('Choose 1 to 100 turns per job.'));
+  if (!Number.isInteger(jobTimeout) || jobTimeout < 1 || jobTimeout > 7200) throw new Error(t('Choose a per-job limit from 1 to 7,200 seconds.'));
+  if (!Number.isInteger(totalMinutes) || totalMinutes < 1 || totalMinutes > 1440) throw new Error(t('Choose a total budget from 1 to 1,440 minutes.'));
+  const model = $('captain-model').value.trim();
+  if (model.length > 128) throw new Error(t('Model route must be at most 128 characters.'));
+  const body = { project_id: captainFormProject, goal, acceptance_criteria: criteria, max_steps: maxSteps, max_jobs: maxJobs, max_retries_per_step: retries, max_replans: replans, max_turns: turns, per_job_timeout: jobTimeout, total_timeout: totalMinutes * 60 };
+  if (model) body.model = model;
+  const signature = JSON.stringify(body); if (!captainAttempt || captainAttempt.signature !== signature) captainAttempt = { signature, key: crypto.randomUUID() };
+  const payload = await api('/api/captains', { method: 'POST', body: { ...body, idempotency_key: captainAttempt.key } });
+  captainAttempt = null; $('captain-goal').value = ''; $('captain-criteria').value = ''; $('captain-model').value = ''; updateCaptainCount(); $('captain-dialog').close(); await refreshState(); openCaptain(payload); toast(t('Captain created. Review its limits, then run it to start planning.'));
+});
 actionForm('environment-form', 'environment-form-error', async () => {
   const body = { source_id: environmentFormProject, name: $('environment-name').value.trim() }, signature = JSON.stringify(body);
   if (!environmentAttempt || environmentAttempt.signature !== signature) environmentAttempt = { signature, key: crypto.randomUUID() };
@@ -810,6 +969,7 @@ $('access-confirm-dialog').addEventListener('cancel', (event) => { if (accessAct
 $('access-confirm-dialog').addEventListener('close', () => { accessConfirmation = null; });
 $('access-dialog').addEventListener('close', () => { accessGeneration++; accessLoading = false; accessData = null; $('access-sessions').replaceChildren(); });
 $('new-plan').addEventListener('click', openPlanForm);
+$('new-captain').addEventListener('click', openCaptainForm);
 $('compare-results').addEventListener('click', async () => {
   const generation = authGeneration, target = projectId;
   try {
@@ -828,6 +988,8 @@ $('terminal-environment').addEventListener('change', updateTerminalTarget);
 $('job-provider').addEventListener('change', updateProviderNote);
 $('job-task').addEventListener('input', updateTaskCount);
 $('plan-objective').addEventListener('input', updatePlanCount);
+$('captain-goal').addEventListener('input', updateCaptainCount);
+$('captain-criteria').addEventListener('input', updateCaptainCount);
 $('read-file-copy').addEventListener('click', () => copyText($('read-file-output').textContent, t('File content copied.')));
 for (const id of ['plan-planner', 'plan-worker']) $(id).addEventListener('change', updatePlanProviderNote);
 $('project-path').addEventListener('click', () => copyText(project()?.guest_path || project()?.path, t('Workspace path copied.')));
@@ -842,6 +1004,7 @@ $('terminal-paste').addEventListener('click', async () => {
 $('terminal-interrupt').addEventListener('click', () => sendInput('\u0003')); $('terminal-reconnect').addEventListener('click', () => { retryCount = 0; connectTerminal(); });
 for (const button of $('terminal-keyboard').querySelectorAll('button')) button.addEventListener('click', () => sendInput(button.dataset.key.replace(/\\u001b/g, '\u001b').replace(/\\u0003/g, '\u0003').replace(/\\u0004/g, '\u0004').replace(/\\t/g, '\t')));
 $('plan-detail-dialog').addEventListener('close', () => { if (!$('plan-detail-dialog').open) resetPlanView(); scheduleStateRefresh(); });
+$('captain-detail-dialog').addEventListener('close', () => { if (!$('captain-detail-dialog').open) resetCaptainView(); scheduleStateRefresh(); });
 $('job-detail-dialog').addEventListener('close', scheduleStateRefresh);
 for (const action of ['run', 'cancel', 'accept']) $(`plan-${action}`).addEventListener('click', async () => {
   if (!selectedPlan || planActionBusy) return; const id = selectedPlan, generation = planGeneration, auth = authGeneration; planActionBusy = true;
@@ -855,6 +1018,28 @@ for (const action of ['run', 'cancel', 'accept']) $(`plan-${action}`).addEventLi
     if (currentPlanView(id, generation, auth)) toast(action === 'run' ? t('Plan started. Each step receives a fresh bounded context.') : action === 'accept' ? t('Plan result marked as reviewed and accepted.') : t('Plan cancellation requested.'));
   } catch (error) { if (currentPlanView(id, generation, auth)) formError('plan-detail-error', error); }
   finally { if (currentPlanView(id, generation, auth)) { planActionBusy = false; for (const name of ['run', 'cancel', 'accept']) $(`plan-${name}`).disabled = false; } }
+});
+for (const action of ['run', 'cancel']) $(`captain-${action}`).addEventListener('click', async () => {
+  if (!selectedCaptain || captainActionBusy) return;
+  const id = selectedCaptain, generation = captainGeneration, auth = authGeneration, previous = renderedCaptain;
+  captainActionBusy = true;
+  for (const name of ['run', 'cancel']) $(`captain-${name}`).disabled = true;
+  formError('captain-detail-error', '');
+  try {
+    const payload = await api(`/api/captains/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: {} });
+    if (!currentCaptainView(id, generation, auth)) return;
+    renderCaptainDetail(payload);
+    await refreshState();
+    if (currentCaptainView(id, generation, auth)) toast(action === 'run' ? t('Captain driver started.') : t('Captain cancellation requested.'));
+  } catch (error) { if (currentCaptainView(id, generation, auth)) formError('captain-detail-error', error); }
+  finally {
+    if (currentCaptainView(id, generation, auth)) {
+      captainActionBusy = false;
+      const current = renderedCaptain || previous || {};
+      $('captain-run').disabled = current.driver_running === true;
+      $('captain-cancel').disabled = false;
+    }
+  }
 });
 function suspendPage() {
   if (!pageActive) return;
@@ -899,7 +1084,7 @@ connectOnOpen();
 onLocaleChange(() => {
   signatures = {};
   if (authenticated) { render(); connectionHealth(snapshotConnected); if (accessData) renderAccess(accessData); }
-  updateTaskCount(); updatePlanCount();
+  updateTaskCount(); updatePlanCount(); updateCaptainCount();
   if (terminalStatusPresentation) {
     const { message, kind, authored } = terminalStatusPresentation;
     setTerminalStatus(message, kind, authored);

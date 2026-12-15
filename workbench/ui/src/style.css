@@ -389,6 +389,7 @@ select:disabled{opacity:.5}
 .workflow-heading h2{display:flex;align-items:center;gap:9px;font-size:19px;font-weight:550;letter-spacing:-.3px;margin:5px 0}
 .workflow-heading p:not(.eyebrow){font-size:11px;color:var(--muted);line-height:1.7;max-width:630px}
 .workflow-heading>.button{flex:none}
+.workflow-panel>.field-help{padding:0 22px 14px;margin:0}
 .plan-list,.environment-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:14px;padding:18px 22px}
 .workflow-empty{grid-column:1/-1;color:#82958b;font-size:11px;line-height:1.8;padding:4px 0}
 .plan-card{display:flex;flex-direction:column;gap:11px;min-width:0;background:#192120;border:1px solid #35433d;border-radius:7px;padding:16px;text-align:left}
@@ -431,6 +432,7 @@ select:disabled{opacity:.5}
 .workflow-heading h2{font-size:17px}
 .workflow-heading p:not(.eyebrow){font-size:10px}
 .workflow-heading>.button{font-size:10px;min-height:31px;padding:6px 9px;margin-top:16px}
+.workflow-panel>.field-help{padding:0 15px 12px}
 .plan-list,.environment-list{padding:14px;gap:11px}
 .plan-detail-dialog{width:calc(100% - 24px)}
 .plan-step{padding:13px}

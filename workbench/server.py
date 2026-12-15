@@ -26,6 +26,7 @@ from .config import harness_script, identifier, initialize, private_dir, read_co
 from .jobs import JobManager
 from .environments import DisabledEnvironments, EnvironmentManager, guest_provider
 from .execution import ExecutionRouter
+from .captains import CaptainManager
 from .plans import PlanManager
 from .comparisons import ComparisonManager
 from .results import read_result
@@ -60,7 +61,7 @@ async def dispose_attachment(fd, process):
 
 
 class Workbench:
-    def __init__(self, state_dir, config, port, *, terminals=None, jobs=None, environments=None, plans=None, comparisons=None):
+    def __init__(self, state_dir, config, port, *, terminals=None, jobs=None, environments=None, plans=None, captains=None, comparisons=None):
         self.state = private_dir(state_dir)
         self.config = copy.deepcopy(config)
         self.native_only = self.config.get("backend") == "claude-native"
@@ -107,6 +108,8 @@ class Workbench:
             max_running=config.get("max_running", 2), executor=self.executor)
         self.plans = plans or PlanManager(self.state / "plans", self.jobs,
             result_reader=lambda job: read_result(job, self.config["providers"]))
+        self.captains = captains or CaptainManager(self.state / "captains",
+            pool=self.config.get("coordinator_state_dir"), harness_root=ROOT)
         self.comparisons = comparisons or ComparisonManager(self.state / "comparisons", self.jobs,
             result_reader=lambda job: read_result(job, self.config["providers"]))
         self.operations = build_registry(self.jobs, self.config["providers"])
@@ -282,6 +285,8 @@ class Workbench:
                 "project_types": ["host", "vm"] if key == "shell" else ["host"]} for key, item in self.config["commands"].items()],
             "terminals": await asyncio.to_thread(self.terminals.list), "jobs": [job_view(job) for job in self.jobs.summaries()],
             "plans": self.plans.summaries(),
+            "captains": await asyncio.to_thread(self.captains.summaries),
+            "captain_pool": await asyncio.to_thread(self.captains.capability),
             "environments": await asyncio.to_thread(self.environments.list),
             "environment_capability": capability})
 
@@ -501,6 +506,28 @@ class Workbench:
     async def accept_plan(self, request):
         return web.json_response(self.plans.accept(request.match_info["id"]))
 
+    async def list_captains(self, request):
+        return web.json_response(await asyncio.to_thread(self.captains.summaries))
+
+    async def create_captain(self, request):
+        data = await object_body(request)
+        project_id = identifier(data.get("project_id"))
+        if project_id not in self.projects or self.executor.environment_id(project_id):
+            raise ValueError("Choose a host workspace for this captain")
+        async with self.project_lock:
+            value = await asyncio.to_thread(self.captains.create, project_id,
+                self.projects[project_id], data)
+        return web.json_response(value, status=201)
+
+    async def get_captain(self, request):
+        return web.json_response(await asyncio.to_thread(self.captains.detail, request.match_info["id"]))
+
+    async def run_captain(self, request):
+        return web.json_response(await self.captains.run(request.match_info["id"]))
+
+    async def cancel_captain(self, request):
+        return web.json_response(await asyncio.to_thread(self.captains.cancel, request.match_info["id"]))
+
     def environment_operation(self, environment_id, operation):
         if environment_id in self.environment_tasks:
             raise ValueError("Wait for the current environment operation to finish")
@@ -655,6 +682,7 @@ class Workbench:
             async with self.execution_lifecycle():
                 yield
         finally:
+            await self.captains.stop()
             await self.comparisons.stop()
 
     @contextlib.asynccontextmanager
@@ -709,6 +737,9 @@ class Workbench:
             web.get("/api/plans", self.list_plans), web.post("/api/plans", self.create_plan),
             web.get("/api/plans/{id}", self.get_plan), web.post("/api/plans/{id}/run", self.run_plan),
             web.post("/api/plans/{id}/cancel", self.cancel_plan), web.post("/api/plans/{id}/accept", self.accept_plan),
+            web.get("/api/captains", self.list_captains), web.post("/api/captains", self.create_captain),
+            web.get("/api/captains/{id}", self.get_captain), web.post("/api/captains/{id}/run", self.run_captain),
+            web.post("/api/captains/{id}/cancel", self.cancel_captain),
             web.post("/api/environments", self.create_environment),
             web.get("/api/environments/{id}", self.get_environment),
             web.get("/api/environments/{id}/file", self.environment_file),

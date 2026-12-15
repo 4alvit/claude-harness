@@ -6,6 +6,20 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — Captain panel in Workbench
+
+- Workbench now has a Captains panel: a form for a goal, acceptance criteria,
+  optional model route and explicit limits; a detail view of state, phase, steps
+  and recorded decisions; and Run/Cancel actions. All actions call the same
+  `bin/coordinator-captain` CLI (`create`, `status`, `list`, `cancel`, `run`).
+  Browser-created captains are read-only (`allow_code: false`, no host checks);
+  code steps with host checks stay in the CLI.
+- The coordinator pool is selected by the optional `coordinator_state_dir` field
+  in the Workbench `config.json`; newly initialized configs set it to
+  `<harness>/.state/coordinator`. Without it, or with a missing or unreadable
+  pool, the Captains panel reports that it is off. Acceptance stays with the
+  owner.
+
 ## Unreleased — System-role message compatibility
 
 - The FCC proxy now moves `system`-role entries out of `messages` and appends

@@ -106,6 +106,18 @@ The CLI refuses to operate inside a delegated worker environment
 catalog stays at five tools. `harness_capabilities` gains one discovery string,
 not a new tool.
 
+The owner [Workbench](WORKBENCH.md) panel has a **New captain** form for a goal,
+acceptance criteria, optional model route and explicit limits. It creates a
+read-only captain (`allow_code: false`, no host checks; code steps stay in the
+CLI) through this same CLI. The detail view shows state, phase, steps and the
+recorded decisions, and has **Run captain** and **Cancel captain** buttons that
+call `run` and `cancel`. Workbench reads the coordinator pool from the optional
+`coordinator_state_dir` field in its `config.json`; without it the Captains
+panel reports that it is off. It lists only captains created in Workbench for
+that workspace and requires an owner session and CSRF token. Stopping the
+Workbench service terminates its child `run` process; a later **Run captain**
+resumes from the saved checkpoint under the same lease.
+
 ## Captain specification
 
 Exactly these fields; unknown keys, nonfinite numbers and wrong types are
@@ -299,8 +311,10 @@ Back up the whole pool as described in
   releases the lease; a live but stalled driver keeps it until it exits.
 - A plan or decision response never selects a model, tool list, workdir, profile,
   budget or host check. Those come only from the saved specification.
-- No HTTP endpoint is added. Any remote trigger must be the operator's own
-  authorized supervisor, not a networked captain.
+- The owner Workbench panel is the only HTTP surface. It wraps the same CLI
+  behind the owner session and CSRF checks: it creates read-only captains,
+  reads status and calls `run` or `cancel`. It has no accept action and no remote
+  trigger. Any other trigger must be the operator's own authorized supervisor.
 
 ## Prompt for creating a captain
 
@@ -320,6 +334,9 @@ authorization instead of starting a replacement captain to bypass limits.
 
 ## Validation scope
 
+`tests/test_workbench_captains.py` covers the Workbench panel validation, pool
+availability, session/CSRF checks and one-driver run behavior through the real
+CLI against a fixture pool; model dispatch is suppressed there too.
 `tests/test_coordinator_captain.py` covers specification and plan validation,
 budget charging, dependency order, decision handling, stagnation, cancellation,
 recovery of a lost submission, recovery of a lost workflow create, and refusal to
