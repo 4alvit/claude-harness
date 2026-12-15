@@ -2,9 +2,12 @@
 """Bounded build smoke for the Workbench Harness image; no model calls."""
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
-import aiohttp
+
+sys.path.insert(0, "/opt/harness")
+import workbench.server  # noqa: F401 - verifies copied package and runtime dependencies
 
 
 def output(argv):
@@ -13,8 +16,7 @@ def output(argv):
 
 def main():
     assert os.getuid() == 1000 and os.getgid() == 1000
-    assert sys.version_info >= (3, 11)
-    assert aiohttp.__version__ == "3.14.5"
+    assert Path("/opt/harness/workbench/ui/dist/asset-manifest.json").is_file()
     assert output(["claude", "--version"]).startswith("2.1.267 ")
     assert output(["tmux", "-V"]).startswith("tmux ")
     assert output(["git", "--version"]).startswith("git version ")

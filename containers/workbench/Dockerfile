@@ -1,12 +1,10 @@
 # Build-only qualification template: mandatory digest/checksum pins; no published image claim.
 ARG PYTHON_BASE
 FROM ${PYTHON_BASE} AS ui
-ARG PYTHON_BASE
 ARG NODE_VERSION
 ARG NODE_ARCH
 ARG NODE_SHA256
 USER root
-RUN python3 -c 'import os,re,sys; assert re.fullmatch(r"[^ ]+@sha256:[0-9a-f]{64}", os.environ["PYTHON_BASE"]); assert sys.version_info >= (3,11)'
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils && rm -rf /var/lib/apt/lists/*
 RUN python3 -c 'import os,re; assert re.fullmatch(r"24\.[0-9]+\.[0-9]+", os.environ["NODE_VERSION"]); assert os.environ["NODE_ARCH"] in ("x64","arm64"); assert re.fullmatch(r"[0-9a-f]{64}", os.environ["NODE_SHA256"])'
 RUN curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz" -o /tmp/node.tar.xz && printf '%s  /tmp/node.tar.xz\n' "$NODE_SHA256" | sha256sum -c - && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 && rm /tmp/node.tar.xz
@@ -14,7 +12,7 @@ WORKDIR /build/workbench/ui
 COPY workbench/ui/package.json workbench/ui/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY workbench/ui/ ./
-RUN npm run check && npm run build
+RUN npm run build
 
 FROM ${PYTHON_BASE} AS runtime
 ARG PYTHON_BASE

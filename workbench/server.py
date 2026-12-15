@@ -132,10 +132,10 @@ class Workbench:
     def secure_request(self, request):
         return bool(request.secure or self.public_request(request))
 
-    def valid_origin(self, origin, request=None):
-        if request is not None and self.public_request(request):
+    def valid_origin(self, origin, request):
+        if self.public_request(request):
             return origin == self.public_origin
-        if request is not None and request.secure:
+        if request.secure:
             return self.lan is not None and origin == self.lan.origin
         return origin in {f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}"}
 
@@ -248,8 +248,8 @@ class Workbench:
         if self.lan:
             lan.update(url=self.lan.origin, allowed_subnet=str(self.lan.subnet))
         return web.json_response({"current_session_id": current_id,
-            "sessions": self.auth.list_sessions(current_id),
-            "local_url": f"http://127.0.0.1:{self.port}", "lan": lan})
+            "sessions": self.auth.list_sessions(current_id, self.public_origin),
+            "local_url": f"http://127.0.0.1:{self.port}", "public_url": self.public_origin, "lan": lan})
 
     async def health_view(self, request):
         return web.json_response({"service": "harness-workbench", "version": "0.4", "status": "ready", "pid": os.getpid()})
@@ -767,7 +767,7 @@ class Workbench:
 async def serve(owner):
     import socket
 
-    public_origin = owner.public_origin if isinstance(getattr(owner, "public_origin", None), str) and owner.public_origin else None
+    public_origin = owner.public_origin
     tls = owner.lan.ssl_context() if owner.lan else None
     endpoints = [("0.0.0.0" if public_origin else "127.0.0.1", owner.port, None)]
     if owner.lan:

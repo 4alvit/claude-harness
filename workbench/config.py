@@ -27,12 +27,11 @@ def identifier(value):
 
 def validate_public_origin(value):
     """Return a canonical https origin for an HTTPS reverse proxy, or None."""
-    message = "public_origin must be an exact https origin without credentials, path, query or fragment"
     if value is None:
         return None
-    if (not isinstance(value, str) or not value or len(value) > 300
-            or any(ord(char) <= 32 or char == "\0" for char in value)
-            or "?" in value or "#" in value or "@" in value or value.endswith("/")):
+    message = "public_origin must be an exact https origin without credentials, path, query or fragment"
+    if (not isinstance(value, str) or not value or any(char in value for char in "?#@")
+            or any(ord(char) <= 32 or ord(char) == 127 for char in value) or value.endswith(":")):
         raise ValueError(message)
     try:
         parsed = urlsplit(value)
@@ -40,8 +39,7 @@ def validate_public_origin(value):
     except ValueError:
         raise ValueError(message) from None
     host = parsed.hostname
-    if (parsed.scheme != "https" or not host or parsed.username is not None or parsed.password is not None
-            or parsed.path or parsed.query or parsed.fragment or not PUBLIC_HOSTNAME.fullmatch(host)
+    if (parsed.scheme != "https" or not host or parsed.path or not PUBLIC_HOSTNAME.fullmatch(host)
             or (port is not None and not 1 <= port <= 65535)):
         raise ValueError(message)
     netloc = host.lower() if port in (None, 443) else f"{host.lower()}:{port}"

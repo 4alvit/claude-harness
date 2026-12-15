@@ -434,6 +434,10 @@ class ReverseProxyHTTPTests(unittest.IsolatedAsyncioTestCase):
         state = await self.client.get("/api/state", headers=proxy_headers)
         self.assertEqual(state.status, 200)
         csrf = (await state.json())["csrf_token"]
+        access = await (await self.client.get("/api/access", headers=proxy_headers)).json()
+        session, = access["sessions"]
+        self.assertEqual(session["transport"], "public")
+        self.assertEqual(access["public_url"], self.origin)
         self.assertEqual((await self.client.post("/api/open-ticket", json={"token": self.owner.token},
             headers=proxy_headers)).status, 403)
         self.assertEqual((await self.client.post("/api/terminals", json={"project_id": "demo", "command_id": "shell"},
@@ -532,7 +536,8 @@ class WorkbenchConfigTests(unittest.TestCase):
             for value in ("http://workbench.example.test", "https://workbench.example.test/",
                           "https://workbench.example.test/path", "https://user@workbench.example.test",
                           "https://workbench.example.test?query=1", "https://workbench.example.test#fragment",
-                          "https://workbench.example.test:99999", "https://bad_host.example.test", ""):
+                          "https://workbench.example.test:99999", "https://workbench.example.test:",
+                          "https://bad_host.example.test", ""):
                 write_private(path, json.dumps({**base, "public_origin": value}))
                 with self.assertRaisesRegex(ValueError, "public_origin"):
                     read_config(path)

@@ -168,10 +168,10 @@ class OwnerAuth:
         self._commit(sessions)
         return count
 
-    def list_sessions(self, current_id):
+    def list_sessions(self, current_id, public_origin=None):
         return [{"id": row["id"], "label": row["label"], "current": row["id"] == current_id,
                  "remember": row["remember"], "created_at": row["created_at"], "expires_at": row["expires"],
-                 "transport": "local" if row["audience"] == "local" else "lan"}
+                 "transport": "local" if row["audience"] == "local" else "public" if row["audience"] == public_origin else "lan"}
                 for row in sorted(self.sessions.values(), key=lambda row: row["created_at"], reverse=True)
                 if row["expires"] > time.time()]
 

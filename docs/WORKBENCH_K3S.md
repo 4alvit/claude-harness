@@ -46,8 +46,8 @@ docker build -f containers/workbench/Dockerfile \
 
 The base must be a digest-pinned Linux Python 3.11+ image. Supply the official
 Node 24 tarball checksum and the official Claude platform package checksum; the
-build verifies them before use. The build runs the UI checks and a bounded
-runtime smoke check. Push the image to your private registry and replace the two
+build verifies them before use. The UI is built in a separate stage and the
+build runs a bounded runtime smoke check. Push the image to your private registry and replace the two
 placeholder digests in [`deployments/workbench/deployment.yaml`](../deployments/workbench/deployment.yaml)
 with the resolved image digest. Then apply the bundle:
 

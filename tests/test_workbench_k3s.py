@@ -83,7 +83,7 @@ class WorkbenchManifestTests(unittest.TestCase):
         self.assertEqual(env["HARNESS_PYTHON"]["value"], "/opt/runtime/bin/python")
         self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"]["valueFrom"]["secretKeyRef"]["key"], "token")
         self.assertIs(env["CLAUDE_CODE_OAUTH_TOKEN"]["valueFrom"]["secretKeyRef"]["optional"], True)
-        for probe in ("startupProbe", "readinessProbe", "livenessProbe"):
+        for probe in ("readinessProbe", "livenessProbe"):
             command = " ".join(container[probe]["exec"]["command"])
             self.assertIn("urllib.request.urlopen('http://127.0.0.1:18787/healthz'", command)
         volumes = {volume["name"]: volume for volume in pod["volumes"]}

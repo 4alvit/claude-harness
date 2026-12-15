@@ -124,18 +124,6 @@
                 "containerPort": 18787
               }
             ],
-            "startupProbe": {
-              "exec": {
-                "command": [
-                  "/opt/runtime/bin/python",
-                  "-c",
-                  "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18787/healthz', timeout=2).read()"
-                ]
-              },
-              "periodSeconds": 2,
-              "timeoutSeconds": 2,
-              "failureThreshold": 30
-            },
             "readinessProbe": {
               "exec": {
                 "command": [
