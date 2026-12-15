@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "backend": "claude-native",
+  "max_running": 2,
+  "public_origin": "https://workbench.example.com",
+  "coordinator_state_dir": "/var/lib/harness-workbench/coordinator",
+  "projects": {
+    "workspace": {
+      "name": "Workspace",
+      "path": "/var/lib/harness-workbench/workspace"
+    }
+  },
+  "providers": {
+    "claude-native": {
+      "name": "Claude · existing subscription",
+      "role": "worker",
+      "argv": [
+        "/opt/runtime/bin/python",
+        "/opt/harness/bin/harness",
+        "run",
+        "--backend",
+        "claude-native",
+        "--auth",
+        "subscription",
+        "--profile",
+        "workspace",
+        "--model",
+        "sonnet",
+        "--max-turns",
+        "12"
+      ],
+      "prompt_style": "harness",
+      "cost_class": "subscription",
+      "model": "sonnet",
+      "cooldown_seconds": 900,
+      "required_executable": "claude"
+    },
+    "claude-native-planner": {
+      "name": "Claude planner · read-only",
+      "role": "planner",
+      "argv": [
+        "/opt/runtime/bin/python",
+        "/opt/harness/bin/harness",
+        "run",
+        "--backend",
+        "claude-native",
+        "--auth",
+        "subscription",
+        "--profile",
+        "workspace",
+        "--model",
+        "sonnet",
+        "--max-turns",
+        "6",
+        "--only-tools",
+        "Read"
+      ],
+      "prompt_style": "harness",
+      "cost_class": "subscription",
+      "model": "sonnet",
+      "cooldown_seconds": 900,
+      "required_executable": "claude"
+    }
+  },
+  "commands": {
+    "shell": {
+      "name": "Shell",
+      "argv": [
+        "/bin/bash"
+      ]
+    },
+    "claude-native": {
+      "name": "Claude · native harness",
+      "argv": [
+        "/opt/runtime/bin/python",
+        "/opt/harness/bin/harness",
+        "interactive",
+        "--backend",
+        "claude-native",
+        "--auth",
+        "subscription",
+        "--profile",
+        "workspace",
+        "--model",
+        "sonnet"
+      ]
+    }
+  }
+}

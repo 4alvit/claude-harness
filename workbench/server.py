@@ -22,7 +22,7 @@ from aiohttp import web, WSMsgType
 
 from .auth import OwnerAuth, fingerprint
 from .network import read_lan, setup_lan
-from .config import harness_script, identifier, initialize, private_dir, read_config, validate_installation, write_private
+from .config import harness_script, identifier, initialize, private_dir, read_config, validate_installation, validate_public_origin, write_private
 from .jobs import JobManager
 from .environments import DisabledEnvironments, EnvironmentManager, guest_provider
 from .execution import ExecutionRouter
@@ -64,6 +64,8 @@ class Workbench:
     def __init__(self, state_dir, config, port, *, terminals=None, jobs=None, environments=None, plans=None, captains=None, comparisons=None):
         self.state = private_dir(state_dir)
         self.config = copy.deepcopy(config)
+        self.public_origin = validate_public_origin(self.config.get("public_origin"))
+        self.public_host = self.public_origin.split("://", 1)[1] if self.public_origin else None
         self.native_only = self.config.get("backend") == "claude-native"
         if not self.native_only:
             self.config["providers"]["vm-opencode"] = guest_provider()
@@ -121,15 +123,28 @@ class Workbench:
         self.project_info[environment_id] = info
         self.projects[environment_id] = Path(info["path"])
 
-    def valid_origin(self, origin, request=None):
-        if request is not None and request.secure:
+    def public_request(self, request):
+        """Recognize the configured HTTPS proxy origin without trusting other hosts."""
+        return bool(self.public_origin and not request.secure
+                    and str(request.headers.get("Host", "")).lower() == self.public_host
+                    and request.headers.get("X-Forwarded-Proto", "").strip().lower() == "https")
+
+    def secure_request(self, request):
+        return bool(request.secure or self.public_request(request))
+
+    def valid_origin(self, origin, request):
+        if self.public_request(request):
+            return origin == self.public_origin
+        if request.secure:
             return self.lan is not None and origin == self.lan.origin
         return origin in {f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}"}
 
     def cookie_name(self, request):
-        return "__Host-harness_workbench" if request.secure else COOKIE
+        return "__Host-harness_workbench" if self.secure_request(request) else COOKIE
 
     def audience(self, request):
+        if self.public_request(request):
+            return self.public_origin
         return self.lan.origin if request.secure and self.lan else "local"
 
     def session(self, request):
@@ -144,7 +159,7 @@ class Workbench:
             if (not self.lan or request.headers.get("Host") != f"{self.lan.host}:{self.lan.port}"
                     or not self.lan.accepts_peer(request.remote)):
                 raise web.HTTPForbidden(text="Unrecognized LAN host or client subnet")
-        elif request.headers.get("Host") not in {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}:
+        elif not self.public_request(request) and request.headers.get("Host") not in {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}:
             raise web.HTTPForbidden(text="Unrecognized host")
         if request.headers.get("Origin") and not self.valid_origin(request.headers["Origin"], request):
             raise web.HTTPForbidden(text="Unrecognized origin")
@@ -187,14 +202,14 @@ class Workbench:
             replace_cookie=request.cookies.get(self.cookie_name(request), ""))
         await self.close_revoked_sockets(b"Session replaced")
         response = web.json_response({"ok": True})
-        response.set_cookie(self.cookie_name(request), key, httponly=True, secure=request.secure,
+        response.set_cookie(self.cookie_name(request), key, httponly=True, secure=self.secure_request(request),
                             samesite="Strict", max_age=seconds, path="/")
         return response
 
     async def open_ticket(self, request):
         self.login_rate_limit()
         data = await object_body(request)
-        if request.secure or request.remote not in {"127.0.0.1", "::1"}:
+        if request.secure or self.public_request(request) or request.remote not in {"127.0.0.1", "::1"}:
             raise web.HTTPForbidden(text="Open Workbench from the host computer")
         if not isinstance(data.get("token"), str) or not hmac.compare_digest(data["token"], self.token):
             raise web.HTTPUnauthorized(text="Invalid owner token")
@@ -220,7 +235,7 @@ class Workbench:
         self.auth.revoke(request.cookies.get(self.cookie_name(request), ""))
         await self.close_revoked_sockets(b"Signed out")
         response = web.json_response({"ok": True})
-        response.del_cookie(self.cookie_name(request), secure=request.secure, httponly=True, samesite="Strict")
+        response.del_cookie(self.cookie_name(request), secure=self.secure_request(request), httponly=True, samesite="Strict")
         return response
 
     async def close_revoked_sockets(self, message=b"Session revoked"):
@@ -233,8 +248,8 @@ class Workbench:
         if self.lan:
             lan.update(url=self.lan.origin, allowed_subnet=str(self.lan.subnet))
         return web.json_response({"current_session_id": current_id,
-            "sessions": self.auth.list_sessions(current_id),
-            "local_url": f"http://127.0.0.1:{self.port}", "lan": lan})
+            "sessions": self.auth.list_sessions(current_id, self.public_origin),
+            "local_url": f"http://127.0.0.1:{self.port}", "public_url": self.public_origin, "lan": lan})
 
     async def health_view(self, request):
         return web.json_response({"service": "harness-workbench", "version": "0.4", "status": "ready", "pid": os.getpid()})
@@ -246,7 +261,7 @@ class Workbench:
         await self.close_revoked_sockets()
         response = web.json_response({"ok": True, "current": current})
         if current:
-            response.del_cookie(self.cookie_name(request), secure=request.secure, httponly=True, samesite="Strict")
+            response.del_cookie(self.cookie_name(request), secure=self.secure_request(request), httponly=True, samesite="Strict")
         return response
 
     async def revoke_other_sessions(self, request):
@@ -752,8 +767,9 @@ class Workbench:
 async def serve(owner):
     import socket
 
+    public_origin = owner.public_origin
     tls = owner.lan.ssl_context() if owner.lan else None
-    endpoints = [("127.0.0.1", owner.port, None)]
+    endpoints = [("0.0.0.0" if public_origin else "127.0.0.1", owner.port, None)]
     if owner.lan:
         endpoints.append((owner.lan.host, owner.lan.port, tls))
     # Reserve every listener before the application lifecycle can recover or
@@ -779,6 +795,8 @@ async def serve(owner):
             for listener, context in listeners:
                 await web.SockSite(runner, listener, ssl_context=context).start()
             print(f"Workbench ready at http://127.0.0.1:{owner.port}. Use bin/workbench open.", flush=True)
+            if public_origin:
+                print(f"HTTPS reverse proxy ready at {public_origin}; preserve Host and send X-Forwarded-Proto: https.", flush=True)
             if owner.lan:
                 print(f"LAN ready at {owner.lan.origin}; allowed subnet {owner.lan.subnet}", flush=True)
             await stopped.wait()
