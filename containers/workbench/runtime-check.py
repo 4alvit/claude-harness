@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, "/opt/harness")
+import free_claude_code  # noqa: F401 - verifies the pinned FCC package
 import workbench.server  # noqa: F401 - verifies copied package and runtime dependencies
 
 
@@ -17,11 +18,14 @@ def output(argv):
 def main():
     assert os.getuid() == 1000 and os.getgid() == 1000
     assert Path("/opt/harness/workbench/ui/dist/asset-manifest.json").is_file()
-    assert output(["claude", "--version"]).startswith("2.1.267 ")
+    assert output(["claude", "--version"]).startswith("2.1.346 ")
     assert output(["tmux", "-V"]).startswith("tmux ")
     assert output(["git", "--version"]).startswith("git version ")
+    assert output(["/opt/runtime/bin/fcc-server", "--version"]) == "free-claude-code 6.19.72"
+    fcc_claude = Path("/opt/runtime/bin/fcc-claude")
+    assert fcc_claude.is_file() and os.access(fcc_claude, os.X_OK)
     profiles = json.loads(subprocess.check_output(
-        [sys.executable, "/opt/harness/bin/harness", "profiles", "--backend", "claude-native"],
+        [sys.executable, "/opt/harness/bin/harness", "profiles", "--backend", "fcc"],
         text=True, timeout=60))
     assert isinstance(profiles, dict) and "workspace" in profiles
     print(json.dumps({"runtime": "workbench_image_smoke", "live_model_verified": False}))

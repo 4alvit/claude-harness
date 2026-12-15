@@ -1,0 +1,49 @@
+{
+  "apiVersion": "networking.k8s.io/v1",
+  "kind": "Ingress",
+  "metadata": {
+    "name": "harness-workbench",
+    "namespace": "harness-workbench",
+    "annotations": {
+      "cert-manager.io/cluster-issuer": "letsencrypt-cloudflare",
+      "external-dns.alpha.kubernetes.io/hostname": "workbench.2560801.xyz",
+      "external-dns.alpha.kubernetes.io/target": "harness.nuc.2560801.xyz",
+      "external-dns.alpha.kubernetes.io/ttl": "120",
+      "k3s.2560801.xyz/dns-managed": "true",
+      "traefik.ingress.kubernetes.io/router.entrypoints": "websecure",
+      "traefik.ingress.kubernetes.io/router.tls": "true"
+    }
+  },
+  "spec": {
+    "ingressClassName": "traefik-nuc",
+    "tls": [
+      {
+        "hosts": [
+          "workbench.2560801.xyz"
+        ],
+        "secretName": "harness-workbench-tls"
+      }
+    ],
+    "rules": [
+      {
+        "host": "workbench.2560801.xyz",
+        "http": {
+          "paths": [
+            {
+              "path": "/",
+              "pathType": "Prefix",
+              "backend": {
+                "service": {
+                  "name": "harness-workbench",
+                  "port": {
+                    "name": "http"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

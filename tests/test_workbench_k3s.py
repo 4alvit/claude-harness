@@ -7,12 +7,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from workbench.config import read_config, validate_native_argv, validate_public_origin
+from workbench.config import read_config, validate_public_origin
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTAINERS = ROOT / "containers" / "workbench"
 DEPLOYMENTS = ROOT / "deployments" / "workbench"
-IMAGE = "ghcr.io/example/harness-workbench@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+IMAGE = "192.168.167.25:5050/harness-workbench@sha256:ab223fc3047df8e17f6f632f982a78e808d7db98d212899e9b9d9a7f7cf28f78"
+WORKBENCH_PYTHON = "/opt/runtime/bin/python"
+START_SCRIPT = "/opt/harness/containers/workbench/start.py"
+FCC_CLAUDE = "/opt/runtime/bin/fcc-claude"
 
 
 def manifest(name):
@@ -24,7 +27,8 @@ class WorkbenchImageTests(unittest.TestCase):
         dockerfile = (CONTAINERS / "Dockerfile").read_text()
         for text in ("ARG PYTHON_BASE", "ARG NODE_VERSION", "ARG NODE_ARCH", "ARG NODE_SHA256",
                      "ARG CLAUDE_ARCH", "ARG CLAUDE_PACKAGE_SHA512", "claude-code-linux",
-                     "2.1.267", "sha256sum -c -", "sha512sum -c -", "npm run build",
+                     "2.1.346", "sha256sum -c -", "sha512sum -c -", "npm run build",
+                     "free-claude-code", "6.19.72", "start.py",
                      "workbench/requirements.txt", "prepare-state.py", "runtime-check.py",
                      "USER 1000:1000", "EXPOSE 18787", "/var/lib/harness-workbench/state",
                      "/etc/harness-workbench/config.json"):
@@ -35,7 +39,8 @@ class WorkbenchImageTests(unittest.TestCase):
     def test_dockerignore_allowlist_denies_secrets_and_state(self):
         ignore = (CONTAINERS / "Dockerfile.dockerignore").read_text().splitlines()
         for text in ("**", "!bin/**", "!lib/**", "!workbench/**", "!deployments/workbench/prepare-state.py",
-                     "!containers/workbench/runtime-check.py", "!CLAUDE.md", "**/.env", "**/.state",
+                     "!containers/workbench/start.py", "!containers/workbench/runtime-check.py",
+                     "!CLAUDE.md", "**/.env", "**/.state",
                      "**/.runs", "**/node_modules", "**/dist"):
             self.assertIn(text, ignore)
         self.assertNotIn("!deployments/**", ignore)
@@ -49,7 +54,11 @@ class WorkbenchManifestTests(unittest.TestCase):
         pvc = manifest("state.yaml")
         self.assertEqual(pvc["kind"], "PersistentVolumeClaim")
         self.assertEqual(pvc["spec"]["accessModes"], ["ReadWriteOnce"])
+        self.assertEqual(pvc["spec"]["storageClassName"], "nfs-synology")
+        self.assertEqual(pvc["spec"]["resources"]["requests"]["storage"], "5Gi")
         deployment = manifest("deployment.yaml")
+        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", json.dumps(deployment))
+        self.assertNotIn("harness-workbench-claude", json.dumps(deployment))
         spec = deployment["spec"]
         self.assertEqual(spec["replicas"], 1)
         self.assertEqual(spec["strategy"]["type"], "Recreate")
@@ -59,65 +68,133 @@ class WorkbenchManifestTests(unittest.TestCase):
         self.assertEqual(pod["securityContext"]["runAsGroup"], 1000)
         self.assertTrue(pod["securityContext"]["runAsNonRoot"])
         self.assertEqual(pod["securityContext"]["seccompProfile"]["type"], "RuntimeDefault")
-        self.assertEqual(len(pod["containers"]), 1)
-        container = pod["containers"][0]
+        self.assertEqual([item["name"] for item in pod["containers"]], ["workbench", "fcc-server"])
+        containers = {item["name"]: item for item in pod["containers"]}
+        container = containers["workbench"]
+        sidecar = containers["fcc-server"]
         self.assertEqual(container["image"], IMAGE)
+        self.assertEqual(sidecar["image"], IMAGE)
         self.assertEqual(pod["initContainers"][0]["image"], IMAGE)
         self.assertIn("/opt/harness/deployments/workbench/prepare-state.py", pod["initContainers"][0]["command"])
         self.assertEqual(pod["initContainers"][0]["volumeMounts"], [{"name": "state", "mountPath": "/state-volume"}])
-        for item in (pod["initContainers"][0], container):
+        for item in (pod["initContainers"][0], container, sidecar):
             security = item["securityContext"]
             self.assertTrue(security["readOnlyRootFilesystem"])
             self.assertIs(security["allowPrivilegeEscalation"], False)
             self.assertEqual(security["capabilities"]["drop"], ["ALL"])
+        self.assertEqual(container["command"][:3], [WORKBENCH_PYTHON, START_SCRIPT, "--"])
+        self.assertIn("workbench.server", container["command"])
+        self.assertEqual(container["command"][-2:], ["--port", "18787"])
+        self.assertIn("/var/lib/harness-workbench/state", container["command"])
+        self.assertIn("/etc/harness-workbench/config.json", container["command"])
         mounts = {mount["name"]: mount for mount in container["volumeMounts"]}
         self.assertEqual(mounts["state"]["mountPath"], "/var/lib/harness-workbench")
         self.assertEqual(mounts["config"]["mountPath"], "/etc/harness-workbench")
         self.assertTrue(mounts["config"]["readOnly"])
         self.assertEqual(mounts["tmp"]["mountPath"], "/tmp")
-        self.assertEqual(container["command"][-2:], ["--port", "18787"])
-        self.assertIn("/var/lib/harness-workbench/state", container["command"])
-        self.assertIn("/etc/harness-workbench/config.json", container["command"])
+        self.assertEqual(mounts["fcc-env"]["mountPath"], "/run/secrets/fcc")
+        self.assertTrue(mounts["fcc-env"]["readOnly"])
         env = {item["name"]: item for item in container["env"]}
         self.assertEqual(env["HOME"]["value"], "/var/lib/harness-workbench/home")
-        self.assertEqual(env["HARNESS_PYTHON"]["value"], "/opt/runtime/bin/python")
-        self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"]["valueFrom"]["secretKeyRef"]["key"], "token")
-        self.assertIs(env["CLAUDE_CODE_OAUTH_TOKEN"]["valueFrom"]["secretKeyRef"]["optional"], True)
+        self.assertEqual(env["HARNESS_PYTHON"]["value"], WORKBENCH_PYTHON)
+        self.assertEqual(env["FCC_ENV_SOURCE"]["value"], "/run/secrets/fcc/fcc.env")
+        self.assertEqual(env["FCC_WAIT_URL"]["value"], "http://127.0.0.1:8082/health")
         for probe in ("readinessProbe", "livenessProbe"):
             command = " ".join(container[probe]["exec"]["command"])
             self.assertIn("urllib.request.urlopen('http://127.0.0.1:18787/healthz'", command)
+        self.assertEqual(sidecar["command"], [WORKBENCH_PYTHON, START_SCRIPT, "--", "/opt/runtime/bin/fcc-server"])
+        sidecar_env = {item["name"]: item for item in sidecar["env"]}
+        self.assertEqual(sidecar_env["HOME"]["value"], "/var/lib/harness-workbench/fcc-home")
+        self.assertEqual(sidecar_env["HOST"]["value"], "127.0.0.1")
+        self.assertEqual(sidecar_env["PORT"]["value"], "8082")
+        self.assertEqual(sidecar_env["FCC_OPEN_BROWSER"]["value"], "0")
+        self.assertEqual(sidecar_env["FCC_ENV_SOURCE"]["value"], "/run/secrets/fcc/fcc.env")
+        self.assertEqual(sidecar_env["TMPDIR"]["value"], "/tmp")
+        sidecar_mounts = {mount["name"]: mount for mount in sidecar["volumeMounts"]}
+        self.assertEqual(sidecar_mounts["fcc-home"]["mountPath"], "/var/lib/harness-workbench/fcc-home")
+        self.assertEqual(sidecar_mounts["tmp"]["mountPath"], "/tmp")
+        self.assertEqual(sidecar_mounts["fcc-env"]["mountPath"], "/run/secrets/fcc")
+        self.assertTrue(sidecar_mounts["fcc-env"]["readOnly"])
+        for probe in ("readinessProbe", "livenessProbe"):
+            command = " ".join(sidecar[probe]["exec"]["command"])
+            self.assertIn("urllib.request.urlopen('http://127.0.0.1:8082/health'", command)
         volumes = {volume["name"]: volume for volume in pod["volumes"]}
         self.assertEqual(volumes["state"]["persistentVolumeClaim"]["claimName"], "harness-workbench-state")
         self.assertEqual(volumes["config"]["configMap"]["name"], "harness-workbench-config")
         self.assertIn("emptyDir", volumes["tmp"])
+        self.assertIn("emptyDir", volumes["fcc-home"])
+        self.assertEqual(volumes["fcc-env"]["secret"]["secretName"], "harness-workbench-fcc")
+        self.assertEqual(volumes["fcc-env"]["secret"]["defaultMode"], 292)
+        self.assertEqual(volumes["fcc-env"]["secret"]["items"], [{"key": "fcc.env", "path": "fcc.env"}])
         service = manifest("service.yaml")
         self.assertEqual(service["spec"]["type"], "ClusterIP")
         self.assertEqual(service["spec"]["ports"], [{"name": "http", "port": 80, "targetPort": "http"}])
-        ingress = manifest("ingress.example.yaml")
-        self.assertEqual(ingress["spec"]["tls"][0]["secretName"], "harness-workbench-tls")
-        self.assertEqual(ingress["spec"]["rules"][0]["host"], "workbench.example.com")
+        ingress = manifest("ingress.yaml")
+        annotations = ingress["metadata"]["annotations"]
+        self.assertEqual(annotations["cert-manager.io/cluster-issuer"], "letsencrypt-cloudflare")
+        self.assertEqual(annotations["external-dns.alpha.kubernetes.io/hostname"], "workbench.2560801.xyz")
+        self.assertEqual(annotations["external-dns.alpha.kubernetes.io/target"], "harness.nuc.2560801.xyz")
+        self.assertEqual(annotations["k3s.2560801.xyz/dns-managed"], "true")
+        self.assertEqual(annotations["traefik.ingress.kubernetes.io/router.entrypoints"], "websecure")
+        self.assertEqual(annotations["traefik.ingress.kubernetes.io/router.tls"], "true")
+        self.assertEqual(ingress["spec"]["ingressClassName"], "traefik-nuc")
+        self.assertEqual(ingress["spec"]["tls"], [{"hosts": ["workbench.2560801.xyz"], "secretName": "harness-workbench-tls"}])
+        rule = ingress["spec"]["rules"][0]
+        self.assertEqual(rule["host"], "workbench.2560801.xyz")
+        path = rule["http"]["paths"][0]
+        self.assertEqual((path["path"], path["pathType"]), ("/", "Prefix"))
+        self.assertEqual(path["backend"]["service"], {"name": "harness-workbench", "port": {"name": "http"}})
+        rbac = manifest("ingress-rbac.yaml")
+        self.assertEqual([item["kind"] for item in rbac["items"]], ["Role", "RoleBinding"])
+        role, binding = rbac["items"]
+        self.assertEqual(role["metadata"]["namespace"], "harness-workbench")
+        self.assertEqual(binding["roleRef"]["name"], role["metadata"]["name"])
+        self.assertEqual(binding["subjects"], [
+            {"kind": "ServiceAccount", "name": "traefik-nuc", "namespace": "traefik-nuc"}
+        ])
+        egress = manifest("traefik-nuc-egress.yaml")
+        self.assertEqual((egress["kind"], egress["metadata"]["namespace"]), ("NetworkPolicy", "traefik-nuc"))
+        self.assertEqual(egress["spec"]["podSelector"]["matchLabels"], {"app.kubernetes.io/name": "traefik-nuc"})
+        self.assertEqual(egress["spec"]["policyTypes"], ["Egress"])
+        rule = egress["spec"]["egress"][0]
+        self.assertEqual(rule["ports"], [{"protocol": "TCP", "port": 18787}])
+        peer = rule["to"][0]
+        self.assertEqual(peer["namespaceSelector"]["matchLabels"], {"kubernetes.io/metadata.name": "harness-workbench"})
+        self.assertEqual(peer["podSelector"]["matchLabels"], {"app.kubernetes.io/name": "harness-workbench"})
         kustomization = manifest("kustomization.yaml")
         self.assertEqual(set(kustomization["resources"]),
-                         {"deployment.yaml", "namespace.yaml", "service.yaml", "state.yaml"})
+                         {"deployment.yaml", "ingress-rbac.yaml", "ingress.yaml", "namespace.yaml", "service.yaml", "state.yaml"})
         self.assertEqual(kustomization["configMapGenerator"][0]["files"], ["config.json=config.example.json"])
         self.assertIs(kustomization["generatorOptions"]["disableNameSuffixHash"], True)
 
-    def test_example_config_is_native_subscription_and_valid_public_origin(self):
+    def test_example_config_is_fcc_and_valid_public_origin(self):
         example = json.loads((DEPLOYMENTS / "config.example.json").read_text())
-        self.assertEqual(example["backend"], "claude-native")
-        self.assertEqual(validate_public_origin(example["public_origin"]), "https://workbench.example.com")
+        self.assertEqual(example["backend"], "fcc")
+        self.assertEqual(validate_public_origin(example["public_origin"]), "https://workbench.2560801.xyz")
+        self.assertNotIn("OAUTH_TOKEN", json.dumps(example))
         with tempfile.TemporaryDirectory() as directory:
             example["projects"]["workspace"]["path"] = directory
             path = Path(directory) / "config.json"
             path.write_text(json.dumps(example))
             config = read_config(path)
-            for provider in config["providers"].values():
-                self.assertEqual(provider["cost_class"], "subscription")
-                self.assertEqual(provider["prompt_style"], "harness")
-                validate_native_argv(provider["argv"], Path("/opt/harness"), "run")
-            for name, command in config["commands"].items():
-                if name != "shell":
-                    validate_native_argv(command["argv"], Path("/opt/harness"), "interactive")
+            self.assertEqual(set(config["providers"]), {"fcc", "fcc-planner"})
+            worker = config["providers"]["fcc"]
+            planner = config["providers"]["fcc-planner"]
+            self.assertEqual(worker["role"], "worker")
+            self.assertEqual(planner["role"], "planner")
+            for provider in (worker, planner):
+                self.assertEqual(provider["cost_class"], "free")
+                self.assertEqual(provider["prompt_style"], "arg")
+                self.assertEqual(provider["argv"][0], FCC_CLAUDE)
+                self.assertIn("--print", provider["argv"])
+                self.assertEqual(provider["model"], "open_router/openrouter/free")
+                self.assertEqual(provider["required_executable"], "fcc-claude")
+            self.assertIn("acceptEdits", worker["argv"])
+            self.assertIn("Read,Write,Edit,Bash", worker["argv"])
+            self.assertIn("plan", planner["argv"])
+            self.assertIn("Read", planner["argv"])
+            self.assertEqual(config["commands"]["shell"]["argv"], ["/bin/bash"])
+            self.assertEqual(config["commands"]["fcc"]["argv"], [FCC_CLAUDE, "--model", "sonnet"])
 
 
 class WorkbenchPrepareStateTests(unittest.TestCase):
@@ -145,6 +222,59 @@ class WorkbenchPrepareStateTests(unittest.TestCase):
                 capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("state", result.stderr)
+
+
+class WorkbenchStartScriptTests(unittest.TestCase):
+    def test_start_script_copies_fcc_env_privately_and_execs_target(self):
+        start = CONTAINERS / "start.py"
+        self.assertTrue(start.is_file())
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            home.mkdir(mode=0o700)
+            source = Path(directory) / "fcc.env"
+            source.write_text("FCC_CONFIG_SCHEMA=2\nMODEL=open_router/openrouter/free\n")
+            env = dict(os.environ, HOME=str(home), FCC_ENV_SOURCE=str(source), TMPDIR=directory)
+            result = subprocess.run(
+                [sys.executable, str(start), "--", sys.executable, "-c",
+                 "import os; print(open(os.path.expanduser('~/.fcc/.env')).read(), end='')"],
+                env=env, capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, source.read_text())
+            target = home / ".fcc" / ".env"
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(target.parent.stat().st_mode), 0o700)
+
+    def test_start_script_follows_symlinked_secret_source(self):
+        start = CONTAINERS / "start.py"
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            home.mkdir(mode=0o700)
+            real = Path(directory) / "real.env"
+            real.write_text("FCC_CONFIG_SCHEMA=2\nMODEL=open_router/openrouter/free\n")
+            link = Path(directory) / "fcc.env"
+            link.symlink_to(real)
+            env = dict(os.environ, HOME=str(home), FCC_ENV_SOURCE=str(link), TMPDIR=directory)
+            result = subprocess.run(
+                [sys.executable, str(start), "--", sys.executable, "-c",
+                 "import os; print(open(os.path.expanduser('~/.fcc/.env')).read(), end='')"],
+                env=env, capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, real.read_text())
+            self.assertEqual(stat.S_IMODE((home / ".fcc" / ".env").stat().st_mode), 0o600)
+
+    def test_start_script_fails_when_required_fcc_env_is_missing(self):
+        start = CONTAINERS / "start.py"
+        self.assertTrue(start.is_file())
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            home.mkdir(mode=0o700)
+            env = dict(os.environ, HOME=str(home), TMPDIR=directory,
+                       FCC_ENV_SOURCE=str(Path(directory) / "missing.env"))
+            result = subprocess.run(
+                [sys.executable, str(start), "--", sys.executable, "-c", "print('unexpected')"],
+                env=env, capture_output=True, text=True, timeout=20)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("unexpected", result.stdout)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,8 @@
   "namespace": "harness-workbench",
   "resources": [
     "deployment.yaml",
+    "ingress-rbac.yaml",
+    "ingress.yaml",
     "namespace.yaml",
     "service.yaml",
     "state.yaml"
