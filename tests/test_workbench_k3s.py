@@ -77,10 +77,10 @@ class WorkbenchManifestTests(unittest.TestCase):
         self.assertEqual(container["image"], IMAGE)
         self.assertEqual(sidecar["image"], IMAGE)
         self.assertEqual([item["name"] for item in pod["initContainers"]],
-                         ["prepare-state", "prepare-coordinator"])
+                         ["prepare-state", "prepare-coordinator", "prepare-claude"])
         for item in pod["initContainers"]:
             self.assertEqual(item["image"], IMAGE)
-        prepare, coordinator = pod["initContainers"]
+        prepare, coordinator, claude = pod["initContainers"]
         self.assertIn("/opt/harness/deployments/workbench/prepare-state.py", prepare["command"])
         self.assertEqual(prepare["volumeMounts"], [{"name": "state", "mountPath": "/state-volume"}])
         coordinator_command = " ".join(coordinator["command"])
@@ -91,7 +91,13 @@ class WorkbenchManifestTests(unittest.TestCase):
         self.assertIn("jobs.sqlite3", coordinator_command)
         self.assertIn({"name": "state", "mountPath": "/state-volume"}, coordinator["volumeMounts"])
         self.assertIn({"name": "tmp", "mountPath": "/tmp"}, coordinator["volumeMounts"])
-        for item in (prepare, coordinator, container, sidecar):
+        claude_command = " ".join(claude["command"])
+        for text in ("hasCompletedOnboarding", "lastOnboardingVersion", "hasTrustDialogAccepted",
+                     "hasSeenAutoModeEntryWarning", "hasSeenAutoDefaultNotice"):
+            self.assertIn(text, claude_command)
+        self.assertEqual(claude["command"][-1], "/state-volume/home")
+        self.assertEqual(claude["volumeMounts"], [{"name": "state", "mountPath": "/state-volume"}])
+        for item in (prepare, coordinator, claude, container, sidecar):
             security = item["securityContext"]
             self.assertTrue(security["readOnlyRootFilesystem"])
             self.assertIs(security["allowPrivilegeEscalation"], False)
@@ -253,7 +259,15 @@ class WorkbenchManifestTests(unittest.TestCase):
             self.assertIn("plan", planner["argv"])
             self.assertIn("Read", planner["argv"])
             self.assertEqual(config["commands"]["shell"]["argv"], ["/bin/bash"])
-            self.assertEqual(config["commands"]["fcc"]["argv"], [FCC_CLAUDE, "--model", "sonnet"])
+            self.assertEqual(config["commands"]["fcc"], {
+                "name": "Free Claude",
+                "argv": [
+                    "/bin/sh", "-c",
+                    "umask 077; mkdir -p $HOME/.claude/run; chmod 700 $HOME/.claude/run; "
+                    "exec /opt/runtime/bin/fcc-claude --model sonnet "
+                    "--messaging-socket-path $HOME/.claude/run/m$$.sock",
+                ],
+            })
 
 
 class WorkbenchPrepareStateTests(unittest.TestCase):
