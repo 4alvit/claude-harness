@@ -42,6 +42,7 @@
       "source_sha": "3511b85e1f80a17e6e704c1ff02791f585529594"
     }
   },
+  "local": {},
   "schema": 1,
   "upstream": "victron-venus/venus-os-ci-toolkit"
 }
