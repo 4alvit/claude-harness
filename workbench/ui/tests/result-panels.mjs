@@ -102,7 +102,7 @@ async function fixture(t, setup = {}) {
       const complete = (status) => status || state.failState
         ? send(response, { error: 'State fixture temporarily unavailable' }, status || 503)
         : send(response, state.statePayload ?? { csrf_token: 'fixture-csrf', projects: state.projects,
-          providers: state.providers, jobs, terminals: setup.terminals || [], commands: setup.commands || [], plans: state.plans, environments: [], environment_capability: { available: false } });
+          providers: state.providers, jobs, terminals: setup.terminals || [], commands: setup.commands || [], plans: state.plans, captains: [], environments: [], environment_capability: { available: false }, captain_pool: { available: false } });
       if (held.has('state')) {
         response.once('close', () => { if (!response.writableEnded) state.cancelledStateReads++; });
         held.set('state', complete); return;
@@ -368,7 +368,7 @@ test('a malformed successful response cannot erase a retained snapshot or refres
 
 test('malformed snapshot rows preserve retained data and workspace interaction', async (t) => {
   const f = await fixture(t, { projects: workspaces, jobs: [observedJob('retained', 'running')] }), { page } = f;
-  const base = { csrf_token: 'fixture-csrf', projects: workspaces, providers: f.providers, jobs: f.jobs, terminals: [], commands: [], plans: [], environments: [] };
+  const base = { csrf_token: 'fixture-csrf', projects: workspaces, providers: f.providers, jobs: f.jobs, terminals: [], commands: [], plans: [], captains: [], environments: [], captain_pool: { available: false } };
   const invalid = Object.keys(base).filter((key) => Array.isArray(base[key])).map((key) => ({ ...base, [key]: [null] }));
   invalid.push({ ...base, providers: [{ id: 'fcc', project_types: {} }] },
     { ...base, plans: [{ id: 'plan-one', status: 'ready', steps: [null] }] });
@@ -398,7 +398,7 @@ test('a render failure rolls back partial DOM, selection and snapshot time befor
     node.replaceChildren = function (...children) { this.replaceChildren = replace; throw new Error('One-shot fixture render failure'); };
   });
   f.state.statePayload = { csrf_token: 'fixture-csrf', projects: [{ id: 'new-workspace', name: 'Uncommitted workspace', path: '/fixture/new' }],
-    providers: f.providers, jobs: [], terminals: [], commands: [], plans: [], environments: [] };
+    providers: f.providers, jobs: [], terminals: [], commands: [], plans: [], captains: [], environments: [], captain_pool: { available: false } };
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await page.waitForSelector('#snapshot-status[data-state="stale"]');
   assert.equal(await page.locator('#snapshot-time').getAttribute('datetime'), previousTime);
@@ -424,7 +424,7 @@ test('a discarded snapshot preserves the active terminal connection', async (t) 
   const previousTime = await page.locator('#snapshot-time').getAttribute('datetime');
   assert.equal(connections.length, 1);
   f.state.statePayload = { csrf_token: 'fixture-csrf', projects: f.projects, providers: f.providers,
-    jobs: f.jobs, terminals: [], commands, plans: [], environments: [{ id: 'broken', status: 7 }] };
+    jobs: f.jobs, terminals: [], commands, plans: [], captains: [], environments: [{ id: 'broken', status: 7 }], captain_pool: { available: false } };
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await page.waitForSelector('#snapshot-status[data-state="stale"]');
   assert.equal(await page.locator('#snapshot-time').getAttribute('datetime'), previousTime);
