@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "backend": "claude-native",
+  "backend": "fcc",
   "max_running": 2,
-  "public_origin": "https://workbench.example.com",
+  "public_origin": "https://workbench.2560801.xyz",
   "coordinator_state_dir": "/var/lib/harness-workbench/coordinator",
   "projects": {
     "workspace": {
@@ -11,55 +11,43 @@
     }
   },
   "providers": {
-    "claude-native": {
-      "name": "Claude · existing subscription",
+    "fcc": {
+      "name": "FCC · OpenRouter free",
       "role": "worker",
       "argv": [
-        "/opt/runtime/bin/python",
-        "/opt/harness/bin/harness",
-        "run",
-        "--backend",
-        "claude-native",
-        "--auth",
-        "subscription",
-        "--profile",
-        "workspace",
+        "/opt/runtime/bin/fcc-claude",
+        "--print",
+        "--permission-mode",
+        "acceptEdits",
+        "--allowedTools",
+        "Read,Write,Edit,Bash",
         "--model",
-        "sonnet",
-        "--max-turns",
-        "12"
+        "sonnet"
       ],
-      "prompt_style": "harness",
-      "cost_class": "subscription",
-      "model": "sonnet",
+      "prompt_style": "arg",
+      "cost_class": "free",
+      "model": "open_router/openrouter/free",
       "cooldown_seconds": 900,
-      "required_executable": "claude"
+      "required_executable": "fcc-claude"
     },
-    "claude-native-planner": {
-      "name": "Claude planner · read-only",
+    "fcc-planner": {
+      "name": "FCC planner · read-only",
       "role": "planner",
       "argv": [
-        "/opt/runtime/bin/python",
-        "/opt/harness/bin/harness",
-        "run",
-        "--backend",
-        "claude-native",
-        "--auth",
-        "subscription",
-        "--profile",
-        "workspace",
+        "/opt/runtime/bin/fcc-claude",
+        "--print",
+        "--permission-mode",
+        "plan",
+        "--allowedTools",
+        "Read",
         "--model",
-        "sonnet",
-        "--max-turns",
-        "6",
-        "--only-tools",
-        "Read"
+        "sonnet"
       ],
-      "prompt_style": "harness",
-      "cost_class": "subscription",
-      "model": "sonnet",
+      "prompt_style": "arg",
+      "cost_class": "free",
+      "model": "open_router/openrouter/free",
       "cooldown_seconds": 900,
-      "required_executable": "claude"
+      "required_executable": "fcc-claude"
     }
   },
   "commands": {
@@ -69,18 +57,10 @@
         "/bin/bash"
       ]
     },
-    "claude-native": {
-      "name": "Claude · native harness",
+    "fcc": {
+      "name": "Free Claude",
       "argv": [
-        "/opt/runtime/bin/python",
-        "/opt/harness/bin/harness",
-        "interactive",
-        "--backend",
-        "claude-native",
-        "--auth",
-        "subscription",
-        "--profile",
-        "workspace",
+        "/opt/runtime/bin/fcc-claude",
         "--model",
         "sonnet"
       ]

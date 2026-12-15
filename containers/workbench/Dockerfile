@@ -19,15 +19,20 @@ ARG PYTHON_BASE
 ARG CLAUDE_ARCH
 ARG CLAUDE_PACKAGE_SHA512
 USER root
-RUN python3 -c 'import os,re,sys; assert re.fullmatch(r"[^ ]+@sha256:[0-9a-f]{64}", os.environ["PYTHON_BASE"]); assert sys.version_info >= (3,11)'
+RUN python3 -c 'import os,re,sys; assert re.fullmatch(r"[^ ]+@sha256:[0-9a-f]{64}", os.environ["PYTHON_BASE"]); assert sys.version_info[:3] == (3,14,10)'
 RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certificates curl git procps tmux && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt/harness
 COPY workbench/requirements.txt /opt/harness/workbench/requirements.txt
 RUN python3 -m venv /opt/runtime && /opt/runtime/bin/pip install --no-cache-dir -r /opt/harness/workbench/requirements.txt
+# Reviewed FCC 6.19.72 source archive (AGPL-3.0-only), pinned by commit and SHA-256.
+# It provides fcc-server and fcc-claude in /opt/runtime/bin; no credentials are baked in.
+RUN SETUPTOOLS_SCM_PRETEND_VERSION=6.19.72 /opt/runtime/bin/pip install --no-cache-dir \
+    "free-claude-code @ https://github.com/Alishahryar1/free-claude-code/archive/c75de5aef096828c8f7bf93b3155c9942cb279a0.zip#sha256=facdffdc077df57084e2f5dc755b6a4f8ae4e29bacc146b5125da0c115af6210" \
+    && test -x /opt/runtime/bin/fcc-server && test -x /opt/runtime/bin/fcc-claude
 RUN python3 -c 'import os,re; assert os.environ["CLAUDE_ARCH"] in ("x64","arm64"); assert re.fullmatch(r"[0-9a-f]{128}", os.environ["CLAUDE_PACKAGE_SHA512"])'
 # Official platform package: verify its registry integrity, then install only
 # the native executable. No mutable installer or package lifecycle is executed.
-RUN curl -fsSL "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-${CLAUDE_ARCH}/-/claude-code-linux-${CLAUDE_ARCH}-2.1.267.tgz" -o /tmp/claude.tgz && printf '%s  /tmp/claude.tgz\n' "$CLAUDE_PACKAGE_SHA512" | sha512sum -c - && mkdir /tmp/claude-package && tar -xzf /tmp/claude.tgz -C /tmp/claude-package && install -m755 /tmp/claude-package/package/claude /usr/local/bin/claude && mkdir -p /usr/local/share/licenses/claude-code && cp /tmp/claude-package/package/LICENSE* /usr/local/share/licenses/claude-code/ && rm -rf /tmp/claude.tgz /tmp/claude-package
+RUN curl -fsSL "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-${CLAUDE_ARCH}/-/claude-code-linux-${CLAUDE_ARCH}-2.1.346.tgz" -o /tmp/claude.tgz && printf '%s  /tmp/claude.tgz\n' "$CLAUDE_PACKAGE_SHA512" | sha512sum -c - && mkdir /tmp/claude-package && tar -xzf /tmp/claude.tgz -C /tmp/claude-package && install -m755 /tmp/claude-package/package/claude /usr/local/bin/claude && mkdir -p /usr/local/share/licenses/claude-code && cp /tmp/claude-package/package/LICENSE* /usr/local/share/licenses/claude-code/ && rm -rf /tmp/claude.tgz /tmp/claude-package
 # Build from a trusted git archive; Dockerfile.dockerignore denies secrets and workspace state.
 COPY bin/ /opt/harness/bin/
 COPY lib/ /opt/harness/lib/
@@ -38,10 +43,11 @@ COPY workbench/ /opt/harness/workbench/
 COPY --from=ui /build/workbench/ui/dist/ /opt/harness/workbench/ui/dist/
 COPY deployments/workbench/prepare-state.py /opt/harness/deployments/workbench/prepare-state.py
 COPY containers/workbench/runtime-check.py /opt/harness/containers/workbench/runtime-check.py
+COPY containers/workbench/start.py /opt/harness/containers/workbench/start.py
 COPY CLAUDE.md /opt/harness/
 RUN groupadd --gid 1000 alvit && useradd --uid 1000 --gid 1000 --create-home alvit \
     && install -d -o 1000 -g 1000 -m 700 /opt/harness/.state /var/lib/harness-workbench \
-    && printf '{"schema_version":1,"backend":"claude-native","auth":"subscription"}\n' > /opt/harness/.state/installation.json \
+    && printf '{"schema_version":1,"backend":"fcc","auth":"subscription"}\n' > /opt/harness/.state/installation.json \
     && printf '{"mcpServers":{}}\n' > /opt/harness/mcp.workspace.json \
     && chmod 600 /opt/harness/.state/installation.json \
     && chown -R 1000:1000 /opt/harness /var/lib/harness-workbench
