@@ -390,6 +390,11 @@ own artifact tools. These do not change the Chrome extension's DOM limits or
 add shadow-DOM traversal, CAD or video generation. Keep capability-specific
 guidance in selected profiles rather than expanding every worker's initial prompt.
 
+The optional [captain](CAPTAIN.md) is a host-only CLI above the same job store.
+It plans one goal, dispatches read and code steps itself and applies validated
+decider responses within saved budgets. It is not an MCP tool: it adds nothing
+to the parent five-tool catalog or to ordinary worker context.
+
 ## Progressive capability selection
 
 The parent catalog remains five operations. Capability discovery adds bounded

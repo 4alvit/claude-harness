@@ -37,6 +37,13 @@ Workbench code with fictional data; no job was submitted.
 - [Bounded plans](WORKBENCH_PLANS.md): one planning call proposes a small task
   graph; after owner review, its steps run automatically with fresh contexts and
   compact dependency reports. Final acceptance remains a separate owner action.
+- [Captains](CAPTAIN.md): create a read-only goal loop with explicit limits
+  from the browser, watch its state, steps and recorded decisions, and run or
+  cancel it through `bin/coordinator-captain`. The optional
+  `coordinator_state_dir` field in `config.json` selects the coordinator pool;
+  without it, or with a missing or unreadable pool, the panel reports that it is
+  off. Browser-created captains have no code steps and no host checks, and final
+  acceptance stays with the owner.
 - Optional [Lima virtual environments](WORKBENCH_VM.md) on macOS, with a bounded
   committed-source snapshot, no host-directory mounts, and a dedicated anonymous
   OpenCode route. Host FCC and agy authentication remains on the host.
