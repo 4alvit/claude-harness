@@ -101,8 +101,10 @@ class WorkbenchManifestTests(unittest.TestCase):
         self.assertEqual(container["command"][-2:], ["--port", "18787"])
         self.assertIn("/var/lib/harness-workbench/state", container["command"])
         self.assertIn("/etc/harness-workbench/config.json", container["command"])
-        mounts = {mount["name"]: mount for mount in container["volumeMounts"]}
-        self.assertEqual(mounts["state"]["mountPath"], "/var/lib/harness-workbench")
+        state_mounts = [mount for mount in container["volumeMounts"] if mount["name"] == "state"]
+        self.assertIn({"name": "state", "mountPath": "/var/lib/harness-workbench"}, state_mounts)
+        self.assertIn({"name": "state", "mountPath": "/home/alvit", "subPath": "home"}, state_mounts)
+        mounts = {mount["name"]: mount for mount in container["volumeMounts"] if mount["name"] != "state"}
         self.assertEqual(mounts["config"]["mountPath"], "/etc/harness-workbench")
         self.assertTrue(mounts["config"]["readOnly"])
         self.assertEqual(mounts["tmp"]["mountPath"], "/tmp")

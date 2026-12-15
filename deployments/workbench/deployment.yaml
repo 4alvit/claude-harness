@@ -245,6 +245,11 @@
                 "mountPath": "/var/lib/harness-workbench"
               },
               {
+                "name": "state",
+                "mountPath": "/home/alvit",
+                "subPath": "home"
+              },
+              {
                 "name": "config",
                 "mountPath": "/etc/harness-workbench",
                 "readOnly": true
