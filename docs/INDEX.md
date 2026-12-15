@@ -131,6 +131,8 @@ remain the worker's default guidance.
 - [Workbench access](WORKBENCH_ACCESS.md): open without copying a token,
   inspect and revoke browser sessions, remember access across restarts, and
   configure, diagnose and renew optional LAN HTTPS without replacing its CA.
+- [Workbench in a Kubernetes pod](WORKBENCH_K3S.md): image template, persistent
+  state-dir, port-forward and HTTPS reverse-proxy access for one owner.
 - [Workbench attention](WORKBENCH_ATTENTION.md): cross-project review queue,
   observed wait reasons and output timing, durable failure-review notes, scope,
   upgrades and troubleshooting.
