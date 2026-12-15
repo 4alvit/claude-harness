@@ -365,7 +365,8 @@ class Store:
                 "handoff_from": "Finished successful job ID in this store; bounded hash-bound observations only",
                 "max_handoff_utf8_bytes": stage_handoff.MAX_TEXT_BYTES,
                 "candidate_id": "Immutable local code candidate for isolated workspace read/edit stages",
-                "workflow": "Host CLI: bin/coordinator-workflow; load docs/CODE_WORKFLOWS.md on demand"}
+                "workflow": "Host CLI: bin/coordinator-workflow; load docs/CODE_WORKFLOWS.md on demand",
+                "captain": "Host CLI: bin/coordinator-captain; load docs/CAPTAIN.md on demand"}
 
     def submit(self, *, task, workdir, idempotency_key, profile=None, only_tools=None,
                model=None, timeout=None, max_turns=None, max_output_tokens=None,
