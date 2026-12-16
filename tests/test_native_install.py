@@ -342,7 +342,7 @@ print(json.dumps({'compatible': True, 'device_verified': False, 'config_valid': 
             doctor = runpy.run_path(str(ROOT / 'bin/doctor'))
         profiles = ('kronos', 'kronos-forecast', 'observe', 'desktop', 'workspace', 'browser', 'browsentic', 'research', 'research-public', 'artifacts',
                     'services', 'services-write', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'acestream-study', 'headless', 'full',
-                    'mobile', 'mobile-observe')
+                    'mobile', 'mobile-observe', 'device', 'device-observe')
         checks = {'backend': 'claude-native', 'native_runtime': {'compatible': True},
                   'claude_cli': {'compatible': True}, 'native_auth': {'ready': True},
                   'reporting_available': True, 'mcp': {},
@@ -353,6 +353,7 @@ print(json.dumps({'compatible': True, 'device_verified': False, 'config_valid': 
                   'web_available': True, 'reach_available': True, 'artifacts_available': True, 'office_converter_available': True,
                   'services_available': True, 'semantic_available': True, 'evidence_available': True,
                   'rea_available': True, 'rea_extended_available': True, 'artemis_available': True,
+                  'device_available': True,
                   'browsentic_available': True, 'kronos_available': True, 'kronos_read_available': True, 'kronos_forecast_available': True,
                   'acestream_engine_readiness': {'ready': True},
                   'headless_available': True, 'headless_scope_valid': True}

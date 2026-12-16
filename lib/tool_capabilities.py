@@ -28,10 +28,12 @@ READ_NAMES = {
     "evidence": {"evidence_index", "evidence_search", "evidence_read"},
     "headless": {"headless_snapshot"},
     "artemis": {"take_screenshot", "get_ui_hierarchy"},
+    "device": {"list_devices", "info", "list_apps", "list_windows", "screenshot", "ui_tree"},
 }
 IMAGE_NAMES = {"peekaboo": {"see", "image"}, "artifacts": {"artifact_render_pdf"},
-               "headless": {"headless_screenshot"}, "artemis": {"take_screenshot"}}
-SERVERS = frozenset({"kronos", "graphify", "peekaboo", "chrome", "browsentic", "artifacts", "web", "reach", "services", "semantic", "headless", "evidence", "rea", "rea_extended", "reporting", "artemis"})
+               "headless": {"headless_screenshot"}, "artemis": {"take_screenshot"},
+               "device": {"screenshot"}}
+SERVERS = frozenset({"kronos", "graphify", "peekaboo", "chrome", "browsentic", "artifacts", "web", "reach", "services", "semantic", "headless", "evidence", "rea", "rea_extended", "reporting", "artemis", "device"})
 
 
 def describe(name: str, profile: str) -> dict:

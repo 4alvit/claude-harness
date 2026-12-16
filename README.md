@@ -23,6 +23,8 @@ Optional [Kronos research profiles](docs/KRONOS.md) read saved scenarios through
 
 Optional [ARTEMIS Android tools](docs/ARTEMIS.md) add scoped device observation and interaction through `mobile-observe` and `mobile`. They require explicit installation and target configuration; default profiles and worker context stay unchanged.
 
+Optional [Harness Device Agent](docs/DEVICE_AGENT.md) pairs Mac, Linux, Windows, Android and iOS companions with a four-letter code and exposes observe/control tools through the opt-in `device` and `device-observe` profiles, including background window control and its own overlay cursor where the platform allows it.
+
 [Measure evidence output and compare native/FCC results](docs/EVIDENCE_EFFICIENCY.md).
 
 [Compare agent strategies](docs/HARNESS_EXPERIMENTS.md): bounded native/FCC experiments with a fixed goal, retained baseline and explicit host selection.
