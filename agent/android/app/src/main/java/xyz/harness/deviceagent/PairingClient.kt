@@ -112,6 +112,8 @@ object JsonSupport {
 
 class PairingClient(private val hubUrl: String) {
     companion object {
+        const val MAX_COMMAND_ID_LENGTH = 64
+
         fun normalizeHubUrl(input: String): String? {
             val trimmed = input.trim().trimEnd('/')
             if (trimmed.length !in 1..2048) return null
@@ -120,9 +122,40 @@ class PairingClient(private val hubUrl: String) {
             return trimmed
         }
 
+        fun isValidCommandId(id: String): Boolean {
+            if (id.isEmpty() || id.indexOf('\u0000') >= 0) return false
+            if (id.codePointCount(0, id.length) > MAX_COMMAND_ID_LENGTH) return false
+            var index = 0
+            while (index < id.length) {
+                val codePoint = id.codePointAt(index)
+                if (codePoint in 0xD800..0xDFFF) return false
+                index += Character.charCount(codePoint)
+            }
+            return true
+        }
+
         private val DEVICE_CODE = Regex("[0-9a-f]{64}")
         private val DEVICE_ID = Regex("dev_[0-9a-f]{16}")
         private val DEVICE_TOKEN = Regex("hda_[A-Za-z0-9_-]{32,128}")
+    }
+
+    /** Parse a poll body and reject malformed command ids instead of dropping them. */
+    fun parseCommand(body: String): JSONObject? {
+        val json = try {
+            JsonSupport.parse(body)
+        } catch (error: Exception) {
+            throw IOException("Hub returned invalid poll JSON")
+        }
+        val rawCommand = json.opt("command")
+        if (rawCommand == null || rawCommand == JSONObject.NULL) return null
+        if (rawCommand !is JSONObject) {
+            throw IOException("Hub returned an invalid command")
+        }
+        val id = rawCommand.opt("id") as? String
+        if (id == null || !isValidCommandId(id)) {
+            throw IOException("Hub returned a command with an invalid id")
+        }
+        return rawCommand
     }
 
     fun register(name: String, version: String): Registration {

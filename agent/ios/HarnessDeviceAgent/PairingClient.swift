@@ -42,6 +42,14 @@ private func matchesPattern(_ text: String, _ pattern: String) -> Bool {
 /// Minimal HTTP client for the Harness Device Hub wire protocol.
 /// It never logs or prints tokens and never follows redirects.
 final class PairingClient {
+    static let maxCommandIDLength = 64
+
+    static func isValidCommandID(_ id: String) -> Bool {
+        let scalars = id.unicodeScalars
+        guard !scalars.isEmpty, scalars.count <= maxCommandIDLength else { return false }
+        return !scalars.contains(where: { $0.value == 0 })
+    }
+
     private let baseURL: URL
     private let session: URLSession
 
@@ -187,7 +195,15 @@ final class PairingClient {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw PairingError.invalidResponse("poll JSON")
         }
-        return json["command"] as? [String: Any]
+        guard let rawCommand = json["command"] else { return nil }
+        if rawCommand is NSNull { return nil }
+        guard let command = rawCommand as? [String: Any],
+              let id = command["id"] as? String,
+              PairingClient.isValidCommandID(id)
+        else {
+            throw PairingError.invalidResponse("command id")
+        }
+        return command
     }
 
     func postResult(

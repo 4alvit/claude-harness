@@ -139,6 +139,19 @@ class AndroidCompanionTests(unittest.TestCase):
                 self.assertNotRegex(text, r"\bhha_[A-Za-z0-9_-]{20,}")
                 self.assertNotRegex(text, r"\b[0-9a-f]{64}\b")
 
+    def test_android_rejects_malformed_command_ids_with_an_error(self):
+        client = read(ANDROID / "app/src/main/java/xyz/harness/deviceagent/PairingClient.kt")
+        service = read(ANDROID / "app/src/main/java/xyz/harness/deviceagent/AgentService.kt")
+        self.assertIn("const val MAX_COMMAND_ID_LENGTH = 64", client)
+        self.assertIn("fun isValidCommandId(id: String): Boolean", client)
+        self.assertIn("id.codePointCount(0, id.length) > MAX_COMMAND_ID_LENGTH", client)
+        self.assertIn("codePoint in 0xD800..0xDFFF", client)
+        self.assertIn("fun parseCommand(body: String): JSONObject?", client)
+        self.assertIn('throw IOException("Hub returned a command with an invalid id")', client)
+        self.assertIn("client.parseCommand(reply.body)", service)
+        self.assertIn('command.getString("id")', service)
+        self.assertNotIn('if (id.isEmpty() || id.length > 64) continue', service)
+
     def test_android_readme_documents_build_and_limits(self):
         readme = read(ANDROID / "README.md")
         for marker in ("gradle assembleDebug", "adb install", "Accessibility", "four-letter",
@@ -186,6 +199,16 @@ class IosCompanionTests(unittest.TestCase):
                 self.assertIn(marker, self.sources)
         self.assertNotIn("CGEvent", self.sources)
         self.assertNotIn("AXUIElement", self.sources)
+
+    def test_ios_rejects_malformed_command_ids_with_an_error(self):
+        loop = read(IOS / "HarnessDeviceAgent/AgentLoop.swift")
+        client = read(IOS / "HarnessDeviceAgent/PairingClient.swift")
+        self.assertIn("static let maxCommandIDLength = 64", client)
+        self.assertIn("static func isValidCommandID(_ id: String) -> Bool", client)
+        self.assertIn("scalars.count <= maxCommandIDLength", client)
+        self.assertIn('throw PairingError.invalidResponse("command id")', client)
+        self.assertIn('self.status = "Hub sent a command with an invalid id."', loop)
+        self.assertNotIn("!id.isEmpty, id.count <= 64", loop)
 
     def test_ios_uses_keychain_and_never_hardcodes_tokens(self):
         self.assertIn("SecItemAdd", self.sources)

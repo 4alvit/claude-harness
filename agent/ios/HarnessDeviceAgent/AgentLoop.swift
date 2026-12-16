@@ -80,11 +80,11 @@ final class AgentLoop: ObservableObject {
     }
 
     private func handle(_ command: [String: Any], client: PairingClient) async {
-        guard let id = command["id"] as? String, !id.isEmpty, id.count <= 64,
-              let action = command["action"] as? String
-        else {
+        guard let id = command["id"] as? String, PairingClient.isValidCommandID(id) else {
+            self.status = "Hub sent a command with an invalid id."
             return
         }
+        let action = command["action"] as? String ?? ""
         let args = command["arguments"] as? [String: Any] ?? [:]
         var ok = false
         var result: [String: Any]?

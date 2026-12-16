@@ -124,18 +124,16 @@ class AgentService : Service() {
                     if (!backoff()) break
                     continue
                 }
-                val json = try {
-                    JsonSupport.parse(reply.body)
+                val command = try {
+                    client.parseCommand(reply.body)
                 } catch (error: Exception) {
                     if (!backoff()) break
                     continue
-                }
-                val command = json.optJSONObject("command") ?: continue
-                val id = command.optString("id", "")
+                } ?: continue
+                val id = command.getString("id")
                 val action = command.optString("action", "")
                 val args = command.optJSONObject("arguments") ?: JSONObject()
                 val timeoutMs = command.optLong("timeout_ms", 30_000L).coerceIn(100L, 120_000L)
-                if (id.isEmpty() || id.length > 64) continue
                 val outcome = dispatch(action, args, timeoutMs)
                 val payload = JSONObject()
                 payload.put("id", id)
