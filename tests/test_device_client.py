@@ -323,6 +323,21 @@ class ClientTests(unittest.TestCase):
             )
         self.assertEqual(self.hub.results, [])
 
+    def test_result_whose_body_exceeds_wire_limit_becomes_failure(self):
+        class BigResultBackend(FakeBackend):
+            def list_windows(self, app=None, pid=None):
+                # Fits the result limit alone, but the JSON envelope pushes the body over it.
+                return {"windows": [{"blob": "x" * (protocol.MAX_RESULT_BYTES - 40)}]}
+
+        body = client.handle_command(
+            BigResultBackend(),
+            {"id": "cmd-big", "action": "list_windows", "arguments": {}},
+        )
+        self.assertFalse(body["ok"])
+        self.assertIn("size limit", body["error"])
+        encoded = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self.assertLessEqual(len(encoded), protocol.MAX_RESULT_BYTES)
+
     def test_invalid_command_returns_error_without_dispatching(self):
         self.write_config()
         self.hub.commands = [

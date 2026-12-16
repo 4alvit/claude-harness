@@ -12,7 +12,8 @@ Pairing (device authorization flow with a four-letter user code):
        "verification_url": "https://hub.example/pair", "expires_in": 600,
        "poll_interval": 2}
 2. Owner opens verification_url, enters user_code, sees device name/platform,
-   confirms or denies.
+   and approves or denies on the hub host with `bin/harness-device-hub approve
+   --code XXXX` (or `deny`). That calls the admin endpoint below.
 3. Device: POST /api/agent/token {"device_code": str}
    -> {"status": "pending"}
    -> {"status": "approved", "device_id": "dev_...", "device_token": str}
@@ -34,6 +35,8 @@ Hub operator endpoints (header X-Harness-Hub-Token: <admin_token>):
        -> {"ok": bool, "result": object|null, "error": str|null,
            "device_id": str, "command_id": str}
 - POST /api/hub/revoke {"device_id": str} -> {"revoked": bool}
+- POST /api/hub/pair-decision {"code": str, "decision": "approve"|"deny"}
+       -> {"approved": bool}
 
 The admin token is created by the hub in its private state directory and is
 read by the MCP bridge. Device tokens are stored only as SHA-256 hashes.
@@ -41,13 +44,14 @@ read by the MCP bridge. Device tokens are stored only as SHA-256 hashes.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import secrets
 import time
 
 SCHEMA_VERSION = 1
 PLATFORMS = ("macos", "linux", "windows", "android", "ios")
-USER_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ"  # 24 letters, no I/L/O/U ambiguity
+USER_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ"  # 24 letters, no I/O ambiguity
 USER_CODE_LENGTH = 4
 CODE_TTL_SECONDS = 600
 POLL_INTERVAL_SECONDS = 2
@@ -72,7 +76,7 @@ AGENT_TOKEN_PATH = "/api/agent/token"
 AGENT_POLL_PATH = "/api/agent/poll"
 AGENT_RESULT_PATH = "/api/agent/result"
 PAIR_PATH = "/pair"
-PAIR_DECISION_PATH = "/pair/decision"
+HUB_PAIR_DECISION_PATH = "/api/hub/pair-decision"
 ADMIN_HEADER = "X-Harness-Hub-Token"
 TOKEN_PREFIX = "hda_"
 DEVICE_ID_PREFIX = "dev_"
@@ -90,7 +94,6 @@ CONTROL_ACTIONS = (
     "click", "move", "type", "key", "scroll", "drag", "set_value",
     "launch_app", "open_url", "cursor",
 )
-ACTIONS = OBSERVE_ACTIONS + CONTROL_ACTIONS
 READ_ACTIONS = frozenset(OBSERVE_ACTIONS)
 CONTROL_ACTIONS_SET = frozenset(CONTROL_ACTIONS)
 
@@ -207,8 +210,6 @@ def _spec_click(arguments):
         if "x" in arguments or "y" in arguments:
             _fail("Specify ref or x/y coordinates, not both")
         _string(arguments["ref"], "ref", 128, pattern=REF_RE)
-        if not REF_RE.fullmatch(arguments["ref"]):
-            _fail("ref has an invalid format")
     else:
         _require(arguments, ("x", "y"))
         _integer(arguments["x"], "x", 0, 32768)
@@ -236,8 +237,6 @@ def _spec_type(arguments):
     _target_window(arguments)
     if "ref" in arguments:
         _string(arguments["ref"], "ref", 128, pattern=REF_RE)
-        if not REF_RE.fullmatch(arguments["ref"]):
-            _fail("ref has an invalid format")
     if "replace" in arguments:
         _boolean(arguments["replace"], "replace")
 
@@ -277,8 +276,6 @@ def _spec_set_value(arguments):
     _allow(arguments, ("ref", "value", "window_id", "app"))
     _require(arguments, ("ref", "value"))
     _string(arguments["ref"], "ref", 128, pattern=REF_RE)
-    if not REF_RE.fullmatch(arguments["ref"]):
-        _fail("ref has an invalid format")
     _string(arguments["value"], "value", MAX_VALUE, allow_empty=True)
     _target_window(arguments)
 
@@ -415,10 +412,6 @@ def constant_time_equal(left, right):
     return secrets.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
 
 
-def action_is_read_only(action):
-    return action in READ_ACTIONS
-
-
 def control_receipt(**extra):
     """Standard receipt for an action that may have changed device state."""
     receipt = {
@@ -428,15 +421,6 @@ def control_receipt(**extra):
     }
     receipt.update(extra)
     return receipt
-
-
-def encode_result_bytes(result):
-    """Validate the serialized JSON result stays within the wire bound."""
-    import json
-    raw = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    if len(raw) > MAX_RESULT_BYTES:
-        _fail("Result exceeds the wire size limit")
-    return raw
 
 
 def now():

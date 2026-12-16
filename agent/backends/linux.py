@@ -13,6 +13,7 @@ happen when a backend operation opens the display.
 """
 from __future__ import annotations
 
+import base64
 import ctypes
 import ctypes.util
 import math
@@ -313,6 +314,7 @@ class LinuxBackend(Backend):
         self._screen_width = 0
         self._screen_height = 0
         self._overlay_window = None
+        self._overlay_gc = None
         self._overlay_visible = False
         self._overlay_x = 0
         self._overlay_y = 0
@@ -478,7 +480,7 @@ class LinuxBackend(Backend):
                     if self._overlay_window:
                         self._lib.XDestroyWindow(self._display, self._overlay_window)
                         self._overlay_window = None
-                    if getattr(self, "_overlay_gc", None):
+                    if self._overlay_gc:
                         self._lib.XFreeGC(self._display, self._overlay_gc)
                         self._overlay_gc = None
                     self._lib.XCloseDisplay(self._display)
@@ -888,17 +890,13 @@ class LinuxBackend(Backend):
                 if active:
                     window_id = active
                 else:
-                    matches = [row for row in self._all_windows() if row["app"].lower() == app.lower()] if app else []
-                    if not matches:
-                        raise BackendError("No window is available for ui_tree")
-                    window = matches[0]
-                    window_id = window["window_id"]
+                    raise BackendError("No window is available for ui_tree")
             window = self._resolve_window(window_id, app)
             root_id = int(window["window_id"])
             nodes = []
             truncated = False
 
-            def walk(current, ref, parent_ref, depth, index_label):
+            def walk(current, ref, parent_ref, depth):
                 nonlocal truncated
                 if len(nodes) >= max_nodes:
                     truncated = True
@@ -920,9 +918,9 @@ class LinuxBackend(Backend):
                     if len(nodes) >= max_nodes:
                         truncated = True
                         return
-                    walk(child, ref + "/" + str(child_index), ref, depth + 1, child_index)
+                    walk(child, ref + "/" + str(child_index), ref, depth + 1)
 
-            walk(root_id, "w%d" % root_id, None, 0, 0)
+            walk(root_id, "w%d" % root_id, None, 0)
             return {
                 "window_id": root_id,
                 "app": window["app"],
@@ -983,7 +981,6 @@ class LinuxBackend(Backend):
                     pass
             if len(png) > protocol.MAX_SCREENSHOT_BYTES:
                 raise BackendError("Screenshot exceeds the wire size limit")
-            import base64
             return {
                 "png_base64": base64.b64encode(png).decode("ascii"),
                 "width": width, "height": height, "window_id": reported_window,
@@ -1099,8 +1096,6 @@ class LinuxBackend(Backend):
                     self._send_key_event(KEY_RELEASE, target, keycode=shift_code, state=0)
                 typed += 1
             self._lib.XFlush(self._display)
-            if not typed:
-                return {"method": "xsend_event_keys", "characters": 0, "dispatch_state": "dispatched"}
             return {"method": "xsend_event_keys", "characters": typed, "dispatch_state": "dispatched"}
 
     def key(self, **arguments):

@@ -7,8 +7,7 @@
 
 param(
     [string]$RepoRoot = "",
-    [switch]$Startup,
-    [string]$HubUrl = ""
+    [switch]$Startup
 )
 
 $ErrorActionPreference = "Stop"
@@ -46,10 +45,6 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot "HarnessAgentHelper.ps1") -Desti
 $appDir = Join-Path $env:LOCALAPPDATA "HarnessAgent"
 New-Item -ItemType Directory -Force -Path $appDir | Out-Null
 $launcher = Join-Path $appDir "harness-agent.cmd"
-$registerLine = ""
-if ($HubUrl) {
-    $registerLine = "@echo off`r`n`"$python`" `"$agentScript`" register --hub `"$HubUrl`"`r`n"
-}
 $script = @"
 @echo off
 setlocal

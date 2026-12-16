@@ -91,8 +91,8 @@ class HubTestCase(unittest.TestCase):
         return payload
 
     def decide(self, code, decision="approve"):
-        return self.request("POST", protocol.PAIR_DECISION_PATH, form={
-            "code": code, "decision": decision})
+        return self.request("POST", protocol.HUB_PAIR_DECISION_PATH, headers=self.admin_headers(),
+                            json_body={"code": code, "decision": decision})
 
     def pair_device(self, name="Demo Mac", platform="macos", version="1.0.0"):
         registration = self.register(name=name, platform=platform, version=version)
@@ -173,12 +173,13 @@ class HubTestCase(unittest.TestCase):
         self.assertIn("macos", html)
         self.assertIn("1.0.0", html)
         self.assertIn(code, html)
-        self.assertIn(b'value="approve"', raw)
-        self.assertIn(b'value="deny"', raw)
+        self.assertIn("bin/harness-device-hub approve --code " + code, html)
+        self.assertIn("bin/harness-device-hub deny --code " + code, html)
+        self.assertNotIn("/pair/decision", html)
 
         status, raw, _ = self.decide(code, "approve")
         self.assertEqual(status, 200)
-        self.assertIn(b"approved", raw.lower())
+        self.assertEqual(json.loads(raw.decode("utf-8")), {"approved": True})
         status, raw, _ = self.decide(code, "approve")
         self.assertEqual(status, 410)
         status, raw, _ = self.request("POST", protocol.PAIR_PATH, form={"code": code})
@@ -253,7 +254,7 @@ class HubTestCase(unittest.TestCase):
         registration = self.register(name="Denied Phone", platform="android")
         status, raw, _ = self.decide(registration["user_code"], "deny")
         self.assertEqual(status, 200)
-        self.assertIn(b"denied", raw.lower())
+        self.assertEqual(json.loads(raw.decode("utf-8")), {"approved": False})
         status, payload, _ = self.json_request("POST", protocol.AGENT_TOKEN_PATH, json_body={
             "device_code": registration["device_code"]})
         self.assertEqual((status, payload), (200, {"status": "denied"}))
@@ -456,6 +457,71 @@ class HubTestCase(unittest.TestCase):
         status, payload, _ = self.json_request(
             "GET", protocol.HUB_DEVICES_PATH, headers=self.admin_headers())
         self.assertEqual([device["id"] for device in payload["devices"]], [first["device_id"]])
+
+    def test_pair_decision_requires_owner_admin_token(self):
+        registration = self.register(name="Self Approve")
+        code = registration["user_code"]
+        # The old unauthenticated page form is gone: a device cannot approve itself.
+        status, _, _ = self.request("POST", "/pair/decision",
+                                    form={"code": code, "decision": "approve"})
+        self.assertEqual(status, 404)
+        for headers in (None, {}, {"X-Harness-Hub-Token": "hha_wrong_token_1234567890"}):
+            status, payload, _ = self.json_request(
+                "POST", protocol.HUB_PAIR_DECISION_PATH, headers=headers,
+                json_body={"code": code, "decision": "approve"})
+            self.assertEqual(status, 401)
+        for body in ({"code": code}, {"code": code, "decision": "approve", "extra": 1},
+                     {"code": code, "decision": "maybe"}, {"code": 1, "decision": "approve"}):
+            status, payload, _ = self.json_request(
+                "POST", protocol.HUB_PAIR_DECISION_PATH, headers=self.admin_headers(),
+                json_body=body)
+            self.assertEqual(status, 400, payload)
+        status, payload, _ = self.json_request(
+            "POST", protocol.AGENT_TOKEN_PATH,
+            json_body={"device_code": registration["device_code"]})
+        self.assertEqual((status, payload), (200, {"status": "pending"}))
+        status, raw, _ = self.request("POST", protocol.PAIR_PATH, form={"code": code})
+        self.assertEqual(status, 200)
+        self.assertNotIn(b"/pair/decision", raw)
+        self.assertIn(b"harness-device-hub approve --code", raw)
+
+    def test_cli_approve_and_deny(self):
+        env = dict(os.environ, PYTHONPATH=str(ROOT))
+        helper = str(ROOT / "bin" / "harness-device-hub")
+        first = self.register(name="CLI Approve", platform="macos")
+        result = subprocess.run(
+            [sys.executable, helper, "approve", "--code", first["user_code"].lower(),
+             "--state-dir", str(self.state_dir)],
+            capture_output=True, text=True, timeout=10, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"approved": True})
+        status, payload, _ = self.json_request(
+            "POST", protocol.AGENT_TOKEN_PATH, json_body={"device_code": first["device_code"]})
+        self.assertEqual(payload["status"], "approved")
+        second = self.register(name="CLI Deny", platform="linux")
+        result = subprocess.run(
+            [sys.executable, helper, "deny", "--code", second["user_code"],
+             "--state-dir", str(self.state_dir)],
+            capture_output=True, text=True, timeout=10, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"approved": False})
+        status, payload, _ = self.json_request(
+            "POST", protocol.AGENT_TOKEN_PATH, json_body={"device_code": second["device_code"]})
+        self.assertEqual(payload["status"], "denied")
+        bad = subprocess.run(
+            [sys.executable, helper, "approve", "--code", "nope",
+             "--state-dir", str(self.state_dir)],
+            capture_output=True, text=True, timeout=10, env=env)
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn("four letters", bad.stderr)
+
+    def test_pair_decision_unknown_codes_are_rate_limited(self):
+        for _ in range(hub_module.PAIR_FAIL_LIMIT):
+            status, _, _ = self.decide("ZZZZ", "approve")
+            self.assertEqual(status, 404)
+        status, raw, _ = self.decide("ZZZZ", "approve")
+        self.assertEqual(status, 429)
+        self.assertIn(b"Too many incorrect pairing codes", raw)
 
     def test_cli_help_devices_url_and_revoke(self):
         paired = self.pair_device(name="CLI Mac", platform="macos")
