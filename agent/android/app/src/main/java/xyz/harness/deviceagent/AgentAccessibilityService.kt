@@ -293,8 +293,8 @@ class AgentAccessibilityService : AccessibilityService() {
             AccessibilityWindowInfo.TYPE_APPLICATION -> "application"
             AccessibilityWindowInfo.TYPE_INPUT_METHOD -> "input_method"
             AccessibilityWindowInfo.TYPE_SYSTEM -> "system"
-            AccessibilityWindowInfo.TYPE_ACCESSIBILITY_SPLIT_SCREEN -> "split_screen"
-            AccessibilityWindowInfo.TYPE_SPLIT_SCREEN -> "split_screen"
+            AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY -> "accessibility_overlay"
+            AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER -> "split_screen_divider"
             else -> "unknown"
         }
     }
@@ -976,8 +976,8 @@ class AgentAccessibilityService : AccessibilityService() {
                 val action = when {
                     dy > 0 -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
                     dy < 0 -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                    dx > 0 -> AccessibilityNodeInfo.ACTION_SCROLL_RIGHT
-                    else -> AccessibilityNodeInfo.ACTION_SCROLL_LEFT
+                    dx > 0 -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.id
+                    else -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.id
                 }
                 val ok = try {
                     node.performAction(action)
