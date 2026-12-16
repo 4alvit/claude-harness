@@ -64,6 +64,11 @@ gradle assembleDebug
 The APK is written to
 `app/build/outputs/apk/debug/app-debug.apk`.
 
+The GitHub Actions workflow `.github/workflows/android-beta.yml` runs these
+tests and builds the debug-signed APK on pushes to `device-agent` and `main`.
+It uploads the APK as a workflow artifact and updates the `device-agent-beta`
+pre-release on GitHub with `HarnessDeviceAgent-<version>-beta.apk`.
+
 Alternatively open the `agent/android` directory in Android Studio (it uses the
 same Gradle Kotlin DSL files) and run the `app` configuration on a device or
 emulator with API 26+.
