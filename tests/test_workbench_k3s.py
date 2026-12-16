@@ -12,7 +12,7 @@ from workbench.config import read_config, validate_public_origin
 ROOT = Path(__file__).resolve().parents[1]
 CONTAINERS = ROOT / "containers" / "workbench"
 DEPLOYMENTS = ROOT / "deployments" / "workbench"
-IMAGE = "192.168.167.25:5050/harness-workbench@sha256:cef09002a94a27c0bb00b56e940a3990ea551e83ab8986edb678b07284c220fd"
+IMAGE = "192.168.167.25:5050/harness-workbench@sha256:2159a04198f18a8cc2de3f0f5232769823f11b986179e967f5896c2fe163a452"
 WORKBENCH_PYTHON = "/opt/runtime/bin/python"
 START_SCRIPT = "/opt/harness/containers/workbench/start.py"
 FCC_CLAUDE = "/opt/runtime/bin/fcc-claude"
@@ -71,10 +71,11 @@ class WorkbenchManifestTests(unittest.TestCase):
         self.assertEqual(pod["securityContext"]["runAsGroup"], 1000)
         self.assertTrue(pod["securityContext"]["runAsNonRoot"])
         self.assertEqual(pod["securityContext"]["seccompProfile"]["type"], "RuntimeDefault")
-        self.assertEqual([item["name"] for item in pod["containers"]], ["workbench", "fcc-server"])
+        self.assertEqual([item["name"] for item in pod["containers"]], ["workbench", "fcc-server", "model-proxy"])
         containers = {item["name"]: item for item in pod["containers"]}
         container = containers["workbench"]
         sidecar = containers["fcc-server"]
+        proxy = containers["model-proxy"]
         self.assertEqual(container["image"], IMAGE)
         self.assertEqual(sidecar["image"], IMAGE)
         self.assertEqual([item["name"] for item in pod["initContainers"]],
@@ -134,6 +135,7 @@ class WorkbenchManifestTests(unittest.TestCase):
         env = {item["name"]: item for item in container["env"]}
         self.assertEqual(env["HOME"]["value"], "/var/lib/harness-workbench/home")
         self.assertEqual(env["HARNESS_PYTHON"]["value"], WORKBENCH_PYTHON)
+        self.assertEqual(env["FCC_PYTHON"]["value"], WORKBENCH_PYTHON)
         self.assertEqual(env["FCC_ENV_SOURCE"]["value"], "/run/secrets/fcc/fcc.env")
         self.assertEqual(env["FCC_WAIT_URL"]["value"], "http://127.0.0.1:8082/health")
         self.assertEqual(env["KUBE_API_DIR"]["value"], "/run/secrets/kubernetes")
@@ -143,6 +145,23 @@ class WorkbenchManifestTests(unittest.TestCase):
             command = " ".join(container[probe]["exec"]["command"])
             self.assertIn("urllib.request.urlopen('http://127.0.0.1:18787/healthz'", command)
         self.assertEqual(sidecar["command"], [WORKBENCH_PYTHON, START_SCRIPT, "--", "/opt/runtime/bin/fcc-server"])
+        self.assertEqual(proxy["image"], IMAGE)
+        self.assertEqual(proxy["command"], [WORKBENCH_PYTHON, START_SCRIPT, "--", WORKBENCH_PYTHON,
+                                            "/opt/harness/lib/fcc_vision_server.py", "run", "--port", "18082"])
+        proxy_env = {item["name"]: item for item in proxy["env"]}
+        self.assertEqual(proxy_env["HOME"]["value"], "/var/lib/harness-workbench/home")
+        self.assertEqual(proxy_env["FCC_ENV_SOURCE"]["value"], "/run/secrets/fcc/fcc.env")
+        self.assertEqual(proxy_env["FCC_WAIT_URL"]["value"], "http://127.0.0.1:8082/health")
+        self.assertEqual(proxy_env["TMPDIR"]["value"], "/tmp")
+        proxy_mounts = proxy["volumeMounts"]
+        self.assertIn({"name": "state", "mountPath": "/var/lib/harness-workbench/home", "subPath": "home"}, proxy_mounts)
+        self.assertIn({"name": "state", "mountPath": "/opt/harness/.state/models", "subPath": "models"}, proxy_mounts)
+        self.assertIn({"name": "state", "mountPath": "/opt/harness/runs", "subPath": "runtime"}, proxy_mounts)
+        self.assertIn({"name": "tmp", "mountPath": "/tmp"}, proxy_mounts)
+        self.assertIn({"name": "fcc-env", "mountPath": "/run/secrets/fcc", "readOnly": True}, proxy_mounts)
+        for probe in ("startupProbe", "readinessProbe", "livenessProbe"):
+            command = " ".join(proxy[probe]["exec"]["command"])
+            self.assertIn("urllib.request.urlopen('http://127.0.0.1:18082/_harness/status'", command)
         sidecar_env = {item["name"]: item for item in sidecar["env"]}
         self.assertEqual(sidecar_env["HOME"]["value"], "/var/lib/harness-workbench/fcc-home")
         self.assertEqual(sidecar_env["HOST"]["value"], "127.0.0.1")
@@ -328,8 +347,8 @@ class WorkbenchPrepareStateTests(unittest.TestCase):
                     [sys.executable, str(DEPLOYMENTS / "prepare-state.py"), "--root", directory],
                     check=True, capture_output=True, text=True)
                 self.assertEqual(json.loads(result.stdout)["prepared"],
-                                 ["state", "workspace", "coordinator", "home", "runs", "models"])
-            for name in ("state", "workspace", "coordinator", "home", "runs", "models"):
+                                 ["state", "workspace", "coordinator", "home", "runs", "models", "runtime"])
+            for name in ("state", "workspace", "coordinator", "home", "runs", "models", "runtime"):
                 info = os.stat(Path(directory) / name)
                 self.assertTrue(stat.S_ISDIR(info.st_mode))
                 self.assertEqual(stat.S_IMODE(info.st_mode), 0o700)

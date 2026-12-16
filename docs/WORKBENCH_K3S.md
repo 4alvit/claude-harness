@@ -20,7 +20,7 @@ service.
    is a `ReadWriteOnce` 5 GiB PVC with explicit `storageClassName: nfs-synology`.
    Do not rely on the cluster default `local-path`: the `nuc` capacity policy
    blocks it. The `prepare-state` init container creates private `state`,
-   `workspace`, `coordinator` and `home` directories. `state` is the Workbench
+   `workspace`, `coordinator`, `home`, `runs`, `models` and `runtime` directories. `state` is the Workbench
    `--state-dir` and keeps `login-token`, browser sessions, job/plan/captain/
    terminal databases and the tmux socket. `workspace` is the persistent project
    example.
@@ -87,13 +87,17 @@ private `0600` file under the container's writable home before starting the
 process.
 
 The Deployment uses `replicas: 1`, strategy `Recreate`, a read-only root
-filesystem and a restricted Pod security context. It runs two containers:
-`workbench` and the loopback-only `fcc-server` sidecar. The first init container
+filesystem and a restricted Pod security context. It runs three containers:
+`workbench`, a loopback-only `fcc-server` sidecar and a loopback-only
+`model-proxy` sidecar on `127.0.0.1:18082` for Harness model routing. The first init container
 creates the persistent state directories; the second initializes the coordinator
 pool (`jobs.sqlite3`) on a new PVC with `workspace` as the allowed root, so
 `New captain` is available without manual setup.
-The sidecar listens on `127.0.0.1:8082`; the Pod exposes only Workbench port
-18787 through the Service. Do not scale it above one replica: the state
+The `fcc-server` sidecar listens on `127.0.0.1:8082` and the `model-proxy`
+sidecar listens on `127.0.0.1:18082`; the Pod exposes only Workbench port
+18787 through the Service. `model-proxy` mounts `home` for managed FCC
+settings, `models` for the OpenRouter catalog and health evidence, and
+`runtime` for its log under `/opt/harness/runs`. Do not scale it above one replica: the state
 directory has a single-instance lock. The Pod runs no Kubernetes API operations.
 
 ## FCC authentication and model routing
