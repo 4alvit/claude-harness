@@ -91,12 +91,19 @@ class WorkbenchManifestTests(unittest.TestCase):
         self.assertIn("jobs.sqlite3", coordinator_command)
         self.assertIn({"name": "state", "mountPath": "/state-volume"}, coordinator["volumeMounts"])
         self.assertIn({"name": "tmp", "mountPath": "/tmp"}, coordinator["volumeMounts"])
-        claude_command = " ".join(claude["command"])
+        self.assertEqual(claude["command"], [
+            "/opt/runtime/bin/python", "/etc/harness-workbench/prepare-claude.py",
+            "/state-volume/home", "/state-volume/workspace", "/opt/harness/skills",
+            "/etc/harness-workbench/AGENTS.md",
+        ])
+        self.assertEqual(claude["volumeMounts"], [
+            {"name": "state", "mountPath": "/state-volume"},
+            {"name": "config", "mountPath": "/etc/harness-workbench", "readOnly": True},
+        ])
+        prepare_claude = (DEPLOYMENTS / "prepare-claude.py").read_text()
         for text in ("hasCompletedOnboarding", "lastOnboardingVersion", "hasTrustDialogAccepted",
-                     "hasSeenAutoModeEntryWarning", "hasSeenAutoDefaultNotice"):
-            self.assertIn(text, claude_command)
-        self.assertEqual(claude["command"][-1], "/state-volume/home")
-        self.assertEqual(claude["volumeMounts"], [{"name": "state", "mountPath": "/state-volume"}])
+                     "hasSeenAutoModeEntryWarning", "hasSeenAutoDefaultNotice", "skills", "AGENTS.md"):
+            self.assertIn(text, prepare_claude)
         for item in (prepare, coordinator, claude, container, sidecar):
             security = item["securityContext"]
             self.assertTrue(security["readOnlyRootFilesystem"])
@@ -226,7 +233,9 @@ class WorkbenchManifestTests(unittest.TestCase):
         self.assertEqual(set(kustomization["resources"]),
                          {"deployment.yaml", "ingress-rbac.yaml", "ingress.yaml", "namespace.yaml",
                           "reader-rbac.yaml", "service.yaml", "state.yaml"})
-        self.assertEqual(kustomization["configMapGenerator"][0]["files"], ["config.json=config.example.json"])
+        self.assertEqual(kustomization["configMapGenerator"][0]["files"],
+                         ["config.json=config.example.json", "AGENTS.md=AGENTS.md",
+                          "prepare-claude.py=prepare-claude.py"])
         self.assertIs(kustomization["generatorOptions"]["disableNameSuffixHash"], True)
 
     def test_example_config_is_fcc_and_valid_public_origin(self):
@@ -268,6 +277,43 @@ class WorkbenchManifestTests(unittest.TestCase):
                     "--messaging-socket-path $HOME/.claude/run/m$$.sock",
                 ],
             })
+
+
+class WorkbenchPrepareClaudeTests(unittest.TestCase):
+    def test_prepare_claude_links_skills_and_copies_agents_idempotently(self):
+        script = DEPLOYMENTS / "prepare-claude.py"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            home = root / "home"
+            home.mkdir(mode=0o700)
+            workspace = root / "workspace"
+            workspace.mkdir(mode=0o700)
+            skills = root / "skills"
+            skills.mkdir(mode=0o700)
+            for name in ("code-review", "web-research"):
+                skill = skills / name
+                skill.mkdir()
+                (skill / "SKILL.md").write_text(f"---\nname: {name}\ndescription: test\n---\nbody\n")
+            (skills / "not-a-skill").mkdir()
+            agents = root / "AGENTS.md"
+            agents.write_text("# Agents\n")
+            args = [sys.executable, str(script), str(home), str(workspace), str(skills), str(agents)]
+            for _ in range(2):
+                result = subprocess.run(args, check=True, capture_output=True, text=True)
+                self.assertEqual(json.loads(result.stdout)["skills"], 2)
+            links = home / ".claude" / "skills"
+            self.assertEqual(sorted(path.name for path in links.iterdir()), ["code-review", "web-research"])
+            for name in ("code-review", "web-research"):
+                self.assertTrue((links / name).is_symlink())
+                self.assertEqual((links / name).resolve(), (skills / name).resolve())
+            self.assertEqual((workspace / "AGENTS.md").read_text(), "# Agents\n")
+            self.assertEqual(stat.S_IMODE((workspace / "AGENTS.md").stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE((home / ".claude").stat().st_mode), 0o700)
+            config = json.loads((home / ".claude.json").read_text())
+            self.assertTrue(config["hasCompletedOnboarding"])
+            self.assertEqual(config["lastOnboardingVersion"], "2.1.346")
+            self.assertTrue(config["projects"]["/var/lib/harness-workbench/workspace"]["hasTrustDialogAccepted"])
+            self.assertEqual(stat.S_IMODE((home / ".claude.json").stat().st_mode), 0o600)
 
 
 class WorkbenchPrepareStateTests(unittest.TestCase):

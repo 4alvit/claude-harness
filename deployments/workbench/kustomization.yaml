@@ -15,7 +15,9 @@
     {
       "name": "harness-workbench-config",
       "files": [
-        "config.json=config.example.json"
+        "config.json=config.example.json",
+        "AGENTS.md=AGENTS.md",
+        "prepare-claude.py=prepare-claude.py"
       ]
     }
   ],

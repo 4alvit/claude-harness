@@ -136,9 +136,11 @@
             "imagePullPolicy": "IfNotPresent",
             "command": [
               "/opt/runtime/bin/python",
-              "-c",
-              "import json, sys\nfrom pathlib import Path\nhome = Path(sys.argv[1])\nclaude = home / '.claude'\nclaude.mkdir(mode=0o700, parents=True, exist_ok=True)\nclaude.chmod(0o700)\nrun = claude / 'run'\nrun.mkdir(mode=0o700, exist_ok=True)\nrun.chmod(0o700)\nsettings = claude / 'settings.json'\nif not settings.exists():\n    settings.write_text(json.dumps({'theme': 'dark'}))\n    settings.chmod(0o600)\npath = home / '.claude.json'\ntry:\n    config = json.loads(path.read_text())\nexcept FileNotFoundError:\n    config = {}\nif not isinstance(config, dict):\n    raise SystemExit('existing .claude.json is not a JSON object')\nconfig.setdefault('hasCompletedOnboarding', True)\nconfig.setdefault('lastOnboardingVersion', '2.1.346')\nconfig.setdefault('hasSeenAutoModeEntryWarning', True)\nconfig.setdefault('hasSeenAutoDefaultNotice', True)\nprojects = config.setdefault('projects', {})\nif not isinstance(projects, dict):\n    raise SystemExit('existing .claude.json projects is not a JSON object')\nworkspace = projects.setdefault('/var/lib/harness-workbench/workspace', {})\nif isinstance(workspace, dict):\n    workspace.setdefault('hasTrustDialogAccepted', True)\ntemporary = path.with_name('.claude.json.prepare')\ntemporary.write_text(json.dumps(config, indent=2))\ntemporary.chmod(0o600)\ntemporary.replace(path)\n",
-              "/state-volume/home"
+              "/etc/harness-workbench/prepare-claude.py",
+              "/state-volume/home",
+              "/state-volume/workspace",
+              "/opt/harness/skills",
+              "/etc/harness-workbench/AGENTS.md"
             ],
             "env": [
               {
@@ -169,6 +171,11 @@
               {
                 "name": "state",
                 "mountPath": "/state-volume"
+              },
+              {
+                "name": "config",
+                "mountPath": "/etc/harness-workbench",
+                "readOnly": true
               }
             ]
           }
