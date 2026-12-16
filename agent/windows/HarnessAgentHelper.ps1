@@ -680,6 +680,9 @@ function Invoke-Move($arguments) {
 
 function Invoke-Type($arguments) {
     $text = [string]$arguments.text
+    if ($arguments.replace -eq $true -and $null -eq $arguments.ref) {
+        throw 'replace requires an element ref'
+    }
     if ($null -ne $arguments.ref) {
         $element = Resolve-Element ([string]$arguments.ref)
         if ($arguments.replace -eq $true) {

@@ -11,7 +11,6 @@ import json
 import os
 from pathlib import Path
 import platform as platform_module
-import re
 import secrets
 import signal
 import socket
@@ -270,10 +269,10 @@ def _backend_name(explicit=None):
     raise ValueError("Unknown backend; use auto, fake, macos, linux or windows")
 
 
-def make_backend(name, explicit=None):
+def make_backend(name):
     from .backends.base import BackendUnavailable, FakeBackend
 
-    selected = _backend_name(explicit or name)
+    selected = _backend_name(name)
     if selected == "auto":
         if sys.platform == "darwin":
             selected = "macos"
@@ -501,10 +500,10 @@ def handle_command(backend, command):
         result = backend.execute(action, validated)
         if not isinstance(result, dict):
             raise protocol.ProtocolError("Backend returned an invalid result")
-        raw = protocol.encode_result_bytes(result)
-        if len(raw) > protocol.MAX_RESULT_BYTES:
-            raise protocol.ProtocolError("Result exceeds the wire size limit")
         body = {"id": command_id, "ok": True, "result": result, "error": None}
+        encoded = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        if len(encoded) > protocol.MAX_RESULT_BYTES:
+            raise protocol.ProtocolError("Result exceeds the wire size limit")
     except Exception as exc:
         body = {"id": command_id, "ok": False, "result": None, "error": _safe_error(exc)}
     return protocol.validate_result(body)

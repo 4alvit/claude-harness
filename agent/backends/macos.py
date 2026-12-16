@@ -12,7 +12,6 @@ import os
 from pathlib import Path
 import queue
 import subprocess
-import sys
 import threading
 
 from .. import protocol
@@ -308,11 +307,3 @@ class MacBackend(Backend):
 
     def cursor(self, **arguments):
         return self._call("cursor", dict(arguments))
-
-    # -- dispatch ---------------------------------------------------------
-    def execute(self, action, arguments):
-        """Validate once here, then let the base class wrap the receipt."""
-        validated = protocol.validate_action(action, arguments)
-        if action in protocol.OBSERVE_ACTIONS:
-            return self._call(action, validated)
-        return super().execute(action, validated)

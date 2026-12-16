@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -157,8 +158,16 @@ def install_service(*, home=None, root=ROOT, load=True):
                 capture_output=True, text=True, timeout=15,
             )
             if existing.returncode == 0:
+                subprocess.run(
+                    ["launchctl", "bootout", f"{domain}/{BUNDLE_ID}"],
+                    capture_output=True, text=True, timeout=15,
+                )
+                again = subprocess.run(
+                    ["launchctl", "bootstrap", domain, str(plist_path)],
+                    capture_output=True, text=True, timeout=15,
+                )
                 loaded = True
-                detail = "already loaded"
+                detail = "reloaded" if again.returncode == 0 else "already loaded"
             else:
                 detail = (completed.stderr or completed.stdout or "launchctl failed").strip()[-300:]
     return {"plist": str(plist_path), "loaded": loaded, "detail": detail}
@@ -187,7 +196,6 @@ def main(argv=None):
     parser.add_argument("--no-load", action="store_true")
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args(argv)
-    import json
     print(json.dumps(install(app=not args.no_app, service=args.service,
                              load_service=not args.no_load, force=args.force),
                      ensure_ascii=False))

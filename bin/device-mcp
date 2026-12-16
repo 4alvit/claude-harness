@@ -3,8 +3,11 @@
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agent.mcp_server import main
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from agent.mcp_server import main  # noqa: E402
 
 if __name__ == "__main__":
     raise SystemExit(main())

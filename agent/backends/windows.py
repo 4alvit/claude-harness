@@ -28,7 +28,6 @@ from .base import Backend, BackendError, BackendUnavailable
 
 OBSERVE_TIMEOUT = 60.0
 CONTROL_TIMEOUT = 30.0
-START_TIMEOUT = 10.0
 MAX_HELPER_LINE = 2 * protocol.MAX_RESULT_BYTES
 STDERR_LIMIT = 64 * 1024
 
@@ -76,7 +75,6 @@ class HelperProcess:
             raise BackendUnavailable("Helper command must be a non-empty list of strings")
         self.command = list(command)
         self._lock = threading.Lock()
-        self._write_lock = threading.Lock()
         self._next_id = 0
         self._responses = queue.Queue()
         self._stderr = deque(maxlen=64)
@@ -106,6 +104,10 @@ class HelperProcess:
                     break
                 if len(line) > MAX_HELPER_LINE:
                     self._dead_reason = "helper response exceeded the line limit"
+                    try:
+                        self._process.kill()
+                    except OSError:
+                        pass
                     break
                 self._responses.put(line)
         except (OSError, ValueError):
@@ -118,8 +120,9 @@ class HelperProcess:
                 except Exception:
                     code = None
             self._dead = True
-            self._dead_reason = "helper process exited" + (
-                f" with status {code}" if code is not None else "")
+            if self._dead_reason == "helper has not started":
+                self._dead_reason = "helper process exited" + (
+                    f" with status {code}" if code is not None else "")
             self._responses.put(None)
 
     def _read_stderr(self):
@@ -186,9 +189,8 @@ class HelperProcess:
                 {"id": identifier, "action": action, "arguments": arguments},
                 ensure_ascii=False, separators=(",", ":")) + "\n"
             try:
-                with self._write_lock:
-                    self._process.stdin.write(message)
-                    self._process.stdin.flush()
+                self._process.stdin.write(message)
+                self._process.stdin.flush()
             except (OSError, ValueError) as exc:
                 raise BackendUnavailable("Cannot write to the Windows helper") from exc
             deadline = time.monotonic() + max(0.01, float(timeout))
