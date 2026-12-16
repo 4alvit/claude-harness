@@ -12,7 +12,7 @@ from workbench.config import read_config, validate_public_origin
 ROOT = Path(__file__).resolve().parents[1]
 CONTAINERS = ROOT / "containers" / "workbench"
 DEPLOYMENTS = ROOT / "deployments" / "workbench"
-IMAGE = "192.168.167.25:5050/harness-workbench@sha256:23427866502fd0b90cd097b818d1c5fa777ddaf6ce78c99d31116dbeca31bdec"
+IMAGE = "192.168.167.25:5050/harness-workbench@sha256:557847a391ecf4fc5737cad13f7d2fe92e478f7723d424e6464803cbec2734e1"
 WORKBENCH_PYTHON = "/opt/runtime/bin/python"
 START_SCRIPT = "/opt/harness/containers/workbench/start.py"
 FCC_CLAUDE = "/opt/runtime/bin/fcc-claude"
@@ -118,6 +118,7 @@ class WorkbenchManifestTests(unittest.TestCase):
         state_mounts = [mount for mount in container["volumeMounts"] if mount["name"] == "state"]
         self.assertIn({"name": "state", "mountPath": "/var/lib/harness-workbench"}, state_mounts)
         self.assertIn({"name": "state", "mountPath": "/home/alvit", "subPath": "home"}, state_mounts)
+        self.assertIn({"name": "state", "mountPath": "/opt/harness/.runs", "subPath": "runs"}, state_mounts)
         mounts = {mount["name"]: mount for mount in container["volumeMounts"] if mount["name"] != "state"}
         self.assertEqual(mounts["config"]["mountPath"], "/etc/harness-workbench")
         self.assertTrue(mounts["config"]["readOnly"])
@@ -326,8 +327,8 @@ class WorkbenchPrepareStateTests(unittest.TestCase):
                     [sys.executable, str(DEPLOYMENTS / "prepare-state.py"), "--root", directory],
                     check=True, capture_output=True, text=True)
                 self.assertEqual(json.loads(result.stdout)["prepared"],
-                                 ["state", "workspace", "coordinator", "home"])
-            for name in ("state", "workspace", "coordinator", "home"):
+                                 ["state", "workspace", "coordinator", "home", "runs"])
+            for name in ("state", "workspace", "coordinator", "home", "runs"):
                 info = os.stat(Path(directory) / name)
                 self.assertTrue(stat.S_ISDIR(info.st_mode))
                 self.assertEqual(stat.S_IMODE(info.st_mode), 0o700)
