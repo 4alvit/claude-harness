@@ -88,6 +88,9 @@ def configurations(backend):
     mobile_args = ['--config', str(ROOT / '.state/artemis-target.json')]
     mobile = {'command': str(ROOT / 'bin/artemis-mcp'), 'args': [*mobile_args, 'mcp']}
     mobile_observe = {'command': str(ROOT / 'bin/artemis-mcp'), 'args': [*mobile_args, '--observe', 'mcp']}
+    device_args = ['--state-dir', str(ROOT / '.state/device-hub')]
+    device = {'command': python, 'args': [str(ROOT / 'bin/device-mcp'), *device_args]}
+    device_observe = {'command': python, 'args': [str(ROOT / 'bin/device-mcp'), *device_args, '--observe']}
     services = service_profiles.mcp_config(ROOT, 'services')['mcpServers']['services']
     services_write = service_profiles.mcp_config(ROOT, 'services-write')['mcpServers']['services']
     if backend == 'claude-native':
@@ -113,6 +116,8 @@ def configurations(backend):
         'mcp.headless.json': {'headless': headless},
         'mcp.mobile.json': {'artemis': mobile},
         'mcp.mobile-observe.json': {'artemis': mobile_observe},
+        'mcp.device.json': {'device': device},
+        'mcp.device-observe.json': {'device': device_observe},
         'mcp.research.json': {'web': web},
         'mcp.research-public.json': {'reach': reach},
         'mcp.artifacts.json': {'artifacts': artifacts},
@@ -125,10 +130,10 @@ def configurations(backend):
 PROFILE_CONFIGS = {
     'observe': 'mcp.observe.json', 'desktop': 'mcp.json', 'workspace': 'mcp.workspace.json',
     **{name: f'mcp.{name}.json' for name in ('kronos', 'kronos-forecast', 'browser', 'browsentic', 'graphify', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'acestream-study',
-        'headless', 'research', 'research-public', 'artifacts', 'services', 'services-write', 'full', 'mobile', 'mobile-observe')},
+        'headless', 'research', 'research-public', 'artifacts', 'services', 'services-write', 'full', 'mobile', 'mobile-observe', 'device', 'device-observe')},
 }
 DEFAULT_PROFILES = tuple(name for name in PROFILE_CONFIGS if name not in {
-    'kronos', 'kronos-forecast', 'graphify', 'mobile', 'mobile-observe', 'browsentic', 'acestream-study', 'research-public'})
+    'kronos', 'kronos-forecast', 'graphify', 'mobile', 'mobile-observe', 'device', 'device-observe', 'browsentic', 'acestream-study', 'research-public'})
 
 
 def write_private_json(path, data):
@@ -143,7 +148,7 @@ def main():
     parser.add_argument('--backend', choices=('fcc', 'claude-native'), help='default: saved installation, otherwise fcc')
     parser.add_argument('--auth', choices=('subscription', 'api'), help='native authentication mode; default subscription')
     parser.add_argument('--profile', action='append', choices=tuple(PROFILE_CONFIGS),
-                        help='configure an optional profile; repeatable (native default: workspace; FCC default excludes graphify, mobile, browsentic, acestream-study, research-public and kronos profiles)')
+                        help='configure an optional profile; repeatable (native default: workspace; FCC default excludes graphify, mobile, device, browsentic, acestream-study, research-public and kronos profiles)')
     args = parser.parse_args()
     settings = execution_backend.resolve_settings(ROOT, backend=args.backend, auth=args.auth)
     native = settings['backend'] == 'claude-native'
