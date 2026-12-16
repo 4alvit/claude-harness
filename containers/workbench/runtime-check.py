@@ -30,6 +30,8 @@ def main():
         [sys.executable, "/opt/harness/bin/harness", "profiles", "--backend", "fcc"],
         text=True, timeout=60))
     assert isinstance(profiles, dict) and "workspace" in profiles
+    reporting = json.loads(output(["/opt/harness/reporting/reporting-mcp", "--check"]))
+    assert reporting["compatible"] is True and reporting["tool_names"] == ["report_result"]
     print(json.dumps({"runtime": "workbench_image_smoke", "live_model_verified": False}))
 
 

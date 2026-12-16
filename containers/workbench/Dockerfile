@@ -44,6 +44,7 @@ COPY lib/ /opt/harness/lib/
 COPY integrations/ /opt/harness/integrations/
 COPY instructions/ /opt/harness/instructions/
 COPY skills/ /opt/harness/skills/
+COPY reporting/ /opt/harness/reporting/
 COPY workbench/ /opt/harness/workbench/
 COPY --from=ui /build/workbench/ui/dist/ /opt/harness/workbench/ui/dist/
 COPY deployments/workbench/prepare-state.py /opt/harness/deployments/workbench/prepare-state.py

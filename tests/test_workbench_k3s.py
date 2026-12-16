@@ -12,7 +12,7 @@ from workbench.config import read_config, validate_public_origin
 ROOT = Path(__file__).resolve().parents[1]
 CONTAINERS = ROOT / "containers" / "workbench"
 DEPLOYMENTS = ROOT / "deployments" / "workbench"
-IMAGE = "192.168.167.25:5050/harness-workbench@sha256:d70717714d3766670a03546cdd61852dbf90f6eea962ebec30eb57b64fec400e"
+IMAGE = "192.168.167.25:5050/harness-workbench@sha256:23427866502fd0b90cd097b818d1c5fa777ddaf6ce78c99d31116dbeca31bdec"
 WORKBENCH_PYTHON = "/opt/runtime/bin/python"
 START_SCRIPT = "/opt/harness/containers/workbench/start.py"
 FCC_CLAUDE = "/opt/runtime/bin/fcc-claude"
@@ -32,14 +32,15 @@ class WorkbenchImageTests(unittest.TestCase):
                      "free-claude-code", "6.19.72", "start.py",
                      "workbench/requirements.txt", "prepare-state.py", "runtime-check.py",
                      "USER 1000:1000", "EXPOSE 18787", "/var/lib/harness-workbench/state",
-                     "/etc/harness-workbench/config.json"):
+                     "/etc/harness-workbench/config.json", "COPY reporting/ /opt/harness/reporting/"):
             self.assertIn(text, dockerfile)
+        self.assertIn("report_result", (CONTAINERS / "runtime-check.py").read_text())
         self.assertNotIn("OAUTH_TOKEN", dockerfile)
         self.assertNotIn("PYTHON_BASE=python", dockerfile)
 
     def test_dockerignore_allowlist_denies_secrets_and_state(self):
         ignore = (CONTAINERS / "Dockerfile.dockerignore").read_text().splitlines()
-        for text in ("**", "!bin/**", "!lib/**", "!workbench/**", "!deployments/workbench/prepare-state.py",
+        for text in ("**", "!bin/**", "!lib/**", "!reporting/", "!reporting/**", "!workbench/**", "!deployments/workbench/prepare-state.py",
                      "!containers/workbench/start.py", "!containers/workbench/runtime-check.py",
                      "!CLAUDE.md", "**/.env", "**/.state",
                      "**/.runs", "**/node_modules", "**/dist"):
@@ -234,8 +235,9 @@ class WorkbenchManifestTests(unittest.TestCase):
                          {"deployment.yaml", "ingress-rbac.yaml", "ingress.yaml", "namespace.yaml",
                           "reader-rbac.yaml", "service.yaml", "state.yaml"})
         self.assertEqual(kustomization["configMapGenerator"][0]["files"],
-                         ["config.json=config.example.json", "AGENTS.md=AGENTS.md",
+                         ["config.json=config.example.json", "AGENTS.md=workspace-AGENTS.md",
                           "prepare-claude.py=prepare-claude.py"])
+        self.assertTrue((DEPLOYMENTS / "workspace-AGENTS.md").is_file())
         self.assertIs(kustomization["generatorOptions"]["disableNameSuffixHash"], True)
 
     def test_example_config_is_fcc_and_valid_public_origin(self):
