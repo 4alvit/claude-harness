@@ -1,6 +1,7 @@
 """Offline checks for the opt-in device profiles and MCP bridge."""
 import base64
 import http.server
+import io
 import json
 import os
 from pathlib import Path
@@ -222,6 +223,13 @@ class DeviceProfileTests(unittest.TestCase):
             self.assertFalse(details["device_verified"])
             self.assertTrue(details["observe"])
             self.assertNotIn(ADMIN_TOKEN, ok.stdout + ok.stderr)
+            if os.name != "nt":
+                os.chmod(directory / "state.json", 0o644)
+                loose = subprocess.run([sys.executable, str(ROOT / "bin/device-mcp"),
+                                        "--state-dir", str(directory), "check"],
+                                       capture_output=True, text=True, timeout=15)
+                self.assertEqual(loose.returncode, 2)
+                self.assertIn("private permissions", loose.stdout)
 
 
 class DeviceBridgeTests(unittest.TestCase):
@@ -344,13 +352,19 @@ class DeviceBridgeTests(unittest.TestCase):
         self.assertIn("DEVICE_ACTION_RECEIPT", receipt)
         self.assertIn("do not repeat", receipt)
         self.assertIn('"dispatch_state":"dispatched"', receipt)
-        self.hub.state.update({"ok": False, "result": None, "error": "Command timed out waiting for device"})
+        # Use the hub's real timeout text: the bridge must treat it as an unknown outcome.
+        self.hub.state.update({"ok": False, "result": None,
+                               "error": "Device did not respond before timeout"})
         failed = client.call("click", {"window_id": 101, "x": 10, "y": 20})
         self.assertTrue(failed["isError"])
         payload = json.loads(failed["content"][0]["text"])
         self.assertEqual(payload["dispatch_state"], "unknown")
         self.assertTrue(payload["requires_fresh_observation"])
         self.assertFalse(payload["retry_safe"])
+        self.hub.state["error"] = "Command timed out waiting for device"
+        also_failed = client.call("click", {"window_id": 101, "x": 10, "y": 20})
+        self.assertEqual(json.loads(also_failed["content"][0]["text"])["dispatch_state"],
+                         "unknown")
         read_failed = client.call("ui_tree", {"window_id": 101})
         read_payload = json.loads(read_failed["content"][0]["text"])
         self.assertNotIn("dispatch_state", read_payload)
@@ -361,6 +375,27 @@ class DeviceBridgeTests(unittest.TestCase):
         result = client.call("screenshot", {})
         self.assertTrue(result["isError"])
         self.assertIn("invalid screenshot", result["content"][0]["text"])
+
+    def test_serve_survives_unexpected_tool_exception(self):
+        from agent import mcp_server
+
+        class BrokenBridge:
+            observe = True
+
+            def call(self, _name, _arguments):
+                raise RuntimeError("unexpected bridge failure")
+
+        requests = "\n".join([
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                        "params": {"name": "info", "arguments": {}}}),
+            json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}),
+        ]) + "\n"
+        output = io.StringIO()
+        mcp_server.serve(BrokenBridge(), source=io.StringIO(requests), output=output)
+        responses = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(len(responses), 2)
+        self.assertEqual(responses[0]["error"]["code"], -32603)
+        self.assertEqual(responses[1]["result"], {})
 
     def test_hub_credential_rejection_is_safe(self):
         (self.state_dir / "state.json").write_text(json.dumps(

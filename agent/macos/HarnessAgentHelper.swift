@@ -377,8 +377,7 @@ final class CursorOverlay {
     private var globalPosition = CGPoint.zero
 
     private func primaryHeight() -> CGFloat {
-        if let first = NSScreen.screens.first { return first.frame.height }
-        return NSScreen.main?.frame.height ?? 0
+        NSScreen.screens.first?.frame.height ?? 0
     }
 
     private func appKitOrigin(for global: CGPoint) -> NSPoint {
@@ -407,13 +406,12 @@ final class CursorOverlay {
 
     func show(at global: CGPoint) {
         globalPosition = global
-        let update = {
+        onMainSync {
             let created = self.ensurePanel()
             created.setFrameOrigin(self.appKitOrigin(for: global))
             created.orderFrontRegardless()
             self.visible = true
         }
-        if Thread.isMainThread { update() } else { DispatchQueue.main.sync(execute: update) }
     }
 
     func showCurrent() {
@@ -421,11 +419,10 @@ final class CursorOverlay {
     }
 
     func hide() {
-        let update = {
+        onMainSync {
             self.panel?.orderOut(nil)
             self.visible = false
         }
-        if Thread.isMainThread { update() } else { DispatchQueue.main.sync(execute: update) }
     }
 }
 
@@ -512,11 +509,13 @@ func actionListApps(_ args: [String: Any]) throws -> [String: Any] {
 func actionListWindows(_ args: [String: Any]) throws -> [String: Any] {
     let appFilter = try stringArg(args, "app")?.lowercased()
     let pidFilter = try intArg(args, "pid")
-    var rows: [[String: Any]] = []
-    for window in listCGWindows() {
-        if let appFilter = appFilter, window.app.lowercased() != appFilter { continue }
-        if let pidFilter = pidFilter, Int(window.pid) != pidFilter { continue }
-        rows.append([
+    let matches = listCGWindows().filter { window in
+        if let appFilter = appFilter, window.app.lowercased() != appFilter { return false }
+        if let pidFilter = pidFilter, Int(window.pid) != pidFilter { return false }
+        return true
+    }
+    let rows: [[String: Any]] = matches.prefix(500).map { window in
+        [
             "window_id": Int(window.windowId),
             "app": window.app,
             "pid": Int(window.pid),
@@ -526,10 +525,9 @@ func actionListWindows(_ args: [String: Any]) throws -> [String: Any] {
             "width": Int(round(window.bounds.width)),
             "height": Int(round(window.bounds.height)),
             "on_screen": window.onScreen,
-        ])
-        if rows.count >= 500 { break }
+        ]
     }
-    return ["windows": rows, "truncated": rows.count >= 500]
+    return ["windows": rows, "truncated": matches.count > 500]
 }
 
 // MARK: - UI tree
@@ -720,8 +718,6 @@ func actionScreenshot(_ args: [String: Any]) throws -> [String: Any] {
         "height": height,
         "coordinate_space": target == nil ? "screen_points" : "window_points",
         "untrusted_content": true,
-        "image_width": width,
-        "image_height": height,
         "source_width": image.width,
         "source_height": image.height,
     ]
@@ -781,10 +777,8 @@ func stampBackgroundMouseEvent(_ event: CGEvent, pid: pid_t, windowId: UInt32?,
 }
 
 func postMouse(_ type: CGEventType, at point: CGPoint, button: CGMouseButton,
-               clickState: Int, pid: pid_t, windowId: UInt32?, windowOrigin: CGPoint? = nil,
-               phase: Int64 = 3, subtype: Int64 = 3,
-               group: Int64 = Int64(DispatchTime.now().uptimeNanoseconds % 1_000_000_000),
-               activate: Bool) {
+               clickState: Int, pid: pid_t, windowId: UInt32?, windowOrigin: CGPoint?,
+               phase: Int64, subtype: Int64, group: Int64, activate: Bool) {
     guard let event = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState),
                               mouseType: type, mouseCursorPosition: point, mouseButton: button) else { return }
     event.location = point
@@ -839,6 +833,9 @@ func findActionableElement(root: AXUIElement, at point: CGPoint, action: String,
 func actionClick(_ args: [String: Any]) throws -> [String: Any] {
     let ref = try stringArg(args, "ref")
     let buttonName = (try stringArg(args, "button")) ?? "left"
+    guard ["left", "right", "middle"].contains(buttonName) else {
+        throw fail("button must be left, right or middle")
+    }
     let count = try intArg(args, "count") ?? 1
     let activate = (try boolArg(args, "activate")) ?? false
     guard count >= 1 && count <= 3 else { throw fail("count must be between 1 and 3") }
@@ -998,7 +995,12 @@ func postUnicodeText(_ text: String, pid: pid_t) {
             index += 1
             continue
         }
-        let end = min(index + 16, scalars.count)
+        var end = min(index + 16, scalars.count)
+        // Never split a UTF-16 surrogate pair across two keyboard events.
+        if end < scalars.count, end > index,
+           scalars[end - 1] >= 0xD800, scalars[end - 1] <= 0xDBFF {
+            end -= 1
+        }
         let chunk = Array(scalars[index..<end])
         if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true) {
             chunk.withUnsafeBufferPointer { buffer in
@@ -1025,6 +1027,7 @@ func actionType(_ args: [String: Any]) throws -> [String: Any] {
     guard let text = try stringArg(args, "text") else { throw fail("text is required") }
     let replace = (try boolArg(args, "replace")) ?? false
     let ref = try stringArg(args, "ref")
+    if replace && ref == nil { throw fail("replace requires an element ref") }
     if let ref = ref {
         let (element, target) = try resolveRefElement(ref, args: args)
         if replace {
@@ -1086,11 +1089,12 @@ let keyCodes: [String: CGKeyCode] = [
 
 func actionKey(_ args: [String: Any]) throws -> [String: Any] {
     guard let combo = try stringArg(args, "keys") else { throw fail("keys is required") }
-    let tokens = combo.split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+    let tokens = combo.split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
     guard !tokens.isEmpty else { throw fail("keys is required") }
     var flags: CGEventFlags = []
     var keyToken: String?
-    for token in tokens {
+    for raw in tokens {
+        let token = raw.lowercased()
         switch token {
         case "cmd", "command", "meta", "super": flags.insert(.maskCommand)
         case "ctrl", "control": flags.insert(.maskControl)
@@ -1100,15 +1104,15 @@ func actionKey(_ args: [String: Any]) throws -> [String: Any] {
         case "": throw fail("Invalid key combination")
         default:
             if keyToken != nil { throw fail("Only one non-modifier key is supported per call") }
-            keyToken = token
+            keyToken = raw
         }
     }
-    guard var token = keyToken else { throw fail("Missing key name") }
-    if token.count == 1, let scalar = token.unicodeScalars.first,
+    guard let rawKey = keyToken else { throw fail("Missing key name") }
+    if rawKey.count == 1, let scalar = rawKey.unicodeScalars.first,
        CharacterSet.uppercaseLetters.contains(scalar) {
         flags.insert(.maskShift)
-        token = token.lowercased()
     }
+    let token = rawKey.lowercased()
     guard let code = keyCodes[token] else { throw fail("Unsupported key name") }
     let target = try resolveWindowTarget(args)
     let pid: pid_t
@@ -1122,13 +1126,11 @@ func actionKey(_ args: [String: Any]) throws -> [String: Any] {
     let source = CGEventSource(stateID: .hidSystemState)
     if let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true) {
         down.flags = flags
-        if let target = target { eventWindow(down, windowId: target.windowId) }
         down.postToPid(pid)
     }
     usleep(15_000)
     if let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) {
         up.flags = flags
-        if let target = target { eventWindow(up, windowId: target.windowId) }
         up.postToPid(pid)
     }
     var result: [String: Any] = ["method": "pid_key_event", "pid": Int(pid)]
@@ -1154,13 +1156,27 @@ func actionScroll(_ args: [String: Any]) throws -> [String: Any] {
     } else {
         throw fail("No target application is available for scrolling")
     }
-    guard let event = CGEvent(scrollWheelEvent2Source: CGEventSource(stateID: .hidSystemState),
+    let windowId: UInt32? = target?.windowId
+    let windowOrigin: CGPoint? = target?.bounds.origin
+    let group = Int64(DispatchTime.now().uptimeNanoseconds % 1_000_000_000)
+    let source = CGEventSource(stateID: .hidSystemState)
+    if let windowId = windowId, windowId != 0,
+       let prime = CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
+                           mouseCursorPosition: point, mouseButton: .left) {
+        prime.location = point
+        stampBackgroundMouseEvent(prime, pid: pid, windowId: windowId, windowOrigin: windowOrigin,
+                                  phase: 2, clickState: 0, buttonNumber: 0, subtype: 0, group: group)
+        prime.postToPid(pid)
+        usleep(18_000)
+    }
+    guard let event = CGEvent(scrollWheelEvent2Source: source,
                               units: .pixel, wheelCount: 2,
                               wheel1: Int32(deltaY), wheel2: Int32(deltaX), wheel3: 0) else {
         throw fail("Cannot create scroll event")
     }
     event.location = point
-    if let target = target { eventWindow(event, windowId: target.windowId) }
+    stampBackgroundMouseEvent(event, pid: pid, windowId: windowId, windowOrigin: windowOrigin,
+                              phase: 3, clickState: 0, buttonNumber: 0, subtype: 0, group: group)
     event.postToPid(pid)
     cursorOverlay.show(at: point)
     var result: [String: Any] = ["method": "pid_scroll_event", "pid": Int(pid)]
@@ -1188,31 +1204,37 @@ func actionDrag(_ args: [String: Any]) throws -> [String: Any] {
         throw fail("No target application is available for dragging")
     }
     let source = CGEventSource(stateID: .hidSystemState)
+    let windowId: UInt32? = target?.windowId
+    let windowOrigin: CGPoint? = target?.bounds.origin
+    let group = Int64(DispatchTime.now().uptimeNanoseconds % 1_000_000_000)
     let steps = 12
-    if let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
-                          mouseCursorPosition: fromPoint, mouseButton: .left) {
-        down.location = fromPoint
-        if let target = target { eventWindow(down, windowId: target.windowId) }
-        down.postToPid(pid)
+    func sendMouse(_ type: CGEventType, at point: CGPoint, clickState: Int64) {
+        guard let event = CGEvent(mouseEventSource: source, mouseType: type,
+                                  mouseCursorPosition: point, mouseButton: .left) else { return }
+        event.location = point
+        stampBackgroundMouseEvent(event, pid: pid, windowId: windowId, windowOrigin: windowOrigin,
+                                  phase: 3, clickState: clickState, buttonNumber: 0,
+                                  subtype: 3, group: group)
+        event.postToPid(pid)
     }
+    if let windowId = windowId, windowId != 0,
+       let prime = CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
+                           mouseCursorPosition: fromPoint, mouseButton: .left) {
+        prime.location = fromPoint
+        stampBackgroundMouseEvent(prime, pid: pid, windowId: windowId, windowOrigin: windowOrigin,
+                                  phase: 2, clickState: 0, buttonNumber: 0, subtype: 0, group: group)
+        prime.postToPid(pid)
+        usleep(18_000)
+    }
+    sendMouse(.leftMouseDown, at: fromPoint, clickState: 1)
     for index in 1...steps {
         let ratio = CGFloat(index) / CGFloat(steps)
         let point = CGPoint(x: fromPoint.x + (toPoint.x - fromPoint.x) * ratio,
                             y: fromPoint.y + (toPoint.y - fromPoint.y) * ratio)
-        if let move = CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged,
-                              mouseCursorPosition: point, mouseButton: .left) {
-            move.location = point
-            if let target = target { eventWindow(move, windowId: target.windowId) }
-            move.postToPid(pid)
-        }
+        sendMouse(.leftMouseDragged, at: point, clickState: 1)
         usleep(UInt32(durationMs / steps) * 1000)
     }
-    if let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp,
-                        mouseCursorPosition: toPoint, mouseButton: .left) {
-        up.location = toPoint
-        if let target = target { eventWindow(up, windowId: target.windowId) }
-        up.postToPid(pid)
-    }
+    sendMouse(.leftMouseUp, at: toPoint, clickState: 1)
     cursorOverlay.show(at: toPoint)
     var result: [String: Any] = ["method": "pid_drag_event", "pid": Int(pid)]
     if let target = target { result["window_id"] = Int(target.windowId) }

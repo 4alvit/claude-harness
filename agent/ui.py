@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
+import queue
 import subprocess
 import sys
 import threading
 import webbrowser
 
 from . import client
-from .backends.base import BackendError
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -36,6 +36,7 @@ def main():
     root.geometry("520x330")
     root.resizable(False, False)
     state = {"verification_url": None, "agent": None, "pairing": False}
+    events = queue.Queue()
     try:
         config = client.load_config(client.default_config_path())
     except ValueError:
@@ -88,6 +89,14 @@ def main():
         if url:
             webbrowser.open(url, new=2)
 
+    def process_events():
+        try:
+            while True:
+                events.get_nowait()()
+        except queue.Empty:
+            pass
+        root.after(50, process_events)
+
     def on_prompt(url, code):
         def update():
             state["verification_url"] = url
@@ -96,30 +105,36 @@ def main():
             open_button.configure(state="normal")
             set_status("Waiting for approval on the hub...")
             webbrowser.open(url, new=2)
-        root.after(0, update)
+        events.put(update)
 
     def pair_worker():
+        code = None
         try:
-            client.register(
+            code = client.register(
                 hub_var.get().strip(),
                 name=name_var.get().strip(),
                 no_browser=True,
                 on_prompt=on_prompt,
                 stream=io.StringIO(),
             )
-            def done():
-                state["pairing"] = False
-                try:
-                    saved = client.load_config(client.default_config_path())
-                    set_status("Paired as " + saved["device_id"] + " (" + saved["hub_url"] + ")")
-                except ValueError:
-                    set_status("Paired")
-            root.after(0, done)
         except Exception as exc:
             def failed():
                 state["pairing"] = False
                 set_status(str(exc)[:300], error=True)
-            root.after(0, failed)
+            events.put(failed)
+            return
+
+        def done():
+            state["pairing"] = False
+            if code != 0:
+                set_status("Pairing did not complete. Check the hub URL and try again.", error=True)
+                return
+            try:
+                saved = client.load_config(client.default_config_path())
+                set_status("Paired as " + saved["device_id"] + " (" + saved["hub_url"] + ")")
+            except ValueError:
+                set_status("Paired")
+        events.put(done)
 
     def start_pair():
         if state["pairing"]:
@@ -143,7 +158,7 @@ def main():
             return
         process = subprocess.Popen(
             [sys.executable, str(ROOT / "bin" / "harness-agent"), "run"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True,
         )
         state["agent"] = process
         agent_button.configure(text="Stop agent")
@@ -151,7 +166,7 @@ def main():
 
     def run_permissions():
         try:
-            result = client.permissions(open_panes=True, stream=io.StringIO())
+            client.permissions(open_panes=True, stream=io.StringIO())
             set_status("Opened System Settings privacy panes")
         except Exception as exc:
             set_status(str(exc)[:300], error=True)
@@ -163,6 +178,7 @@ def main():
         root.destroy()
 
     root.protocol("WM_DELETE_WINDOW", on_close)
+    root.after(50, process_events)
     root.mainloop()
     return 0
 

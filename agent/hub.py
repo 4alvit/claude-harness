@@ -18,6 +18,8 @@ import stat
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -32,7 +34,6 @@ PAIR_FAIL_LIMIT = 10
 MAX_PENDING = 64
 MAX_QUEUE = 64
 MAX_FORM_BYTES = 16 * 1024
-DEVICE_CODE_STRICT = protocol.DEVICE_CODE_RE
 HASH_RE = re.compile(r"[0-9a-f]{64}")
 
 
@@ -448,6 +449,10 @@ class Hub:
         with self.condition:
             self._cleanup_locked()
             now = self.clock()
+            rate_key = "pair_fail:" + client_ip
+            failures = self._prune_rate_locked(rate_key, now)
+            if len(failures) >= PAIR_FAIL_LIMIT:
+                raise HubRateLimit("Too many incorrect pairing codes; wait a minute")
             code = protocol.normalize_user_code(raw_code)
             device_code = self.codes.get(code) if code else None
             pending = self.pending.get(device_code) if device_code else None
@@ -457,6 +462,8 @@ class Hub:
                     if used["status"] == "expired":
                         raise ApiError(410, "This pairing code has expired; start pairing again")
                     raise ApiError(410, "This pairing code was already used")
+                failures.append(now)
+                self.rates[rate_key] = failures
                 raise ApiError(404, "Unknown pairing code")
             if pending["status"] != "pending":
                 status = pending["status"]
@@ -507,7 +514,7 @@ class Hub:
         if not isinstance(body, dict) or set(body) != {"device_code"}:
             raise ApiError(400, "Request must contain exactly device_code")
         device_code = body["device_code"]
-        if not isinstance(device_code, str) or not DEVICE_CODE_STRICT.fullmatch(device_code):
+        if not isinstance(device_code, str) or not protocol.DEVICE_CODE_RE.fullmatch(device_code):
             raise ApiError(400, "Invalid device_code")
         with self.condition:
             self._cleanup_locked()
@@ -543,10 +550,7 @@ class Hub:
         digest = protocol.hash_token(token)
         with self.condition:
             device_id = self.token_index.get(digest)
-            if device_id is None:
-                raise HubAuthError()
-            record = self.devices.get(device_id)
-            if record is None or not protocol.constant_time_equal(record["token_hash"], digest):
+            if device_id is None or device_id not in self.devices:
                 raise HubAuthError()
             return device_id
 
@@ -742,7 +746,6 @@ def create_server(hub, host="127.0.0.1", port=18789):
 
 ROUTES = {
     protocol.PAIR_PATH: (("GET", "POST"), "_handle_pair", "html"),
-    protocol.PAIR_DECISION_PATH: (("POST",), "_handle_pair_decision", "html"),
     protocol.AGENT_REGISTER_PATH: (("POST",), "_handle_register", "json"),
     protocol.AGENT_TOKEN_PATH: (("POST",), "_handle_token", "json"),
     protocol.AGENT_POLL_PATH: (("GET",), "_handle_poll", "json"),
@@ -750,6 +753,7 @@ ROUTES = {
     protocol.HUB_DEVICES_PATH: (("GET",), "_handle_devices", "json"),
     protocol.HUB_REQUEST_PATH: (("POST",), "_handle_request", "json"),
     protocol.HUB_REVOKE_PATH: (("POST",), "_handle_revoke", "json"),
+    protocol.HUB_PAIR_DECISION_PATH: (("POST",), "_handle_hub_pair_decision", "json"),
 }
 
 
@@ -949,15 +953,6 @@ class HubHandler(BaseHTTPRequestHandler):
             return
         self._send_html(200, pair_page.render_confirm(pending))
 
-    def _handle_pair_decision(self, _parsed):
-        form = self._read_form()
-        code = self._form_single(form, "code", 32)
-        decision = self._form_single(form, "decision", 16)
-        if decision not in ("approve", "deny"):
-            raise ApiError(400, "Choose approve or deny")
-        approved = self.server.hub.pair_decide(code, decision, self._client_ip())
-        self._send_html(200, pair_page.render_result(approved))
-
     def _handle_register(self, _parsed):
         body = self._read_json(protocol.MAX_REQUEST_BYTES)
         result = self.server.hub.register(body, self._client_ip())
@@ -998,11 +993,27 @@ class HubHandler(BaseHTTPRequestHandler):
         result = self.server.hub.revoke(body["device_id"])
         self._send_json(200, result)
 
+    def _handle_hub_pair_decision(self, _parsed):
+        self._admin()
+        body = self._read_json(protocol.MAX_REQUEST_BYTES)
+        if not isinstance(body, dict) or set(body) != {"code", "decision"}:
+            raise ApiError(400, "Request must contain exactly code and decision")
+        code = body["code"]
+        decision = body["decision"]
+        if not isinstance(code, str) or len(code) > 32:
+            raise ApiError(400, "Invalid pairing code")
+        if decision not in ("approve", "deny"):
+            raise ApiError(400, "Choose approve or deny")
+        approved = self.server.hub.pair_decide(code, decision, self._client_ip())
+        self._send_json(200, {"approved": approved})
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "Hub redirects are not accepted", headers, fp)
+
 
 def _admin_http(url, admin_token, path, payload=None, timeout=15):
-    import urllib.error
-    import urllib.request
-
     data = None
     headers = {protocol.ADMIN_HEADER: admin_token}
     if payload is not None:
@@ -1010,7 +1021,7 @@ def _admin_http(url, admin_token, path, payload=None, timeout=15):
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(url.rstrip("/") + path, data=data, headers=headers,
                                      method="POST" if payload is not None else "GET")
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     try:
         with opener.open(request, timeout=timeout) as response:
             raw = response.read(1024 * 1024 + 1)
@@ -1018,7 +1029,17 @@ def _admin_http(url, admin_token, path, payload=None, timeout=15):
                 raise ValueError("Hub response exceeds size limit")
             return json.loads(raw.decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        raise RuntimeError(f"Hub returned HTTP {exc.code}") from None
+        detail = ""
+        try:
+            raw = exc.read(4096)
+            value = json.loads(raw.decode("utf-8"))
+            if isinstance(value, dict) and isinstance(value.get("error"), str):
+                detail = ": " + value["error"][:200]
+        except Exception:
+            pass
+        finally:
+            exc.close()
+        raise RuntimeError(f"Hub returned HTTP {exc.code}{detail}") from None
     except urllib.error.URLError:
         raise RuntimeError("Hub is not reachable") from None
 
@@ -1042,6 +1063,12 @@ def build_parser():
     revoke = commands.add_parser("revoke", help="revoke one paired device")
     revoke.add_argument("--state-dir", default=argparse.SUPPRESS)
     revoke.add_argument("--device-id", required=True)
+    approve = commands.add_parser("approve", help="approve a pending pairing request")
+    approve.add_argument("--state-dir", default=argparse.SUPPRESS)
+    approve.add_argument("--code", required=True)
+    deny = commands.add_parser("deny", help="deny a pending pairing request")
+    deny.add_argument("--state-dir", default=argparse.SUPPRESS)
+    deny.add_argument("--code", required=True)
     url = commands.add_parser("url", help="print the pairing page URL")
     url.add_argument("--state-dir", default=argparse.SUPPRESS)
     return parser
@@ -1085,10 +1112,19 @@ def main(argv=None):
                                  {"device_id": args.device_id})
             print(json.dumps(result, ensure_ascii=False))
             return 0
+        if command in ("approve", "deny"):
+            code = protocol.normalize_user_code(args.code)
+            if code is None:
+                raise ValueError("Pairing code must be four letters")
+            result = _admin_http(state["url"], state["admin_token"],
+                                 protocol.HUB_PAIR_DECISION_PATH,
+                                 {"code": code, "decision": command})
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
         if command == "url":
             print(state["url"] + protocol.PAIR_PATH)
             return 0
-    except (RuntimeError, ValueError) as exc:
+    except (OSError, RuntimeError, ValueError) as exc:
         print(f"harness-device-hub: {exc}", file=sys.stderr)
         return 2
     return 0

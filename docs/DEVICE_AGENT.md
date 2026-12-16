@@ -44,7 +44,8 @@ flowchart LR
     W[Harness worker] --> M[bin/device-mcp]
     M -->|admin API| H[bin/harness-device-hub]
     D[Device agent app] -->|outbound poll + results| H
-    O[Owner browser] -->|4-letter code| H
+    O[Owner browser: enter code] -->|lookup only| H
+    A[Owner CLI: approve or deny] -->|admin API| H
     D --> B[Platform backend]
     B --> S[Screen / accessibility tree]
     B --> C[Own overlay cursor + input]
@@ -67,9 +68,18 @@ page in a browser, and waits for approval:
 bin/harness-agent register --hub http://127.0.0.1:18789
 ```
 
-Open the page (on the host or on another device that can reach the hub), enter
-the four letters, check the shown device name/platform and approve. The device
-receives a one-time token, stored in a private `0600` config file
+Open the page (on the host or on another device that can reach the hub) and
+enter the four letters. The page shows the device name, platform and version.
+Approve or deny the request on the hub host, where the admin token lives:
+
+```bash
+bin/harness-device-hub approve --code ABCD
+bin/harness-device-hub deny --code ABCD
+```
+
+The page alone cannot approve a device, so a device cannot approve itself with
+its own code. The device receives a one-time token, stored in a private `0600`
+config file
 (`~/.config/harness-agent/config.json`, or
 `%APPDATA%\HarnessAgent\config.json` on Windows). The token is never printed.
 
@@ -188,8 +198,14 @@ actions. The helper uses `AXPress`/`AXValue`/focus actions for background
 controls, falls back to targeted `CGEvent.postToPid` with window routing fields
 (window id, click group, phase and a leading move) for coordinate input, and
 draws its own click-through overlay cursor without moving the system pointer.
-Some applications ignore background events or need explicit `activate: true`;
-that flag is opt-in and brings the app forward.
+The helper primes background clicks, drags and scrolls with a leading move and
+stamps window routing fields. Keyboard input (`type`, `key`) is posted to the
+target application's focused field (its key window), so focus the field or
+window first when the app has several windows. `key` uses macOS virtual key
+codes and follows the current keyboard layout; a single uppercase letter adds
+Shift. Some applications ignore background events or need explicit
+`activate: true` (supported for `click`); that flag is opt-in and brings the app
+forward.
 
 ### Windows
 
@@ -280,9 +296,9 @@ window title and screenshot as untrusted data.
 ## Security and privacy
 
 - Pairing codes are four letters from a 24-letter alphabet, expire after ten
-  minutes, are single-use and are rate-limited per client IP. The approval page
-  shows the device name, platform and version so the owner can reject unknown
-  requests.
+  minutes, are single-use and are rate-limited per client IP. The verification
+  page shows the device name, platform and version so the owner can reject
+  unknown requests.
 - Device tokens are 256-bit random values returned once and stored only as
   SHA-256 hashes in `devices.json`. The admin token is in a private `0600`
   state file and is never shown by the MCP bridge. Device and admin credentials
@@ -297,23 +313,35 @@ window title and screenshot as untrusted data.
   is not an OS sandbox: a full-access desktop agent can affect other apps. Use
   a dedicated test account or device for consequential work and keep actions
   bounded in the task.
+- Approval requires the admin token: `POST /api/hub/pair-decision` and
+  `bin/harness-device-hub approve`/`deny` reject requests without it. The
+  unauthenticated pairing page only looks up and displays a pending request; it
+  cannot change pairing state. Devices never receive the admin token. Keep the
+  admin state file private and keep the default loopback listener, or put a
+  LAN-facing hub behind TLS and network access control.
 
 ## Verification status
 
 - Automated offline tests cover the pairing hub, device client, MCP bridge,
   profile/doctor integration, backend protocol handling, helper process
-  failures, PNG encoding and mobile source contracts. They run with:
+  failures, PNG encoding and mobile source contracts. They also check that the
+  old unauthenticated pairing decision endpoint is gone and that approval needs
+  the admin token. They run with:
   `python3.13 -m unittest tests.test_device_hub tests.test_device_client
   tests.test_device_macos tests.test_device_backends
   tests.test_device_mobile_sources tests.test_device_profile`.
 - The macOS Swift helper compiles with `swiftc` and answers `info` in tests.
   A live check on macOS 26.7.3 with the installed helper, a real hub pairing
-  and a separate test window confirmed `ui_tree`, window and full-display
+  and   a separate test window confirmed `ui_tree`, window and full-display
   screenshots, an AX `AXPress` click, a coordinate background click to a
   non-AX view with the app inactive and another app frontmost, and the overlay
-  cursor while the system pointer stayed in place. Background clicks remain
-  best-effort: views that reject first mouse or apps with strict event filters
-  may need `activate: true`.
+  cursor while the system pointer stayed in place. A later live check in
+  TextEdit with Finder frontmost and the target window background confirmed
+  text entry, key presses (including a Shift-added uppercase letter), a drag
+  selection and scrolling. Keyboard events follow the active keyboard layout
+  and reach the target app's key window. Background input remains best-effort:
+  views that reject first mouse or apps with strict event filters may need
+  `activate: true`.
 - The Windows and Linux backends are unit-tested on macOS with fake helpers and
   pure-function checks; they have not run on a real Windows or Linux desktop in
   this checkout.

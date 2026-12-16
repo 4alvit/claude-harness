@@ -167,6 +167,7 @@ class FakeHelperTests(unittest.TestCase):
             installed.unlink()
             self.assertEqual(macos.resolve_helper_path(home=home), vendor)
 
+
 class SwiftHelperRegressionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -209,6 +210,32 @@ class SwiftHelperRegressionTests(unittest.TestCase):
         loop_at = click.index("for index in 1...count")
         self.assertLess(move_at, loop_at)
         self.assertIn("phase: 2, subtype: 0, group: group, activate: false", click)
+        self.assertNotIn("group: Int64 =", self.source)
+
+    def test_drag_and_scroll_use_background_mouse_routing(self):
+        drag = self.function_body(self.source, "func actionDrag", "func actionSetValue")
+        self.assertIn("stampBackgroundMouseEvent(event", drag)
+        self.assertIn("CGEvent(mouseEventSource: source, mouseType: .mouseMoved", drag)
+        scroll = self.function_body(self.source, "func actionScroll", "func actionDrag")
+        self.assertIn("stampBackgroundMouseEvent(event", scroll)
+        self.assertIn("stampBackgroundMouseEvent(prime", scroll)
+
+    def test_key_uppercase_keeps_shift_before_lowercasing(self):
+        key = self.function_body(self.source, "func actionKey", "func actionScroll")
+        self.assertIn("guard let rawKey = keyToken", key)
+        self.assertIn("CharacterSet.uppercaseLetters.contains(scalar)", key)
+        self.assertIn("let token = rawKey.lowercased()", key)
+        self.assertIn("flags.insert(.maskShift)", key)
+
+    def test_text_and_click_guards(self):
+        unicode_text = self.function_body(self.source, "func postUnicodeText", "func actionType")
+        self.assertIn("0xD800", unicode_text)
+        typing = self.function_body(self.source, "func actionType", "let keyCodes")
+        self.assertIn("replace requires an element ref", typing)
+        click = self.function_body(self.source, "func actionClick", "func postCoordinateClick")
+        self.assertIn('["left", "right", "middle"].contains(buttonName)', click)
+        shot = self.function_body(self.source, "func actionScreenshot", "// MARK: - Input")
+        self.assertNotIn("image_width", shot)
 
 
 class InstallPiecesTests(unittest.TestCase):

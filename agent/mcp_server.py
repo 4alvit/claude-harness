@@ -76,6 +76,8 @@ def load_state(directory):
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode):
             raise BridgeError("Device hub state must be a regular file")
+        if os.name != "nt" and (info.st_uid != os.getuid() or info.st_mode & 0o077):
+            raise BridgeError("Device hub state must be owned by this user with private permissions")
         if info.st_size > STATE_LIMIT:
             raise BridgeError("Device hub state exceeds its size limit")
         with os.fdopen(descriptor, "rb", closefd=False) as stream:
@@ -437,7 +439,9 @@ class Bridge:
                                 unknown=action in protocol.CONTROL_ACTIONS_SET)
         if not ok:
             message = _bounded_text(reply.get("error"))
-            unknown = action in protocol.CONTROL_ACTIONS_SET and "timed out" in message.lower()
+            lower = message.lower()
+            timed_out = "timed out" in lower or "timeout" in lower
+            unknown = action in protocol.CONTROL_ACTIONS_SET and timed_out
             return error_result(message, action=action, unknown=unknown)
         result = reply.get("result")
         if result is None:
@@ -499,8 +503,9 @@ def serve(bridge, source=None, output=None):
         if not line:
             return
         request = None
+        line_size = len(line.encode("utf-8"))
         try:
-            if len(line.encode("utf-8")) > REQUEST_LIMIT:
+            if line_size > REQUEST_LIMIT:
                 raise BridgeError("MCP request exceeds size limit")
             request = strict_json(line)
             if (not isinstance(request, dict) or request.get("jsonrpc") != "2.0"
@@ -523,8 +528,13 @@ def serve(bridge, source=None, output=None):
                 if not isinstance(params, dict) or not isinstance(params.get("name"), str):
                     raise BridgeError("Invalid tool call")
                 arguments = params.get("arguments", {})
-                response = {"jsonrpc": "2.0", "id": request["id"],
-                            "result": bridge.call(params["name"], arguments)}
+                try:
+                    result = bridge.call(params["name"], arguments)
+                except Exception:
+                    response = {"jsonrpc": "2.0", "id": request["id"],
+                                "error": {"code": -32603, "message": "Device tool call failed"}}
+                else:
+                    response = {"jsonrpc": "2.0", "id": request["id"], "result": result}
             else:
                 response = {"jsonrpc": "2.0", "id": request["id"],
                             "error": {"code": -32601, "message": "Unsupported MCP method"}}
@@ -534,7 +544,7 @@ def serve(bridge, source=None, output=None):
                         "error": {"code": -32600, "message": "Invalid or unsupported MCP request"}}
         output.write(json.dumps(response, ensure_ascii=False) + "\n")
         output.flush()
-        if len(line.encode("utf-8")) > REQUEST_LIMIT:
+        if line_size > REQUEST_LIMIT:
             return
 
 

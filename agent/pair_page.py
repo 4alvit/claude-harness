@@ -60,7 +60,7 @@ def render_code_form(message=""):
         '<label for="code">Pairing code</label>\n'
         '<input id="code" name="code" type="text" maxlength="4" minlength="4" '
         'inputmode="latin" autocapitalize="characters" spellcheck="false" '
-        'pattern="[A-Za-z]{4}" required autofocus>\n'
+        'pattern="[A-HJ-NP-Za-hj-np-z]{4}" required autofocus>\n'
         '<button type="submit" value="continue" style="background:#1558d6;color:#fff;'
         'border-color:#1558d6">Continue</button>\n'
         "</form>\n"
@@ -71,38 +71,23 @@ def render_code_form(message=""):
 
 
 def render_confirm(pending):
+    code = escape(str(pending["user_code"]))
     body = (
-        "<p>A device wants to connect to this Harness hub. Check the details before "
-        "approving.</p>\n"
+        "<p>A device wants to connect to this Harness hub. Check the details, then "
+        "approve or deny on the hub host.</p>\n"
         "<dl>\n"
         f"<dt>Device</dt><dd>{escape(str(pending['name']))}</dd>\n"
         f"<dt>Platform</dt><dd>{escape(str(pending['platform']))}</dd>\n"
         f"<dt>Version</dt><dd>{escape(str(pending['version']))}</dd>\n"
-        f"<dt>Code</dt><dd class=\"code\">{escape(str(pending['user_code']))}</dd>\n"
+        f"<dt>Code</dt><dd class=\"code\">{code}</dd>\n"
         "</dl>\n"
-        '<form method="post" action="/pair/decision">\n'
-        f'<input type="hidden" name="code" value="{escape(str(pending["user_code"]))}">\n'
-        '<button type="submit" name="decision" value="approve">Approve device</button>\n'
-        '<button type="submit" name="decision" value="deny">Deny</button>\n'
-        "</form>\n"
-        '<p class="notice">If you did not start a pairing request, choose Deny.</p>'
+        "<p>Run one of these commands on the hub host:</p>\n"
+        f"<p><code>bin/harness-device-hub approve --code {code}</code></p>\n"
+        f"<p><code>bin/harness-device-hub deny --code {code}</code></p>\n"
+        '<p class="notice">This page cannot approve a device by itself. '
+        "Only the hub host owner can approve or deny the request.</p>"
     )
     return _page("Approve device", body)
-
-
-def render_result(approved):
-    if approved:
-        body = (
-            "<p>The device is approved. You can close this page and return to the app.</p>\n"
-            '<p class="notice">If this was not you, revoke the device in the hub with '
-            "<code>bin/harness-device-hub revoke --device-id ID</code>.</p>"
-        )
-        return _page("Device approved", body)
-    body = (
-        "<p>The request was denied. No access was granted to the device.</p>\n"
-        '<p class="notice"><a href="/pair">Pair another device</a></p>'
-    )
-    return _page("Device denied", body)
 
 
 def render_error(message, status_message="Request failed"):
