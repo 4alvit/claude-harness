@@ -39,7 +39,7 @@
         "initContainers": [
           {
             "name": "prepare-state",
-            "image": "192.168.167.25:5050/harness-workbench@sha256:557847a391ecf4fc5737cad13f7d2fe92e478f7723d424e6464803cbec2734e1",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:cef09002a94a27c0bb00b56e940a3990ea551e83ab8986edb678b07284c220fd",
             "imagePullPolicy": "IfNotPresent",
             "command": [
               "/opt/runtime/bin/python",
@@ -75,7 +75,7 @@
           },
           {
             "name": "prepare-coordinator",
-            "image": "192.168.167.25:5050/harness-workbench@sha256:557847a391ecf4fc5737cad13f7d2fe92e478f7723d424e6464803cbec2734e1",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:cef09002a94a27c0bb00b56e940a3990ea551e83ab8986edb678b07284c220fd",
             "imagePullPolicy": "IfNotPresent",
             "command": [
               "/bin/sh",
@@ -132,7 +132,7 @@
           },
           {
             "name": "prepare-claude",
-            "image": "192.168.167.25:5050/harness-workbench@sha256:557847a391ecf4fc5737cad13f7d2fe92e478f7723d424e6464803cbec2734e1",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:cef09002a94a27c0bb00b56e940a3990ea551e83ab8986edb678b07284c220fd",
             "imagePullPolicy": "IfNotPresent",
             "command": [
               "/opt/runtime/bin/python",
@@ -183,7 +183,7 @@
         "containers": [
           {
             "name": "workbench",
-            "image": "192.168.167.25:5050/harness-workbench@sha256:557847a391ecf4fc5737cad13f7d2fe92e478f7723d424e6464803cbec2734e1",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:cef09002a94a27c0bb00b56e940a3990ea551e83ab8986edb678b07284c220fd",
             "imagePullPolicy": "IfNotPresent",
             "workingDir": "/opt/harness",
             "command": [
@@ -304,6 +304,11 @@
                 "subPath": "runs"
               },
               {
+                "name": "state",
+                "mountPath": "/opt/harness/.state/models",
+                "subPath": "models"
+              },
+              {
                 "name": "config",
                 "mountPath": "/etc/harness-workbench",
                 "readOnly": true
@@ -331,7 +336,7 @@
           },
           {
             "name": "fcc-server",
-            "image": "192.168.167.25:5050/harness-workbench@sha256:557847a391ecf4fc5737cad13f7d2fe92e478f7723d424e6464803cbec2734e1",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:cef09002a94a27c0bb00b56e940a3990ea551e83ab8986edb678b07284c220fd",
             "imagePullPolicy": "IfNotPresent",
             "workingDir": "/opt/harness",
             "command": [

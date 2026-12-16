@@ -5,7 +5,7 @@ import json
 import os
 import stat
 
-CHILDREN = ("state", "workspace", "coordinator", "home", "runs")
+CHILDREN = ("state", "workspace", "coordinator", "home", "runs", "models")
 
 
 def private_child(parent, name):
