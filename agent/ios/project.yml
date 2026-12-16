@@ -1,0 +1,18 @@
+name: HarnessDeviceAgent
+options:
+  bundleIdPrefix: xyz.harness
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  HarnessDeviceAgent:
+    type: application
+    platform: iOS
+    sources:
+      - path: HarnessDeviceAgent
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.harness.deviceagent
+        INFOPLIST_FILE: Info.plist
+        SWIFT_VERSION: "5.9"
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
