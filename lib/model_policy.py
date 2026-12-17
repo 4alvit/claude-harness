@@ -64,7 +64,7 @@ REGISTRY = {
     "apodex": {"id": "apodex/apodex-1.1-mini:free", "image": False, "role": "Experimental research candidate"},
     "free": {"id": "openrouter/free", "image": True, "role": "Explicit nondeterministic free router"},
 }
-IMAGE_PROFILES = {"observe", "desktop", "artifacts", "full", "mobile", "mobile-observe"}
+IMAGE_PROFILES = {"observe", "desktop", "artifacts", "full", "mobile", "mobile-observe", "device", "device-observe"}
 PROFILES = IMAGE_PROFILES | {"kronos", "kronos-forecast", "workspace", "browser", "browsentic", "research", "research-public", "services", "services-write", "graphify", "semantic", "headless", "evidence", "reverse", "reverse-extended", "acestream-study"}
 
 
