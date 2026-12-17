@@ -18,6 +18,8 @@ FROM ${PYTHON_BASE} AS runtime
 ARG PYTHON_BASE
 ARG CLAUDE_ARCH
 ARG CLAUDE_PACKAGE_SHA512
+ARG KUBECTL_VERSION
+ARG KUBECTL_SHA256
 USER root
 RUN python3 -c 'import os,re,sys; assert re.fullmatch(r"[^ ]+@sha256:[0-9a-f]{64}", os.environ["PYTHON_BASE"]); assert sys.version_info[:3] == (3,14,10)'
 RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certificates curl git procps tmux && rm -rf /var/lib/apt/lists/*
@@ -33,12 +35,16 @@ RUN python3 -c 'import os,re; assert os.environ["CLAUDE_ARCH"] in ("x64","arm64"
 # Official platform package: verify its registry integrity, then install only
 # the native executable. No mutable installer or package lifecycle is executed.
 RUN curl -fsSL "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-${CLAUDE_ARCH}/-/claude-code-linux-${CLAUDE_ARCH}-2.1.346.tgz" -o /tmp/claude.tgz && printf '%s  /tmp/claude.tgz\n' "$CLAUDE_PACKAGE_SHA512" | sha512sum -c - && mkdir /tmp/claude-package && tar -xzf /tmp/claude.tgz -C /tmp/claude-package && install -m755 /tmp/claude-package/package/claude /usr/local/bin/claude && mkdir -p /usr/local/share/licenses/claude-code && cp /tmp/claude-package/package/LICENSE* /usr/local/share/licenses/claude-code/ && rm -rf /tmp/claude.tgz /tmp/claude-package
+# Pinned official kubectl client; only the projected ServiceAccount token grants API access.
+RUN python3 -c 'import os,re; assert os.environ["CLAUDE_ARCH"] in ("x64","arm64"); assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", os.environ["KUBECTL_VERSION"]); assert re.fullmatch(r"[0-9a-f]{64}", os.environ["KUBECTL_SHA256"])'
+RUN set -eu; case "$CLAUDE_ARCH" in x64) arch=amd64 ;; arm64) arch=arm64 ;; esac; curl -fsSL "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/${arch}/kubectl" -o /tmp/kubectl && printf '%s  /tmp/kubectl\n' "$KUBECTL_SHA256" | sha256sum -c - && install -m755 /tmp/kubectl /usr/local/bin/kubectl && rm /tmp/kubectl
 # Build from a trusted git archive; Dockerfile.dockerignore denies secrets and workspace state.
 COPY bin/ /opt/harness/bin/
 COPY lib/ /opt/harness/lib/
 COPY integrations/ /opt/harness/integrations/
 COPY instructions/ /opt/harness/instructions/
 COPY skills/ /opt/harness/skills/
+COPY reporting/ /opt/harness/reporting/
 COPY workbench/ /opt/harness/workbench/
 COPY --from=ui /build/workbench/ui/dist/ /opt/harness/workbench/ui/dist/
 COPY deployments/workbench/prepare-state.py /opt/harness/deployments/workbench/prepare-state.py

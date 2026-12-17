@@ -64,9 +64,9 @@
     "fcc": {
       "name": "Free Claude",
       "argv": [
-        "/opt/runtime/bin/fcc-claude",
-        "--model",
-        "sonnet"
+        "/bin/sh",
+        "-c",
+        "umask 077; mkdir -p $HOME/.claude/run; chmod 700 $HOME/.claude/run; exec /opt/runtime/bin/fcc-claude --model sonnet --messaging-socket-path $HOME/.claude/run/m$$.sock"
       ]
     }
   }
