@@ -215,8 +215,11 @@ class DeploymentTests(unittest.TestCase):
         default = read("network-default.yaml")["spec"]
         self.assertEqual(default, {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]})
         controller = read("network-controller.yaml")["spec"]
-        self.assertEqual(controller["ingress"], [{"from": [{"podSelector": {"matchLabels": {
-            "app.kubernetes.io/name": "harness-pr-repair-worker"}}}], "ports": [{"protocol": "TCP", "port": 8080}]}])
+        self.assertEqual(controller["ingress"], [{"from": [
+            {"podSelector": {"matchLabels": {"app.kubernetes.io/name": "harness-pr-repair-worker"}}},
+            {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "harness-workbench"}},
+             "podSelector": {"matchLabels": {"app.kubernetes.io/name": "harness-workbench"}}}],
+            "ports": [{"protocol": "TCP", "port": 8080}]}])
         self.assertEqual(read("network-worker.yaml")["spec"]["ingress"], [])
 
     def test_public_https_excludes_internal_networks(self):

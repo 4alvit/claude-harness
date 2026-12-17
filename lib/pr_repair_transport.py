@@ -27,6 +27,7 @@ MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_EXTRACTED = 2 * 1024 * 1024 * 1024
 MAX_FILES = 150000
 MAX_RESULT = 4 * 1024 * 1024
+MAX_SESSION = 3 * 1024 * 1024
 TRANSFER_SECONDS = 180
 
 
@@ -147,12 +148,14 @@ class Broker:
         self.parsed = parsed
 
     def transfer(self, resource, *, output=None, payload=None):
-        if resource not in {"input", "source", "result"}:
+        if resource not in {"input", "source", "result", "session"}:
             raise ValueError("Invalid broker resource")
-        if (payload is not None and (resource != "result" or not isinstance(payload, bytes)
-                                     or not 0 < len(payload) <= MAX_RESULT)):
+        if resource == "session" and payload is None:
+            raise ValueError("Session upload requires a payload")
+        cap = MAX_ARCHIVE if resource == "source" else MAX_SESSION if resource == "session" else MAX_RESULT
+        if (payload is not None and (resource not in {"result", "session"} or not isinstance(payload, bytes)
+                                     or not 0 < len(payload) <= cap)):
             raise ValueError("Invalid broker request payload")
-        cap = MAX_ARCHIVE if resource == "source" else MAX_RESULT
         deadline = time.monotonic() + TRANSFER_SECONDS
         connection_type = http.client.HTTPSConnection if self.parsed.scheme == "https" else http.client.HTTPConnection
         connection = connection_type(self.parsed.hostname, self.parsed.port,
@@ -262,6 +265,21 @@ def main(argv=None):
         record = json.loads(payload)
         if record.get("task_id") != args.task_id or record.get("base_sha") != task["base_sha"]:
             raise ValueError("Worker result identity mismatch")
+        session_path = job_output.with_name("session.json")
+        try:
+            if (session_path.is_file() and not session_path.is_symlink()
+                    and 0 < session_path.stat().st_size <= MAX_SESSION):
+                session_payload = session_path.read_bytes()
+                session_record = json.loads(session_payload)
+                if (isinstance(session_record, dict)
+                        and session_record.get("task_id") == args.task_id
+                        and session_record.get("base_sha") == task["base_sha"]):
+                    try:
+                        broker.transfer("session", payload=session_payload)
+                    except (OSError, ValueError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
+                        pass
+        except (OSError, ValueError, TimeoutError, RecursionError, http.client.HTTPException):
+            pass
         broker.transfer("result", payload=payload)
         return returncode
 
