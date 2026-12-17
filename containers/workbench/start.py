@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Install the mounted FCC managed env file, wait for FCC, then exec a command."""
+"""Install mounted FCC/Kubernetes config, wait for FCC, then exec a command."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
+import re
 import secrets
 import sys
 import time
@@ -76,6 +78,73 @@ def wait_for_url():
     raise TimeoutError(f"Timed out after {seconds:g}s waiting for {url}: {last_error}")
 
 
+def _write_private_file(directory, filename, payload):
+    if directory.is_symlink():
+        raise ValueError(f"{directory} must not be a symlink")
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    directory.chmod(0o700)
+    target = directory / filename
+    if target.is_symlink():
+        raise ValueError(f"{target} must not be a symlink")
+    temporary = target.with_name("." + filename + "." + secrets.token_hex(6) + ".tmp")
+    try:
+        with temporary.open("xb") as stream:
+            temporary.chmod(0o600)
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    target.chmod(0o600)
+    return target
+
+
+def install_kubeconfig():
+    source_dir = os.environ.get("KUBE_API_DIR", "").strip()
+    if not source_dir:
+        return None
+    source = Path(source_dir)
+    token = source / "token"
+    ca = source / "ca.crt"
+    if not token.is_file():
+        raise FileNotFoundError(f"Kubernetes token is missing: {token}")
+    if not ca.is_file():
+        raise FileNotFoundError(f"Kubernetes CA is missing: {ca}")
+    token_data = token.read_bytes()
+    if not token_data or len(token_data) > 16384:
+        raise ValueError("Kubernetes token must be nonempty and at most 16 KiB")
+    ca_data = ca.read_bytes()
+    if not ca_data or len(ca_data) > 65536:
+        raise ValueError("Kubernetes CA must be nonempty and at most 64 KiB")
+    server = os.environ.get("KUBE_API_SERVER", "https://kubernetes.default.svc").strip()
+    namespace = os.environ.get("KUBE_NAMESPACE", "harness-workbench").strip()
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?", server):
+        raise ValueError("KUBE_API_SERVER must be an https URL")
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", namespace):
+        raise ValueError("KUBE_NAMESPACE is invalid")
+    config = f"""apiVersion: v1
+kind: Config
+clusters:
+- name: workbench
+  cluster:
+    certificate-authority: {json.dumps(str(ca))}
+    server: {json.dumps(server)}
+contexts:
+- name: workbench
+  context:
+    cluster: workbench
+    namespace: {namespace}
+    user: workbench-reader
+current-context: workbench
+users:
+- name: workbench-reader
+  user:
+    tokenFile: {json.dumps(str(token))}
+"""
+    return _write_private_file(Path.home() / ".kube", "config", config.encode("utf-8"))
+
+
 def main():
     args = sys.argv[1:]
     if args and args[0] == "--":
@@ -83,6 +152,7 @@ def main():
     if not args:
         raise SystemExit("usage: start.py -- command [args...]")
     install_fcc_env()
+    install_kubeconfig()
     wait_for_url()
     os.execvp(args[0], args)
 

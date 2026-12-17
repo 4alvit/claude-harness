@@ -127,9 +127,11 @@ class Workbench:
 
     def public_request(self, request):
         """Recognize the configured HTTPS proxy origin without trusting other hosts."""
+        proto = request.headers.get("X-Forwarded-Proto", "").strip().lower()
+        websocket_upgrade = request.headers.get("Upgrade", "").strip().lower() == "websocket"
         return bool(self.public_origin and not request.secure
                     and str(request.headers.get("Host", "")).lower() == self.public_host
-                    and request.headers.get("X-Forwarded-Proto", "").strip().lower() == "https")
+                    and (proto == "https" or (websocket_upgrade and proto == "wss")))
 
     def secure_request(self, request):
         return bool(request.secure or self.public_request(request))
