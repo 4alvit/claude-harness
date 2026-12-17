@@ -188,6 +188,11 @@
                 "name": "fcc-env",
                 "mountPath": "/run/secrets/fcc",
                 "readOnly": true
+              },
+              {
+                "name": "pr-repair-token",
+                "mountPath": "/run/secrets/pr-repair",
+                "readOnly": true
               }
             ]
           },
@@ -331,6 +336,20 @@
                 {
                   "key": "fcc.env",
                   "path": "fcc.env"
+                }
+              ]
+            }
+          },
+          {
+            "name": "pr-repair-token",
+            "secret": {
+              "secretName": "harness-workbench-pr-repair",
+              "defaultMode": 288,
+              "optional": true,
+              "items": [
+                {
+                  "key": "token",
+                  "path": "token"
                 }
               ]
             }

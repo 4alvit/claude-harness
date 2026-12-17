@@ -94,6 +94,8 @@ class WorkbenchManifestTests(unittest.TestCase):
         self.assertEqual(mounts["tmp"]["mountPath"], "/tmp")
         self.assertEqual(mounts["fcc-env"]["mountPath"], "/run/secrets/fcc")
         self.assertTrue(mounts["fcc-env"]["readOnly"])
+        self.assertEqual(mounts["pr-repair-token"]["mountPath"], "/run/secrets/pr-repair")
+        self.assertTrue(mounts["pr-repair-token"]["readOnly"])
         env = {item["name"]: item for item in container["env"]}
         self.assertEqual(env["HOME"]["value"], "/var/lib/harness-workbench/home")
         self.assertEqual(env["HARNESS_PYTHON"]["value"], WORKBENCH_PYTHON)
@@ -126,6 +128,10 @@ class WorkbenchManifestTests(unittest.TestCase):
         self.assertEqual(volumes["fcc-env"]["secret"]["secretName"], "harness-workbench-fcc")
         self.assertEqual(volumes["fcc-env"]["secret"]["defaultMode"], 292)
         self.assertEqual(volumes["fcc-env"]["secret"]["items"], [{"key": "fcc.env", "path": "fcc.env"}])
+        self.assertEqual(volumes["pr-repair-token"]["secret"]["secretName"], "harness-workbench-pr-repair")
+        self.assertEqual(volumes["pr-repair-token"]["secret"]["defaultMode"], 288)
+        self.assertIs(volumes["pr-repair-token"]["secret"]["optional"], True)
+        self.assertEqual(volumes["pr-repair-token"]["secret"]["items"], [{"key": "token", "path": "token"}])
         service = manifest("service.yaml")
         self.assertEqual(service["spec"]["type"], "ClusterIP")
         self.assertEqual(service["spec"]["ports"], [{"name": "http", "port": 80, "targetPort": "http"}])
@@ -178,6 +184,9 @@ class WorkbenchManifestTests(unittest.TestCase):
             path.write_text(json.dumps(example))
             config = read_config(path)
             self.assertEqual(set(config["providers"]), {"fcc", "fcc-planner"})
+            self.assertEqual(config["pr_repair"], {
+                "url": "http://harness-pr-repair.harness-pr-repair.svc.cluster.local:8080",
+                "token_file": "/run/secrets/pr-repair/token"})
             worker = config["providers"]["fcc"]
             planner = config["providers"]["fcc-planner"]
             self.assertEqual(worker["role"], "worker")

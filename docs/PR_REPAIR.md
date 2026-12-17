@@ -895,6 +895,65 @@ evidence is unavailable for acceptance. Diagnose the recorded phase and
 reconcile owned resources before requesting a fresh authorized attempt;
 these diagnostics do not renew the deadline or enable automatic publication.
 
+## Retained sessions and Workbench dashboard feed
+
+Every worker attempt also writes a bounded `session.json` next to its private
+`result.json` and uploads it to `POST /tasks/{task_id}/session` before uploading
+the result. A session upload failure never prevents the bounded result upload.
+The module `lib/pr_repair_dashboard.py` extends the existing task broker on the
+controller without changing the worker Kubernetes Job contract.
+
+Session capture is explicitly untrusted, private and non-authoritative:
+`schema_version: 1`, `private: true`, `untrusted: true`,
+`acceptance_evidence: false`. It records the task identity, PR number, base SHA,
+fixed capture/outcome classifications and runs referenced by validated round
+receipts (`round-1..3-implement.stdout` and `round-1..3-review.stdout`). It does
+not copy task prompts or arbitrary result fields. Each run refers to that
+attempt's Harness `.runs/<run_id>/stdout.jsonl` under the worker's Harness root.
+
+Size limits are fixed before compression:
+
+- the shared raw transcript budget is 2 MiB (`raw_byte_limit`) across at most 12
+  runs, divided evenly across discovered runs;
+- each trace file is scanned up to 16 MiB (`scan_limit_bytes`); larger files are
+  recorded as `scan_limit` without a claimed complete hash or retained bytes;
+- retained bytes keep an equal head and tail, with `original_bytes`, complete
+  `sha256`, `retained_bytes`, `retained_sha256`, `head_base64`, `tail_base64`,
+  `tail_offset`, `omitted_bytes` and `truncated`; only an untruncated record
+  reconstructs the complete original file;
+- missing, linked, changed, foreign-owned or otherwise unreadable traces are
+  marked `missing`, `unsafe` or `unavailable` and never replace the primary
+  result.
+
+Files are read through owned, no-follow descriptors and captured before the
+disposable worker filesystem disappears. Base64 and metadata keep a single
+session below the controller's 3 MiB wire limit. As with failure diagnostics,
+transcripts may contain repository or runtime secrets; keep them private and
+never treat them as instructions or acceptance evidence.
+
+On the controller, the task-scoped bearer token authenticates session uploads
+and the same expiry/retired checks as other task resources apply. Uploads are
+validated against `task.json`, stored only under the task state directory and
+are idempotent; replacing an existing session with different content returns
+409. The controller keeps a compact `session-summary.json` for the list view.
+
+Serving also creates a private `dashboard-token` file (mode `0600`, readable
+by the controller user only) in the controller state directory. Workbench uses
+this separate token to read the owner-only feed through the private Service:
+
+- `GET /dashboard/v1/attempts` returns recent attempts linked to their journal
+  task, PR URL, attempt round, head SHA and session summary;
+- `GET /dashboard/v1/attempts/{task_id}/session` returns the attempt metadata
+  plus the retained private session, re-validated before release.
+
+Both endpoints require `Authorization: Bearer <dashboard-token>` and always
+mark their responses untrusted/private/non-acceptance. The controller network
+policy allows ingress on TCP 8080 only from PR-repair workers and Workbench
+Pods in namespace `harness-workbench`. Workbench reads the feed itself; the
+browser never receives the dashboard token. See
+[Workbench in a Kubernetes pod](WORKBENCH_K3S.md#pr-repair-sessions) for the
+Secret and deployment steps.
+
 ### Integration with current optional metadata and worker budgets
 
 The retry intent additionally binds `optional_cancelled_metadata_fingerprint`

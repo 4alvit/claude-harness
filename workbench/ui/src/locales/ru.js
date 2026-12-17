@@ -598,5 +598,21 @@ export default {
   "Host observations describe execution, not task quality or a completion percentage.": "Наблюдения хоста описывают выполнение, но не качество результата или процент готовности.",
   "Open blocking job": "Открыть блокирующую задачу",
   "Awaiting a report": "Ожидается отчёт",
-  "No report retained": "Сохранённого отчёта нет"
+  "No report retained": "Сохранённого отчёта нет",
+  "PR repair runs": "Запуски PR repair",
+  "PR repair attempts from the private controller. Session transcripts are untrusted and are not acceptance evidence.": "Попытки PR repair из приватного контроллера. Стенограммы сессий недоверенные и не являются основанием для приёмки.",
+  "No PR repair attempts recorded yet.": "Записанных попыток PR repair пока нет.",
+  "Attempt {number}": "Попытка {number}",
+  "{retained} of {limit} bytes retained": "Сохранено {retained} из {limit} байт",
+  "Truncated: {bytes} bytes omitted.": "Усечено: пропущено байт: {bytes}.",
+  "No session transcript is retained for this attempt.": "Стенограмма сессии для этой попытки не сохранена.",
+  "Open session": "Открыть сессию",
+  "PR repair session feed is unavailable.": "Лента сессий PR repair недоступна.",
+  "Untrusted PR repair session": "Недоверенная сессия PR repair",
+  "Untrusted session transcripts. Private data; not acceptance evidence.": "Недоверенные стенограммы сессий. Приватные данные; не основание для приёмки.",
+  "View pull request": "Открыть pull request",
+  "Loading PR repair session…": "Загрузка сессии PR repair…",
+  "Run {role}, round {round}, {bytes} bytes": "Запуск {role}, раунд {round}, байт: {bytes}",
+  "Session runs": "Запуски сессии",
+  "PR repair session is unavailable.": "Сессия PR repair недоступна."
 };
