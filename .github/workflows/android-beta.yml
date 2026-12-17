@@ -1,0 +1,85 @@
+name: Android beta
+
+on:
+  push:
+    branches: [device-agent, main]
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-beta-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHONNOUSERSITE: '1'
+
+jobs:
+  build:
+    name: Build Android beta APK
+    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'device-agent') }}
+    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || (vars.CI_HOSTED_RUNNERS_ENABLED == 'false' && '[]' || '["ubuntu-latest"]')) }}
+    permissions:
+      contents: write
+    timeout-minutes: 30
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        with:
+          egress-policy: audit
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        timeout-minutes: 10
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        timeout-minutes: 10
+        with:
+          packages: platform-tools
+      - name: Install Android SDK platform 35 and build-tools 35.0.0
+        run: bash scripts/ci-android-install-sdk.sh
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        timeout-minutes: 10
+        with:
+          gradle-version: '8.9'
+      - name: Run mobile companion tests
+        run: python3 -m unittest tests.test_device_mobile_sources -v
+      - name: Build Android debug APK
+        working-directory: agent/android
+        run: gradle --no-daemon --console=plain assembleDebug
+      - name: Stage beta assets
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)"/\1/p' agent/android/app/build.gradle.kts)"
+          test -n "$version"
+          apk="agent/android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          mkdir -p dist
+          cp "$apk" "dist/HarnessDeviceAgent-${version}-beta.apk"
+          (cd dist && sha256sum HarnessDeviceAgent-*.apk > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+      - name: Upload beta workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-device-agent-android-beta
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish GitHub beta prerelease
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          GITHUB_REF_NAME: ${{ github.event.pull_request.head.ref || github.ref_name }}
+        run: python3 scripts/publish-android-beta.py dist
