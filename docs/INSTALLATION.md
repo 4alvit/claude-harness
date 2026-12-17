@@ -319,14 +319,14 @@ That fallback is a location, not a guarantee of current dependencies. Do not
 modify Codex's bundled environment to repair Harness. Select a separate
 application-owned environment with the reviewed libraries instead. The artifact
 adapter reports the selected executable and dependency versions; document/image
-operations reject versions below the reviewed Pillow 13.0.0 and pypdf 7.1.0
+operations reject versions below the reviewed Pillow 13.0.0 and pypdf 7.4.0
 baseline. Passing that baseline is not a claim that every dependency is free of
 vulnerabilities.
 
-The pypdf 7.1.0 floor includes the object-stream offset fix documented in
+The pypdf 7.1.0 release includes the object-stream offset fix documented in
 [GHSA-59jv-x5x2-gg4c](https://github.com/py-pdf/pypdf/security/advisories/GHSA-59jv-x5x2-gg4c)
 (affected: below 7.0.0; upstream also documents a backport). This adapter's
-reviewed baseline is 7.1.0, rather than a claim that every 7.x release has been
+reviewed baseline is 7.4.0, rather than a claim that every 7.x release has been
 tested. ReportLab remains at the separately reviewed 4.5.1 test pin; its major
 migration requires its own compatibility review.
 
