@@ -1,5 +1,6 @@
 """Session retention, controller dashboard feed and Workbench client tests."""
 import base64
+import http.client
 from http.server import ThreadingHTTPServer
 import json
 import os
@@ -112,6 +113,10 @@ class WorkerSessionCaptureTests(unittest.TestCase):
         self.assertEqual(base64.b64decode(run["tail_base64"]), payload[-run["tail_bytes"]:])
         self.assertEqual(run["tail_offset"], len(payload) - run["tail_bytes"])
         dashboard.validate_session(capture, task(), TASK_ID)
+        tampered = json.loads(json.dumps(capture))
+        tampered["runs"][0]["retained_sha256"] = "0" * 64
+        with self.assertRaises(ValueError):
+            dashboard.validate_session(tampered, task(), TASK_ID)
         output = self.root / "session.json"
         worker.write_session_capture(output, capture)
         self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o600)
@@ -258,8 +263,8 @@ class TransportSessionTests(unittest.TestCase):
                 self.returncode = 0
                 return 0
 
-        for reject in (False, True):
-            with self.subTest(reject=reject):
+        for rejection in (None, ValueError("session rejected"), http.client.IncompleteRead(b"")):
+            with self.subTest(rejection=type(rejection).__name__ if rejection else None):
                 calls = []
                 class FakeBroker:
                     def __init__(self, url, task_id, token):
@@ -272,8 +277,8 @@ class TransportSessionTests(unittest.TestCase):
                             output.write(archive_bytes)
                             return archive_sha
                         if resource == "session":
-                            if reject:
-                                raise ValueError("session rejected")
+                            if rejection is not None:
+                                raise rejection
                             return b'{"stored":true}'
                         if resource == "result":
                             self.result = payload
@@ -346,6 +351,13 @@ class DashboardBrokerTests(unittest.TestCase):
             error.close()
             return error.code, None
 
+    def test_store_reads_attempts_from_a_relative_path(self):
+        store = repair.RepairStore(Path(os.path.relpath(self.root / "relative.sqlite3")))
+        self.addCleanup(store.close)
+        store.save(self.episode, 1234.5, "dispatched")
+        self.assertEqual(store.attempt(TASK_ID)["task_id"], TASK_ID)
+        self.assertEqual(store.attempts()[0]["task_id"], TASK_ID)
+
     def test_session_upload_is_task_scoped_idempotent_and_rejects_replacement(self):
         client = Broker(self.url, TASK_ID, "d" * 64)
         payload = canonical(self.session)
@@ -394,6 +406,14 @@ class DashboardBrokerTests(unittest.TestCase):
         self.assertIs(attempt["session"]["available"], True)
         self.assertIs(attempt["session"]["untrusted"], True)
         self.assertEqual(attempt["session"]["runs"][0]["run_id"], RUN_ONE)
+        summary_path = self.path / "session-summary.json"
+        original_summary = summary_path.read_bytes()
+        summary_path.write_text(json.dumps({"schema_version": 1, "untrusted": True, "available": True}))
+        status, repaired = self.dashboard_get("/dashboard/v1/attempts", self.token)
+        self.assertEqual(status, 200)
+        self.assertIs(repaired["attempts"][0]["session"]["available"], True)
+        self.assertEqual(repaired["attempts"][0]["session"]["runs"][0]["run_id"], RUN_ONE)
+        summary_path.write_bytes(original_summary)
         status, detail = self.dashboard_get("/dashboard/v1/attempts/" + TASK_ID + "/session", self.token)
         self.assertEqual(status, 200)
         self.assertIs(detail["untrusted"], True)

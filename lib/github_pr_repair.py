@@ -1222,7 +1222,7 @@ class RepairStore:
         return {"task_id": task_id, "repository": repository, "pull_request": number,
                 "round": round_number, "head_sha": head, "status": token(record.get("status")),
                 "event": token(event), "reason": token(record.get("reason")),
-                "updated_at": at if isinstance(at, (int, float)) and math.isfinite(at) else None}
+                "updated_at": at if (type(at) is int or type(at) is float) and math.isfinite(at) else None}
 
     def attempt(self, task_id):
         """Read one task attempt from journal through a separate read-only connection."""
@@ -1230,7 +1230,7 @@ class RepairStore:
             raise ValueError("Invalid task identity")
         if self.path.is_symlink() or not self.path.is_file():
             return None
-        db = sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=5)
+        db = sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
         try:
             row = db.execute("SELECT repository, number, at, event, payload FROM journal "
                              "WHERE instr(payload, ?) > 0 ORDER BY id DESC LIMIT 1",
@@ -1245,7 +1245,7 @@ class RepairStore:
             raise ValueError("Invalid attempt limit")
         if self.path.is_symlink() or not self.path.is_file():
             return []
-        db = sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=5)
+        db = sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
         try:
             rows = db.execute("SELECT repository, number, at, event, payload FROM journal "
                               "WHERE instr(payload, '\"task_id\": \"') > 0 ORDER BY id DESC LIMIT 4000").fetchall()

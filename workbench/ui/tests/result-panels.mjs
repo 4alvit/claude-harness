@@ -1230,6 +1230,8 @@ test('PR repair panel renders a test feed with PR links, untrusted transcripts a
     const directory = process.env.WORKBENCH_UI_TEST_ARTIFACTS; if (!directory) return;
     await fs.mkdir(directory, { recursive: true, mode: 0o700 }); await page.screenshot({ path: path.join(directory, name) });
   };
+  await panel.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#pr-repair-refresh') === document.activeElement);
   await panel.scrollIntoViewIfNeeded(); await shot('pr-repair-panel-desktop.png');
   await card.click();
   const dialog = page.locator('#pr-repair-dialog');

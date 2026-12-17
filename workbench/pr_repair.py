@@ -1,6 +1,7 @@
 """Owner-authenticated read-only client for the private PR-repair controller feed."""
 from __future__ import annotations
 
+import http.client
 import json
 import os
 from pathlib import Path
@@ -88,7 +89,7 @@ class PrRepairClient:
         except urllib.error.HTTPError as error:
             error.close()
             raise PrRepairUnavailable("PR repair controller rejected the request") from error
-        except (OSError, ValueError, urllib.error.URLError) as error:
+        except (OSError, ValueError, urllib.error.URLError, http.client.HTTPException) as error:
             raise PrRepairUnavailable("PR repair controller is unavailable") from error
         if len(raw) > MAX_RESPONSE:
             raise PrRepairUnavailable("PR repair response exceeds the size limit")
@@ -96,20 +97,35 @@ class PrRepairClient:
             value = json.loads(raw)
         except (ValueError, UnicodeError, RecursionError) as error:
             raise PrRepairUnavailable("Invalid PR repair response") from error
-        if not isinstance(value, dict) or value.get("schema_version") != 1 or value.get("untrusted") is not True:
+        if (not isinstance(value, dict) or value.get("schema_version") != 1
+                or value.get("untrusted") is not True or value.get("private") is not True
+                or value.get("acceptance_evidence") is not False):
             raise PrRepairUnavailable("Invalid PR repair response schema")
         return value
 
+    @staticmethod
+    def _trusted_marking(value):
+        return (isinstance(value, dict) and value.get("untrusted") is True
+                and value.get("private") is True and value.get("acceptance_evidence") is False)
+
     def attempts(self):
         value = self._get("/dashboard/v1/attempts")
-        if not isinstance(value.get("attempts"), list) or len(value["attempts"]) > 100:
+        attempts = value.get("attempts")
+        if not isinstance(attempts, list) or len(attempts) > 100:
             raise PrRepairUnavailable("Invalid PR repair attempt list")
+        for attempt in attempts:
+            if (not self._trusted_marking(attempt)
+                    or not isinstance(attempt.get("task_id"), str)
+                    or not TASK_ID.fullmatch(attempt["task_id"])):
+                raise PrRepairUnavailable("Invalid PR repair attempt list")
         return value
 
     def session(self, task_id):
         if not isinstance(task_id, str) or not TASK_ID.fullmatch(task_id):
             raise ValueError("Invalid PR repair task identity")
         value = self._get("/dashboard/v1/attempts/" + task_id + "/session")
-        if not isinstance(value.get("attempt"), dict) or not isinstance(value.get("session"), dict):
+        attempt, session = value.get("attempt"), value.get("session")
+        if (not self._trusted_marking(attempt) or not self._trusted_marking(session)
+                or attempt.get("task_id") != task_id or session.get("task_id") != task_id):
             raise PrRepairUnavailable("Invalid PR repair session response")
         return value
