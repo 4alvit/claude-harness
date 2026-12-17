@@ -598,5 +598,21 @@ export default {
   "Host observations describe execution, not task quality or a completion percentage.": "Las observaciones del host describen la ejecución, no la calidad de la tarea ni un porcentaje de finalización.",
   "Open blocking job": "Abrir tarea bloqueante",
   "Awaiting a report": "Esperando un informe",
-  "No report retained": "No hay informe conservado"
+  "No report retained": "No hay informe conservado",
+  "PR repair runs": "Ejecuciones de PR repair",
+  "PR repair attempts from the private controller. Session transcripts are untrusted and are not acceptance evidence.": "Intentos de PR repair del controlador privado. Las transcripciones de sesión no son confiables y no son evidencia de aceptación.",
+  "No PR repair attempts recorded yet.": "Aún no hay intentos de PR repair registrados.",
+  "Attempt {number}": "Intento {number}",
+  "{retained} of {limit} bytes retained": "Se conservan {retained} de {limit} bytes",
+  "Truncated: {bytes} bytes omitted.": "Truncado: se omitieron {bytes} bytes.",
+  "No session transcript is retained for this attempt.": "No se conserva transcripción de sesión para este intento.",
+  "Open session": "Abrir sesión",
+  "PR repair session feed is unavailable.": "La fuente de sesiones de PR repair no está disponible.",
+  "Untrusted PR repair session": "Sesión de PR repair no confiable",
+  "Untrusted session transcripts. Private data; not acceptance evidence.": "Transcripciones de sesión no confiables. Datos privados; no son evidencia de aceptación.",
+  "View pull request": "Ver pull request",
+  "Loading PR repair sessions…": "Cargando ejecuciones de PR repair…",
+  "Loading PR repair session…": "Cargando sesión de PR repair…",
+  "Run {role}, round {round}, {bytes} bytes": "Ejecución {role}, ronda {round}, {bytes} bytes",
+  "PR repair session is unavailable.": "La sesión de PR repair no está disponible."
 };

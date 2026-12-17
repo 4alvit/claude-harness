@@ -216,6 +216,9 @@ def read_config(path):
         value["coordinator_state_dir"] = str(path)
     if "public_origin" in value:
         value["public_origin"] = validate_public_origin(value["public_origin"])
+    if "pr_repair" in value:
+        from .pr_repair import validate_pr_repair
+        value["pr_repair"] = validate_pr_repair(value["pr_repair"])
     return value
 
 

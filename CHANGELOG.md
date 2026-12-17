@@ -6,6 +6,23 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — PR repair sessions in Workbench
+
+- PR-repair workers now retain a bounded, explicitly private/untrusted session
+  capture (`session.json`) next to their result and upload it to the controller
+  through `POST /tasks/{id}/session`. The shared raw transcript budget is 2 MiB
+  across up to 12 runs, each trace is scanned up to 16 MiB, and retained
+  head/tail slices are base64-encoded with explicit hashes, offsets and
+  truncation markers. A session upload failure does not block the result.
+- The controller stores validated sessions idempotently and exposes a
+  dashboard-token-protected read-only feed at `/dashboard/v1/attempts` and
+  `/dashboard/v1/attempts/{task_id}/session`, linking each attempt to its PR and
+  attempt round. Workbench adds owner-authenticated proxy routes, an optional
+  `pr_repair` configuration block, and a PR repair runs panel that renders
+  untrusted transcripts as inert text with truncation warnings. Deployment
+  manifests add the Workbench ingress rule and an optional token Secret mount;
+  setup is documented in `docs/PR_REPAIR.md` and `docs/WORKBENCH_K3S.md`.
+
 ## Unreleased — Workbench in a Kubernetes pod
 
 - Workbench `config.json` accepts an optional exact HTTPS `public_origin` for a

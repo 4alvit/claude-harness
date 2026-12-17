@@ -47,6 +47,18 @@ Workbench code with fictional data; no job was submitted.
 - Optional [Lima virtual environments](WORKBENCH_VM.md) on macOS, with a bounded
   committed-source snapshot, no host-directory mounts, and a dedicated anonymous
   OpenCode route. Host FCC and agy authentication remains on the host.
+- Optional **PR repair runs** panel for the private PR-repair controller. When
+  `pr_repair` is configured in `config.json` with the controller origin and a
+  private token file, Workbench shows recent repair attempts linked to their
+  GitHub PR and attempt round. Opening an attempt displays its retained Harness
+  transcript runs as untrusted, private, non-acceptance data with explicit
+  truncation markers; session limits and the controller API are described in
+  [PR repair](PR_REPAIR.md#retained-sessions-and-workbench-dashboard-feed).
+  Without the section, the panel is hidden. The browser reaches only the
+  owner-authenticated Workbench routes `/api/pr-repair/attempts` and
+  `/api/pr-repair/attempts/{task_id}/session`; the dashboard token stays in the
+  Workbench process. See [Workbench in a Kubernetes pod](WORKBENCH_K3S.md#pr-repair-sessions)
+  for Secret setup and network access.
 - At most two supervised jobs by default, and one supervised job per workspace.
   Interactive terminals are independent; avoid editing a workspace in a terminal
   while a supervised job is editing it.

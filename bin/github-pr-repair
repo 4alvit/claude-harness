@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from github_maintenance import GitHubClient, GitHubError, GitHubBudgetError
 from github_pr_repair import GitHubRepair, RepairStore, reconcile, validate_config, actionable_log_excerpt, publication_notice, branch_update_notice, repair_dispatch_notice, repair_stopped_notice, repair_red_detected_notice
 from pr_repair_kubernetes import BrokerServer, KubernetesDispatch, atomic_json, validate_image_pull_secrets, validate_worker_serial_domain, validate_worker_queue_timeout
+from pr_repair_dashboard import dashboard_handler, ensure_dashboard_token
 from telegram_delivery import DeliveryError, TelegramOutbox
 
 
@@ -273,7 +274,8 @@ def main(argv=None):
     if args.command == "serve":
         if not 60 <= args.interval <= 3600 or not 1024 <= args.port <= 65535:
             raise ValueError("Invalid server limits")
-        server = BrokerServer(("0.0.0.0", args.port), dispatch.handler())
+        dashboard_token = ensure_dashboard_token(args.state_dir)
+        server = BrokerServer(("0.0.0.0", args.port), dashboard_handler(dispatch, store, dashboard_token))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         signal.signal(signal.SIGTERM, lambda *_: stopped.set())
