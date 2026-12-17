@@ -390,8 +390,14 @@ select:disabled{opacity:.5}
 .workflow-heading p:not(.eyebrow){font-size:11px;color:var(--muted);line-height:1.7;max-width:630px}
 .workflow-heading>.button{flex:none}
 .workflow-panel>.field-help{padding:0 22px 14px;margin:0}
+.workflow-panel>.pr-repair-panel-notice{padding:12px 22px 0;margin:0;color:#dbc79f}
 .plan-list,.environment-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:14px;padding:18px 22px}
 .workflow-empty{grid-column:1/-1;color:#82958b;font-size:11px;line-height:1.8;padding:4px 0}
+.pr-repair-dialog{width:min(900px,calc(100% - 32px))}
+.pr-repair-notice{color:#dbc79f;border-left:2px solid #8a754a;padding-left:11px;margin:12px 0}
+.pr-repair-link{color:var(--accent);text-decoration:underline;overflow-wrap:anywhere}
+.pr-repair-run-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pr-repair-run-head h3{flex:1;min-width:140px;font-size:12px;font-weight:550;margin:0;overflow-wrap:anywhere}
 .plan-card{display:flex;flex-direction:column;gap:11px;min-width:0;background:#192120;border:1px solid #35433d;border-radius:7px;padding:16px;text-align:left}
 .plan-card:hover{background:#1e2a25;border-color:#4b6457}
 .plan-card h3,.environment-card h3{font-size:12px;line-height:1.7;font-weight:550;overflow-wrap:anywhere}
@@ -434,6 +440,7 @@ select:disabled{opacity:.5}
 .workflow-heading p:not(.eyebrow){font-size:10px}
 .workflow-heading>.button{font-size:10px;min-height:31px;padding:6px 9px;margin-top:16px}
 .workflow-panel>.field-help{padding:0 15px 12px}
+.workflow-panel>.pr-repair-panel-notice{padding:12px 15px 0}
 .plan-list,.environment-list{padding:14px;gap:11px}
 .plan-detail-dialog{width:calc(100% - 24px)}
 .plan-step{padding:13px}

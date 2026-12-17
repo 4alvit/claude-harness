@@ -24,6 +24,18 @@
                 "app.kubernetes.io/name": "harness-pr-repair-worker"
               }
             }
+          },
+          {
+            "namespaceSelector": {
+              "matchLabels": {
+                "kubernetes.io/metadata.name": "harness-workbench"
+              }
+            },
+            "podSelector": {
+              "matchLabels": {
+                "app.kubernetes.io/name": "harness-workbench"
+              }
+            }
           }
         ],
         "ports": [

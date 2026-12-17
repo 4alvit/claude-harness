@@ -4,6 +4,10 @@
   "max_running": 2,
   "public_origin": "https://workbench.2560801.xyz",
   "coordinator_state_dir": "/var/lib/harness-workbench/coordinator",
+  "pr_repair": {
+    "url": "http://harness-pr-repair.harness-pr-repair.svc.cluster.local:8080",
+    "token_file": "/run/secrets/pr-repair/token"
+  },
   "projects": {
     "workspace": {
       "name": "Workspace",
