@@ -434,7 +434,7 @@ function renderPrRepair() {
   const title = el('h2'); title.id = 'pr-repair-heading'; title.append(document.createTextNode(t('PR repair runs') + ' '), count);
   const headingCopy = el('div'); headingCopy.append(title, el('p', '', t('PR repair attempts from the private controller. Session transcripts are untrusted and are not acceptance evidence.')));
   const refresh = el('button', 'button secondary'); refresh.type = 'button'; refresh.id = 'pr-repair-refresh'; refresh.append(icon('refresh'), document.createTextNode(t('Refresh')));
-  refresh.addEventListener('click', () => { refresh.focus({ preventScroll: true }); refreshPrRepair(true); });
+  refresh.addEventListener('click', () => { refresh.focus({ preventScroll: true }); void refreshPrRepair(true); });
   const heading = el('div', 'workflow-heading'); heading.append(headingCopy, refresh);
   const notice = prRepairNotice ? el('p', 'field-help pr-repair-panel-notice', prRepairNotice) : null;
   const list = el('div', 'plan-list'); list.id = 'pr-repair-list';
@@ -460,7 +460,7 @@ function renderPrRepair() {
         card.append(el('p', 'plan-summary', t('No session transcript is retained for this attempt.')));
       }
       card.append(el('span', 'text-button', t('Open session')));
-      card.addEventListener('click', () => openPrRepairSession(attempt));
+      card.addEventListener('click', () => void openPrRepairSession(attempt));
       list.append(card);
     }
   }
