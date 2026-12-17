@@ -598,5 +598,21 @@ export default {
   "Host observations describe execution, not task quality or a completion percentage.": "Hostbeobachtungen beschreiben die Ausführung, nicht die Ergebnisqualität oder einen Fortschrittsprozentsatz.",
   "Open blocking job": "Blockierende Aufgabe öffnen",
   "Awaiting a report": "Bericht wird erwartet",
-  "No report retained": "Kein Bericht gespeichert"
+  "No report retained": "Kein Bericht gespeichert",
+  "PR repair runs": "PR-Repair-Läufe",
+  "PR repair attempts from the private controller. Session transcripts are untrusted and are not acceptance evidence.": "PR-Repair-Versuche vom privaten Controller. Sitzungstranskripte sind nicht vertrauenswürdig und kein Abnahmebeleg.",
+  "No PR repair attempts recorded yet.": "Noch keine PR-Repair-Versuche aufgezeichnet.",
+  "Attempt {number}": "Versuch {number}",
+  "{retained} of {limit} bytes retained": "{retained} von {limit} Bytes gespeichert",
+  "Truncated: {bytes} bytes omitted.": "Gekürzt: {bytes} Bytes ausgelassen.",
+  "No session transcript is retained for this attempt.": "Für diesen Versuch ist kein Sitzungstranskript gespeichert.",
+  "Open session": "Sitzung öffnen",
+  "PR repair session feed is unavailable.": "Der PR-Repair-Sitzungsfeed ist nicht verfügbar.",
+  "Untrusted PR repair session": "Nicht vertrauenswürdige PR-Repair-Sitzung",
+  "Untrusted session transcripts. Private data; not acceptance evidence.": "Nicht vertrauenswürdige Sitzungstranskripte. Private Daten; kein Abnahmebeleg.",
+  "View pull request": "Pull-Request öffnen",
+  "Loading PR repair session…": "PR-Repair-Sitzung wird geladen…",
+  "Run {role}, round {round}, {bytes} bytes": "Lauf {role}, Runde {round}, {bytes} Bytes",
+  "Session runs": "Sitzungsläufe",
+  "PR repair session is unavailable.": "Die PR-Repair-Sitzung ist nicht verfügbar."
 };

@@ -1169,6 +1169,8 @@ class RepairStore:
         record = {k: episode[k] for k in ("status", "round", "origin_head", "current_head", "worker_open", "retirement") if k in episode}
         record["episode_sha256"] = _digest(episode)
         record["task_id"] = episode.get("task", {}).get("task_id")
+        if isinstance(episode.get("reason"), str):
+            record["reason"] = episode["reason"]
         if episode.get("intent"):
             record["intent_sha256"] = _digest(episode["intent"])
         if episode.get("publication"):
@@ -1198,6 +1200,67 @@ class RepairStore:
 
     def episodes(self):
         return [json.loads(r[0]) for r in self.db.execute("SELECT payload FROM episodes ORDER BY repository,number")]
+
+    def _attempt_from_row(self, repository, number, at, event, payload):
+        try:
+            record = json.loads(payload)
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(record, dict):
+            return None
+        task_id = record.get("task_id")
+        if not isinstance(task_id, str) or not re.fullmatch(r"[0-9a-f]{32}", task_id):
+            return None
+        round_number = record.get("round")
+        if type(round_number) is not int or not 1 <= round_number <= 3:
+            return None
+        head = record.get("current_head") or record.get("origin_head")
+        if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head):
+            head = None
+        def token(value):
+            return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", value) else None
+        return {"task_id": task_id, "repository": repository, "pull_request": number,
+                "round": round_number, "head_sha": head, "status": token(record.get("status")),
+                "event": token(event), "reason": token(record.get("reason")),
+                "updated_at": at if isinstance(at, (int, float)) and math.isfinite(at) else None}
+
+    def attempt(self, task_id):
+        """Read one task attempt from journal through a separate read-only connection."""
+        if not isinstance(task_id, str) or not re.fullmatch(r"[0-9a-f]{32}", task_id):
+            raise ValueError("Invalid task identity")
+        if self.path.is_symlink() or not self.path.is_file():
+            return None
+        db = sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=5)
+        try:
+            row = db.execute("SELECT repository, number, at, event, payload FROM journal "
+                             "WHERE instr(payload, ?) > 0 ORDER BY id DESC LIMIT 1",
+                             ('"task_id": "' + task_id + '"',)).fetchone()
+        finally:
+            db.close()
+        return self._attempt_from_row(*row) if row else None
+
+    def attempts(self, limit=100):
+        """Return bounded recent task attempts without sharing the controller's writer connection."""
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("Invalid attempt limit")
+        if self.path.is_symlink() or not self.path.is_file():
+            return []
+        db = sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=5)
+        try:
+            rows = db.execute("SELECT repository, number, at, event, payload FROM journal "
+                              "WHERE instr(payload, '\"task_id\": \"') > 0 ORDER BY id DESC LIMIT 4000").fetchall()
+        finally:
+            db.close()
+        result, seen = [], set()
+        for row in rows:
+            item = self._attempt_from_row(*row)
+            if item is None or item["task_id"] in seen:
+                continue
+            seen.add(item["task_id"])
+            result.append(item)
+            if len(result) >= limit:
+                break
+        return result
 
 
 def _collect_coderabbit_changes(api, repository, number, comments, head_sha):
