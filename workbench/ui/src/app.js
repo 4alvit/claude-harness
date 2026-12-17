@@ -411,7 +411,11 @@ function decodePrRepairBase64(value) {
 }
 function resetPrRepairView() {
   prRepairDetailGeneration++; prRepairDetail = null; prRepairDetailTask = null;
+  prRepairAttempts = []; prRepairNotice = ''; prRepairLoading = false; prRepairLoadedAt = 0;
   if ($('pr-repair-dialog').open) $('pr-repair-dialog').close();
+  $('pr-repair-dialog').replaceChildren();
+  const panel = $('pr-repair-panel');
+  panel.hidden = true; panel.replaceChildren();
 }
 function renderPrRepair() {
   const panel = $('pr-repair-panel');
@@ -420,6 +424,7 @@ function renderPrRepair() {
   if (!configured) {
     panel.replaceChildren();
     if ($('pr-repair-dialog').open) $('pr-repair-dialog').close();
+    $('pr-repair-dialog').replaceChildren();
     return;
   }
   const count = el('span', 'count-badge', prRepairAttempts.length); count.id = 'pr-repair-count';
@@ -428,10 +433,11 @@ function renderPrRepair() {
   const refresh = el('button', 'button secondary'); refresh.type = 'button'; refresh.append(icon('refresh'), document.createTextNode(t('Refresh')));
   refresh.addEventListener('click', () => refreshPrRepair(true));
   const heading = el('div', 'workflow-heading'); heading.append(headingCopy, refresh);
-  const notice = el('p', 'field-help', prRepairNotice || t('PR repair attempts from the private controller. Session transcripts are untrusted and are not acceptance evidence.'));
+  const notice = prRepairNotice ? el('p', 'field-help pr-repair-panel-notice', prRepairNotice) : null;
   const list = el('div', 'plan-list'); list.id = 'pr-repair-list';
   if (!prRepairAttempts.length) {
-    if (!prRepairLoading) list.append(el('p', 'workflow-empty', prRepairNotice || t('No PR repair attempts recorded yet.')));
+    if (prRepairLoading || (!prRepairLoadedAt && !prRepairNotice)) list.append(el('p', 'workflow-empty', t('Loading PR repair sessions…')));
+    else if (!prRepairNotice) list.append(el('p', 'workflow-empty', t('No PR repair attempts recorded yet.')));
   } else {
     for (const attempt of prRepairAttempts) {
       const card = el('button', 'plan-card'); card.type = 'button'; card.dataset.cardKey = String(attempt?.task_id || '');
@@ -455,7 +461,10 @@ function renderPrRepair() {
       list.append(card);
     }
   }
-  panel.replaceChildren(heading, notice, list);
+  const children = [heading];
+  if (notice) children.push(notice);
+  if (prRepairAttempts.length || !prRepairNotice) children.push(list);
+  panel.replaceChildren(...children);
 }
 async function refreshPrRepair(force = false) {
   if (!state.pr_repair?.configured || !authenticated || !pageActive) { renderPrRepair(); return; }
@@ -466,12 +475,15 @@ async function refreshPrRepair(force = false) {
   try {
     const payload = await api('/api/pr-repair/attempts');
     if (generation !== authGeneration || !authenticated) return;
-    prRepairAttempts = Array.isArray(payload.attempts) ? payload.attempts : [];
-    prRepairNotice = typeof payload.notice === 'string' ? payload.notice : '';
+    const attempts = Array.isArray(payload.attempts) ? payload.attempts : [];
+    const notice = typeof payload.notice === 'string' ? payload.notice : '';
+    if (!notice || attempts.length) prRepairAttempts = attempts;
+    prRepairNotice = notice;
     prRepairLoadedAt = Date.now();
   } catch (error) {
     if (generation !== authGeneration) return;
-    prRepairAttempts = []; prRepairNotice = t('PR repair session feed is unavailable.');
+    prRepairNotice = t('PR repair session feed is unavailable.');
+    prRepairLoadedAt = Date.now();
   } finally {
     prRepairLoading = false;
     if (generation === authGeneration) renderPrRepair();
@@ -505,7 +517,7 @@ function renderPrRepairDialog(attempt, session, loading, errorMessage = '') {
       const runHead = el('div', 'pr-repair-run-head');
       runHead.append(el('h3', '', t('Run {role}, round {round}, {bytes} bytes', { role: String(run?.role || ''), round: run?.round ?? '', bytes: Number(run?.original_bytes || 0).toLocaleString(getLocale()) })));
       const runStatus = String(run?.status || 'unknown'); runHead.append(statusBadge(runStatus, runStatus.replaceAll('_', ' ')));
-      item.append(runHead, el('p', 'field-help', `${String(run?.run_id || '')} · ${t('Session runs')}`));
+      item.append(runHead, el('p', 'field-help', String(run?.run_id || '')));
       if (runStatus === 'retained') {
         let transcript = decodePrRepairBase64(run?.head_base64);
         if (run?.truncated === true) transcript += `\n\n${t('Truncated: {bytes} bytes omitted.', { bytes: Number(run?.omitted_bytes || 0).toLocaleString(getLocale()) })}\n\n`;
@@ -1155,7 +1167,11 @@ for (const button of $('terminal-keyboard').querySelectorAll('button')) button.a
 $('plan-detail-dialog').addEventListener('close', () => { if (!$('plan-detail-dialog').open) resetPlanView(); scheduleStateRefresh(); });
 $('captain-detail-dialog').addEventListener('close', () => { if (!$('captain-detail-dialog').open) resetCaptainView(); scheduleStateRefresh(); });
 $('job-detail-dialog').addEventListener('close', scheduleStateRefresh);
-$('pr-repair-dialog').addEventListener('close', () => { prRepairDetailGeneration++; prRepairDetail = null; prRepairDetailTask = null; scheduleStateRefresh(); });
+$('pr-repair-dialog').addEventListener('close', () => {
+  prRepairDetailGeneration++; prRepairDetail = null; prRepairDetailTask = null;
+  if (!$('pr-repair-dialog').open) $('pr-repair-dialog').replaceChildren();
+  scheduleStateRefresh();
+});
 for (const action of ['run', 'cancel', 'accept']) $(`plan-${action}`).addEventListener('click', async () => {
   if (!selectedPlan || planActionBusy) return; const id = selectedPlan, generation = planGeneration, auth = authGeneration; planActionBusy = true;
   for (const name of ['run', 'cancel', 'accept']) $(`plan-${name}`).disabled = true; formError('plan-detail-error', '');

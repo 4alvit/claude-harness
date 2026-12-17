@@ -611,8 +611,8 @@ export default {
   "Untrusted PR repair session": "Session PR repair non fiable",
   "Untrusted session transcripts. Private data; not acceptance evidence.": "Transcriptions de session non fiables. Données privées ; pas une preuve d’acceptation.",
   "View pull request": "Voir la pull request",
+  "Loading PR repair sessions…": "Chargement des exécutions PR repair…",
   "Loading PR repair session…": "Chargement de la session PR repair…",
   "Run {role}, round {round}, {bytes} bytes": "Exécution {role}, tour {round}, {bytes} octets",
-  "Session runs": "Exécutions de session",
   "PR repair session is unavailable.": "La session PR repair est indisponible."
 };
