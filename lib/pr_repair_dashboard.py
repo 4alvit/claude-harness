@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import hmac
 import json
+import math
 import os
 from pathlib import Path
 import re
 import secrets
+import sqlite3
 import stat
 import time
 
@@ -40,6 +43,11 @@ OUTCOME_KEYS = {"status", "diagnostic", "rounds", "review_verdict", "candidate_s
 FAILURE_KEYS = {"phase", "role", "round", "exception_type"}
 CAPTURE_STATUS = {"not_started", "empty", "unmatched", "collected", "collection_error"}
 RUN_STATUS = {"retained", "missing", "scan_limit", "unsafe", "unavailable"}
+SUMMARY_KEYS = {"available", "schema_version", "private", "untrusted", "acceptance_evidence",
+                "task_id", "repository", "pull_request", "base_sha", "raw_byte_limit",
+                "retained_bytes", "truncated", "capture", "runs", "outcome"}
+SUMMARY_RUN_KEYS = {"role", "round", "run_id", "status", "original_bytes",
+                    "retained_bytes", "truncated", "omitted_bytes"}
 
 
 class _Conflict(Exception):
@@ -60,6 +68,88 @@ def _base64_field(value, size):
     if len(raw) != size:
         raise ValueError("Session transcript size mismatch")
     return raw
+
+
+def _valid_capture(capture):
+    return (isinstance(capture, dict) and set(capture) == CAPTURE_KEYS
+            and capture["status"] in CAPTURE_STATUS
+            and _int(capture["matched_receipts"], 0, 100)
+            and _int(capture["unmatched_receipts"], 0, 100)
+            and (capture["collection_error_type"] is None
+                 or isinstance(capture["collection_error_type"], str)
+                 and TOKEN.fullmatch(capture["collection_error_type"])))
+
+
+def _valid_outcome(outcome):
+    if (not isinstance(outcome, dict) or set(outcome) != OUTCOME_KEYS
+            or outcome["independently_accepted"] is not False):
+        return False
+    if (not isinstance(outcome["status"], str) or not TOKEN.fullmatch(outcome["status"])
+            or not (outcome["diagnostic"] is None or isinstance(outcome["diagnostic"], str)
+                    and TOKEN.fullmatch(outcome["diagnostic"]))
+            or not (outcome["rounds"] is None or _int(outcome["rounds"], 1, 3))
+            or outcome["review_verdict"] not in (None, "approve", "request_changes")
+            or not (outcome["candidate_sha256"] is None or isinstance(outcome["candidate_sha256"], str)
+                    and HEX64.fullmatch(outcome["candidate_sha256"]))
+            or not _int(outcome["failed_check_count"], 0, 16)):
+        return False
+    primary = outcome["failure_diagnostic"]
+    if primary is None:
+        return True
+    return (isinstance(primary, dict) and set(primary) == FAILURE_KEYS
+            and isinstance(primary["phase"], str) and TOKEN.fullmatch(primary["phase"])
+            and isinstance(primary["role"], str) and TOKEN.fullmatch(primary["role"])
+            and (primary["round"] is None or _int(primary["round"], 1, 3))
+            and isinstance(primary["exception_type"], str) and TOKEN.fullmatch(primary["exception_type"]))
+
+
+def _valid_summary(value, task_id, repository, pull_request, base_sha):
+    if (not isinstance(value, dict) or set(value) != SUMMARY_KEYS
+            or value["available"] is not True or value["schema_version"] != 1
+            or value["private"] is not True or value["untrusted"] is not True
+            or value["acceptance_evidence"] is not False
+            or value["task_id"] != task_id or value["repository"] != repository
+            or value["pull_request"] != pull_request or value["base_sha"] != base_sha
+            or not isinstance(value["base_sha"], str) or not SHA.fullmatch(value["base_sha"])
+            or type(value["raw_byte_limit"]) is not int or value["raw_byte_limit"] != SESSION_RAW_BYTES
+            or not _int(value["retained_bytes"], 0, SESSION_RAW_BYTES)
+            or type(value["truncated"]) is not bool
+            or not _valid_capture(value["capture"]) or not _valid_outcome(value["outcome"])):
+        return False
+    runs = value["runs"]
+    if not isinstance(runs, list) or len(runs) > SESSION_MAX_RUNS:
+        return False
+    total, truncated, run_ids = 0, False, set()
+    for run in runs:
+        if not isinstance(run, dict) or set(run) != SUMMARY_RUN_KEYS:
+            return False
+        if (run["role"] not in ("implementation", "review") or not _int(run["round"], 1, 3)
+                or not isinstance(run["run_id"], str) or not RUN_ID.fullmatch(run["run_id"])
+                or run["run_id"] in run_ids or run["status"] not in RUN_STATUS):
+            return False
+        run_ids.add(run["run_id"])
+        if (not _int(run["original_bytes"], 0, 1 << 40)
+                or not _int(run["retained_bytes"], 0, SESSION_RAW_BYTES)
+                or not _int(run["omitted_bytes"], 0, 1 << 40)
+                or type(run["truncated"]) is not bool):
+            return False
+        if run["status"] == "retained":
+            if (run["original_bytes"] < run["retained_bytes"]
+                    or run["omitted_bytes"] != run["original_bytes"] - run["retained_bytes"]
+                    or run["truncated"] != (run["omitted_bytes"] > 0)):
+                return False
+        else:
+            if run["retained_bytes"] != 0:
+                return False
+            if run["status"] == "scan_limit":
+                if (run["original_bytes"] <= SESSION_TRACE_SCAN or run["truncated"] is not True
+                        or run["omitted_bytes"] != run["original_bytes"]):
+                    return False
+            elif run["original_bytes"] != 0 or run["omitted_bytes"] != 0 or run["truncated"] is not False:
+                return False
+        total += run["retained_bytes"]
+        truncated = truncated or run["truncated"]
+    return total == value["retained_bytes"] and truncated is value["truncated"]
 
 
 def validate_session(value, task, task_id):
@@ -83,12 +173,7 @@ def validate_session(value, task, task_id):
             or type(value["scan_limit_bytes"]) is not int or value["scan_limit_bytes"] != SESSION_TRACE_SCAN):
         raise ValueError("Invalid session byte limit")
     capture = value["capture"]
-    if (not isinstance(capture, dict) or set(capture) != CAPTURE_KEYS
-            or capture["status"] not in CAPTURE_STATUS
-            or not _int(capture["matched_receipts"], 0, 100)
-            or not _int(capture["unmatched_receipts"], 0, 100)
-            or not (capture["collection_error_type"] is None
-                    or isinstance(capture["collection_error_type"], str) and TOKEN.fullmatch(capture["collection_error_type"]))):
+    if not _valid_capture(capture):
         raise ValueError("Invalid session capture metadata")
     runs = value["runs"]
     if not isinstance(runs, list) or len(runs) > SESSION_MAX_RUNS:
@@ -126,6 +211,8 @@ def validate_session(value, task, task_id):
                     or (not run["tail_bytes"] and run["tail_offset"] != 0)
                     or len(head) + len(tail) != run["retained_bytes"]):
                 raise ValueError("Invalid session transcript layout")
+            if hashlib.sha256(head + tail).hexdigest() != run["retained_sha256"]:
+                raise ValueError("Session transcript hash mismatch")
         else:
             if (run["sha256"] is not None or run["retained_sha256"] is not None
                     or run["retained_bytes"] != 0 or run["head_base64"] != "" or run["tail_base64"] != ""
@@ -142,23 +229,8 @@ def validate_session(value, task, task_id):
     if not _int(value["retained_bytes"], 0, SESSION_RAW_BYTES) or value["retained_bytes"] != total or value["truncated"] is not truncated:
         raise ValueError("Session total size mismatch")
     outcome = value["outcome"]
-    if not isinstance(outcome, dict) or set(outcome) != OUTCOME_KEYS or outcome["independently_accepted"] is not False:
+    if not _valid_outcome(outcome):
         raise ValueError("Invalid session outcome")
-    if (not isinstance(outcome["status"], str) or not TOKEN.fullmatch(outcome["status"])
-            or not (outcome["diagnostic"] is None or isinstance(outcome["diagnostic"], str) and TOKEN.fullmatch(outcome["diagnostic"]))
-            or not (outcome["rounds"] is None or _int(outcome["rounds"], 1, 3))
-            or outcome["review_verdict"] not in (None, "approve", "request_changes")
-            or not (outcome["candidate_sha256"] is None or isinstance(outcome["candidate_sha256"], str) and HEX64.fullmatch(outcome["candidate_sha256"]))
-            or not _int(outcome["failed_check_count"], 0, 16)):
-        raise ValueError("Invalid session outcome values")
-    primary = outcome["failure_diagnostic"]
-    if primary is not None:
-        if (not isinstance(primary, dict) or set(primary) != FAILURE_KEYS
-                or not isinstance(primary["phase"], str) or not TOKEN.fullmatch(primary["phase"])
-                or not isinstance(primary["role"], str) or not TOKEN.fullmatch(primary["role"])
-                or not (primary["round"] is None or _int(primary["round"], 1, 3))
-                or not isinstance(primary["exception_type"], str) or not TOKEN.fullmatch(primary["exception_type"])):
-            raise ValueError("Invalid session failure outcome")
     return value
 
 
@@ -239,17 +311,13 @@ def _attempt_entry(dispatch, store, task_id, record=None):
     status = record.get("status")
     reason = record.get("reason")
     at = record.get("updated_at")
-    if type(at) is not int and type(at) is not float:
+    if (type(at) is not int and type(at) is not float) or not math.isfinite(at):
         at = None
     summary_path = path / "session-summary.json"
     summary = None
     try:
         candidate = read_json(summary_path, MAX_SUMMARY)
-        if (isinstance(candidate, dict) and candidate.get("schema_version") == 1
-                and candidate.get("untrusted") is True and candidate.get("available") is True
-                and candidate.get("task_id") == task_id and candidate.get("repository") == repository
-                and candidate.get("pull_request") == number and isinstance(candidate.get("runs"), list)
-                and len(candidate["runs"]) <= SESSION_MAX_RUNS):
+        if _valid_summary(candidate, task_id, repository, number, task["base_sha"]):
             summary = candidate
     except (OSError, ValueError, KeyError):
         summary = None
@@ -346,7 +414,9 @@ def dashboard_handler(dispatch, store, dashboard_token):
                     if len(payload) > MAX_RESULT:
                         return self.respond(500)
                     return self.respond(200, payload)
-                except (OSError, ValueError, KeyError, TypeError):
+                except sqlite3.Error:
+                    return self.respond(500)
+                except (OSError, ValueError, KeyError, TypeError, RecursionError):
                     return self.respond(403)
             return super().do_GET()
 

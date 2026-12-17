@@ -50,13 +50,17 @@ class ControllerHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/dashboard/v1/attempts":
             payload = {"schema_version": 1, "untrusted": True, "private": True, "acceptance_evidence": False,
-                       "attempts": [{"task_id": "a" * 32, "repository": "owner/repo", "pull_request": 7,
+                       "attempts": [{"schema_version": 1, "untrusted": True, "private": True,
+                                     "acceptance_evidence": False, "task_id": "a" * 32,
+                                     "repository": "owner/repo", "pull_request": 7,
                                      "attempt": 1, "pr_url": "https://github.com/owner/repo/pull/7",
                                      "session": {"available": True, "truncated": True, "retained_bytes": 10,
                                                  "raw_byte_limit": 100, "runs": [], "untrusted": True}}]}
         elif self.path == "/dashboard/v1/attempts/" + "a" * 32 + "/session":
             payload = {"schema_version": 1, "untrusted": True, "private": True, "acceptance_evidence": False,
-                       "attempt": {"task_id": "a" * 32, "repository": "owner/repo", "pull_request": 7, "attempt": 1},
+                       "attempt": {"schema_version": 1, "untrusted": True, "private": True,
+                                   "acceptance_evidence": False, "task_id": "a" * 32,
+                                   "repository": "owner/repo", "pull_request": 7, "attempt": 1},
                        "session": {"schema_version": 1, "private": True, "untrusted": True,
                                    "acceptance_evidence": False, "task_id": "a" * 32, "repository": "owner/repo",
                                    "pull_request": 7, "base_sha": "b" * 40, "raw_byte_limit": 100,

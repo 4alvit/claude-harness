@@ -276,9 +276,9 @@ def main(argv=None):
                         and session_record.get("base_sha") == task["base_sha"]):
                     try:
                         broker.transfer("session", payload=session_payload)
-                    except (OSError, ValueError, TimeoutError, urllib.error.URLError):
+                    except (OSError, ValueError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
                         pass
-        except (OSError, ValueError, TimeoutError, RecursionError):
+        except (OSError, ValueError, TimeoutError, RecursionError, http.client.HTTPException):
             pass
         broker.transfer("result", payload=payload)
         return returncode

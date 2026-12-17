@@ -420,23 +420,26 @@ function resetPrRepairView() {
 function renderPrRepair() {
   const panel = $('pr-repair-panel');
   const configured = state.pr_repair?.configured === true;
-  panel.hidden = !configured;
   if (!configured) {
-    panel.replaceChildren();
-    if ($('pr-repair-dialog').open) $('pr-repair-dialog').close();
-    $('pr-repair-dialog').replaceChildren();
+    if (prRepairAttempts.length || prRepairNotice || prRepairLoadedAt || prRepairDetail || $('pr-repair-dialog').open || panel.childElementCount) resetPrRepairView();
+    delete signatures.prRepair; panel.hidden = true;
     return;
   }
+  const focused = panel.contains(document.activeElement) ? document.activeElement : null;
+  const focusKey = focused?.id === 'pr-repair-refresh' ? 'refresh' : focused?.dataset?.cardKey || null;
+  const loadingPlaceholder = !prRepairAttempts.length && (prRepairLoading || (!prRepairLoadedAt && !prRepairNotice));
+  if (!changed('prRepair', [prRepairAttempts, prRepairNotice, prRepairLoading, loadingPlaceholder, Boolean(prRepairLoadedAt)])) return;
+  panel.hidden = false;
   const count = el('span', 'count-badge', prRepairAttempts.length); count.id = 'pr-repair-count';
   const title = el('h2'); title.id = 'pr-repair-heading'; title.append(document.createTextNode(t('PR repair runs') + ' '), count);
   const headingCopy = el('div'); headingCopy.append(title, el('p', '', t('PR repair attempts from the private controller. Session transcripts are untrusted and are not acceptance evidence.')));
-  const refresh = el('button', 'button secondary'); refresh.type = 'button'; refresh.append(icon('refresh'), document.createTextNode(t('Refresh')));
+  const refresh = el('button', 'button secondary'); refresh.type = 'button'; refresh.id = 'pr-repair-refresh'; refresh.append(icon('refresh'), document.createTextNode(t('Refresh')));
   refresh.addEventListener('click', () => refreshPrRepair(true));
   const heading = el('div', 'workflow-heading'); heading.append(headingCopy, refresh);
   const notice = prRepairNotice ? el('p', 'field-help pr-repair-panel-notice', prRepairNotice) : null;
   const list = el('div', 'plan-list'); list.id = 'pr-repair-list';
   if (!prRepairAttempts.length) {
-    if (prRepairLoading || (!prRepairLoadedAt && !prRepairNotice)) list.append(el('p', 'workflow-empty', t('Loading PR repair sessions…')));
+    if (loadingPlaceholder) list.append(el('p', 'workflow-empty', t('Loading PR repair sessions…')));
     else if (!prRepairNotice) list.append(el('p', 'workflow-empty', t('No PR repair attempts recorded yet.')));
   } else {
     for (const attempt of prRepairAttempts) {
@@ -465,6 +468,11 @@ function renderPrRepair() {
   if (notice) children.push(notice);
   if (prRepairAttempts.length || !prRepairNotice) children.push(list);
   panel.replaceChildren(...children);
+  if (focusKey) {
+    const target = focusKey === 'refresh' ? panel.querySelector('#pr-repair-refresh')
+      : [...panel.querySelectorAll('[data-card-key]')].find((node) => node.dataset.cardKey === focusKey);
+    target?.focus({ preventScroll: true });
+  }
 }
 async function refreshPrRepair(force = false) {
   if (!state.pr_repair?.configured || !authenticated || !pageActive) { renderPrRepair(); return; }
@@ -485,8 +493,10 @@ async function refreshPrRepair(force = false) {
     prRepairNotice = t('PR repair session feed is unavailable.');
     prRepairLoadedAt = Date.now();
   } finally {
-    prRepairLoading = false;
-    if (generation === authGeneration) renderPrRepair();
+    if (generation === authGeneration) {
+      prRepairLoading = false;
+      renderPrRepair();
+    }
   }
 }
 function renderPrRepairDialog(attempt, session, loading, errorMessage = '') {
