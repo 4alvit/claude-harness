@@ -29,6 +29,7 @@ jobs:
     outputs:
       run: ${{ steps.scope.outputs.run }}
       reason: ${{ steps.scope.outputs.reason }}
+      platform: ${{ steps.scope.outputs.platform }}
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -43,11 +44,12 @@ jobs:
         env:
           DOCUMENTATION_PATHS: '[]'
           REQUIRED_PATHS: '[]'
+          PLATFORM_PATHS: '[]'
           FORCE_FULL: 'true'
         run: |
           args=()
           if [[ "$FORCE_FULL" == true ]]; then args+=(--force); fi
-          python3 scripts/change_scope.py "${args[@]}" --documentation-paths-json "$DOCUMENTATION_PATHS" --required-paths-json "$REQUIRED_PATHS"
+          python3 scripts/change_scope.py "${args[@]}" --documentation-paths-json "$DOCUMENTATION_PATHS" --required-paths-json "$REQUIRED_PATHS" --platform-paths-json "$PLATFORM_PATHS"
     if: ${{ (success()) && (github.event_name != 'schedule' || vars.NIGHTLY_CHECKS_ENABLED == 'true') }}
   check-0:
     uses: ./.github/workflows/toolkit-drift.yml
