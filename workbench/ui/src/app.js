@@ -247,7 +247,7 @@ async function refreshState() {
     lastSnapshotAt = new Date();
     $('app').hidden = false; $('boot-screen').hidden = true; $('login-screen').hidden = true; connectionHealth(true);
     jobPanel?.refresh();
-    refreshPrRepair();
+    void refreshPrRepair();
     if ($('plan-detail-dialog').open && selectedPlan) refreshPlanDetail();
     if ($('captain-detail-dialog').open && selectedCaptain) refreshCaptainDetail();
   } catch (error) {
@@ -434,7 +434,7 @@ function renderPrRepair() {
   const title = el('h2'); title.id = 'pr-repair-heading'; title.append(document.createTextNode(t('PR repair runs') + ' '), count);
   const headingCopy = el('div'); headingCopy.append(title, el('p', '', t('PR repair attempts from the private controller. Session transcripts are untrusted and are not acceptance evidence.')));
   const refresh = el('button', 'button secondary'); refresh.type = 'button'; refresh.id = 'pr-repair-refresh'; refresh.append(icon('refresh'), document.createTextNode(t('Refresh')));
-  refresh.addEventListener('click', () => refreshPrRepair(true));
+  refresh.addEventListener('click', () => { refresh.focus({ preventScroll: true }); refreshPrRepair(true); });
   const heading = el('div', 'workflow-heading'); heading.append(headingCopy, refresh);
   const notice = prRepairNotice ? el('p', 'field-help pr-repair-panel-notice', prRepairNotice) : null;
   const list = el('div', 'plan-list'); list.id = 'pr-repair-list';
