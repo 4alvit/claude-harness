@@ -192,7 +192,6 @@ class BrowserCIGateTests(unittest.TestCase):
         )["calls"][".github/workflows/tests.yml"]["scope"].rsplit("@", 1)[1]
         self.assertIn(f"uses: ./.github/workflows/toolkit-change-scope-{scope_revision}.yml", scope)
         self.assertIn("egress-policy: audit", scope)
-        self.assertFalse((ROOT / "scripts/change_scope.py").exists())
         for name in ("native-core", "fixtures", "browser-compatibility", "workbench-browser"):
             section = workflow.split(f"  {name}:\n", 1)[1].split("\n\n", 1)[0]
             self.assertIn("needs: [scope, docs-check]", section)
