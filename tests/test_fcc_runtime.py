@@ -83,9 +83,9 @@ class SyntheticOpenRouter(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()
             self.close_connection = True
+            self.server.response_started.set()
             self.wfile.write(encoded[0])
             self.wfile.flush()
-            self.server.response_started.set()
             self.server.release_response.wait(10)
             try:
                 self.wfile.write(b"".join(encoded[1:]) + b"data: [DONE]\n\n")
