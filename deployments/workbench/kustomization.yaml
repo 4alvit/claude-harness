@@ -8,13 +8,16 @@
     "ingress.yaml",
     "namespace.yaml",
     "service.yaml",
-    "state.yaml"
+    "state.yaml",
+    "reader-rbac.yaml"
   ],
   "configMapGenerator": [
     {
       "name": "harness-workbench-config",
       "files": [
-        "config.json=config.example.json"
+        "config.json=config.example.json",
+        "AGENTS.md=workspace-AGENTS.md",
+        "prepare-claude.py=prepare-claude.py"
       ]
     }
   ],

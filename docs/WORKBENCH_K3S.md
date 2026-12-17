@@ -11,7 +11,7 @@ service.
 
 1. **Image** — [`containers/workbench/Dockerfile`](../containers/workbench/Dockerfile)
    builds the Workbench UI in a Node stage, installs Python `aiohttp`, Git, tmux,
-   the pinned Claude Code 2.1.346 CLI and the pinned Free Claude Code (FCC)
+   the pinned Claude Code 2.1.346 CLI, the pinned `kubectl` 1.37.2 client and the pinned Free Claude Code (FCC)
    6.19.72 package, and runs as UID/GID 1000. FCC requires Python 3.14.10, so
    the image base is a digest-pinned Python 3.14.10 Slim image. Build arguments
    require digest/checksum pins; there are no defaults. The image carries no
@@ -20,7 +20,7 @@ service.
    is a `ReadWriteOnce` 5 GiB PVC with explicit `storageClassName: nfs-synology`.
    Do not rely on the cluster default `local-path`: the `nuc` capacity policy
    blocks it. The `prepare-state` init container creates private `state`,
-   `workspace`, `coordinator` and `home` directories. `state` is the Workbench
+   `workspace`, `coordinator`, `home`, `runs`, `models` and `runtime` directories. `state` is the Workbench
    `--state-dir` and keeps `login-token`, browser sessions, job/plan/captain/
    terminal databases and the tmux socket. `workspace` is the persistent project
    example.
@@ -52,12 +52,15 @@ docker build -f containers/workbench/Dockerfile \
   --build-arg NODE_SHA256='<64 hex>' \
   --build-arg CLAUDE_ARCH=arm64 \
   --build-arg CLAUDE_PACKAGE_SHA512='<128 hex>' \
+  --build-arg KUBECTL_VERSION=1.37.2 \
+  --build-arg KUBECTL_SHA256='<64 hex>' \
   -t registry.example/harness-workbench:local .
 ```
 
 The base must be a digest-pinned Linux Python 3.14.10 image. Supply the official
-Node 24 tarball checksum and the official Claude platform package SHA-512; the
-build verifies them before use. FCC is installed from the reviewed upstream
+Node 24 tarball checksum, the official Claude platform package SHA-512 and the
+official `kubectl` SHA-256 (`dl.k8s.io/release/v1.37.2/bin/linux/{amd64,arm64}/kubectl.sha256`);
+the build verifies them before use. FCC is installed from the reviewed upstream
 archive with its SHA-256 and version pin. The UI is built in a separate stage
 and the build runs a bounded runtime smoke check that confirms `fcc-server`,
 `claude` and the Workbench package are available without making model calls.
@@ -84,10 +87,17 @@ private `0600` file under the container's writable home before starting the
 process.
 
 The Deployment uses `replicas: 1`, strategy `Recreate`, a read-only root
-filesystem, no service-account token and a restricted Pod security context. It
-runs two containers: `workbench` and the loopback-only `fcc-server` sidecar.
-The sidecar listens on `127.0.0.1:8082`; the Pod exposes only Workbench port
-18787 through the Service. Do not scale it above one replica: the state
+filesystem and a restricted Pod security context. It runs three containers:
+`workbench`, a loopback-only `fcc-server` sidecar and a loopback-only
+`model-proxy` sidecar on `127.0.0.1:18082` for Harness model routing. The first init container
+creates the persistent state directories; the second initializes the coordinator
+pool (`jobs.sqlite3`) on a new PVC with `workspace` as the allowed root, so
+`New captain` is available without manual setup.
+The `fcc-server` sidecar listens on `127.0.0.1:8082` and the `model-proxy`
+sidecar listens on `127.0.0.1:18082`; the Pod exposes only Workbench port
+18787 through the Service. `model-proxy` mounts `home` for managed FCC
+settings, `models` for the OpenRouter catalog and health evidence, and
+`runtime` for its log under `/opt/harness/runs`. Do not scale it above one replica: the state
 directory has a single-instance lock. The Pod runs no Kubernetes API operations.
 
 ## FCC authentication and model routing
@@ -152,13 +162,14 @@ With `public_origin` set, Workbench listens on `0.0.0.0` inside the Pod. Proxy
 requests must have:
 
 - `Host` exactly equal to the public origin host (and non-default port, if any);
-- `X-Forwarded-Proto: https`;
+- `X-Forwarded-Proto: https`, or `X-Forwarded-Proto: wss` on a WebSocket
+  upgrade (Traefik uses `wss` for WebSocket handshakes);
 - browser `Origin` exactly equal to `public_origin`.
 
 Loopback `Host` (`127.0.0.1:18787` or `localhost:18787`) stays accepted for the
 Pod probes and `kubectl port-forward`; other foreign `Host` values get
-`403 Unrecognized host`. Traefik preserves the original Host and sends
-`X-Forwarded-Proto: https`, and supports WebSocket upgrades for terminals. An
+`403 Unrecognized host`. Traefik preserves the original Host and supports
+WebSocket upgrades for terminals. An
 ingress class that rewrites `Host` to the Service name gets `403 Unrecognized
 host`.
 
@@ -224,6 +235,30 @@ kubectl -n harness-workbench port-forward deploy/harness-workbench 18787:18787
 Open `http://127.0.0.1:18787` and enter the token once. A remembered browser
 session survives Pod restarts through the state PVC. `svc/harness-workbench
 18787:80` is equivalent.
+
+## Read-only Kubernetes access for agents
+
+`deployments/workbench/reader-rbac.yaml` creates ServiceAccount `workbench-reader`,
+a namespace-scoped Role/RoleBinding in `harness-workbench`, and the Pod mounts a
+short-lived projected ServiceAccount token plus `kube-root-ca.crt` at
+`/run/secrets/kubernetes` in the `workbench` container. `start.py` writes a
+private `~/.kube/config` that uses `tokenFile` for automatic token rotation.
+
+The Role allows only `get/list/watch` on Pods, Pod logs, Services, Endpoints,
+ConfigMaps, PVCs, Events, Deployments/ReplicaSets/StatefulSets/DaemonSets,
+Jobs/CronJobs and Ingresses in `harness-workbench`. It has no access to Secrets,
+RBAC, nodes, other namespaces, `pods/exec` or write verbs. Agent commands:
+
+```bash
+kubectl get pods -n harness-workbench
+kubectl get deployments -n harness-workbench
+kubectl logs deployment/harness-workbench -c workbench --tail=100
+kubectl describe pod -l app.kubernetes.io/name=harness-workbench
+```
+
+The default kubeconfig context already selects `harness-workbench`. Extending
+agent access to writes or other namespaces must be a separate reviewed RBAC
+change; deploy updates to Workbench itself from outside its own Pod.
 
 ## State, restart and recovery
 
