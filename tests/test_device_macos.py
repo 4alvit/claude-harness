@@ -255,7 +255,8 @@ class InstallPiecesTests(unittest.TestCase):
         with (app / "Contents" / "Info.plist").open("rb") as stream:
             info = plistlib.load(stream)
         self.assertEqual(info["CFBundleIdentifier"], "xyz.harness.device-agent")
-        service = install.install_service(home=self.home, load=False)
+        with mock.patch.object(install.sys, "platform", "darwin"):
+            service = install.install_service(home=self.home, load=False)
         plist_path = Path(service["plist"])
         self.assertTrue(plist_path.is_file())
         self.assertFalse(service["loaded"])

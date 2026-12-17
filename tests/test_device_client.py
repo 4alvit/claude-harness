@@ -169,10 +169,11 @@ class ClientTests(unittest.TestCase):
     def test_register_polls_until_approved_and_saves_private_config(self):
         self.hub.token_sequence = ["pending", "approved"]
         output = io.StringIO()
-        code = client.register(
-            self.hub.url, name="Test Mac", config_path=self.config_path,
-            no_browser=True, timeout=5, stream=output,
-        )
+        with mock.patch.object(client.sys, "platform", "darwin"):
+            code = client.register(
+                self.hub.url, name="Test Mac", config_path=self.config_path,
+                no_browser=True, timeout=5, stream=output,
+            )
         self.assertEqual(code, 0)
         text = output.getvalue()
         self.assertIn(f"http://127.0.0.1:{self.hub.port}/pair", text)
