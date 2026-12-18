@@ -59,6 +59,12 @@ review remains limited to 20 turns. For example:
 Set this once in the central controller policy, rather than editing consumer
 repositories. An explicit value is bound into the policy and immutable task;
 omitting it preserves the existing policy identity and default task format.
+Set `policy.graphify` to `true` to run implementation with the
+`workspace-graphify` profile, which adds the read-only Graphify graph tools to
+the workspace toolset; review remains on `workspace`. The worker image includes
+the credential-free `mcp.graphify.json` configuration, while authentication is a
+service-environment prerequisite. Omitting this option preserves the existing
+policy identity and task format.
 Each role requests at most 8,192 output tokens per response. This leaves more
 room for the conversation without increasing the model's advertised capacity.
 Repair workers use a 2,048-character Bash result limit and a validated

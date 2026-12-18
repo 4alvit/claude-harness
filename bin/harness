@@ -78,6 +78,8 @@ PROFILES = {
     "observe": {"config": "mcp.observe.json", "native": (), "mcp": {"peekaboo": OBSERVE_TOOLS}},
     "desktop": {"config": "mcp.json", "native": (), "mcp": {"peekaboo": DESKTOP_TOOLS}},
     "workspace": {"config": "mcp.workspace.json", "native": WORKSPACE_TOOLS, "mcp": {}},
+    "workspace-graphify": {"config": "mcp.graphify.json", "native": WORKSPACE_TOOLS,
+                           "mcp": {"graphify": GRAPHIFY_TOOLS}},
     "browser": {"config": "mcp.browser.json", "native": (), "mcp": {"chrome": CHROME_TOOLS}},
     "browsentic": {"config": "mcp.browsentic.json", "native": (), "mcp": {"browsentic": BROWSENTIC_TOOLS}},
     "graphify": {"config": "mcp.graphify.json", "native": (), "mcp": {"graphify": GRAPHIFY_TOOLS}},
@@ -995,7 +997,7 @@ def run_task(args: argparse.Namespace) -> int:
             "completion report and does not expand the selected task tools or grant task permissions."
         )
     instructions += f" This run is pinned to model {args.model_ref!r}. Do not change the model or launch another worker."
-    if args.profile == "workspace":
+    if args.profile in {"workspace", "workspace-graphify"}:
         needed_profile = "an appropriate desktop or browser profile" if native else "a full-profile run"
         instructions += f" This workspace run does not hold the desktop lock. Do not control desktop applications or browser UI from Bash; request {needed_profile} when that is needed."
     if interactive:

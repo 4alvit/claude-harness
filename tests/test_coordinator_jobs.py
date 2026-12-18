@@ -592,6 +592,21 @@ class CoordinatorJobsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.submit(timeout=invalid)
 
+    def test_workspace_graphify_allows_bounded_read_and_edit_modes(self):
+        self.git_repo()
+        read = self.submit(task="inspect graph", profile="workspace-graphify", mode="read", key="graph-read")
+        self.assertIn(read["state"], jobs.ACTIVE)
+        request = json.loads(self.store._job(read["job_id"])["request"])
+        self.assertIn("mcp__graphify__graphify_find", request["only_tools"])
+        self.assertIn("Read", request["only_tools"])
+        self.assertNotIn("Bash", request["only_tools"])
+        self.assertEqual(request["mode"], "read")
+        edit = self.submit(task="mutate graph", profile="workspace-graphify", mode="edit", key="graph-edit")
+        self.finished(edit["job_id"])
+        self.assertEqual(self.finished(read["job_id"])["state"], "completed")
+        with self.assertRaisesRegex(ValueError, "Workspace mutations require edit mode"):
+            self.submit(task="act", profile="workspace-graphify", mode="act", key="graph-act")
+
     def test_read_workspace_symlink_escape_rejected(self):
         outside = self.root / "outside"
         outside.mkdir()

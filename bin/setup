@@ -129,11 +129,12 @@ def configurations(backend):
 
 PROFILE_CONFIGS = {
     'observe': 'mcp.observe.json', 'desktop': 'mcp.json', 'workspace': 'mcp.workspace.json',
+    'workspace-graphify': 'mcp.graphify.json',
     **{name: f'mcp.{name}.json' for name in ('kronos', 'kronos-forecast', 'browser', 'browsentic', 'graphify', 'semantic', 'evidence', 'reverse', 'reverse-extended', 'acestream-study',
         'headless', 'research', 'research-public', 'artifacts', 'services', 'services-write', 'full', 'mobile', 'mobile-observe', 'device', 'device-observe')},
 }
 DEFAULT_PROFILES = tuple(name for name in PROFILE_CONFIGS if name not in {
-    'kronos', 'kronos-forecast', 'graphify', 'mobile', 'mobile-observe', 'device', 'device-observe', 'browsentic', 'acestream-study', 'research-public'})
+    'kronos', 'kronos-forecast', 'graphify', 'workspace-graphify', 'mobile', 'mobile-observe', 'device', 'device-observe', 'browsentic', 'acestream-study', 'research-public'})
 
 
 def write_private_json(path, data):
@@ -168,7 +169,7 @@ def main():
     if set(profiles) & {'observe', 'desktop', 'full'}:
         result.update(install_peekaboo())
     configs = configurations(settings['backend'])
-    names = [PROFILE_CONFIGS[profile] for profile in profiles]
+    names = list(dict.fromkeys(PROFILE_CONFIGS[profile] for profile in profiles))
     # Configuration creation does not install optional adapter dependencies.
     for name in names:
         write_private_json(ROOT / name, {'mcpServers': configs[name]})

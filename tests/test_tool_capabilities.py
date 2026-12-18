@@ -115,8 +115,8 @@ class CapabilityTests(unittest.TestCase):
             for name in runner['permitted_tools'](profile):
                 entry = capabilities.describe(name, profile)
                 self.assertEqual('read' in entry['coordinator_modes'], name in coordinator_jobs._read_tools(profile))
-                self.assertEqual('edit' in entry['coordinator_modes'], profile == 'workspace')
-                self.assertEqual('act' in entry['coordinator_modes'], profile not in {'workspace', 'full'})
+                self.assertEqual('edit' in entry['coordinator_modes'], profile in {'workspace', 'workspace-graphify'})
+                self.assertEqual('act' in entry['coordinator_modes'], profile not in {'workspace', 'workspace-graphify', 'full'})
         self.assertEqual(capabilities.allowed_modes('full', ['Read']), ['read'])
         self.assertEqual(capabilities.allowed_modes('full', ['Bash']), [])
 

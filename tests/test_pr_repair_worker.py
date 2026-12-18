@@ -350,6 +350,24 @@ class WorkerTests(unittest.TestCase):
                     worker._command_logs(record,directory,name)
                     self.assertNotIn('context_failure_summary',record['receipts']['stdout'])
 
+    def test_graphify_option_switches_only_implementation_profile(self):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp); (root/'code').write_text('old'); job=self.job(root)
+                if enabled: job['graphify']=True
+                calls=[]; execute=self.fake_executor(root)
+                def capture(argv,*args):
+                    if '--model' in argv: calls.append((args[-1], argv[argv.index('--profile')+1]))
+                    return execute(argv,*args)
+                result=worker.run(job,executor=capture)
+                self.assertEqual(result['status'],'completed')
+                self.assertEqual(calls,[('round-1-implement','workspace-graphify' if enabled else 'workspace'),
+                                        ('round-1-review','workspace')])
+        with tempfile.TemporaryDirectory() as tmp:
+            for value in ('true', 1, 0, None, []):
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    worker.validate(dict(self.job(Path(tmp)), graphify=value))
+
     def test_review_model_is_explicit_and_separate_from_implementation(self):
         for selected in (None, 'north', 'nemotron', 'nvidia/nemotron-3.5-lightning:free'):
             with self.subTest(selected=selected), tempfile.TemporaryDirectory() as tmp:

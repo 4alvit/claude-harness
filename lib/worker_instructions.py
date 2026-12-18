@@ -12,7 +12,7 @@ except ImportError:  # Direct entrypoints also put lib itself on sys.path.
     from nofollow import open_directory_component
 
 
-PROFILES = frozenset({"kronos", "kronos-forecast", "observe", "desktop", "workspace", "browser", "browsentic", "research", "research-public",
+PROFILES = frozenset({"kronos", "kronos-forecast", "observe", "desktop", "workspace", "workspace-graphify", "browser", "browsentic", "research", "research-public",
                       "artifacts", "services", "services-write", "graphify", "semantic", "headless", "evidence", "reverse", "reverse-extended", "acestream-study", "full", "mobile", "mobile-observe", "device", "device-observe"})
 NATIVE_TOOLS = frozenset({"Read", "Edit", "Write", "Glob", "Grep", "Bash"})
 SERVER_SECTIONS = {"kronos": "kronos", "peekaboo": "desktop", "chrome": "browser", "browsentic": "browsentic", "web": "research", "reach": "public-research",
