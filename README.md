@@ -23,6 +23,8 @@ Optional [Kronos research profiles](docs/KRONOS.md) read saved scenarios through
 
 Optional [ARTEMIS Android tools](docs/ARTEMIS.md) add scoped device observation and interaction through `mobile-observe` and `mobile`. They require explicit installation and target configuration; default profiles and worker context stay unchanged.
 
+Optional [Harness Device Agent](docs/DEVICE_AGENT.md) pairs Mac, Linux, Windows, Android and iOS companions with a four-letter code and exposes observe/control tools through the opt-in `device` and `device-observe` profiles, including background window control and its own overlay cursor where the platform allows it.
+
 [Measure evidence output and compare native/FCC results](docs/EVIDENCE_EFFICIENCY.md).
 
 [Compare agent strategies](docs/HARNESS_EXPERIMENTS.md): bounded native/FCC experiments with a fixed goal, retained baseline and explicit host selection.
@@ -111,7 +113,7 @@ No free access or automatic offline fallback is implied. Workspace jobs need no
 Node, browser or graphical desktop. [Full native guide](docs/NATIVE_CLAUDE.md).
 
 **`fcc`** runs Claude through the harness-owned FCC proxy. The reviewed full
-environment is Apple Silicon macOS, Python **3.14.10**, FCC **6.19.72** and Claude
+environment is Apple Silicon macOS, Python **3.14.10**, FCC **6.19.81** and Claude
 Code **2.1.267**. Optional desktop tools use Peekaboo **4.5.0**. Source fingerprints,
 not just version strings, are checked. Named cloud routes must pass current
 free-price and capability checks. Inspect availability before a real task.

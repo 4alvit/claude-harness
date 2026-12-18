@@ -1035,6 +1035,51 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(len(self.dispatch.tasks),1)
         self.assertEqual(self.dispatch.tasks[0]['repository'],repos[-1])
 
+    def test_pending_pr_does_not_pin_scan_cursor_to_same_window(self):
+        repos=['owner/a','owner/b','owner/c']
+        self.api=StubRepair(policy=config(max_prs_per_tick=2),repositories=repos)
+        self.api.states[('owner/a',1)].update(ci_state='pending')
+        self.api.client.page_responses['repos/owner/b/pulls?state=open']=[]
+        first=self.tick(1000)
+        self.assertEqual(first['actions'],[])
+        self.assertEqual(self.store.cursor(),['owner/c',0])
+        second=self.tick(1120)
+        dispatched=[a for a in second['actions'] if a['kind']=='dispatched']
+        self.assertEqual(len(dispatched),1)
+        self.assertEqual(dispatched[0]['repository'],'owner/c')
+        self.assertEqual(self.store.cursor(),['owner/b',0])
+
+    def test_pr_overflow_cursor_resumes_remaining_pulls_in_repository(self):
+        self.api=StubRepair(policy=config(max_prs_per_tick=2))
+        self.api.client.page_responses[f'repos/{REPO}/pulls?state=open']=[{'number':n} for n in range(1,6)]
+        self.api.states={(REPO,n):observation(n,ci_state='pending') for n in range(1,6)}
+        seen=[]; cursors=[]
+        for i in range(3):
+            outcome=self.tick(1000+i*120)
+            seen.extend(o['pull_request'] for o in outcome['observations'])
+            cursors.append(self.store.cursor())
+        self.assertEqual(seen,[1,2,3,4,5])
+        self.assertEqual(cursors,[[REPO,3],[REPO,5],[REPO,0]])
+
+    def test_budget_exhaustion_resumes_unprocessed_pr_instead_of_skipping(self):
+        self.api=StubRepair(policy=config(max_prs_per_tick=2))
+        self.api.client.page_responses[f'repos/{REPO}/pulls?state=open']=[{'number':n} for n in range(1,4)]
+        self.api.states={(REPO,n):observation(n,ci_state='pending') for n in range(1,4)}
+        original_observe=self.api.observe
+        calls=[]
+        def observe(repository,number):
+            calls.append(number)
+            if len(calls)==2: raise repair.GitHubBudgetError('exhausted')
+            return original_observe(repository,number)
+        with patch.object(self.api,'observe',side_effect=observe):
+            first=self.tick(1000)
+            self.assertEqual(first['status'],'budget_exhausted')
+            self.assertEqual(self.store.cursor(),[REPO,2])
+            second=self.tick(1120)
+        self.assertEqual(calls,[1,2,2,3])
+        self.assertEqual([o['pull_request'] for o in second['observations']],[2,3])
+        self.assertEqual(self.store.cursor(),[REPO,0])
+
     def test_first_observation_error_backoff_survives_restart_and_caps(self):
         key = 'read:pr:' + REPO + '#1'
         with patch.object(self.api, 'observe', side_effect=GitHubError('unavailable', status=503)) as observe:

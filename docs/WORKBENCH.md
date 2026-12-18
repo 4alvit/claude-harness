@@ -643,12 +643,17 @@ ssh -N -L 127.0.0.1:18787:127.0.0.1:18787 agent@your-server
 ```
 
 Open `http://127.0.0.1:18787` and use the **server's** login token. The configured
-Host/Origin checks intentionally use this exact port. Do not bind the app to
-`0.0.0.0` or expose it through a public port-forward. A phone outside the local
-network requires an SSH tunnel client or a separately designed authenticated
-gateway. For devices on the same private network, the optional
+Host/Origin checks intentionally use this exact port. Keep the default loopback
+listener off the network. A phone outside the local network requires an SSH
+tunnel client or the separately designed authenticated gateway below. For
+devices on the same private network, the optional
 [LAN HTTPS setup](WORKBENCH_ACCESS.md#3-prepare-access-from-another-device-on-your-lan)
 provides a separate listener with client certificate-trust instructions.
+For a single-owner Pod, [Workbench in a Kubernetes pod](WORKBENCH_K3S.md)
+provides an image template, a persistent state directory, port-forward access and
+an HTTPS reverse-proxy mode through `public_origin`. Set `public_origin` only
+for a reviewed HTTPS reverse proxy that preserves `Host` and sends
+`X-Forwarded-Proto: https`; keep TLS and access control in front of it.
 
 The optional [Lima VZ backend](WORKBENCH_VM.md) provides VM projects on macOS.
 It is separate from this Linux deployment procedure; provision separate users

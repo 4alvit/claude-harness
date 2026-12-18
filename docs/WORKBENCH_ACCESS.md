@@ -253,3 +253,12 @@ or move `browser-sessions.json` aside while stopped to forget remembered session
 For access over an existing SSH connection without installing a LAN certificate,
 use the [SSH forwarding recipe](WORKBENCH.md#linux-server-deployment-through-ssh). Keep the
 server's loopback binding and use its token once in the forwarded browser.
+
+## 6. Kubernetes Pod and HTTPS reverse proxy
+
+For a single-owner Harness Pod, see [Workbench in a Kubernetes pod](WORKBENCH_K3S.md).
+Port-forward uses the local loopback login above; an HTTPS reverse proxy uses the
+optional `public_origin` setting in `config.json` and requires the proxy to keep
+the public `Host` and send `X-Forwarded-Proto: https`. Public-origin sessions use
+a separate Secure Host-only cookie and cannot authenticate the local HTTP listener.
+Do not expose either transport without TLS and access control.

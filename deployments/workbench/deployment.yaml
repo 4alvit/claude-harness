@@ -1,0 +1,632 @@
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "harness-workbench",
+    "namespace": "harness-workbench"
+  },
+  "spec": {
+    "replicas": 1,
+    "strategy": {
+      "type": "Recreate"
+    },
+    "revisionHistoryLimit": 2,
+    "selector": {
+      "matchLabels": {
+        "app.kubernetes.io/name": "harness-workbench"
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app.kubernetes.io/name": "harness-workbench"
+        }
+      },
+      "spec": {
+        "automountServiceAccountToken": false,
+        "nodeSelector": {
+          "kubernetes.io/arch": "amd64"
+        },
+        "enableServiceLinks": false,
+        "terminationGracePeriodSeconds": 60,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "runAsUser": 1000,
+          "runAsGroup": 1000,
+          "fsGroup": 1000,
+          "fsGroupChangePolicy": "OnRootMismatch",
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "initContainers": [
+          {
+            "name": "prepare-state",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:4d5c43a03dad468187986a561ef4ed66d8d6061640e2d5ab876e0514bbcb799b",
+            "imagePullPolicy": "IfNotPresent",
+            "command": [
+              "/opt/runtime/bin/python",
+              "/opt/harness/deployments/workbench/prepare-state.py",
+              "--root",
+              "/state-volume"
+            ],
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "readOnlyRootFilesystem": true,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            },
+            "resources": {
+              "requests": {
+                "cpu": "10m",
+                "memory": "32Mi"
+              },
+              "limits": {
+                "cpu": "100m",
+                "memory": "128Mi"
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "state",
+                "mountPath": "/state-volume"
+              }
+            ]
+          },
+          {
+            "name": "prepare-coordinator",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:4d5c43a03dad468187986a561ef4ed66d8d6061640e2d5ab876e0514bbcb799b",
+            "imagePullPolicy": "IfNotPresent",
+            "command": [
+              "/bin/sh",
+              "-c",
+              "if [ ! -s /state-volume/coordinator/jobs.sqlite3 ]; then exec /opt/runtime/bin/python /opt/harness/bin/coordinator-workflow --state-dir /state-volume/coordinator init --allow-root /state-volume/workspace --backend fcc; fi"
+            ],
+            "env": [
+              {
+                "name": "HOME",
+                "value": "/var/lib/harness-workbench/home"
+              },
+              {
+                "name": "HARNESS_PYTHON",
+                "value": "/opt/runtime/bin/python"
+              },
+              {
+                "name": "PYTHONDONTWRITEBYTECODE",
+                "value": "1"
+              },
+              {
+                "name": "TMPDIR",
+                "value": "/tmp"
+              }
+            ],
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "readOnlyRootFilesystem": true,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            },
+            "resources": {
+              "requests": {
+                "cpu": "10m",
+                "memory": "32Mi"
+              },
+              "limits": {
+                "cpu": "100m",
+                "memory": "256Mi"
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "state",
+                "mountPath": "/state-volume"
+              },
+              {
+                "name": "tmp",
+                "mountPath": "/tmp"
+              }
+            ]
+          },
+          {
+            "name": "prepare-claude",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:4d5c43a03dad468187986a561ef4ed66d8d6061640e2d5ab876e0514bbcb799b",
+            "imagePullPolicy": "IfNotPresent",
+            "command": [
+              "/opt/runtime/bin/python",
+              "/etc/harness-workbench/prepare-claude.py",
+              "/state-volume/home",
+              "/state-volume/workspace",
+              "/opt/harness/skills",
+              "/etc/harness-workbench/AGENTS.md"
+            ],
+            "env": [
+              {
+                "name": "PYTHONDONTWRITEBYTECODE",
+                "value": "1"
+              }
+            ],
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "readOnlyRootFilesystem": true,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            },
+            "resources": {
+              "requests": {
+                "cpu": "10m",
+                "memory": "32Mi"
+              },
+              "limits": {
+                "cpu": "100m",
+                "memory": "128Mi"
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "state",
+                "mountPath": "/state-volume"
+              },
+              {
+                "name": "config",
+                "mountPath": "/etc/harness-workbench",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "containers": [
+          {
+            "name": "workbench",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:4d5c43a03dad468187986a561ef4ed66d8d6061640e2d5ab876e0514bbcb799b",
+            "imagePullPolicy": "IfNotPresent",
+            "workingDir": "/opt/harness",
+            "command": [
+              "/opt/runtime/bin/python",
+              "/opt/harness/containers/workbench/start.py",
+              "--",
+              "/opt/runtime/bin/python",
+              "-m",
+              "workbench.server",
+              "serve",
+              "--state-dir",
+              "/var/lib/harness-workbench/state",
+              "--config",
+              "/etc/harness-workbench/config.json",
+              "--harness-root",
+              "/opt/harness",
+              "--port",
+              "18787"
+            ],
+            "env": [
+              {
+                "name": "HOME",
+                "value": "/var/lib/harness-workbench/home"
+              },
+              {
+                "name": "HARNESS_PYTHON",
+                "value": "/opt/runtime/bin/python"
+              },
+              {
+                "name": "FCC_PYTHON",
+                "value": "/opt/runtime/bin/python"
+              },
+              {
+                "name": "PYTHONDONTWRITEBYTECODE",
+                "value": "1"
+              },
+              {
+                "name": "FCC_ENV_SOURCE",
+                "value": "/run/secrets/fcc/fcc.env"
+              },
+              {
+                "name": "FCC_WAIT_URL",
+                "value": "http://127.0.0.1:8082/health"
+              },
+              {
+                "name": "KUBE_API_DIR",
+                "value": "/run/secrets/kubernetes"
+              },
+              {
+                "name": "KUBE_API_SERVER",
+                "value": "https://kubernetes.default.svc"
+              },
+              {
+                "name": "KUBE_NAMESPACE",
+                "value": "harness-workbench"
+              }
+            ],
+            "ports": [
+              {
+                "name": "http",
+                "containerPort": 18787
+              }
+            ],
+            "readinessProbe": {
+              "exec": {
+                "command": [
+                  "/opt/runtime/bin/python",
+                  "-c",
+                  "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18787/healthz', timeout=2).read()"
+                ]
+              },
+              "periodSeconds": 10,
+              "timeoutSeconds": 2,
+              "failureThreshold": 3
+            },
+            "livenessProbe": {
+              "exec": {
+                "command": [
+                  "/opt/runtime/bin/python",
+                  "-c",
+                  "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18787/healthz', timeout=2).read()"
+                ]
+              },
+              "periodSeconds": 30,
+              "timeoutSeconds": 2,
+              "failureThreshold": 3
+            },
+            "resources": {
+              "requests": {
+                "cpu": "100m",
+                "memory": "256Mi",
+                "ephemeral-storage": "256Mi"
+              },
+              "limits": {
+                "cpu": "1",
+                "memory": "2Gi",
+                "ephemeral-storage": "1Gi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "readOnlyRootFilesystem": true,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "state",
+                "mountPath": "/var/lib/harness-workbench"
+              },
+              {
+                "name": "state",
+                "mountPath": "/home/alvit",
+                "subPath": "home"
+              },
+              {
+                "name": "state",
+                "mountPath": "/opt/harness/.runs",
+                "subPath": "runs"
+              },
+              {
+                "name": "state",
+                "mountPath": "/opt/harness/.state/models",
+                "subPath": "models"
+              },
+              {
+                "name": "config",
+                "mountPath": "/etc/harness-workbench",
+                "readOnly": true
+              },
+              {
+                "name": "tmp",
+                "mountPath": "/tmp"
+              },
+              {
+                "name": "fcc-env",
+                "mountPath": "/run/secrets/fcc",
+                "readOnly": true
+              },
+              {
+                "name": "kube-api",
+                "mountPath": "/run/secrets/kubernetes",
+                "readOnly": true
+              }
+            ]
+          },
+          {
+            "name": "fcc-server",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:4d5c43a03dad468187986a561ef4ed66d8d6061640e2d5ab876e0514bbcb799b",
+            "imagePullPolicy": "IfNotPresent",
+            "workingDir": "/opt/harness",
+            "command": [
+              "/opt/runtime/bin/python",
+              "/opt/harness/containers/workbench/start.py",
+              "--",
+              "/opt/runtime/bin/fcc-server"
+            ],
+            "env": [
+              {
+                "name": "HOME",
+                "value": "/var/lib/harness-workbench/fcc-home"
+              },
+              {
+                "name": "HOST",
+                "value": "127.0.0.1"
+              },
+              {
+                "name": "PORT",
+                "value": "8082"
+              },
+              {
+                "name": "FCC_OPEN_BROWSER",
+                "value": "0"
+              },
+              {
+                "name": "FCC_ENV_SOURCE",
+                "value": "/run/secrets/fcc/fcc.env"
+              },
+              {
+                "name": "PYTHONDONTWRITEBYTECODE",
+                "value": "1"
+              },
+              {
+                "name": "TMPDIR",
+                "value": "/tmp"
+              }
+            ],
+            "ports": [
+              {
+                "name": "fcc",
+                "containerPort": 8082
+              }
+            ],
+            "readinessProbe": {
+              "exec": {
+                "command": [
+                  "/opt/runtime/bin/python",
+                  "-c",
+                  "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8082/health', timeout=2).read()"
+                ]
+              },
+              "periodSeconds": 10,
+              "timeoutSeconds": 2,
+              "failureThreshold": 3
+            },
+            "livenessProbe": {
+              "exec": {
+                "command": [
+                  "/opt/runtime/bin/python",
+                  "-c",
+                  "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8082/health', timeout=2).read()"
+                ]
+              },
+              "periodSeconds": 30,
+              "timeoutSeconds": 2,
+              "failureThreshold": 3
+            },
+            "resources": {
+              "requests": {
+                "cpu": "50m",
+                "memory": "256Mi"
+              },
+              "limits": {
+                "cpu": "500m",
+                "memory": "1Gi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "readOnlyRootFilesystem": true,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "fcc-home",
+                "mountPath": "/var/lib/harness-workbench/fcc-home"
+              },
+              {
+                "name": "tmp",
+                "mountPath": "/tmp"
+              },
+              {
+                "name": "fcc-env",
+                "mountPath": "/run/secrets/fcc",
+                "readOnly": true
+              }
+            ]
+          },
+          {
+            "name": "model-proxy",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:4d5c43a03dad468187986a561ef4ed66d8d6061640e2d5ab876e0514bbcb799b",
+            "imagePullPolicy": "IfNotPresent",
+            "workingDir": "/opt/harness",
+            "command": [
+              "/opt/runtime/bin/python",
+              "/opt/harness/containers/workbench/start.py",
+              "--",
+              "/opt/runtime/bin/python",
+              "/opt/harness/lib/fcc_vision_server.py",
+              "run",
+              "--port",
+              "18082"
+            ],
+            "env": [
+              {
+                "name": "HOME",
+                "value": "/var/lib/harness-workbench/home"
+              },
+              {
+                "name": "FCC_ENV_SOURCE",
+                "value": "/run/secrets/fcc/fcc.env"
+              },
+              {
+                "name": "FCC_WAIT_URL",
+                "value": "http://127.0.0.1:8082/health"
+              },
+              {
+                "name": "PYTHONDONTWRITEBYTECODE",
+                "value": "1"
+              },
+              {
+                "name": "TMPDIR",
+                "value": "/tmp"
+              }
+            ],
+            "startupProbe": {
+              "exec": {
+                "command": [
+                  "/opt/runtime/bin/python",
+                  "-c",
+                  "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18082/_harness/status', timeout=2).read(65536)"
+                ]
+              },
+              "periodSeconds": 2,
+              "timeoutSeconds": 3,
+              "failureThreshold": 30
+            },
+            "readinessProbe": {
+              "exec": {
+                "command": [
+                  "/opt/runtime/bin/python",
+                  "-c",
+                  "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18082/_harness/status', timeout=2).read(65536)"
+                ]
+              },
+              "periodSeconds": 10,
+              "timeoutSeconds": 3,
+              "failureThreshold": 3
+            },
+            "livenessProbe": {
+              "exec": {
+                "command": [
+                  "/opt/runtime/bin/python",
+                  "-c",
+                  "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18082/_harness/status', timeout=2).read(65536)"
+                ]
+              },
+              "periodSeconds": 30,
+              "timeoutSeconds": 3,
+              "failureThreshold": 3
+            },
+            "resources": {
+              "requests": {
+                "cpu": "50m",
+                "memory": "128Mi"
+              },
+              "limits": {
+                "cpu": "500m",
+                "memory": "512Mi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "readOnlyRootFilesystem": true,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "state",
+                "mountPath": "/var/lib/harness-workbench/home",
+                "subPath": "home"
+              },
+              {
+                "name": "state",
+                "mountPath": "/opt/harness/.state/models",
+                "subPath": "models"
+              },
+              {
+                "name": "state",
+                "mountPath": "/opt/harness/runs",
+                "subPath": "runtime"
+              },
+              {
+                "name": "tmp",
+                "mountPath": "/tmp"
+              },
+              {
+                "name": "fcc-env",
+                "mountPath": "/run/secrets/fcc",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "state",
+            "persistentVolumeClaim": {
+              "claimName": "harness-workbench-state"
+            }
+          },
+          {
+            "name": "config",
+            "configMap": {
+              "name": "harness-workbench-config",
+              "defaultMode": 292
+            }
+          },
+          {
+            "name": "tmp",
+            "emptyDir": {
+              "sizeLimit": "512Mi"
+            }
+          },
+          {
+            "name": "fcc-home",
+            "emptyDir": {}
+          },
+          {
+            "name": "fcc-env",
+            "secret": {
+              "secretName": "harness-workbench-fcc",
+              "defaultMode": 292,
+              "items": [
+                {
+                  "key": "fcc.env",
+                  "path": "fcc.env"
+                }
+              ]
+            }
+          },
+          {
+            "name": "kube-api",
+            "projected": {
+              "defaultMode": 292,
+              "sources": [
+                {
+                  "serviceAccountToken": {
+                    "expirationSeconds": 3600,
+                    "path": "token"
+                  }
+                },
+                {
+                  "configMap": {
+                    "name": "kube-root-ca.crt",
+                    "items": [
+                      {
+                        "key": "ca.crt",
+                        "path": "ca.crt"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "serviceAccountName": "workbench-reader"
+      }
+    }
+  }
+}

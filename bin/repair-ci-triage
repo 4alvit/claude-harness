@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Prototype: deterministic CI-failure triage for PR-repair failure evidence.
+
+Reads either a retained task JSON (failure_context rows as dispatched to a
+PR-repair worker) or collects them live for one PR via `gh api`, then prints
+a bounded, untrusted classification hint. It never writes, reruns, comments
+or publishes anything.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+import pr_repair_ci_triage as triage  # noqa: E402
+
+FAILED = {"failure", "timed_out", "startup_failure"}
+
+
+def gh_api(path, *, raw=False):
+    cmd = ["gh", "api", "--hostname", "github.com", path]
+    if raw:
+        cmd.insert(2, "--allow-escape-sequences")
+    result = subprocess.run(cmd, capture_output=True, timeout=60)
+    if result.returncode != 0:
+        raise RuntimeError(f"gh api {path}: {result.stderr.decode(errors='replace').strip()[:200]}")
+    return result.stdout.decode("utf-8", errors="replace") if raw else json.loads(result.stdout)
+
+
+def collect(repository, number, *, max_entries=8):
+    """Mirror the controller's failure_context selection for one PR head."""
+    from github_pr_repair import actionable_log_excerpt
+    pull = gh_api(f"repos/{repository}/pulls/{number}")
+    head = pull["head"]["sha"]
+    checks = gh_api(f"repos/{repository}/commits/{head}/check-runs?filter=latest&per_page=100")["check_runs"]
+    rows, seen = [], set()
+    url = re.compile(r"https://github\.com/" + re.escape(repository) + r"/actions/runs/(\d+)/job/(\d+)(?:\?.*)?")
+    for check in checks:
+        if check.get("conclusion") not in FAILED:
+            continue
+        match = url.fullmatch(check.get("details_url") or check.get("html_url") or "")
+        if not match:
+            continue
+        run_id, job_id = map(int, match.groups())
+        if job_id in seen:
+            continue
+        seen.add(job_id)
+        job = gh_api(f"repos/{repository}/actions/jobs/{job_id}")
+        run = gh_api(f"repos/{repository}/actions/runs/{run_id}")
+        if not (job.get("id") == job_id and job.get("run_id") == run_id and job.get("head_sha") == head
+                and job.get("status") == "completed" and job.get("conclusion") in FAILED
+                and job.get("run_attempt") == run.get("run_attempt")):
+            raise RuntimeError(f"Job binding differs for {job_id}")
+        try:
+            text = gh_api(f"repos/{repository}/actions/jobs/{job_id}/logs", raw=True)
+            text = text.replace("\0", "[NUL]")
+        except (RuntimeError, subprocess.TimeoutExpired):
+            text = f"Check: {job['name']} | {job.get('html_url', '')}"
+        rows.append({"run_id": run_id, "run_attempt": run["run_attempt"], "job_id": job_id,
+                     "url": job.get("html_url", ""), "name": job["name"], "log": ""})
+        rows[-1]["_raw"] = text
+        if len(rows) >= max_entries:
+            break
+    if not rows:
+        raise SystemExit("No failed workflow jobs found for this PR head")
+    available = 24 * 1024 - len(json.dumps([{k: v for k, v in r.items() if k != "_raw"} for r in rows], ensure_ascii=False).encode())
+    limit = max(768, available // len(rows))
+    for row in rows:
+        row["log"] = actionable_log_excerpt(row.pop("_raw"), limit)
+    return rows
+
+
+def render_text(task, summary):
+    lines = [f"PR {task.get('repository')}#{task.get('pull_request')} head {str(task.get('base_sha'))[:12]}",
+             f"overall: {summary['overall']} — {summary['next_step']}",
+             "heuristic, UNTRUSTED, not authority", ""]
+    names = {row["job_id"]: row["name"] for row in task.get("failure_context", [])}
+    for job in summary["jobs"]:
+        lines.append(f"- job {job['job_id']} [{job['class']}] {job['name']}")
+        if job.get("step"):
+            lines.append(f"  step: {job['step']}")
+        for marker in job.get("markers", []):
+            lines.append(f"  L{marker['line']} {marker['rule']}: {marker['text']}")
+        lines.append(f"  -> {triage._NEXT_STEP[job['class']]}")
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--task-json", type=Path, help="retained PR-repair task JSON")
+    parser.add_argument("--repo")
+    parser.add_argument("--pr", type=int)
+    parser.add_argument("--max-bytes", type=int, default=2048)
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--hint", action="store_true", help="also print the task-description hint")
+    args = parser.parse_args()
+    if bool(args.task_json) == bool(args.repo and args.pr):
+        parser.error("pass exactly one of --task-json or --repo/--pr")
+    if args.task_json:
+        task = json.loads(args.task_json.read_text())
+        if "failure_context" not in task or "repository" not in task:
+            parser.error("task JSON lacks repository or failure_context")
+    else:
+        rows = collect(args.repo, args.pr)
+        task = {"repository": args.repo, "pull_request": args.pr,
+                "base_sha": gh_api(f"repos/{args.repo}/pulls/{args.pr}")["head"]["sha"],
+                "failure_context": rows}
+    summary = triage.triage(task["failure_context"], max_bytes=args.max_bytes)
+    if args.json:
+        print(json.dumps({"task": {k: v for k, v in task.items() if k != "failure_context"},
+                          "triage": summary}, sort_keys=True, ensure_ascii=True, indent=2))
+    else:
+        print(render_text(task, summary))
+    if args.hint:
+        print(triage.prompt_hint(summary, limit=args.max_bytes + 1024))
+
+
+if __name__ == "__main__":
+    main()

@@ -25,7 +25,7 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 - The FCC proxy now moves `system`-role entries out of `messages` and appends
   their blocks to the top-level system prompt before the reviewed converter
   runs. Current Claude CLI versions put the environment block, and hook output,
-  in a `system`-role message, and FCC 6.19.72 accepts only user and assistant
+  in a `system`-role message, and FCC 6.19.81 accepts only user and assistant
   roles there, so every FCC worker request was refused with a content-free
   conversion error. The text is kept, not dropped; only the role changes.
 
@@ -63,10 +63,10 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   unchanged: the controller dispatches repairs autonomously on failed eligible
   PRs.
 
-## Unreleased — FCC 6.19.72 compatibility
+## Unreleased — FCC 6.19.81 compatibility
 
-- Pin FCC to reviewed commit `c75de5aef096828c8f7bf93b3155c9942cb279a0`
-  (upstream tag `v6.19.72`) with a verified archive checksum and Python
+- Pin FCC to reviewed commit `fd1879d08f12abce3dfb5d7e0a1372feca2497af`
+  (upstream tag `v6.19.81`) with a verified archive checksum and Python
   3.14.10. Adapt the harness adapters to the upstream provider runtime:
   history-cache-aware runtime/provider factories, the four-argument
   OpenRouter provider loader, `ApiServices.integrations`, per-provider

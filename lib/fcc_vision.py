@@ -11,7 +11,7 @@ import hashlib
 from importlib import import_module
 from pathlib import Path
 
-REVIEWED_FCC_REVISION = "c75de5aef096828c8f7bf93b3155c9942cb279a0"
+REVIEWED_FCC_REVISION = "fd1879d08f12abce3dfb5d7e0a1372feca2497af"
 EXPECTED_CONVERSION_SHA256 = "c1e210ce2cf8b177c0af78528a9751636e4201bcc5a31ca59f44969fc872d522"
 # Native image handling now lives outside conversion.py. Guard its reviewed
 # implementation too, rather than accepting a mixed or partially upgraded copy.

@@ -1,0 +1,27 @@
+{
+  "apiVersion": "kustomize.config.k8s.io/v1beta1",
+  "kind": "Kustomization",
+  "namespace": "harness-workbench",
+  "resources": [
+    "deployment.yaml",
+    "ingress-rbac.yaml",
+    "ingress.yaml",
+    "namespace.yaml",
+    "service.yaml",
+    "state.yaml",
+    "reader-rbac.yaml"
+  ],
+  "configMapGenerator": [
+    {
+      "name": "harness-workbench-config",
+      "files": [
+        "config.json=config.example.json",
+        "AGENTS.md=workspace-AGENTS.md",
+        "prepare-claude.py=prepare-claude.py"
+      ]
+    }
+  ],
+  "generatorOptions": {
+    "disableNameSuffixHash": true
+  }
+}

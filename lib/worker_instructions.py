@@ -13,10 +13,10 @@ except ImportError:  # Direct entrypoints also put lib itself on sys.path.
 
 
 PROFILES = frozenset({"kronos", "kronos-forecast", "observe", "desktop", "workspace", "browser", "browsentic", "research", "research-public",
-                      "artifacts", "services", "services-write", "graphify", "semantic", "headless", "evidence", "reverse", "reverse-extended", "acestream-study", "full", "mobile", "mobile-observe"})
+                      "artifacts", "services", "services-write", "graphify", "semantic", "headless", "evidence", "reverse", "reverse-extended", "acestream-study", "full", "mobile", "mobile-observe", "device", "device-observe"})
 NATIVE_TOOLS = frozenset({"Read", "Edit", "Write", "Glob", "Grep", "Bash"})
 SERVER_SECTIONS = {"kronos": "kronos", "peekaboo": "desktop", "chrome": "browser", "browsentic": "browsentic", "web": "research", "reach": "public-research",
-                   "artifacts": "artifacts", "services": "services", "graphify": "graphify", "semantic": "semantic", "headless": "headless", "evidence": "evidence", "rea": "reverse", "rea_extended": "reverse-extended", "artemis": "mobile"}
+                   "artifacts": "artifacts", "services": "services", "graphify": "graphify", "semantic": "semantic", "headless": "headless", "evidence": "evidence", "rea": "reverse", "rea_extended": "reverse-extended", "artemis": "mobile", "device": "device"}
 SECTION_ORDER = ("desktop", "browser", "workspace", "research", "artifacts", "services", "semantic", "headless", "evidence")
 MAX_CONTEXT_BYTES = 64 * 1024
 REPORT_TOOL = "mcp__reporting__report_result"
@@ -45,7 +45,7 @@ def required_sections(profile: str, selected: tuple[str, ...], *, continued_brow
         if profile not in {"browser", "full"}:
             raise ValueError("Browser continuation needs a browser-capable profile")
         sections.add("browser")
-    return tuple(section for section in (*SECTION_ORDER, "reverse", "reverse-extended", "acestream-study", "mobile", "browsentic", "public-research", "graphify", "kronos") if section in sections)
+    return tuple(section for section in (*SECTION_ORDER, "reverse", "reverse-extended", "acestream-study", "mobile", "device", "browsentic", "public-research", "graphify", "kronos") if section in sections)
 
 
 def _read_source(root: Path, root_fd: int, relative: str) -> tuple[str, dict]:

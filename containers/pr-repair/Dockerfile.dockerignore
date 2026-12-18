@@ -5,6 +5,8 @@
 !lib/**
 !instructions/
 !instructions/**
+!reporting/
+!reporting/**
 !CLAUDE.md
 **/__pycache__
 **/*.pyc
