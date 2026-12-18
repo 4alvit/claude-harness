@@ -53,9 +53,32 @@ def validate(job):
     if type(job['pull_request']) is not int or job['pull_request'] < 1 or not isinstance(job['head_ref'], str) or not job['head_ref']:
         raise ValueError('Invalid PR identity')
     if type(job['max_rounds']) is not int or not 1 <= job['max_rounds'] <= 3 or job['model'] not in (
-            'north', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'particle-ai/particle-1:free'):
+            'north',
+            'nvidia/nemotron-3-ultra-550b-a55b:free',
+            'nvidia/nemotron-3.5-super-vl:free',
+            'nvidia/nemotron-3.5-lightning:free',
+            'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+            'particle-ai/particle-1:free',
+            'google/gemma-4-26b-a4b-it:free',
+            'google/gemma-4-31b-it:free',
+            'z-ai/glm-5.3:free',
+            'liquid/lfm-3-1.7b:free',
+            'scaledown/toolcall:free',
+            'scaledown/toolcall-fast:free'):
         raise ValueError('Invalid worker budget or route')
-    if job.get('review_model', 'nemotron') not in ('north', 'nemotron', 'nvidia/nemotron-3.5-lightning:free'):
+    if job.get('review_model', 'nemotron') not in (
+            'north', 'nemotron',
+            'nvidia/nemotron-3-ultra-550b-a55b:free',
+            'nvidia/nemotron-3.5-super-vl:free',
+            'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+            'particle-ai/particle-1:free',
+            'google/gemma-4-26b-a4b-it:free',
+            'google/gemma-4-31b-it:free',
+            'z-ai/glm-5.3:free',
+            'liquid/lfm-3-1.7b:free',
+            'scaledown/toolcall:free',
+            'scaledown/toolcall-fast:free',
+            'nvidia/nemotron-3.5-lightning:free'):
         raise ValueError('Invalid explicit review route')
     if type(job.get('implementation_max_turns', 40)) is not int or not 1 <= job.get('implementation_max_turns', 40) <= 80:
         raise ValueError('Invalid implementation turn budget')
