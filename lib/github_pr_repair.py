@@ -146,7 +146,7 @@ def _required_checks(value):
 
 def validate_config(config):
     _need(isinstance(config, dict), "Repair policy must be an object")
-    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "conditional_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "implementation_max_turns", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login", "optional_cancelled_metadata", "failed_workflow_reruns", "renovate_claims", "comment_trigger_required", "priority_repositories", "coderabbit_claims"}
+    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "conditional_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "implementation_max_turns", "graphify", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login", "optional_cancelled_metadata", "failed_workflow_reruns", "renovate_claims", "comment_trigger_required", "priority_repositories", "coderabbit_claims"}
     _need(not set(config) - allowed, "Unknown repair policy option")
     owners = config.get("owners")
     _need(isinstance(owners, list) and 1 <= len(owners) <= 20 and all(isinstance(o, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", o) for o in owners) and len(set(owners)) == len(owners), "Supply exact owned accounts")
@@ -263,6 +263,9 @@ def validate_config(config):
     # existing policy digests and immutable Task payloads must remain unchanged.
     if "implementation_max_turns" in config:
         result["implementation_max_turns"] = _integer(config["implementation_max_turns"], 1, 80, "implementation_max_turns")
+    if "graphify" in config:
+        _need(type(config["graphify"]) is bool, "graphify must be boolean")
+        result["graphify"] = config["graphify"]
     result["model"] = config.get("model", "north")
     _need(isinstance(result["model"], str) and result["model"] in {
         "north",
@@ -1315,6 +1318,8 @@ def _task(observation, config, episode, failure_context):
     task = {"schema_version": 1, "task_id": task_id, "repository": repository, "pull_request": observation["pull_request"], "base_sha": observation["head_sha"], "target_sha": observation["target_sha"], "head_ref": observation["head_ref"], "task": description, "checks": checks, "max_rounds": config["max_rounds"], "model": config["model"], "review_model": config["review_model"], "timeout_seconds": config["timeout_seconds"], "failure_context": failure_context}
     if "implementation_max_turns" in config:
         task["implementation_max_turns"] = _integer(config["implementation_max_turns"], 1, 80, "implementation_max_turns")
+    if config.get("graphify") is True:
+        task["graphify"] = True
     return task
 
 

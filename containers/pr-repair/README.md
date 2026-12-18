@@ -56,7 +56,10 @@ revalidate current PR head, candidate paths/check policy and evidence before
 publication. The component does not claim autonomous acceptance or deployment.
 
 Runtime identity: UID/GID1000, username alvit, HOME/home/alvit, Harness/opt/harness.
-The image generates only mcp.workspace.json with an empty MCP catalog. Mount owned
+The image generates mcp.workspace.json with an empty MCP catalog and
+mcp.graphify.json with the reviewed credential-free Graphify HTTPS endpoint.
+Graphify is used only when the job selects the `graphify` policy option; OAuth
+access remains an operator/service-environment prerequisite. Mount owned
 writable .runs, .state and runs subpaths under /opt/harness; source is a separate
 job archive path. No Node/browser is required by this Python workspace bootstrap;
 project checks needing Node must use a separately qualified extended image.

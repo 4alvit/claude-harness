@@ -55,6 +55,7 @@ RUN groupadd --gid 1000 alvit && useradd --uid 1000 --gid 1000 --create-home alv
     && install -d -o 1000 -g 1000 -m 700 /opt/harness/.state /var/lib/harness-workbench \
     && printf '{"schema_version":1,"backend":"fcc","auth":"subscription"}\n' > /opt/harness/.state/installation.json \
     && printf '{"mcpServers":{}}\n' > /opt/harness/mcp.workspace.json \
+    && printf '{"mcpServers":{"graphify":{"type":"http","url":"https://api.graphify.com/mcp"}}}\n' > /opt/harness/mcp.graphify.json \
     && chmod 600 /opt/harness/.state/installation.json \
     && chown -R 1000:1000 /opt/harness /var/lib/harness-workbench
 ENV HOME=/home/alvit HARNESS_PYTHON=/opt/runtime/bin/python PATH=/opt/runtime/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
