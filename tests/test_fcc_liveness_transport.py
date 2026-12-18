@@ -51,6 +51,7 @@ class OwnedTransportTests(unittest.IsolatedAsyncioTestCase):
         with owned._COOLDOWN_LOCK:
             owned._MODEL_COOLDOWNS.clear()
             owned._RUN_COOLDOWNS.clear()
+            owned._PROVIDER_COOLDOWNS.clear()
 
     @staticmethod
     def free_plan():
@@ -60,9 +61,12 @@ class OwnedTransportTests(unittest.IsolatedAsyncioTestCase):
                 "attempt_limit": 4, "catalog_sha256": "a" * 64, "run_id": "transport-test"}
 
     @staticmethod
-    def chat_request():
+    def chat_request(model="cohere/north-mini-code:free", *, key=None):
+        headers = {"authorization": "Bearer " + key} if key else {}
         return httpx2.Request("POST", "https://openrouter.ai/api/v1/chat/completions",
-                              json={"model": "cohere/north-mini-code:free", "messages": [{"role": "user", "content": "synthetic"}]})
+                              headers=headers,
+                              json={"model": model, "messages": [{"role": "user", "content": "synthetic"}],
+                                    "max_tokens": 512})
 
     async def test_free_model_failover_enforces_zero_price_and_retries_closed_503(self):
         captured, pools, streams = [], [], []
@@ -242,6 +246,143 @@ class OwnedTransportTests(unittest.IsolatedAsyncioTestCase):
             await owned.finish_request()
         self.assertEqual(len(captured), 1)
         self.assertEqual(metrics["free_failover_outcome"], "non_retryable_http_error")
+        await transport.aclose()
+
+    async def test_key_limit_moves_to_the_second_openrouter_key_within_the_same_run(self):
+        import time
+        reset = str(int((time.time() + 3600) * 1000))
+        captured = []
+        class Capture(Transport):
+            def __init__(self, status, headers=None):
+                super().__init__(None)
+                self.status, self.headers = status, headers or {}
+            async def handle_async_request(self, request):
+                captured.append((str(request.url), request.headers.get("authorization"),
+                                 json.loads(await request.aread())))
+                return httpx2.Response(self.status, headers=self.headers, stream=Stream(b"ok"))
+        queue = iter([(429, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}), (200, {})])
+        transport = owned.ObservedTransport(
+            transport_factory=lambda: Capture(*next(queue)))
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": json.dumps(["key-a", "key-b"])}, clear=True):
+            with owned.request_scope(free_failover=self.free_plan()) as metrics:
+                response = await transport.handle_async_request(self.chat_request(key="key-a"))
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(await response.aread(), b"ok")
+                await owned.finish_request()
+        self.assertEqual(len(captured), 2)
+        self.assertEqual(captured[0][1], "Bearer key-a")
+        self.assertEqual(captured[1][1], "Bearer key-b")
+        self.assertEqual(captured[1][2]["model"], "cohere/north-mini-code:free")
+        self.assertEqual(captured[1][2]["provider"], owned.FREE_PRICE_ROUTING)
+        self.assertEqual(metrics["free_failover_attempt_count"], 2)
+        self.assertEqual(metrics["free_failover_attempted_models"],
+                         "cohere/north-mini-code:free,cohere/north-mini-code:free@key2")
+        self.assertEqual(metrics["free_failover_outcome"], "alternate_key_success")
+        self.assertEqual(metrics["free_failover_selected_provider"], "open_router")
+        self.assertEqual(metrics["free_failover_selected_model"], "cohere/north-mini-code:free@key2")
+        self.assertTrue(any(key.startswith("open_router:")
+                            for key in owned._PROVIDER_COOLDOWNS))
+        await transport.aclose()
+
+    async def test_key_limit_fails_over_to_nvidia_nim_and_pins_the_route(self):
+        import time
+        from model_policy import NVIDIA_NIM_CHAT_URL
+        reset = str(int((time.time() + 3600) * 1000))
+        plan = {"enabled": True, "primary_model": "nvidia/nemotron-3.5-super-vl:free",
+                "eligible_count": 3,
+                "fallback_models": ["provider-a/one:free", "provider-b/two:free"],
+                "attempt_limit": 3, "catalog_sha256": "b" * 64, "run_id": "transport-nim"}
+        captured = []
+        class Capture(Transport):
+            def __init__(self, status, headers=None):
+                super().__init__(None)
+                self.status, self.headers = status, headers or {}
+            async def handle_async_request(self, request):
+                captured.append((str(request.url), request.headers.get("authorization"),
+                                 json.loads(await request.aread()), request.headers.get("host")))
+                return httpx2.Response(self.status, headers=self.headers, stream=Stream(b"ok"))
+        queue = iter([(429, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}),
+                      (200, {}), (200, {})])
+        transport = owned.ObservedTransport(
+            transport_factory=lambda: Capture(*next(queue)))
+        env = {"OPENROUTER_API_KEY": "key-a", "NVIDIA_NIM_API_KEY": "nim-key"}
+        with patch.dict(os.environ, env, clear=True):
+            with owned.request_scope(free_failover=plan) as metrics:
+                first = await transport.handle_async_request(
+                    self.chat_request("nvidia/nemotron-3.5-super-vl:free", key="key-a"))
+                self.assertEqual(first.status_code, 200)
+                self.assertEqual(await first.aread(), b"ok")
+                second = await transport.handle_async_request(
+                    self.chat_request("nvidia/nemotron-3.5-super-vl:free", key="key-a"))
+                self.assertEqual(second.status_code, 200)
+                self.assertEqual(await second.aread(), b"ok")
+                await owned.finish_request()
+        self.assertEqual(len(captured), 3)
+        self.assertEqual(captured[0][0], "https://openrouter.ai/api/v1/chat/completions")
+        for url, auth, payload, host in captured[1:]:
+            self.assertEqual(url, NVIDIA_NIM_CHAT_URL)
+            self.assertEqual(auth, "Bearer nim-key")
+            self.assertNotEqual(host, "openrouter.ai")
+            self.assertEqual(payload["model"], "nvidia/nemotron-3.5-super-vl-120b-a12b")
+            self.assertNotIn("provider", payload)
+            self.assertEqual(payload["max_tokens"], 512)
+        self.assertEqual(metrics["free_failover_attempt_count"], 2)
+        self.assertEqual(metrics["free_failover_attempted_models"],
+                         "nvidia/nemotron-3.5-super-vl:free,"
+                         "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b")
+        self.assertEqual(metrics["free_failover_last_http_status"], 429)
+        self.assertEqual(metrics["free_failover_outcome"], "provider_failover_success")
+        self.assertEqual(metrics["free_failover_selected_provider"], "nvidia_nim")
+        self.assertEqual(metrics["free_failover_selected_model"],
+                         "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b")
+        self.assertTrue(any(key.startswith("open_router:")
+                            for key in owned._PROVIDER_COOLDOWNS))
+        await transport.aclose()
+
+    async def test_provider_limit_failover_is_bounded_and_never_repeats_after_exhaustion(self):
+        import time
+        reset = str(int((time.time() + 3600) * 1000))
+        plan = {"enabled": True, "primary_model": "nvidia/nemotron-3.5-super-vl:free",
+                "eligible_count": 6,
+                "fallback_models": ["provider-a/one:free", "provider-b/two:free", "provider-c/three:free"],
+                "attempt_limit": 4, "catalog_sha256": "c" * 64, "run_id": "transport-limit"}
+        captured = []
+        class Capture(Transport):
+            async def handle_async_request(self, request):
+                captured.append((str(request.url), request.headers.get("authorization"),
+                                 json.loads(await request.aread())))
+                return httpx2.Response(429, headers={"x-ratelimit-remaining": "0",
+                                                     "x-ratelimit-reset": reset},
+                                       stream=Stream(b"quota"))
+        transport = owned.ObservedTransport(transport_factory=lambda: Capture(None))
+        env = {"OPENROUTER_API_KEY": json.dumps(["key-a", "key-b"]),
+               "NVIDIA_NIM_API_KEY": "nim-key"}
+        with patch.dict(os.environ, env, clear=True):
+            with owned.request_scope(free_failover=plan) as metrics:
+                response = await transport.handle_async_request(
+                    self.chat_request("nvidia/nemotron-3.5-super-vl:free", key="key-a"))
+                self.assertEqual(response.status_code, 400)
+                await response.aclose()
+                again = await transport.handle_async_request(
+                    self.chat_request("nvidia/nemotron-3.5-super-vl:free", key="key-a"))
+                self.assertEqual(again.status_code, 400)
+                await again.aclose()
+                await owned.finish_request()
+        # One attempt per provider credential: key-a, key-b and NIM. Models on a
+        # limited credential are skipped instead of fanning out.
+        self.assertEqual(len(captured), 3)
+        self.assertLessEqual(len(captured), owned.MAX_PROVIDER_FAILOVER_ATTEMPTS)
+        self.assertEqual([row[1] for row in captured],
+                         ["Bearer key-a", "Bearer key-b", "Bearer nim-key"])
+        self.assertTrue(captured[0][0].startswith("https://openrouter.ai/"))
+        self.assertTrue(captured[1][0].startswith("https://openrouter.ai/"))
+        self.assertTrue(captured[2][0].startswith("https://integrate.api.nvidia.com/"))
+        self.assertEqual(metrics["free_failover_attempt_count"], 3)
+        self.assertEqual(metrics["free_failover_outcome"], "provider_limit_exhausted")
+        self.assertIsNone(metrics["free_failover_selected_model"])
+        self.assertIsNone(metrics["free_failover_selected_provider"])
+        self.assertFalse(any("key-a" in key or "key-b" in key or "nim-key" in key
+                             for key in owned._PROVIDER_COOLDOWNS))
         await transport.aclose()
 
     async def test_only_scope_completion_acknowledges_all_internal_attempts(self):
@@ -528,10 +669,13 @@ class RealFCCOpenRouterTests(unittest.IsolatedAsyncioTestCase):
                 pool = Upstream(None)
                 pools.append(pool)
                 return pool
-            settings = harness_settings(Settings.model_validate({"OPENROUTER_API_KEY": ["synthetic-key"],
-                       "PROXY_AUTH_ENABLED": True, "ANTHROPIC_AUTH_TOKEN": "freecc", "MESSAGING_PLATFORM": "none"}))
+            from free_claude_code.config.loader import compose_settings_snapshot
+            settings = harness_settings(compose_settings_snapshot({}, {
+                       "OPENROUTER_API_KEY": "synthetic-key",
+                       "PROXY_AUTH_ENABLED": "true", "ANTHROPIC_AUTH_TOKEN": "freecc",
+                       "MESSAGING_PLATFORM": "none"}).settings)
             from free_claude_code.providers.admission import PROVIDER_MAX_ATTEMPTS_DEFAULT
-            def synthetic_retry_delay(attempt, _retry_after, _timing, *, _noise):
+            def synthetic_retry_delay(attempt, _retry_after, _timing, *, noise=0.0):
                 # Keep intermediate probes fast without racing a one-second
                 # terminal cooldown on a slower CI worker.
                 return 30 if attempt >= PROVIDER_MAX_ATTEMPTS_DEFAULT else 0

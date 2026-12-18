@@ -279,10 +279,34 @@ def validate_config(config):
         result["implementation_max_turns"] = _integer(config["implementation_max_turns"], 1, 80, "implementation_max_turns")
     result["model"] = config.get("model", "north")
     _need(isinstance(result["model"], str) and result["model"] in {
-        "north", "nvidia/nemotron-3-ultra-550b-a55b:free", "particle-ai/particle-1:free",
+        "north",
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "nvidia/nemotron-3.5-super-vl:free",
+        "nvidia/nemotron-3.5-lightning:free",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "particle-ai/particle-1:free",
+        "google/gemma-4-26b-a4b-it:free",
+        "google/gemma-4-31b-it:free",
+        "z-ai/glm-5.3:free",
+        "liquid/lfm-3-1.7b:free",
+        "scaledown/toolcall:free",
+        "scaledown/toolcall-fast:free",
     }, "Unsupported model route")
     result["review_model"] = config.get("review_model", "nvidia/nemotron-3.5-lightning:free")
-    _need(result["review_model"] in {"north", "nemotron", "nvidia/nemotron-3.5-lightning:free"}, "Unsupported reviewer route")
+    _need(result["review_model"] in {
+        "north", "nemotron",
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "nvidia/nemotron-3.5-super-vl:free",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "particle-ai/particle-1:free",
+        "google/gemma-4-26b-a4b-it:free",
+        "google/gemma-4-31b-it:free",
+        "z-ai/glm-5.3:free",
+        "liquid/lfm-3-1.7b:free",
+        "scaledown/toolcall:free",
+        "scaledown/toolcall-fast:free",
+        "nvidia/nemotron-3.5-lightning:free",
+    }, "Unsupported reviewer route")
     result["apply"] = config.get("apply", False)
     _need(type(result["apply"]) is bool, "apply must be boolean")
     result["publisher_login"] = config.get("publisher_login", "4alvit")
