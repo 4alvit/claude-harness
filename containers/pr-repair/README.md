@@ -6,8 +6,16 @@ job JSON; it never fetches, commits, pushes, approves or merges. Run with
 The controller owns source extraction and authenticates base_sha/target_sha.
 An archive has no Git object database: worker identity is explicitly host asserted.
 
-The Dockerfile is an **unqualified build template**, not a published or deployed
-image. Supply a digest-pinned Linux Python 3.14.10 base through PYTHON_BASE. It
+`.github/workflows/images.yml` builds and publishes this image to the public
+GitHub Container Registry repository `ghcr.io/4alvit/harness-pr-repair`
+(`linux/amd64`, tags `main` and `sha-<commit>`) from `main` and manual dispatch.
+The workflow pins every base digest and package checksum as build arguments and
+passes no credentials; runtime credentials come only from Kubernetes Secrets
+mounted into the controller or worker Pod. Local builds use the same pins with
+`docker build -f containers/pr-repair/Dockerfile ...`.
+
+The Dockerfile is still only a build recipe. Supply a digest-pinned Linux Python
+3.14.10 base through PYTHON_BASE. It
 installs the exact FCC6.19.81 source archive and SHA256 in
 `containers/pr-repair/requirements-runtime.txt`, matching the reviewed pin in
 `requirements-test.txt`,
@@ -100,8 +108,10 @@ their 30-second caps, and every probe is clipped to the remaining overall budget
 Timeouts identify the failed stage, do not retry, and cannot produce a success
 receipt. These build-check limits do not change model timeouts or the Kubernetes
 sidecar startup probe; those still require separate live qualification.
-No Linux image was built in this component task; the build remains unqualified
-until the integration owner supplies verified platform-specific pins and runs it.
+The workflow runs on GitHub-hosted Linux, executes the same nonroot build-time
+smoke check and reports the published image digest in the job summary. Live
+sidecar, provider and model acceptance remain separate controller/operator
+qualification steps.
 
 Implementation defaults to `model: "north"`. Explicit implementation selections
 may also use exactly `nvidia/nemotron-3-ultra-550b-a55b:free` or

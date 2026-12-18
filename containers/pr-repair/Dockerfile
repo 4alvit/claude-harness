@@ -1,4 +1,4 @@
-# Build-only qualification template: mandatory digest/checksum pins; no published image claim.
+# Published to public GHCR by .github/workflows/images.yml; mandatory digest/checksum pins; no credentials baked in.
 ARG PYTHON_BASE
 FROM ${PYTHON_BASE} AS worker
 ARG PYTHON_BASE

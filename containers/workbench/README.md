@@ -1,8 +1,12 @@
 # Workbench Harness image
 
-This directory contains the build template and startup files for the private
-k3s Workbench image: Harness Workbench, its FCC server sidecar and the native
-Claude CLI in one Pod. See
+This directory contains the build recipe and startup files for the k3s
+Workbench image: Harness Workbench, its FCC server sidecar and the native Claude
+CLI in one Pod. `.github/workflows/images.yml` builds and publishes it to the
+public GitHub Container Registry repository `ghcr.io/4alvit/harness-workbench`
+(`linux/amd64`, tags `main` and `sha-<commit>`) from `main` and manual dispatch
+with pinned build arguments and no credentials; runtime credentials come only
+from Kubernetes Secrets. See
 [Workbench in a Kubernetes pod](../../docs/WORKBENCH_K3S.md) for the state
 volume, configuration and HTTPS reverse-proxy procedure.
 
@@ -12,7 +16,8 @@ The image installs the reviewed Free Claude Code (FCC) 6.19.81 package with
 OAuth token, SSH key, login token or workspace data. The Pod supplies the FCC
 managed environment Secret and the persistent state directory.
 
-Build from a trusted git archive with explicit platform values:
+The reviewed build arguments live in `.github/workflows/images.yml`. Build
+locally from a trusted git archive with the same explicit platform values:
 
 ```bash
 docker build -f containers/workbench/Dockerfile \

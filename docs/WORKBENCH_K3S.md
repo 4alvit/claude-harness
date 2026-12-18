@@ -42,7 +42,13 @@ service.
 
 ## Build and apply
 
-Build from a trusted git archive with explicit platform values:
+`.github/workflows/images.yml` publishes the reviewed `linux/amd64` image to the
+public `ghcr.io/4alvit/harness-workbench` repository on `main` and manual
+dispatch. The workflow supplies the pinned build arguments and no credentials;
+the Pod reaches provider credentials only through the `harness-workbench-fcc`
+Secret. Pin the deployed `deployment.yaml` to the digest reported in the
+workflow job summary, or build locally from a trusted git archive with the same
+explicit platform values:
 
 ```bash
 docker build -f containers/workbench/Dockerfile \
