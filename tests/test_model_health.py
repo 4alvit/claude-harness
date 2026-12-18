@@ -114,6 +114,29 @@ class ModelHealthTests(unittest.TestCase):
         self.assertEqual(item["free_failover_outcome"], "alternate_success")
         self.assertEqual(item["free_failover_last_http_status"], 503)
 
+    def test_provider_failover_and_alternate_key_labels_are_bounded_diagnostics(self):
+        primary = "nvidia/nemotron-3.5-super-vl:free"
+        alternate_key = primary + "@key2"
+        nim = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
+        self.write(event(alias="auto-free", catalog_id=primary,
+                         fcc_model="open_router/" + primary,
+                         free_failover_policy="exact_free_pre_response_v1",
+                         free_failover_primary_model=primary,
+                         free_failover_eligible_count=3,
+                         free_failover_candidate_count=2,
+                         free_failover_attempt_count=3,
+                         free_failover_cooldown_skipped_count=0,
+                         free_failover_attempted_models=",".join((primary, alternate_key, nim)),
+                         free_failover_selected_model=nim,
+                         free_failover_selected_provider="nvidia_nim",
+                         free_failover_last_http_status=429,
+                         free_failover_outcome="provider_failover_success"))
+        item = self.summary(run_id="run-a")["observations"][0]
+        self.assertEqual(item["free_failover_attempted_models"], [primary, alternate_key, nim])
+        self.assertEqual(item["free_failover_selected_model"], nim)
+        self.assertEqual(item["free_failover_selected_provider"], "nvidia_nim")
+        self.assertEqual(item["free_failover_outcome"], "provider_failover_success")
+
     def test_dynamic_exact_free_routes_can_be_filtered_without_registry_membership(self):
         model = "example-org/example-model:free"
         self.write(event(alias="auto-free", catalog_id=model,
