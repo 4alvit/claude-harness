@@ -154,8 +154,8 @@ def _token(config):
 
 def _send_http(token, payload, timeout):
     """Fixed origin, verified TLS, no redirects/proxy, no secret in returned errors."""
-    connection = http.client.HTTPSConnection("api.telegram.org", timeout=timeout,
-                                             context=ssl.create_default_context())
+    context = ssl.create_default_context()
+    connection = http.client.HTTPSConnection("api.telegram.org", timeout=timeout, context=context)
     try:
         connection.request("POST", "/bot" + token + "/sendMessage",
                            body=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
