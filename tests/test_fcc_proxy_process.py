@@ -76,9 +76,11 @@ class ProxyProcessTests(unittest.TestCase):
             )
             failure = None
             timed_out = False
+            status = None
+            health = None
+            forbidden = {}
             try:
                 deadline = time.monotonic() + 30
-                status = None
                 while time.monotonic() < deadline and child.poll() is None:
                     try:
                         code, status = request("/_harness/status")
@@ -87,13 +89,10 @@ class ProxyProcessTests(unittest.TestCase):
                     except (OSError, ValueError):
                         pass
                     time.sleep(0.05)
-                self.assertIsNotNone(status, "Proxy never became ready")
-                self.assertEqual(status["pid"], child.pid)
-                self.assertEqual(status["runtime_scope"], "inference_only")
-                self.assertEqual(status["fcc_version"], "6.19.81")
-                self.assertEqual(request("/health"), (200, {"status": "healthy"}))
-                for path in ("/admin", "/admin/api/config", "/openapi.json", "/v1/models"):
-                    self.assertEqual(request(path)[0], 403, path)
+                if status is not None:
+                    health = request("/health")
+                    for path in ("/admin", "/admin/api/config", "/openapi.json", "/v1/models"):
+                        forbidden[path] = request(path)[0]
             except BaseException as error:
                 failure = error
             finally:
@@ -108,6 +107,13 @@ class ProxyProcessTests(unittest.TestCase):
             self.assertFalse(timed_out, f"SIGTERM did not stop the proxy: {stderr}")
             if failure is not None:
                 raise AssertionError(f"Proxy lifecycle failed: {stdout}\n{stderr}") from failure
+            self.assertIsNotNone(status, "Proxy never became ready")
+            self.assertEqual(status["pid"], child.pid)
+            self.assertEqual(status["runtime_scope"], "inference_only")
+            self.assertEqual(status["fcc_version"], "6.19.81")
+            self.assertEqual(health, (200, {"status": "healthy"}))
+            for path in ("/admin", "/admin/api/config", "/openapi.json", "/v1/models"):
+                self.assertEqual(forbidden.get(path), 403, path)
             # Uvicorn deliberately re-raises the signal after graceful cleanup.
             self.assertIn(child.returncode, (0, -signal.SIGTERM), stderr)
             self.assertNotIn("resource_tracker", stderr)

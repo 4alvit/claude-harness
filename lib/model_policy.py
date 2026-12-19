@@ -703,18 +703,12 @@ def automatic_free_fallback_plan(selection: dict, *, require_image: bool,
             break
         depth += 1
     chosen = ordered[:max_alternates]
-    if max_alternates > 0 and namespaces.get(primary_namespace):
-        # Reserve the last attempt for the best same-namespace alternative so a
-        # namespace-wide failure elsewhere cannot crowd it out of the plan.
-        reserved = namespaces[primary_namespace][0]
-        chosen = [model_id for model_id in chosen if model_id != reserved][:max_alternates - 1]
-        chosen.append(reserved)
     return {"enabled": bool(chosen), "reason": "eligible_exact_free_models" if chosen else "no_eligible_alternates",
             "primary_model": primary, "eligible_count": len(eligible),
             "fallback_models": chosen,
             "attempt_limit": 1 + len(chosen), "catalog_sha256": snapshot.get("sha256"),
             "catalog_fetched_at": snapshot.get("fetched_at"),
-            "rotation": "request-scoped model-namespace diversity with same-namespace backup"}
+            "rotation": "request-scoped model-namespace diversity"}
 
 
 def select_model(model_name: str | None = None, profile: str = "observe", *, refresh: bool = False,

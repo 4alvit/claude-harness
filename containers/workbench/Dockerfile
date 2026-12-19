@@ -7,7 +7,7 @@ ARG NODE_SHA256
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils && rm -rf /var/lib/apt/lists/*
 RUN python3 -c 'import os,re; assert re.fullmatch(r"24\.[0-9]+\.[0-9]+", os.environ["NODE_VERSION"]); assert os.environ["NODE_ARCH"] in ("x64","arm64"); assert re.fullmatch(r"[0-9a-f]{64}", os.environ["NODE_SHA256"])'
-RUN curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz" -o /tmp/node.tar.xz && printf '%s  /tmp/node.tar.xz\n' "$NODE_SHA256" | sha256sum -c - && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 && rm /tmp/node.tar.xz
+RUN curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz" -o /tmp/node.tar.xz && printf '%s  /tmp/node.tar.xz\n' "$NODE_SHA256" | sha256sum -c - && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 && rm /tmp/node.tar.xz
 WORKDIR /build/workbench/ui
 COPY workbench/ui/package.json workbench/ui/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
@@ -34,10 +34,10 @@ RUN SETUPTOOLS_SCM_PRETEND_VERSION=6.19.81 /opt/runtime/bin/pip install --no-cac
 RUN python3 -c 'import os,re; assert os.environ["CLAUDE_ARCH"] in ("x64","arm64"); assert re.fullmatch(r"[0-9a-f]{128}", os.environ["CLAUDE_PACKAGE_SHA512"])'
 # Official platform package: verify its registry integrity, then install only
 # the native executable. No mutable installer or package lifecycle is executed.
-RUN curl -fsSL "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-${CLAUDE_ARCH}/-/claude-code-linux-${CLAUDE_ARCH}-2.1.346.tgz" -o /tmp/claude.tgz && printf '%s  /tmp/claude.tgz\n' "$CLAUDE_PACKAGE_SHA512" | sha512sum -c - && mkdir /tmp/claude-package && tar -xzf /tmp/claude.tgz -C /tmp/claude-package && install -m755 /tmp/claude-package/package/claude /usr/local/bin/claude && mkdir -p /usr/local/share/licenses/claude-code && cp /tmp/claude-package/package/LICENSE* /usr/local/share/licenses/claude-code/ && rm -rf /tmp/claude.tgz /tmp/claude-package
+RUN curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-${CLAUDE_ARCH}/-/claude-code-linux-${CLAUDE_ARCH}-2.1.346.tgz" -o /tmp/claude.tgz && printf '%s  /tmp/claude.tgz\n' "$CLAUDE_PACKAGE_SHA512" | sha512sum -c - && mkdir /tmp/claude-package && tar -xzf /tmp/claude.tgz -C /tmp/claude-package && install -m755 /tmp/claude-package/package/claude /usr/local/bin/claude && mkdir -p /usr/local/share/licenses/claude-code && cp /tmp/claude-package/package/LICENSE* /usr/local/share/licenses/claude-code/ && rm -rf /tmp/claude.tgz /tmp/claude-package
 # Pinned official kubectl client; only the projected ServiceAccount token grants API access.
 RUN python3 -c 'import os,re; assert os.environ["CLAUDE_ARCH"] in ("x64","arm64"); assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", os.environ["KUBECTL_VERSION"]); assert re.fullmatch(r"[0-9a-f]{64}", os.environ["KUBECTL_SHA256"])'
-RUN set -eu; case "$CLAUDE_ARCH" in x64) arch=amd64 ;; arm64) arch=arm64 ;; esac; curl -fsSL "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/${arch}/kubectl" -o /tmp/kubectl && printf '%s  /tmp/kubectl\n' "$KUBECTL_SHA256" | sha256sum -c - && install -m755 /tmp/kubectl /usr/local/bin/kubectl && rm /tmp/kubectl
+RUN set -eu; case "$CLAUDE_ARCH" in x64) arch=amd64 ;; arm64) arch=arm64 ;; esac; curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/${arch}/kubectl" -o /tmp/kubectl && printf '%s  /tmp/kubectl\n' "$KUBECTL_SHA256" | sha256sum -c - && install -m755 /tmp/kubectl /usr/local/bin/kubectl && rm /tmp/kubectl
 # Build from a trusted git archive; Dockerfile.dockerignore denies secrets and workspace state.
 COPY bin/ /opt/harness/bin/
 COPY lib/ /opt/harness/lib/

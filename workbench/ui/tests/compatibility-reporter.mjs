@@ -1,9 +1,16 @@
 /** Machine-readable test results, including failures in fixture cleanup hooks. */
 import assert from 'node:assert/strict';
 
-/** Linux WebKit's measured full-suite cost needs a bounded four-minute budget. */
+/**
+ * Linux WebKit's measured full-suite cost needs a bounded five-minute budget.
+ * 240 s (measured 2026-10-25) left no headroom once the pool was shared: on
+ * 2026-12-12 the 46-scenario suite finished in 211 s, and on 2026-12-13 the
+ * same all-passing run was killed by spawnSync at 240.2 s while a Workbench
+ * plan job queued 8 minutes for a contended runner. 300 s keeps the outer
+ * bound without asserting anything about individual scenarios.
+ */
 export function acceptanceTimeoutMs(platform, engine) {
-  return platform === 'linux' && engine === 'webkit' ? 240_000 : 180_000;
+  return platform === 'linux' && engine === 'webkit' ? 300_000 : 180_000;
 }
 
 function errorText(error) {
@@ -71,7 +78,7 @@ export function completedScenarios(events) {
   ]) {
     const identities = actual.map(identity);
     assert.equal(new Set(identities).size, identities.length, `Duplicate ${label} UI scenario`);
-    assert.deepEqual([...identities].sort(), [...expected].sort(), `Every registered UI scenario must be ${label}`);
+    assert.deepEqual([...identities].sort((a, b) => a.localeCompare(b)), [...expected].sort((a, b) => a.localeCompare(b)), `Every registered UI scenario must be ${label}`);
   }
   const plans = events.filter(event => event.type === 'test:plan');
   assert.equal(plans.length, 1, 'One completed top-level UI test plan is required');

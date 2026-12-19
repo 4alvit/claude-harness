@@ -330,6 +330,29 @@ class GatewayPilotTests(unittest.TestCase):
         with patch.object(pilot.subprocess, "check_output", return_value="node /pilot/dist/server-ws.mjs --harness-pilot=other"), patch.object(pilot.os, "getpgid", return_value=42):
             self.assertFalse(pilot._owned(state))
 
+    def test_process_ownership_refuses_a_nonpositive_pid(self):
+        with patch.object(pilot.subprocess, "check_output") as check, patch.object(pilot.os, "getpgid") as group:
+            for pid in (0, -1, 42.0, "42"):
+                self.assertFalse(pilot._owned({"pid": pid, "server": "/pilot/dist/server-ws.mjs", "nonce": "unique"}))
+            check.assert_not_called()
+            group.assert_not_called()
+
+    def test_start_refuses_a_recorded_interpreter_that_is_not_an_executable(self):
+        missing = str(pilot.state_dir(Path("/nonexistent")) / "missing" / "node")
+        for node in (None, "node", "bin/node", missing):
+            with tempfile.TemporaryDirectory() as temp, self.subTest(node=node):
+                root = Path(temp)
+                server = pilot.state_dir(root) / "source" / pilot.SERVER_PATH
+                server.parent.mkdir(parents=True)
+                server.write_text("import time\ntime.sleep(60)\n")
+                pilot._write(pilot.state_dir(root) / "installation.json", {
+                    "status": "installed", "revision": pilot.REVISION, "server": str(server), "node": node,
+                    "entrypoint_sha256": hashlib.sha256(server.read_bytes()).hexdigest()})
+                with patch.object(pilot, "_revision", return_value=pilot.REVISION), patch.object(pilot.subprocess, "Popen") as popen:
+                    with self.assertRaisesRegex(pilot.PilotError, "Node executable"):
+                        pilot.start(root, port=0)
+                popen.assert_not_called()
+
     def test_configure_does_not_adopt_existing_credentials(self):
         calls = []
         def api(path, *args):

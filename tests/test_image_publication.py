@@ -43,7 +43,13 @@ class ImagePublicationTests(unittest.TestCase):
         self.assertIn("  push:\n    branches: [main]\n", trigger)
         self.assertIn("  workflow_dispatch:\n", trigger)
         self.assertNotIn("pull_request", trigger)
-        self.assertIn("  contents: read\n  packages: write\n", self.workflow)
+        self.assertIn("\npermissions:\n  contents: read\n\n", self.workflow)
+        for job in ("pr-repair", "workbench"):
+            self.assertIn(
+                "    permissions:\n      contents: read\n      packages: write\n",
+                job_block(self.workflow, job),
+                job,
+            )
 
     def test_action_references_are_pinned_to_commits(self):
         uses = re.findall(r"uses: (\S+)", self.workflow)

@@ -259,13 +259,15 @@ def write_outputs(directory, outputs):
     directory = Path(directory)
     need(directory.is_absolute() and directory.parent.resolve() == directory.parent,
          'canonical absolute output parent required')
-    directory.mkdir(mode=0o700, exist_ok=False)
-    parent = os.open(directory.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    # --output is this workload's own argument; it must be an absolute path with a canonical parent (checked
+    # just above), and every descriptor below is opened with O_NOFOLLOW on that verified parent.
+    directory.mkdir(mode=0o700, exist_ok=False)  # NOSONAR
+    parent = os.open(directory.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)  # NOSONAR
     try:
         os.fsync(parent)
     finally:
         os.close(parent)
-    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)  # NOSONAR
     try:
         for name, data in outputs.items():
             stream_fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)

@@ -20,6 +20,10 @@ import time
 
 from aiohttp import web, WSMsgType
 
+# A close scheduled from a reader callback has no caller to await it; hold the reference so the loop
+# cannot collect the task mid-flight.
+_CLOSING = set()
+
 from .auth import OwnerAuth, fingerprint
 from .network import read_lan, setup_lan
 from .config import harness_script, identifier, initialize, private_dir, read_config, validate_installation, validate_public_origin, write_private
@@ -27,6 +31,7 @@ from .jobs import JobManager
 from .environments import DisabledEnvironments, EnvironmentManager, guest_provider
 from .execution import ExecutionRouter
 from .captains import CaptainManager
+from .pr_repair import PrRepairClient
 from .plans import PlanManager
 from .comparisons import ComparisonManager
 from .results import read_result
@@ -114,6 +119,7 @@ class Workbench:
             pool=self.config.get("coordinator_state_dir"), harness_root=ROOT)
         self.comparisons = comparisons or ComparisonManager(self.state / "comparisons", self.jobs,
             result_reader=lambda job: read_result(job, self.config["providers"]))
+        self.pr_repair = PrRepairClient(self.config["pr_repair"]) if self.config.get("pr_repair") else None
         self.operations = build_registry(self.jobs, self.config["providers"])
 
     def register_environment(self, environment_id):
@@ -305,7 +311,8 @@ class Workbench:
             "captains": await asyncio.to_thread(self.captains.summaries),
             "captain_pool": await asyncio.to_thread(self.captains.capability),
             "environments": await asyncio.to_thread(self.environments.list),
-            "environment_capability": capability})
+            "environment_capability": capability,
+            "pr_repair": {"configured": self.pr_repair is not None}})
 
     async def create_project(self, request):
         data = await object_body(request)
@@ -380,7 +387,9 @@ class Workbench:
                 outbound.put_nowait(data)
             except asyncio.QueueFull:
                 loop.remove_reader(fd)
-                asyncio.create_task(socket.close(code=1013, message=b"Terminal output exceeded client speed; reconnect"))
+                task = asyncio.create_task(socket.close(code=1013, message=b"Terminal output exceeded client speed; reconnect"))
+                _CLOSING.add(task)
+                task.add_done_callback(_CLOSING.discard)
 
         async def output():
             while True:
@@ -522,6 +531,32 @@ class Workbench:
 
     async def accept_plan(self, request):
         return web.json_response(self.plans.accept(request.match_info["id"]))
+
+    async def list_pr_repair_attempts(self, request):
+        if self.pr_repair is None:
+            raise web.HTTPNotFound(text="PR repair is not configured")
+        try:
+            payload = await asyncio.to_thread(self.pr_repair.attempts)
+            attempts = payload["attempts"]
+            notice = None
+        except Exception:
+            attempts, notice = [], "PR repair session feed is unavailable."
+        return web.json_response({"schema_version": 1, "untrusted": True, "private": True,
+                                  "acceptance_evidence": False, "attempts": attempts, "notice": notice})
+
+    async def get_pr_repair_session(self, request):
+        if self.pr_repair is None:
+            raise web.HTTPNotFound(text="PR repair is not configured")
+        task_id = request.match_info["task_id"]
+        if not re.fullmatch(r"[0-9a-f]{32}", task_id):
+            raise ValueError("Invalid PR repair task identity")
+        try:
+            payload = await asyncio.to_thread(self.pr_repair.session, task_id)
+        except Exception:
+            raise web.HTTPBadGateway(text="PR repair session is unavailable") from None
+        return web.json_response({"schema_version": 1, "untrusted": True, "private": True,
+                                  "acceptance_evidence": False,
+                                  "attempt": payload["attempt"], "session": payload["session"]})
 
     async def list_captains(self, request):
         return web.json_response(await asyncio.to_thread(self.captains.summaries))
@@ -737,6 +772,8 @@ class Workbench:
             web.delete("/api/access/sessions/{id}", self.revoke_session),
             web.post("/api/access/revoke-others", self.revoke_other_sessions),
             web.get("/api/state", self.state_view), web.post("/api/projects", self.create_project),
+            web.get("/api/pr-repair/attempts", self.list_pr_repair_attempts),
+            web.get("/api/pr-repair/attempts/{task_id}/session", self.get_pr_repair_session),
             web.get("/api/operations", self.list_operations),
             web.get("/api/operations/{operation}", self.describe_operation),
             web.post("/api/operations/{operation}", self.execute_operation),

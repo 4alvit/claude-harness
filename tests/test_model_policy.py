@@ -285,44 +285,6 @@ class ModelPolicyTests(unittest.TestCase):
         self.assertEqual(stale["fallback_models"], [])
         self.assertEqual(stale["reason"], "catalog_snapshot_changed_or_stale")
 
-    def test_automatic_free_fallback_plan_reserves_slot_for_same_namespace_alternative(self):
-        source = snapshot()
-        source["sha256"] = "d" * 64
-
-        def row(model_id):
-            return {"id": model_id, "context_length": 196608,
-                    "top_provider": {"context_length": 196608, "max_completion_tokens": 65536},
-                    "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
-                    "pricing": {"prompt": "0", "completion": "0"},
-                    "supported_parameters": ["tools", "tool_choice"]}
-
-        source["data"].extend([
-            row("nvidia/nemotron-3-ultra-550b-a55b:free"),
-            row("nvidia/nemotron-3.5-lightning:free"),
-            row("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"),
-            row("scaledown/toolcall:free"),
-            row("z-ai/glm-5.3:free"),
-        ])
-        primary = "nvidia/nemotron-3-ultra-550b-a55b:free"
-        selected = policy.select_model(primary, "workspace", snapshot=source)
-        with patch.object(policy, "load_catalog", return_value=source):
-            single = policy.automatic_free_fallback_plan(
-                selected, require_image=False, input_token_estimate=12000,
-                output_tokens=32000, continued=False, rotation_key="run-one",
-                max_alternates=1)
-            plan = policy.automatic_free_fallback_plan(
-                selected, require_image=False, input_token_estimate=12000,
-                output_tokens=32000, continued=False, rotation_key="run-one")
-        same_namespace = {
-            "nvidia/nemotron-3.5-lightning:free",
-            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-        }
-        self.assertTrue(set(single["fallback_models"]) & same_namespace)
-        self.assertTrue(set(plan["fallback_models"]) & same_namespace)
-        self.assertEqual(len(plan["fallback_models"]), 3)
-        self.assertEqual(len(set(plan["fallback_models"])), len(plan["fallback_models"]))
-        self.assertEqual(plan["attempt_limit"], 1 + len(plan["fallback_models"]))
-
     def test_exact_dynamic_free_route_can_be_selected_and_revalidated(self):
         source = snapshot()
         source["data"].append({"id": "new-provider/new-model:free", "context_length": 196608,

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Harness Device Agent</string>
+    <string name="accessibility_label">Harness Device Agent</string>
+    <string name="accessibility_description">Lets the paired Harness hub inspect this device\'s accessibility tree and perform node actions, gestures, text entry and screenshots when you enable this service.</string>
+</resources>

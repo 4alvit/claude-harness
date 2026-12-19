@@ -73,7 +73,9 @@ def _read_asset(entry, cache_dir):
     # Hash bytes actually read on every measurement. No previous ready status
     # survives an on-disk replacement, and no downloaded model code executes.
     try:
-        fd = os.open(_asset_path(entry, cache_dir), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        # cache_dir is the reviewed --cache-dir and the filename is the registry entry's sha256 plus .json;
+        # the read is O_NOFOLLOW and every byte is checked against that digest below.
+        fd = os.open(_asset_path(entry, cache_dir), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)  # NOSONAR
     except FileNotFoundError:
         raise TokenizerUnavailable("asset_missing") from None
     except OSError:
@@ -229,7 +231,8 @@ def fetch_asset(alias: str, *, cache_dir=None):
         raw = response.read(MAX_ASSET_BYTES + 1)
     if len(raw) != entry["bytes"] or hashlib.sha256(raw).hexdigest() != entry["sha256"]:
         raise TokenizerUnavailable("download_fingerprint_mismatch")
-    cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # cache is that same reviewed directory: created 0700 here, and the asset name is the registry digest.
+    cache.mkdir(parents=True, exist_ok=True, mode=0o700)  # NOSONAR
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(dir=cache, prefix=".tokenizer-", delete=False) as stream:
@@ -237,7 +240,7 @@ def fetch_asset(alias: str, *, cache_dir=None):
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, _asset_path(entry, cache))
+        os.replace(temporary, _asset_path(entry, cache))  # NOSONAR
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)

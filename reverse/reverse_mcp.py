@@ -21,8 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 from operation_contracts import dumps, parse_json, validate
 
-VERSION = "6.8.0"
-NPM_INTEGRITY = "sha512-9QDeRnGqEDzABZyr04eLnBXBv/c6I9/TWu/6M0MD4pEfkySI/BIgwTODIbAReX3C1x6hjw9+Jlx4A2yUSPZ9ww=="
+VERSION = "6.9.0"
+NPM_INTEGRITY = "sha512-KqDn1UR5BMqHoQ3MGAnPuWiSKwgdFaz1L/uUNgrKt+1W8kPtgYP8AWEOXIF1lDIOBVyPuYIIst2iamo1Wf3r8g=="
 MAX_FILES, MAX_TREE, MAX_RESULT = 2000, 16 * 1024**2, 32 * 1024**2
 MAX_OPERATIONS, MAX_RESPONSE, MAX_TOTAL_OUTPUT = 8, 16384, 256 * 1024
 TIMEOUT = 90
@@ -179,7 +179,7 @@ def runtime():
     lock = parse_json(read_regular(ROOT / "reverse/package-lock.json", 1024**2))
     pin = lock["packages"]["node_modules/rea-agents"]
     if metadata.get("version") != VERSION or pin.get("version") != VERSION or pin.get("integrity") != NPM_INTEGRITY:
-        raise ValueError("REA installation or lock does not match reviewed 6.8.0; use npm ci in reverse/")
+        raise ValueError("REA installation or lock does not match reviewed 6.9.0; use npm ci in reverse/")
     node = configured_node()
     if not node:
         raise ValueError("Node.js is required")
@@ -192,7 +192,7 @@ def runtime():
     if not ((22, 23, 4) <= parsed < (23, 0, 0)
             or (24, 22, 1) <= parsed < (25, 0, 0)
             or parsed >= (26, 12, 1)):
-        raise ValueError("REA 6.8.0 requires Node ^22.23.4, ^24.22.1, or >=26.12.1")
+        raise ValueError("REA 6.9.0 requires Node ^22.23.4, ^24.22.1, or >=26.12.1")
     script = package / "scripts/rea.mjs"
     read_regular(script, 65536)
     read_regular(package / "dist/cli.js", MAX_RESULT)

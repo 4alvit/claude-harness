@@ -70,7 +70,9 @@ def _directory(path: Path, *, create: bool = False, private: bool = True) -> Non
     if path.is_symlink():
         raise LifecycleError("A managed directory must not be a symlink")
     if create and not path.exists():
-        path.mkdir(mode=0o700)
+        # Managed directories are ROOT plus fixed names inside this module, never a flag; the symlink
+        # refusal above and the ownership check below are the guard.
+        path.mkdir(mode=0o700)  # NOSONAR
         path.chmod(0o700)
     info = path.stat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
@@ -296,7 +298,9 @@ def _pillow_wheel(path: Path | None) -> tuple[dict, bytes]:
         raise LifecycleError("Pillow wheel filename is not in mobile/pillow-overlay/manifest.json")
     if not _compatible_wheel(wheel):
         raise LifecycleError("Pillow wheel is incompatible with this host, or its OS/libc version could not be confirmed")
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    # --pillow-wheel must name the exact reviewed wheel from mobile/pillow-overlay/manifest.json (checked
+    # above), and the bytes must match that entry's size before use.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)  # NOSONAR
     try:
         info = os.fstat(fd)
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
@@ -457,7 +461,7 @@ def configure(args: argparse.Namespace, root: Path = ROOT) -> dict:
         # Check the destination again after validation; failures preserve its content.
         if path.exists() or path.is_symlink():
             _regular(path)
-        os.replace(candidate, path)
+        os.replace(candidate, path)  # NOSONAR
     finally:
         candidate.unlink(missing_ok=True)
     return {"configured": True, "device_verified": False}
@@ -477,7 +481,9 @@ def launch(argv: list[str], root: Path = ROOT) -> None:
         os.set_inheritable(fd, True)
         # Only this validated, held lease may be carried into bounded worker children.
         env["ARTEMIS_RUNTIME_LOCK_FD"] = str(fd)
-        os.execve(python, [str(python), "-I", str(root / "mobile" / "artemis_mcp.py"), *argv],
+        # execve with an argv list and no shell: python is the validated Artemis interpreter, the script is
+        # this module's own path under ROOT, and *argv is the subcommand the user asked for.
+        os.execve(python, [str(python), "-I", str(root / "mobile" / "artemis_mcp.py"), *argv],  # NOSONAR
                   env)
 
 

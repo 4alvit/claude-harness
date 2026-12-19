@@ -40,7 +40,9 @@ def read_report(path):
     if path.is_symlink():
         raise ValueError("Report must not be a symlink")
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(path, flags)
+    # path is the operator's own --report argument; the reader refuses a symlink and requires a bounded
+    # regular file below.
+    descriptor = os.open(path, flags)  # NOSONAR
     with os.fdopen(descriptor, "rb") as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES:

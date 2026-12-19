@@ -80,3 +80,27 @@ Run the local probe regression tests without Docker or network access:
 ```sh
 python3 -m unittest discover -s .github/tests -p test_runner_smoke.py
 ```
+
+## Current route
+
+`CI_RUNNER_LABELS` is `["self-hosted","jit-pilot-ci"]`, the same `pilot-ci` pool
+the bot jobs use: run.cloud's credit is exhausted this month and its label
+queued every CI job with no runner to take it. The pool is this repository's own
+tenant and no workflow here invokes `docker`, `buildx` or `--privileged`, which
+is why it can run on the broker at all. The
+`private-22cf6f3cf955-ci` and `private-22cf6f3cf955-automation` scale sets were
+deleted with the `arc-private-ci` namespace on 2026-12-14;
+`private-9f95fd05bbfc-arm64` (`arc-private-arm64`) and
+`private-562022016361-lan` (`arc-private-lan`) are the only surviving private
+scale sets.
+
+`CI_RUNNER_AUTOMATION_LABELS` is `["self-hosted","jit-pilot-ci"]`, the `pilot-ci`
+pool of the just-in-time runner broker in
+`4alvit/k3s-self-healing` (`deployments/16-jit-runner-broker`). It is this
+repository's tenant: no other job class in this repository carries that label
+set, so the pool's single concurrency slot is never contended, and the bot jobs
+stop queueing against a run.cloud tier that has no runner to give them. Rollback
+is the one variable back to `["runcloud-standard-4"]`.
+
+A label that names no runner does not fail a job, it queues it, so this record
+and the repository variables must move together.

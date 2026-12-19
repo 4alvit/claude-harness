@@ -319,14 +319,14 @@ That fallback is a location, not a guarantee of current dependencies. Do not
 modify Codex's bundled environment to repair Harness. Select a separate
 application-owned environment with the reviewed libraries instead. The artifact
 adapter reports the selected executable and dependency versions; document/image
-operations reject versions below the reviewed Pillow 13.0.0 and pypdf 7.1.0
+operations reject versions below the reviewed Pillow 13.0.0 and pypdf 7.4.0
 baseline. Passing that baseline is not a claim that every dependency is free of
 vulnerabilities.
 
-The pypdf 7.1.0 floor includes the object-stream offset fix documented in
+The pypdf 7.1.0 release includes the object-stream offset fix documented in
 [GHSA-59jv-x5x2-gg4c](https://github.com/py-pdf/pypdf/security/advisories/GHSA-59jv-x5x2-gg4c)
 (affected: below 7.0.0; upstream also documents a backport). This adapter's
-reviewed baseline is 7.1.0, rather than a claim that every 7.x release has been
+reviewed baseline is 7.4.0, rather than a claim that every 7.x release has been
 tested. ReportLab remains at the separately reviewed 4.5.1 test pin; its major
 migration requires its own compatibility review.
 
@@ -959,7 +959,7 @@ upgrade and coordinator reconnection. `python3 bin/context-observation --run-dir
 usage observations; it also needs no installation beyond the supported Python
 runtime. See [usage and limits](LEARNHARNESS_ADOPTION.md).
 
-The optional `reverse` profile uses pinned REA 6.8.0 for static JavaScript/Electron analysis. It requires Node.js 22.23.4+ in the 22.x line, 24.22.1+ in the 24.x line, or 26.12.1+. Run `bin/setup-rea` (or `bin/setup-rea --direct` when npm must bypass proxy settings), then regenerate profile files with `bin/setup`. To use a private Node installation, first save its absolute executable path with `bin/rea-engines configure --node-path /absolute/path/to/node`; the helper places that executable's directory first in `PATH` while running npm, and the REA adapters use the same configured Node binary. Existing installations require the coherent coordinator restart described above. See [REA installation, architecture, test prompts and troubleshooting](REVERSE_ENGINEERING.md).
+The optional `reverse` profile uses pinned REA 6.9.0 for static JavaScript/Electron analysis. It requires Node.js 22.23.4+ in the 22.x line, 24.22.1+ in the 24.x line, or 26.12.1+. Run `bin/setup-rea` (or `bin/setup-rea --direct` when npm must bypass proxy settings), then regenerate profile files with `bin/setup`. To use a private Node installation, first save its absolute executable path with `bin/rea-engines configure --node-path /absolute/path/to/node`; the helper places that executable's directory first in `PATH` while running npm, and the REA adapters use the same configured Node binary. Existing installations require the coherent coordinator restart described above. See [REA installation, architecture, test prompts and troubleshooting](REVERSE_ENGINEERING.md).
 
 For the broader pinned REA catalog, select the separate `reverse-extended`
 profile with `python3 bin/setup --profile reverse-extended`, then run

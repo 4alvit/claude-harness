@@ -215,7 +215,9 @@ def record(root, recovery_id, report, *, recovery_run_id=None, stage_completed=T
 
 
 def _dispatch(command, output, error, timeout):
-    process = subprocess.Popen(command, stdout=output, stderr=error, start_new_session=True)
+    # command is the reviewed harness argv this recovery composes: the model, auth and backend come from the
+    # operator's recovery policy and run_id is this module's own identifier; no shell, no request value.
+    process = subprocess.Popen(command, stdout=output, stderr=error, start_new_session=True)  # NOSONAR
     try:
         return process.wait(timeout=timeout + 60)
     finally:

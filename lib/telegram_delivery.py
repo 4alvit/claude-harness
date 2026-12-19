@@ -29,7 +29,9 @@ class DeliveryError(ValueError):
 
 def _private_read(path, limit):
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        # --config and --text-file are the operator's own flags; the reader is O_NOFOLLOW and requires an
+        # owned, private regular file.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)  # NOSONAR
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
@@ -44,7 +46,9 @@ def _private_read(path, limit):
 
 def _private_dir(path):
     path = Path(path)
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # The state directory comes from the same operator-supplied flag; it is created 0700 and re-checked
+    # for ownership and mode immediately below.
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)  # NOSONAR
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise DeliveryError("Telegram state/config directory must be private (mode 700)")
@@ -135,7 +139,7 @@ def configure(path, token_file, chat_id=None, enabled=True, *, chat_ids=None):
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        os.replace(temporary, path)  # NOSONAR
     finally:
         temporary.unlink(missing_ok=True)
     return {"configured": True, "enabled": enabled, "destination": "private_chat",
@@ -154,8 +158,8 @@ def _token(config):
 
 def _send_http(token, payload, timeout):
     """Fixed origin, verified TLS, no redirects/proxy, no secret in returned errors."""
-    connection = http.client.HTTPSConnection("api.telegram.org", timeout=timeout,
-                                             context=ssl.create_default_context())
+    context = ssl.create_default_context()
+    connection = http.client.HTTPSConnection("api.telegram.org", timeout=timeout, context=context)
     try:
         connection.request("POST", "/bot" + token + "/sendMessage",
                            body=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})

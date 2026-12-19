@@ -45,6 +45,7 @@ async function fixture(t, setup = {}) {
   const state = { authenticated: true, cancelledStateReads: 0, failResult: false, failArtifact: false, failDetail: false, failState: false, statePayload: null, jobs, requests, held, errors, mutations,
     projects: setup.projects || [{ id: 'workspace', name: setup.projectName || 'Fixture workspace', path: '/fixture', isolation: 'host' }],
     providers: setup.providers || [{ id: 'fcc', name: 'FCC', available: true, cost_class: 'fixture' }], plans: setup.plans || [],
+    prRepair: setup.prRepair || null, failPrRepair: false, failPrRepairSession: false,
     comparisons: [], deliveries: [], comparisonRequests: [], failNextComparisonResponse: false };
   const files = [
     { id: 'note', name: 'notes.txt', media_type: 'text/plain', preview_kind: 'text', body: 'TEXT-A <img src=x onerror="window.unsafe=true">' },
@@ -102,7 +103,8 @@ async function fixture(t, setup = {}) {
       const complete = (status) => status || state.failState
         ? send(response, { error: 'State fixture temporarily unavailable' }, status || 503)
         : send(response, state.statePayload ?? { csrf_token: 'fixture-csrf', projects: state.projects,
-          providers: state.providers, jobs, terminals: setup.terminals || [], commands: setup.commands || [], plans: state.plans, environments: [], environment_capability: { available: false } });
+          providers: state.providers, jobs, terminals: setup.terminals || [], commands: setup.commands || [], plans: state.plans, captains: [], environments: [], environment_capability: { available: false }, captain_pool: { available: false },
+          pr_repair: state.prRepair ? { configured: true } : { configured: false } });
       if (held.has('state')) {
         response.once('close', () => { if (!response.writableEnded) state.cancelledStateReads++; });
         held.set('state', complete); return;
@@ -115,6 +117,20 @@ async function fixture(t, setup = {}) {
       const complete = (status) => send(response, status ? { error: 'Plan fixture unavailable' } : plan || { error: 'Missing plan' }, status || (plan ? 200 : 404));
       if (held.has(key) && typeof held.get(key) !== 'function') { held.set(key, complete); return; }
       return complete();
+    }
+    if (url.pathname === '/api/pr-repair/attempts') {
+      if (!state.prRepair) return send(response, { error: 'PR repair is not configured' }, 404);
+      if (state.failPrRepair) return send(response, { schema_version: 1, untrusted: true, private: true, acceptance_evidence: false,
+        attempts: [], notice: 'PR repair session feed is unavailable.' });
+      return send(response, { schema_version: 1, untrusted: true, private: true, acceptance_evidence: false,
+        attempts: state.prRepair.attempts, notice: null });
+    }
+    const prRepairSession = url.pathname.match(/^\/api\/pr-repair\/attempts\/([0-9a-f]{32})\/session$/);
+    if (prRepairSession) {
+      const entry = state.prRepair?.attempts.find((item) => item.task_id === prRepairSession[1]);
+      const session = state.prRepair?.sessions?.[prRepairSession[1]];
+      if (!entry || !session || state.failPrRepairSession) return send(response, { error: 'PR repair session is unavailable' }, 502);
+      return send(response, { schema_version: 1, untrusted: true, private: true, acceptance_evidence: false, attempt: entry, session });
     }
     if (url.pathname === '/api/access') return send(response, { sessions: [] });
     const match = url.pathname.match(/^\/api\/jobs\/([^/]+)(?:\/(result|cancel|accept|resolve|acknowledge|artifacts)(?:\/([^/]+))?)?$/);
@@ -368,7 +384,7 @@ test('a malformed successful response cannot erase a retained snapshot or refres
 
 test('malformed snapshot rows preserve retained data and workspace interaction', async (t) => {
   const f = await fixture(t, { projects: workspaces, jobs: [observedJob('retained', 'running')] }), { page } = f;
-  const base = { csrf_token: 'fixture-csrf', projects: workspaces, providers: f.providers, jobs: f.jobs, terminals: [], commands: [], plans: [], environments: [] };
+  const base = { csrf_token: 'fixture-csrf', projects: workspaces, providers: f.providers, jobs: f.jobs, terminals: [], commands: [], plans: [], captains: [], environments: [], captain_pool: { available: false } };
   const invalid = Object.keys(base).filter((key) => Array.isArray(base[key])).map((key) => ({ ...base, [key]: [null] }));
   invalid.push({ ...base, providers: [{ id: 'fcc', project_types: {} }] },
     { ...base, plans: [{ id: 'plan-one', status: 'ready', steps: [null] }] });
@@ -398,7 +414,7 @@ test('a render failure rolls back partial DOM, selection and snapshot time befor
     node.replaceChildren = function (...children) { this.replaceChildren = replace; throw new Error('One-shot fixture render failure'); };
   });
   f.state.statePayload = { csrf_token: 'fixture-csrf', projects: [{ id: 'new-workspace', name: 'Uncommitted workspace', path: '/fixture/new' }],
-    providers: f.providers, jobs: [], terminals: [], commands: [], plans: [], environments: [] };
+    providers: f.providers, jobs: [], terminals: [], commands: [], plans: [], captains: [], environments: [], captain_pool: { available: false } };
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await page.waitForSelector('#snapshot-status[data-state="stale"]');
   assert.equal(await page.locator('#snapshot-time').getAttribute('datetime'), previousTime);
@@ -424,7 +440,7 @@ test('a discarded snapshot preserves the active terminal connection', async (t) 
   const previousTime = await page.locator('#snapshot-time').getAttribute('datetime');
   assert.equal(connections.length, 1);
   f.state.statePayload = { csrf_token: 'fixture-csrf', projects: f.projects, providers: f.providers,
-    jobs: f.jobs, terminals: [], commands, plans: [], environments: [{ id: 'broken', status: 7 }] };
+    jobs: f.jobs, terminals: [], commands, plans: [], captains: [], environments: [{ id: 'broken', status: 7 }], captain_pool: { available: false } };
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await page.waitForSelector('#snapshot-status[data-state="stale"]');
   assert.equal(await page.locator('#snapshot-time').getAttribute('datetime'), previousTime);
@@ -1144,6 +1160,138 @@ test('page departure aborts pending reads and restored pages resume one fresh po
   await page.locator('#terminal-status').getByText('Connected · host session', { exact: true }).waitFor();
   assert.equal(connections.length, 2, 'Restoration reconnects the existing host terminal once');
   assert.deepEqual(f.mutations, []);
+});
+
+function prRepairFeed() {
+  const taskId = 'a'.repeat(32), missingTaskId = 'b'.repeat(32);
+  const head = 'Implementation log <img src=x onerror="window.unsafe=true">\n';
+  const tail = 'tail bytes\n';
+  const omitted = 89, scanOmitted = 16 * 1024 * 1024 + 784;
+  const retained = Buffer.byteLength(head) + Buffer.byteLength(tail);
+  const original = retained + omitted, rawLimit = 2 * 1024 * 1024;
+  const runs = [
+    { role: 'implementation', round: 1, run_id: '20261217T120000Z-12345678', status: 'retained',
+      original_bytes: original, retained_bytes: retained, truncated: true, omitted_bytes: omitted },
+    { role: 'review', round: 1, run_id: '20261217T120100Z-87654321', status: 'scan_limit',
+      original_bytes: scanOmitted, retained_bytes: 0, truncated: true, omitted_bytes: scanOmitted },
+  ];
+  const capture = { status: 'collected', matched_receipts: 2, unmatched_receipts: 0, collection_error_type: null };
+  const outcome = { status: 'completed', diagnostic: 'candidate_ready_for_controller_adjudication', rounds: 1,
+    review_verdict: 'approve', candidate_sha256: '3'.repeat(64), failed_check_count: 0,
+    failure_diagnostic: null, independently_accepted: false };
+  const session = {
+    schema_version: 1, private: true, untrusted: true, acceptance_evidence: false,
+    task_id: taskId, repository: 'owner/repo', pull_request: 7, base_sha: 'f'.repeat(40),
+    raw_byte_limit: rawLimit, scan_limit_bytes: 16 * 1024 * 1024, retained_bytes: retained, truncated: true,
+    capture, runs: [
+      { ...runs[0], file: 'stdout.jsonl', sha256: '1'.repeat(64), retained_sha256: '2'.repeat(64),
+        head_base64: Buffer.from(head).toString('base64'), head_bytes: Buffer.byteLength(head),
+        tail_base64: Buffer.from(tail).toString('base64'), tail_bytes: Buffer.byteLength(tail),
+        tail_offset: original - Buffer.byteLength(tail) },
+      { ...runs[1], file: 'stdout.jsonl', sha256: null, retained_sha256: null,
+        head_base64: '', head_bytes: 0, tail_base64: '', tail_bytes: 0, tail_offset: 0 },
+    ], outcome,
+  };
+  const attempt = {
+    schema_version: 1, untrusted: true, private: true, acceptance_evidence: false,
+    task_id: taskId, repository: 'owner/repo', pull_request: 7, pr_url: 'https://github.com/owner/repo/pull/7',
+    attempt: 1, status: 'completed', event: 'dispatched', reason: null, head_sha: 'e'.repeat(40),
+    base_sha: 'f'.repeat(40), target_sha: null, updated_at: Date.parse('2026-12-17T12:00:00Z') / 1000,
+    session: { available: true, schema_version: 1, private: true, untrusted: true, acceptance_evidence: false,
+      task_id: taskId, repository: 'owner/repo', pull_request: 7, base_sha: 'f'.repeat(40),
+      raw_byte_limit: rawLimit, retained_bytes: retained, truncated: true, capture, runs, outcome },
+  };
+  const missing = {
+    ...attempt, task_id: missingTaskId, repository: 'owner/other', pull_request: 9,
+    pr_url: 'https://github.com/owner/other/pull/9', attempt: 2, status: 'blocked',
+    updated_at: Date.parse('2026-12-17T12:05:00Z') / 1000, session: { available: false },
+  };
+  return { attempts: [attempt, missing], sessions: { [taskId]: session }, taskId, missingTaskId,
+    omitted, scanOmitted, retained, original, rawLimit, head, tail };
+}
+
+test('PR repair panel renders a test feed with PR links, untrusted transcripts and size limits', async (t) => {
+  const feed = prRepairFeed(), f = await fixture(t, { prRepair: feed }), { page } = f;
+  const panel = page.locator('#pr-repair-panel');
+  const card = panel.locator(`[data-card-key="${feed.taskId}"]`), missing = panel.locator(`[data-card-key="${feed.missingTaskId}"]`);
+  const format = (value) => value.toLocaleString('en-US');
+  await panel.waitFor({ state: 'visible' });
+  await card.waitFor();
+  assert.equal(await page.locator('#pr-repair-count').textContent(), '2');
+  const description = 'PR repair attempts from the private controller. Session transcripts are untrusted and are not acceptance evidence.';
+  assert.equal((await panel.textContent()).split(description).length - 1, 1, 'The untrusted boundary is stated once');
+  assert.match(await card.textContent(), /owner\/repo #7/);
+  assert.match(await card.textContent(), /Attempt 1/);
+  assert.match(await card.textContent(), new RegExp(`${format(feed.retained)} of ${format(feed.rawLimit)} bytes retained`));
+  assert.match(await card.textContent(), new RegExp(`Truncated: ${format(feed.omitted + feed.scanOmitted)} bytes omitted\\.`));
+  assert.match(await missing.textContent(), /owner\/other #9/);
+  assert.match(await missing.textContent(), /No session transcript is retained for this attempt\./);
+  const shot = async (name) => {
+    const directory = process.env.WORKBENCH_UI_TEST_ARTIFACTS; if (!directory) return;
+    await fs.mkdir(directory, { recursive: true, mode: 0o700 }); await page.screenshot({ path: path.join(directory, name) });
+  };
+  await panel.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#pr-repair-refresh') === document.activeElement);
+  await panel.scrollIntoViewIfNeeded(); await shot('pr-repair-panel-desktop.png');
+  await card.click();
+  const dialog = page.locator('#pr-repair-dialog');
+  await dialog.waitFor({ state: 'visible' });
+  await dialog.locator('pre.job-detail-output').first().waitFor();
+  assert.ok(f.requests.includes(`/api/pr-repair/attempts/${feed.taskId}/session`));
+  assert.equal(await dialog.locator('h2').textContent(), 'Untrusted PR repair session');
+  assert.equal(await dialog.locator('.pr-repair-notice').textContent(), 'Untrusted session transcripts. Private data; not acceptance evidence.');
+  const link = dialog.getByRole('link', { name: 'View pull request', exact: true });
+  assert.equal(await link.getAttribute('href'), 'https://github.com/owner/repo/pull/7');
+  assert.equal(await link.getAttribute('target'), '_blank');
+  assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
+  assert.equal(await dialog.locator('.pr-repair-run-head h3').first().textContent(), `Run implementation, round 1, ${format(feed.original)} bytes`);
+  assert.doesNotMatch(await dialog.textContent(), /Session runs/);
+  const transcript = await dialog.locator('pre.job-detail-output').first().textContent();
+  assert.ok(transcript.includes(feed.head.trimEnd()));
+  assert.ok(transcript.includes(`Truncated: ${format(feed.omitted)} bytes omitted.`));
+  assert.ok(transcript.includes(feed.tail.trimEnd()));
+  assert.match(await dialog.textContent(), new RegExp(`Truncated: ${format(feed.scanOmitted)} bytes omitted\\.`));
+  assert.equal(await dialog.locator('.pr-repair-run-head .job-status').nth(1).textContent(), 'scan limit');
+  assert.equal(await dialog.locator('img').count(), 0);
+  assert.equal(await page.evaluate(() => window.unsafe), undefined);
+  await shot('pr-repair-session-desktop.png');
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth + 1), true);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+  await shot('pr-repair-session-mobile.png');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#pr-repair-dialog').open && document.querySelector('#pr-repair-dialog').textContent === '');
+  assert.deepEqual(f.mutations, []);
+});
+
+test('PR repair feed failures preserve retained attempts; session expiry clears private data', async (t) => {
+  const feed = prRepairFeed(), f = await fixture(t, { prRepair: feed }), { page } = f;
+  const panel = page.locator('#pr-repair-panel'), card = panel.locator(`[data-card-key="${feed.taskId}"]`), dialog = page.locator('#pr-repair-dialog');
+  await card.waitFor();
+  f.state.failPrRepair = true;
+  await panel.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await panel.locator('.pr-repair-panel-notice').getByText('PR repair session feed is unavailable.', { exact: true }).waitFor();
+  assert.equal(await card.count(), 1, 'A transient feed failure keeps the last retained snapshot');
+  f.state.failPrRepairSession = true;
+  await card.click();
+  await dialog.waitFor({ state: 'visible' });
+  await dialog.getByText('PR repair session is unavailable.', { exact: true }).waitFor();
+  assert.equal(await dialog.locator('.pr-repair-notice').textContent(), 'Untrusted session transcripts. Private data; not acceptance evidence.');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#pr-repair-dialog').open && document.querySelector('#pr-repair-dialog').textContent === '');
+  f.state.authenticated = false;
+  await page.locator('#open-access').click();
+  await page.waitForSelector('#login-screen:not([hidden])');
+  assert.equal(await panel.evaluate((node) => node.hidden), true);
+  assert.equal(await panel.textContent(), '');
+  assert.equal(await dialog.textContent(), '');
+  await page.locator('#login-token').fill('fixture-only');
+  await page.locator('#login-form [type=submit]').click();
+  await page.waitForSelector('#app:not([hidden])');
+  await panel.locator('.pr-repair-panel-notice').getByText('PR repair session feed is unavailable.', { exact: true }).waitFor();
+  assert.equal(await page.locator('#pr-repair-count').textContent(), '0');
+  assert.equal(await card.count(), 0);
+  assert.deepEqual(f.mutations, ['/api/login']);
 });
 
 test('real reload aborts the departing read and the new document observes fresh state', async (t) => {

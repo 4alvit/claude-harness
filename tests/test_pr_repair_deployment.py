@@ -35,11 +35,10 @@ class RuntimeCheckTests(unittest.TestCase):
         spec.loader.exec_module(self.runtime)
         self.now = 0.0
         self.calls = []
-        self.durations = [1] * 9
+        self.durations = [1] * 8
         self.outputs = ["2.1.267 (Claude Code)\n", "v24.22.2\n", "11.0.0\n",
                         "gh version 2.103.3 (fixture)\n", "git version 2.50.0\n",
-                        "123\n", '{"compatible":true}\n', '{}\n',
-                        '{"compatible": true, "tool_names": ["report_result"]}\n']
+                        "123\n", '{"compatible":true}\n', '{}\n']
         self.error_stage = None
 
     def run_smoke(self):
@@ -67,16 +66,15 @@ class RuntimeCheckTests(unittest.TestCase):
         self.run_smoke()
         self.assertEqual(json.loads(self.stdout.getvalue()),
                          {"runtime": "qualified_local_smoke", "live_model_verified": False,
-                          "fcc_compatible": True, "reporting_mcp": True})
+                          "fcc_compatible": True})
         self.assertEqual(self.stderr.getvalue(), "")
         self.assertEqual(len(self.stdout.getvalue().splitlines()), 1)
-        self.assertEqual(len(self.calls), 9)
-        self.assertEqual([kwargs["timeout"] for _, kwargs in self.calls], [30] * 6 + [120, 30, 30])
+        self.assertEqual(len(self.calls), 8)
+        self.assertEqual([kwargs["timeout"] for _, kwargs in self.calls], [30] * 6 + [120, 30])
         self.assertEqual(self.calls[6][0], [self.runtime.sys.executable,
                          "/opt/harness/lib/fcc_vision_server.py", "check"])
         self.assertEqual(self.calls[7][0], [self.runtime.sys.executable,
                          "/opt/harness/bin/harness", "profiles", "--backend", "fcc"])
-        self.assertEqual(self.calls[8][0], ["/opt/harness/reporting/reporting-mcp", "--check"])
         self.assertTrue(all(kwargs["text"] is True and kwargs["stderr"] == self.runtime.subprocess.STDOUT
                             for _, kwargs in self.calls))
 
@@ -117,11 +115,10 @@ class RuntimeCheckTests(unittest.TestCase):
         self.assertEqual(self.calls[0][1]["timeout"], 30)
 
     def test_one180_second_deadline_clips_later_probes_without_renewal(self):
-        self.durations = [20] * 6 + [50, 8, 1]
+        self.durations = [20] * 6 + [50, 9]
         self.run_smoke()
         self.assertEqual(self.calls[6][1]["timeout"], 60)
         self.assertEqual(self.calls[7][1]["timeout"], 10)
-        self.assertEqual(self.calls[8][1]["timeout"], 2)
         self.assertEqual(self.now, 179)
 
     def test_shared_deadline_exhaustion_prevents_remaining_probes(self):
@@ -218,8 +215,11 @@ class DeploymentTests(unittest.TestCase):
         default = read("network-default.yaml")["spec"]
         self.assertEqual(default, {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]})
         controller = read("network-controller.yaml")["spec"]
-        self.assertEqual(controller["ingress"], [{"from": [{"podSelector": {"matchLabels": {
-            "app.kubernetes.io/name": "harness-pr-repair-worker"}}}], "ports": [{"protocol": "TCP", "port": 8080}]}])
+        self.assertEqual(controller["ingress"], [{"from": [
+            {"podSelector": {"matchLabels": {"app.kubernetes.io/name": "harness-pr-repair-worker"}}},
+            {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "harness-workbench"}},
+             "podSelector": {"matchLabels": {"app.kubernetes.io/name": "harness-workbench"}}}],
+            "ports": [{"protocol": "TCP", "port": 8080}]}])
         self.assertEqual(read("network-worker.yaml")["spec"]["ingress"], [])
 
     def test_public_https_excludes_internal_networks(self):
@@ -359,13 +359,6 @@ class DeploymentTests(unittest.TestCase):
                              for name in ("requirements-test.txt", "requirements-tokenizers.txt", "--no-deps", "--no-compile")))
         smoke = "RUN /opt/runtime/bin/python /opt/harness/containers/pr-repair/runtime-check.py"
         self.assertLess(dockerfile.index("USER 1000:1000"), dockerfile.index(smoke))
-
-    def test_image_packages_reporting_mcp_control_tool(self):
-        dockerfile = (ROOT / "containers/pr-repair/Dockerfile").read_text().splitlines()
-        self.assertIn("COPY reporting/ /opt/harness/reporting/", dockerfile)
-        ignored = (ROOT / "containers/pr-repair/Dockerfile.dockerignore").read_text().splitlines()
-        for allowed in ("!reporting/", "!reporting/**"):
-            self.assertIn(allowed, ignored)
 
     def test_image_context_admits_runtime_manifest_but_not_test_requirements(self):
         ignored = (ROOT / "containers/pr-repair/Dockerfile.dockerignore").read_text().splitlines()

@@ -23,7 +23,7 @@ from fcc_vision_server import ModelRoutingMiddleware, build_inference_app, harne
 from model_policy import select_model
 from free_claude_code.config.loader import ManagedConfigStore
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.runtime import bootstrap
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -83,9 +83,9 @@ class SyntheticOpenRouter(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()
             self.close_connection = True
+            self.server.response_started.set()
             self.wfile.write(encoded[0])
             self.wfile.flush()
-            self.server.response_started.set()
             self.server.release_response.wait(10)
             try:
                 self.wfile.write(b"".join(encoded[1:]) + b"data: [DONE]\n\n")
@@ -124,7 +124,7 @@ class InferenceRuntimeTests(unittest.TestCase):
         self.catalog = snapshot()
         self.headers = {"authorization": "Bearer " + TOKEN, "x-harness-model": "open_router/" + MODEL,
                         "x-harness-run-id": "runtime-fixture", "anthropic-version": "2023-06-01"}
-        self.settings = harness_settings(Settings.model_validate({
+        self.settings = harness_settings(settings_from_env({
             "PROXY_AUTH_ENABLED": True, "ANTHROPIC_AUTH_TOKEN": TOKEN,
             "OPENROUTER_API_KEY": "synthetic-provider-key", "VOICE_NOTE_ENABLED": False,
             "MODEL_FALLBACKS": "open_router/openai/gpt-4o",

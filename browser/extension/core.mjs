@@ -68,7 +68,7 @@ export function makeController(chrome) {
     const state = await readState();
     state.sessions[session] = {lastSeen: Date.now()};
     await save(state);
-    if (method === "browser_status") return {connected: true, session, profile, extensionVersion: chrome.runtime.getManifest().version, availableTools: [...TOOLS].sort(), capabilities: {tabGroups: true, historyNavigation: true, pageScroll: true, nativeSelect: true, nativeCheck: true, formSubmit: true, interactiveSnapshot: true, autocompleteReadiness: true, trustedKeyboard: false, arbitraryScript: false, fileUpload: false, screenshot: false}, grantedOrigins: (await chrome.permissions.getAll()).origins || []};
+    if (method === "browser_status") return {connected: true, session, profile, extensionVersion: chrome.runtime.getManifest().version, availableTools: [...TOOLS].sort((a, b) => a.localeCompare(b)), capabilities: {tabGroups: true, historyNavigation: true, pageScroll: true, nativeSelect: true, nativeCheck: true, formSubmit: true, interactiveSnapshot: true, autocompleteReadiness: true, trustedKeyboard: false, arbitraryScript: false, fileUpload: false, screenshot: false}, grantedOrigins: (await chrome.permissions.getAll()).origins || []};
     if (method === "browser_tabs") {
       if (a.scope !== undefined && !["owned", "all"].includes(a.scope)) throw Error("scope must be owned or all");
       const tabs = (await chrome.tabs.query({})).filter(t => !t.incognito && (a.scope === "all" || state.owners[t.id] === session));

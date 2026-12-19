@@ -24,9 +24,6 @@
       },
       "spec": {
         "automountServiceAccountToken": false,
-        "nodeSelector": {
-          "kubernetes.io/arch": "amd64"
-        },
         "enableServiceLinks": false,
         "terminationGracePeriodSeconds": 60,
         "securityContext": {
@@ -330,6 +327,11 @@
                 "readOnly": true
               },
               {
+                "name": "pr-repair-token",
+                "mountPath": "/run/secrets/pr-repair",
+                "readOnly": true
+              },
+              {
                 "name": "kube-api",
                 "mountPath": "/run/secrets/kubernetes",
                 "readOnly": true
@@ -595,6 +597,20 @@
                 {
                   "key": "fcc.env",
                   "path": "fcc.env"
+                }
+              ]
+            }
+          },
+          {
+            "name": "pr-repair-token",
+            "secret": {
+              "secretName": "harness-workbench-pr-repair",
+              "defaultMode": 288,
+              "optional": true,
+              "items": [
+                {
+                  "key": "token",
+                  "path": "token"
                 }
               ]
             }

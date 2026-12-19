@@ -6,6 +6,37 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — PR repair sessions in Workbench
+
+- PR-repair workers now retain a bounded, explicitly private/untrusted session
+  capture (`session.json`) next to their result and upload it to the controller
+  through `POST /tasks/{id}/session`. The shared raw transcript budget is 2 MiB
+  across up to 12 runs, each trace is scanned up to 16 MiB, and retained
+  head/tail slices are base64-encoded with explicit hashes, offsets and
+  truncation markers. A session upload failure does not block the result.
+- The controller stores validated sessions idempotently and exposes a
+  dashboard-token-protected read-only feed at `/dashboard/v1/attempts` and
+  `/dashboard/v1/attempts/{task_id}/session`, linking each attempt to its PR and
+  attempt round. Workbench adds owner-authenticated proxy routes, an optional
+  `pr_repair` configuration block, and a PR repair runs panel that renders
+  untrusted transcripts as inert text with truncation warnings. Deployment
+  manifests add the Workbench ingress rule and an optional token Secret mount;
+  setup is documented in `docs/PR_REPAIR.md` and `docs/WORKBENCH_K3S.md`.
+
+## Unreleased — Workbench in a Kubernetes pod
+
+- Workbench `config.json` accepts an optional exact HTTPS `public_origin` for a
+  reverse proxy that preserves `Host` and sends `X-Forwarded-Proto: https`.
+  Proxy requests use the Secure `__Host-harness_workbench` cookie and a separate
+  audience; the public mode refuses `/api/open-ticket` and listens on
+  `0.0.0.0:18787` only when a public origin is configured.
+- Added the Workbench image template (`containers/workbench`) with mandatory
+  digest/checksum pins, a non-root runtime, the built UI and Claude CLI, plus
+  `deployments/workbench` manifests for a single-owner Pod, ReadWriteOnce state
+  PVC, init state preparation, probes, Service and optional HTTPS ingress.
+  Setup, port-forward, reverse-proxy and recovery steps are in
+  `docs/WORKBENCH_K3S.md`.
+
 ## Unreleased — Captain panel in Workbench
 
 - Workbench now has a Captains panel: a form for a goal, acceptance criteria,
@@ -61,7 +92,24 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
   recorded trigger, bound to the head SHA, and marked resolved on successful
   publication. With `comment_trigger_required: false` (default) behavior is
   unchanged: the controller dispatches repairs autonomously on failed eligible
-  PRs.
+  PRs. Omitting the option leaves it out of the validated policy, so existing
+  policy digests and immutable Task payloads are unchanged; `priority_repositories`
+  and `coderabbit_claims` follow the same rule.
+
+## Unreleased — PR repair contract restored
+
+- Repair policy keeps the documented fail-closed and identity contracts:
+  an unbound, required, product, stale or unknown metadata cancellation keeps
+  `ci_state` at `unknown` even when an unrelated check failed; unknown
+  conditional or live-Actions scope is never promoted to `failed`; a `held` or
+  `exhausted` episode stays closed when CI later turns red; `budget_exhausted`
+  stops the tick without advancing the durable scan cursor past an unprocessed
+  PR; and a `PR Repair Stopped` notice is only sent when the stored episode still
+  matches the action's terminal status and round. `max_rounds` remains bounded
+  to 1–3 so dispatched tasks satisfy the worker's validated budget.
+- The REA clean-install guard now checks the reviewed 6.9.0 closure
+  (package-local `zod` 4.6.6 and `frida` 17.23.2, root `minimatch` at the
+  declared override) with the other root overrides still declared.
 
 ## Unreleased — FCC 6.19.81 compatibility
 

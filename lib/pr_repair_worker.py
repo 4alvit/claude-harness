@@ -2,11 +2,13 @@
 from __future__ import annotations
 import argparse
 import base64
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import signal
 import shutil
 import stat
@@ -23,6 +25,12 @@ MAX_LOG = 256 * 1024
 FAILURE_DIAGNOSTIC_RAW = 256 * 1024
 FAILURE_REPORT_BYTES = 64 * 1024
 FAILURE_TRACE_SCAN = 8 * 1024 * 1024
+SESSION_RAW_BYTES = 2 * 1024 * 1024
+SESSION_TRACE_SCAN = 16 * 1024 * 1024
+SESSION_MAX_RUNS = 12
+SESSION_RUN_ID = re.compile(r'[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\Z')
+SESSION_TOKEN = re.compile(r'[a-z][a-z0-9_]{0,63}\Z')
+_capture = None
 SHA = re.compile(r'[0-9a-f]{40}\Z')
 
 
@@ -320,6 +328,218 @@ def diagnostic_file(root, parts, retained_limit, scan_limit):
             return record, retained
     finally:
         os.close(descriptor)
+
+
+def _session_token(value, default=None):
+    return value if isinstance(value, str) and SESSION_TOKEN.fullmatch(value) else default
+
+
+def _session_run_record(role, round_number, run_id, **fields):
+    record = {'role': role, 'round': round_number, 'run_id': run_id, 'file': 'stdout.jsonl',
+              'status': 'missing', 'original_bytes': 0, 'sha256': None,
+              'retained_bytes': 0, 'retained_sha256': None, 'truncated': False,
+              'omitted_bytes': 0, 'head_base64': '', 'head_bytes': 0,
+              'tail_base64': '', 'tail_bytes': 0, 'tail_offset': 0}
+    record.update(fields)
+    return record
+
+
+def _session_trace(harness_root, role, round_number, run_id, retained_limit):
+    """Read one harness stdout trace through owned descriptors with fixed bounds."""
+    record = _session_run_record(role, round_number, run_id)
+    root = Path(harness_root)
+    descriptor = None
+    try:
+        if not root.is_absolute() or root.resolve() != root:
+            raise ValueError('Noncanonical harness root')
+        descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        for part in ('.runs', run_id):
+            if os.fstat(descriptor).st_uid != os.getuid():
+                raise ValueError('Foreign harness directory')
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        if os.fstat(descriptor).st_uid != os.getuid():
+            raise ValueError('Foreign harness run directory')
+        fd = os.open('stdout.jsonl', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptor)
+        with os.fdopen(fd, 'rb') as stream:
+            before = os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode) or before.st_uid != os.getuid() or before.st_nlink != 1:
+                raise ValueError('Unsafe harness trace')
+            if before.st_size > SESSION_TRACE_SCAN:
+                record.update(status='scan_limit', original_bytes=before.st_size,
+                              truncated=True, omitted_bytes=before.st_size)
+                return record
+            head_limit = (retained_limit + 1) // 2
+            tail_limit = retained_limit // 2
+            head, tail, size = b'', b'', 0
+            hasher = hashlib.sha256()
+            while True:
+                chunk = stream.read(min(65536, SESSION_TRACE_SCAN + 1 - size))
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > SESSION_TRACE_SCAN:
+                    raise ValueError('Harness trace grew beyond scan bound')
+                hasher.update(chunk)
+                head += chunk[:max(0, head_limit - len(head))]
+                if tail_limit:
+                    tail = (tail + chunk)[-tail_limit:]
+            after = os.fstat(stream.fileno())
+            identity = lambda info: (info.st_dev, info.st_ino, info.st_uid, info.st_nlink,
+                                     info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            if identity(before) != identity(after) or size != before.st_size:
+                raise ValueError('Harness trace changed during capture')
+            tail = tail[-max(0, size - len(head)):] if size > len(head) else b''
+            retained = head + tail
+            record.update(status='retained', original_bytes=size, sha256=hasher.hexdigest(),
+                          retained_bytes=len(retained), retained_sha256=hashlib.sha256(retained).hexdigest(),
+                          truncated=len(retained) != size, omitted_bytes=size - len(retained),
+                          head_base64=base64.b64encode(head).decode(), head_bytes=len(head),
+                          tail_base64=base64.b64encode(tail).decode(), tail_bytes=len(tail),
+                          tail_offset=size - len(tail) if tail else 0)
+            return record
+    except FileNotFoundError:
+        return _session_run_record(role, round_number, run_id, status='missing')
+    except OSError as error:
+        status = 'unsafe' if error.errno == errno.ELOOP else 'unavailable'
+        return _session_run_record(role, round_number, run_id, status=status)
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return _session_run_record(role, round_number, run_id, status='unsafe')
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def _session_receipts(receipt_dir):
+    """Read run identities from bounded private round receipts without following links."""
+    if receipt_dir is None:
+        return [], 0, 0, 'not_started'
+    matched, unmatched, refs, seen = 0, 0, [], set()
+    directory = None
+    try:
+        directory = os.open(receipt_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        if os.fstat(directory).st_uid != os.getuid():
+            return [], 0, 0, 'collection_error'
+        names = sorted(os.listdir(directory))
+        for name in names:
+            match = re.fullmatch(r'round-([1-3])-(implement|review)\.stdout', name)
+            if not match:
+                continue
+            round_number, suffix = int(match.group(1)), match.group(2)
+            role = 'implementation' if suffix == 'implement' else 'review'
+            run_id = None
+            try:
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+                with os.fdopen(fd, 'rb') as stream:
+                    info = os.fstat(stream.fileno())
+                    if stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1 and info.st_size <= MAX_LOG:
+                        raw = stream.read(MAX_LOG + 1)
+                        if len(raw) <= MAX_LOG:
+                            envelope = json.loads(raw)
+                            if isinstance(envelope, dict):
+                                candidate = envelope.get('run_id')
+                                if isinstance(candidate, str) and SESSION_RUN_ID.fullmatch(candidate):
+                                    run_id = candidate
+            except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                run_id = None
+            if run_id is None:
+                unmatched += 1
+                continue
+            matched += 1
+            if run_id not in seen:
+                seen.add(run_id)
+                refs.append((role, round_number, run_id))
+    except OSError:
+        return [], 0, 0, 'collection_error'
+    finally:
+        if directory is not None:
+            os.close(directory)
+    refs = refs[:SESSION_MAX_RUNS]
+    status = 'collected' if matched else ('unmatched' if unmatched else 'empty')
+    return refs, matched, unmatched, status
+
+
+def _session_outcome(result, job):
+    if not isinstance(result, dict):
+        result = {}
+    rounds = result.get('rounds')
+    if type(rounds) is not int or not 1 <= rounds <= 3:
+        rounds = None
+    review = result.get('review')
+    verdict = review.get('verdict') if isinstance(review, dict) else None
+    if verdict not in ('approve', 'request_changes'):
+        verdict = None
+    candidate = result.get('candidate_sha256')
+    if not isinstance(candidate, str) or not re.fullmatch(r'[0-9a-f]{64}', candidate):
+        candidate = None
+    checks = result.get('checks')
+    failed = sum(1 for item in checks if isinstance(item, dict) and item.get('exit_code') != 0) if isinstance(checks, list) else 0
+    diagnostic = None
+    primary = result.get('failure_diagnostic')
+    if isinstance(primary, dict):
+        primary_round = primary.get('round')
+        if type(primary_round) is not int or not 1 <= primary_round <= 3:
+            primary_round = None
+        diagnostic = {'phase': _session_token(primary.get('phase'), 'unknown'),
+                      'role': _session_token(primary.get('role'), 'unknown'),
+                      'round': primary_round,
+                      'exception_type': _session_token(primary.get('exception_type'), 'unknown')}
+    return {'status': _session_token(result.get('status'), 'unknown'),
+            'diagnostic': _session_token(result.get('diagnostic')),
+            'rounds': rounds, 'review_verdict': verdict, 'candidate_sha256': candidate,
+            'failed_check_count': failed, 'failure_diagnostic': diagnostic,
+            'independently_accepted': False}
+
+
+def build_session_capture(job, result, harness_root=ROOT, receipt_dir=None):
+    """Build a bounded, explicitly untrusted transcript record for a Worker attempt."""
+    identity = {}
+    for key, pattern in (('task_id', re.compile(r'[0-9a-f]{32}\Z')),
+                         ('repository', re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z')),
+                         ('base_sha', SHA)):
+        value = job.get(key) if isinstance(job, dict) else None
+        identity[key] = value if isinstance(value, str) and pattern.fullmatch(value) else None
+    pull_request = job.get('pull_request') if isinstance(job, dict) else None
+    if type(pull_request) is not int or pull_request < 1:
+        pull_request = None
+    capture = {'schema_version': 1, 'private': True, 'untrusted': True, 'acceptance_evidence': False,
+               'task_id': identity['task_id'], 'repository': identity['repository'],
+               'pull_request': pull_request, 'base_sha': identity['base_sha'],
+               'raw_byte_limit': SESSION_RAW_BYTES, 'scan_limit_bytes': SESSION_TRACE_SCAN,
+               'retained_bytes': 0, 'truncated': False,
+               'capture': {'status': 'collection_error', 'matched_receipts': 0,
+                           'unmatched_receipts': 0, 'collection_error_type': None},
+               'runs': [], 'outcome': _session_outcome(result, job)}
+    try:
+        refs, matched, unmatched, status = _session_receipts(receipt_dir)
+        per_run = SESSION_RAW_BYTES // max(1, len(refs))
+        runs = [_session_trace(harness_root, role, round_number, run_id, per_run)
+                for role, round_number, run_id in refs]
+        capture['capture'] = {'status': status, 'matched_receipts': matched,
+                              'unmatched_receipts': unmatched, 'collection_error_type': None}
+        capture['runs'] = runs
+        capture['retained_bytes'] = sum(run['retained_bytes'] for run in runs)
+        capture['truncated'] = any(run['truncated'] for run in runs)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
+        capture['capture']['status'] = 'collection_error'
+        capture['capture']['collection_error_type'] = exception_kind(error)
+    return capture
+
+
+def write_session_capture(path, capture):
+    """Write a private session capture atomically next to the Worker result."""
+    raw = json.dumps(capture, sort_keys=True).encode()
+    temporary = path.with_name(path.name + '.' + secrets.token_hex(8))
+    try:
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def retain_failure_diagnostics(result, harness_root, receipt_dir):
@@ -791,6 +1011,7 @@ def failed_check_feedback(receipts, round_number, candidate, checks):
 
 
 def run(job, *, harness_root=ROOT, executor=execute):
+    global _capture
     result = initial_result(job)
     state = {'phase': 'validation', 'role': 'host', 'round': None}
     try:
@@ -820,6 +1041,10 @@ def run(job, *, harness_root=ROOT, executor=execute):
                         result.pop('failure_diagnostics')
                 except (ValueError, TypeError, RecursionError):
                     result.pop('failure_diagnostics', None)
+        try:
+            _capture = build_session_capture(job, result, harness_root, state.get('_receipt_dir'))
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            _capture = build_session_capture(job, result, harness_root=None)
 
 
 def trusted_acceptance_synopsis(checks):
@@ -1049,11 +1274,31 @@ def _run(job, *, harness_root, executor, result, state):
         return result
 
 
+def emit_summary(result, started):
+    """State the verdict on stdout: the pod log is the only report a run leaves behind.
+
+    The result payload goes to the broker and the receipts stay in the worker's
+    own temporary tree, so without this line a pod log cannot distinguish a
+    completed repair from a blocked one, or say which phase failed.
+    """
+    failure = result.get('failure_diagnostic')
+    failure = failure if isinstance(failure, dict) else {}
+    verdict = {name: result.get(name) for name in ('task_id', 'repository', 'status', 'diagnostic')}
+    verdict.update({'component': 'pr_repair_worker',
+                    'phase': failure.get('phase'), 'role': failure.get('role'),
+                    'round': failure.get('round'), 'exception_type': failure.get('exception_type'),
+                    'elapsed_seconds': round(time.monotonic() - started, 1)})
+    print(json.dumps(verdict, sort_keys=True), flush=True)
+
+
 def main():
+    global _capture
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', required=True, type=Path); parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args()
+    started = time.monotonic()
     job = None
+    _capture = None
     try:
         if args.input.stat().st_size > 65536:
             raise ValueError('Job exceeds input bound')
@@ -1075,7 +1320,19 @@ def main():
                       failure_diagnostic={'phase': 'result_serialization', 'role': 'host',
                                           'round': None, 'exception_type': 'size_limit'})
         serialized = json.dumps(result, sort_keys=True) + '\n'
-    args.output.write_text(serialized)
+    # --output is the pod's own worker argument, written once at the end of the run inside the task's
+    # private emptyDir; no path from a peer reaches it.
+    args.output.write_text(serialized)  # NOSONAR
+    emit_summary(result, started)
+    try:
+        capture = _capture if isinstance(_capture, dict) else build_session_capture(job, result)
+        if isinstance(capture, dict) and isinstance(capture.get('outcome'), dict):
+            capture['outcome'] = _session_outcome(result, job)
+        write_session_capture(args.output.with_name('session.json'), capture)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        pass
+    finally:
+        _capture = None
     return 0 if result['status'] == 'completed' else 2
 
 

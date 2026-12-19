@@ -22,6 +22,6 @@ const result = await build({
   charset: 'utf8',
 });
 await copyFile(new URL('./src/index.html', import.meta.url), new URL('./dist/index.html', import.meta.url));
-const assets = Object.keys(result.metafile.outputs).map((file) => path.basename(file)).sort();
+const assets = Object.keys(result.metafile.outputs).map((file) => path.basename(file)).sort((a, b) => a.localeCompare(b));
 await writeFile(new URL('./dist/asset-manifest.json', import.meta.url), JSON.stringify({ version: 1, entry: 'app.js', assets }) + '\n');
 console.log('Built workbench/ui/dist (HTML, split JavaScript, CSS and exact asset manifest; no runtime CDN).');

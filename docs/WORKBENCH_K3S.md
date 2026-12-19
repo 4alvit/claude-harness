@@ -185,6 +185,50 @@ origin as audience. Sign in at the HTTPS origin with the token from
 Workbench login remains mandatory and is still a single-owner shared token, not
 per-user access control.
 
+## PR repair sessions
+
+Workbench shows PR-repair attempts only after the private controller feed is
+configured. The controller image must include `lib/pr_repair_dashboard.py` and
+the updated worker/transport modules, and its network policy must allow the
+Workbench Pod into TCP 8080 (the repository manifest
+`deployments/pr-repair/network-controller.yaml` includes that ingress rule from
+namespace `harness-workbench`, Pod label `app.kubernetes.io/name:
+harness-workbench`). The controller creates a private dashboard token on first
+`serve` startup at `/var/lib/harness-pr-repair/dashboard-token`; it is not
+written to logs. Read it and create the optional Workbench Secret:
+
+```bash
+umask 077
+kubectl -n harness-pr-repair exec deploy/harness-pr-repair -- \
+  cat /var/lib/harness-pr-repair/dashboard-token > "$HOME/.harness-pr-repair-dashboard-token"
+kubectl -n harness-workbench create secret generic harness-workbench-pr-repair \
+  --from-file=token="$HOME/.harness-pr-repair-dashboard-token"
+rm "$HOME/.harness-pr-repair-dashboard-token"
+```
+
+The Workbench Deployment mounts that Secret read-only as
+`/run/secrets/pr-repair/token` and `deployments/workbench/config.example.json`
+sets the internal Service origin:
+
+```json
+"pr_repair": {
+  "url": "http://harness-pr-repair.harness-pr-repair.svc.cluster.local:8080",
+  "token_file": "/run/secrets/pr-repair/token"
+}
+```
+
+The Secret mount is optional so Workbench still starts when the Secret does not
+exist; the PR repair panel then reports that the session feed is unavailable.
+The token is read from the file for each controller request, so updating the
+Secret is enough after the kubelet refreshes the mount; no browser session or
+Workbench login token changes. Do not put the dashboard token into the
+ConfigMap, image or browser. If the cluster adds a default-deny egress policy
+to `harness-workbench`, allow Workbench egress to namespace `harness-pr-repair`,
+Pod `app.kubernetes.io/name: harness-pr-repair`, TCP port 8080. Retained
+session contents and their 2 MiB raw / 16 MiB scan bounds are documented in
+[PR repair](PR_REPAIR.md#retained-sessions-and-workbench-dashboard-feed);
+never treat displayed transcripts as acceptance evidence.
+
 ## Optional port-forward access
 
 Keep the local port equal to `18787`; the default Host and Origin checks expect

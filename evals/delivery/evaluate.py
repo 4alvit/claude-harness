@@ -196,7 +196,9 @@ def _run_case(case_id, model, *, output, timeout, backend, auth, termination):
         with (directory / "stdout.log").open("xb") as stdout, (directory / "stderr.log").open("xb") as stderr:
             if termination["requested"]:
                 raise EvaluationTerminated
-            process = subprocess.Popen(command, stdout=stdout, stderr=stderr, start_new_session=True)
+            # command is the reviewed harness argv this evaluator builds from its own selection, not from the
+            # case payload; no shell is involved.
+            process = subprocess.Popen(command, stdout=stdout, stderr=stderr, start_new_session=True)  # NOSONAR
             try:
                 wait_for_exit(process, timeout + 45, termination=termination)
             finally:

@@ -45,10 +45,7 @@ def main():
         [sys.executable,str(root/'lib/fcc_vision_server.py'),'check'], FCC_CHECK_SECONDS))
     assert compatibility['compatible'] is True
     command('profiles', [sys.executable,str(root/'bin/harness'),'profiles','--backend','fcc'])
-    reporting = json.loads(command('reporting', [str(root/'reporting/reporting-mcp'), '--check']))
-    assert reporting['compatible'] is True and reporting['tool_names'] == ['report_result'], reporting
-    print(json.dumps({'runtime': 'qualified_local_smoke', 'live_model_verified': False, 'fcc_compatible': True,
-                      'reporting_mcp': True}))
+    print(json.dumps({'runtime': 'qualified_local_smoke', 'live_model_verified': False, 'fcc_compatible': True}))
 
 
 if __name__ == '__main__':

@@ -1,0 +1,17 @@
+{
+  "provenance": {
+    "toolkit_revision": "cb4d137be3e488c9b3d16a0cca85da506dde5833"
+  },
+  "schema": 1,
+  "repository": "4alvit/claude-harness",
+  "mode": "validation-only",
+  "default_branch": "main",
+  "validation_workflows": [
+    "toolkit-drift.yml"
+  ],
+  "notes": [
+    "Validation-only policy: this repository vendors the toolkit's workflows and declares its vendor drift check. No synthetic beta/RC artifacts or tag-triggered stable releases.",
+    "The drift check reads the toolkit revision from the vendored lock and compares the render with it on the pull request that moves the pin."
+  ],
+  "visibility": "private"
+}

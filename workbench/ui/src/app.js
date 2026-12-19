@@ -19,6 +19,8 @@ let terminalStatusPresentation = null, terminalOverlayMessage = '';
 let jobPanel = null, jobPanelLoad = null, jobOpenGeneration = 0, closeTerminalId = null, jobAttempt = null, signatures = {};
 let comparisonPanel = null, comparisonLoad = null, jobOrigin = null;
 let selectedPlan = null, planGeneration = 0, planDetailBusy = false, planActionBusy = false, planAttempt = null, planFormProject = null, environmentFormProject = null, environmentAttempt = null;
+let prRepairAttempts = [], prRepairNotice = '', prRepairLoading = false, prRepairLoadedAt = 0;
+let prRepairDetail = null, prRepairDetailGeneration = 0, prRepairDetailTask = null;
 let selectedCaptain = null, captainGeneration = 0, captainDetailBusy = false, captainActionBusy = false, captainAttempt = null, captainFormProject = null, renderedCaptain = null;
 let fileEnvironmentId = null;
 let attentionPage = 0, attentionProject = null;
@@ -147,7 +149,7 @@ function renderAttention(items) {
     button.addEventListener('click', () => {
       const target = projectById(row.item.project_id);
       if (target) { projectId = target.id; setSidebar(false); if (row.kind === 'job') setMobileView('jobs'); render(); }
-      if (row.kind === 'job') openJob(row.item); else openPlan(row.item);
+      if (row.kind === 'job') void openJob(row.item); else openPlan(row.item);
     }); return button;
   });
   if (!cards.length) cards.push(el('p', 'attention-empty', currentOnly ? t('This workspace has no jobs or plans awaiting action.') : t('No jobs or plans awaiting action across your workspaces.')));
@@ -213,7 +215,7 @@ function connectionHealth(connected) {
 function showLogin(message = '') {
   clearTimeout(stateRefreshTimer);
   authGeneration++; jobOpenGeneration++; jobPanel?.close(); comparisonPanel?.close(); jobOrigin = null; state.csrf_token = ''; accessData = null;
-  resetPlanView(); resetCaptainView();
+  resetPlanView(); resetCaptainView(); resetPrRepairView();
   lastSnapshotAt = null; snapshotConnected = false;
   connectionHealth(false);
   authenticated = false; disposeTerminal(); $('app').hidden = true; $('boot-screen').hidden = true; $('login-screen').hidden = false;
@@ -245,8 +247,9 @@ async function refreshState() {
     lastSnapshotAt = new Date();
     $('app').hidden = false; $('boot-screen').hidden = true; $('login-screen').hidden = true; connectionHealth(true);
     jobPanel?.refresh();
-    if ($('plan-detail-dialog').open && selectedPlan) refreshPlanDetail();
-    if ($('captain-detail-dialog').open && selectedCaptain) refreshCaptainDetail();
+    void refreshPrRepair();
+    if ($('plan-detail-dialog').open && selectedPlan) void refreshPlanDetail();
+    if ($('captain-detail-dialog').open && selectedCaptain) void refreshCaptainDetail();
   } catch (error) {
     if (generation !== authGeneration || observationGeneration !== hostObservationGeneration) return;
     stateRefreshFailures++;
@@ -265,7 +268,7 @@ function scheduleStateRefresh() {
   clearTimeout(stateRefreshTimer);
   if (!pageActive) return;
   const delay = stateRefreshDelay({ authenticated, visible: document.visibilityState === 'visible',
-    failures: stateRefreshFailures, inspecting: $('job-detail-dialog').open || $('plan-detail-dialog').open || $('captain-detail-dialog').open, state });
+    failures: stateRefreshFailures, inspecting: $('job-detail-dialog').open || $('plan-detail-dialog').open || $('captain-detail-dialog').open || $('pr-repair-dialog').open, state });
   if (delay !== null) stateRefreshTimer = setTimeout(refreshState, delay);
 }
 function workspaceSnapshot(data) {
@@ -279,7 +282,8 @@ function workspaceSnapshot(data) {
   }
   return { ...Object.fromEntries(collections.map((key) => [key, data[key]])), csrf_token: data.csrf_token,
     version: data.version || '', environment_capability: record(data.environment_capability) ? data.environment_capability : {},
-    captain_pool: record(data.captain_pool) ? data.captain_pool : {} };
+    captain_pool: record(data.captain_pool) ? data.captain_pool : {},
+    pr_repair: record(data.pr_repair) ? { configured: data.pr_repair.configured === true } : { configured: false } };
 }
 function render() {
   const current = project(), terminals = projectTerminals(), jobs = projectJobs(), name = current?.name || t('No workspace configured');
@@ -304,7 +308,7 @@ function render() {
   $('workspace-totals').textContent = t("Terminals: {terminals} · Active jobs: {jobs}", { terminals: terminals.length, jobs: activeJobs });
   document.title = current ? `${name} · Harness Workbench` : 'Harness Workbench';
   const attention = attentionItems();
-  renderProjects(attention); renderAttention(attention); renderProviders(); renderJobs(); renderPlans(); renderCaptains(); renderEnvironments();
+  renderProjects(attention); renderAttention(attention); renderProviders(); renderJobs(); renderPrRepair(); renderPlans(); renderCaptains(); renderEnvironments();
   // Reconcile live terminal connections only after the data-driven renderers succeed.
   renderTerminals();
 }
@@ -390,6 +394,172 @@ function planProgress(plan) {
   const steps = planSteps(plan), completed = steps.filter((step) => ['completed', 'accepted'].includes(step.status)).length;
   return { total: steps.length, completed };
 }
+function prRepairUrl(attempt) {
+  const repository = String(attempt?.repository || ''), number = attempt?.pull_request;
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || !Number.isInteger(number) || number < 1) return null;
+  return `https://github.com/${repository}/pull/${number}`;
+}
+function decodePrRepairBase64(value) {
+  if (typeof value !== 'string' || !value) return '';
+  try {
+    const binary = atob(value);
+    if (binary.length > 4 * 1024 * 1024) return '';
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  } catch { return ''; }
+}
+function resetPrRepairView() {
+  prRepairDetailGeneration++; prRepairDetail = null; prRepairDetailTask = null;
+  prRepairAttempts = []; prRepairNotice = ''; prRepairLoading = false; prRepairLoadedAt = 0;
+  if ($('pr-repair-dialog').open) $('pr-repair-dialog').close();
+  $('pr-repair-dialog').replaceChildren();
+  const panel = $('pr-repair-panel');
+  panel.hidden = true; panel.replaceChildren();
+}
+function renderPrRepair() {
+  const panel = $('pr-repair-panel');
+  const configured = state.pr_repair?.configured === true;
+  if (!configured) {
+    if (prRepairAttempts.length || prRepairNotice || prRepairLoadedAt || prRepairDetail || $('pr-repair-dialog').open || panel.childElementCount) resetPrRepairView();
+    delete signatures.prRepair; panel.hidden = true;
+    return;
+  }
+  const focused = panel.contains(document.activeElement) ? document.activeElement : null;
+  const focusKey = focused?.id === 'pr-repair-refresh' ? 'refresh' : focused?.dataset?.cardKey || null;
+  const loadingPlaceholder = !prRepairAttempts.length && (prRepairLoading || (!prRepairLoadedAt && !prRepairNotice));
+  if (!changed('prRepair', [prRepairAttempts, prRepairNotice, prRepairLoading, loadingPlaceholder, Boolean(prRepairLoadedAt)])) return;
+  panel.hidden = false;
+  const count = el('span', 'count-badge', prRepairAttempts.length); count.id = 'pr-repair-count';
+  const title = el('h2'); title.id = 'pr-repair-heading'; title.append(document.createTextNode(t('PR repair runs') + ' '), count);
+  const headingCopy = el('div'); headingCopy.append(title, el('p', '', t('PR repair attempts from the private controller. Session transcripts are untrusted and are not acceptance evidence.')));
+  const refresh = el('button', 'button secondary'); refresh.type = 'button'; refresh.id = 'pr-repair-refresh'; refresh.append(icon('refresh'), document.createTextNode(t('Refresh')));
+  refresh.addEventListener('click', () => { refresh.focus({ preventScroll: true }); void refreshPrRepair(true); });
+  const heading = el('div', 'workflow-heading'); heading.append(headingCopy, refresh);
+  const notice = prRepairNotice ? el('p', 'field-help pr-repair-panel-notice', prRepairNotice) : null;
+  const list = el('div', 'plan-list'); list.id = 'pr-repair-list';
+  if (!prRepairAttempts.length) {
+    if (loadingPlaceholder) list.append(el('p', 'workflow-empty', t('Loading PR repair sessions…')));
+    else if (!prRepairNotice) list.append(el('p', 'workflow-empty', t('No PR repair attempts recorded yet.')));
+  } else {
+    for (const attempt of prRepairAttempts) {
+      const card = el('button', 'plan-card'); card.type = 'button'; card.dataset.cardKey = String(attempt?.task_id || '');
+      const head = el('div', 'job-card-head');
+      const name = el('h3', '', `${String(attempt?.repository || '')} #${String(attempt?.pull_request ?? '')}`);
+      const status = String(attempt?.status || attempt?.session?.outcome?.status || 'unknown');
+      head.append(name, statusBadge(status.replaceAll('_', '-'), status.replaceAll('_', ' ')));
+      card.append(head, el('p', 'plan-summary', t('Attempt {number}', { number: attempt?.attempt ?? '—' })));
+      const timing = timestamp(attempt?.updated_at);
+      if (timing) card.append(el('p', 'plan-summary', timing.toLocaleString(getLocale(), { timeZoneName: 'short' })));
+      const session = attempt?.session;
+      if (session?.available) {
+        const omitted = (Array.isArray(session.runs) ? session.runs : []).reduce((total, run) => total + (Number(run?.omitted_bytes) || 0), 0);
+        const size = t('{retained} of {limit} bytes retained', { retained: Number(session.retained_bytes || 0).toLocaleString(getLocale()), limit: Number(session.raw_byte_limit || 0).toLocaleString(getLocale()) });
+        card.append(el('p', 'plan-summary', session.truncated ? `${size} · ${t('Truncated: {bytes} bytes omitted.', { bytes: omitted.toLocaleString(getLocale()) })}` : size));
+      } else {
+        card.append(el('p', 'plan-summary', t('No session transcript is retained for this attempt.')));
+      }
+      card.append(el('span', 'text-button', t('Open session')));
+      card.addEventListener('click', () => void openPrRepairSession(attempt));
+      list.append(card);
+    }
+  }
+  const children = [heading];
+  if (notice) children.push(notice);
+  if (prRepairAttempts.length || !prRepairNotice) children.push(list);
+  panel.replaceChildren(...children);
+  if (focusKey) {
+    const target = focusKey === 'refresh' ? panel.querySelector('#pr-repair-refresh')
+      : [...panel.querySelectorAll('[data-card-key]')].find((node) => node.dataset.cardKey === focusKey);
+    target?.focus({ preventScroll: true });
+  }
+}
+async function refreshPrRepair(force = false) {
+  if (!state.pr_repair?.configured || !authenticated || !pageActive) { renderPrRepair(); return; }
+  if (!force && (prRepairLoading || Date.now() - prRepairLoadedAt < 10000)) return;
+  if (prRepairLoading) return;
+  const generation = authGeneration;
+  prRepairLoading = true; renderPrRepair();
+  try {
+    const payload = await api('/api/pr-repair/attempts');
+    if (generation !== authGeneration || !authenticated) return;
+    const attempts = Array.isArray(payload.attempts) ? payload.attempts : [];
+    const notice = typeof payload.notice === 'string' ? payload.notice : '';
+    if (!notice || attempts.length) prRepairAttempts = attempts;
+    prRepairNotice = notice;
+    prRepairLoadedAt = Date.now();
+  } catch (error) {
+    if (generation !== authGeneration) return;
+    prRepairNotice = t('PR repair session feed is unavailable.');
+    prRepairLoadedAt = Date.now();
+  } finally {
+    if (generation === authGeneration) {
+      prRepairLoading = false;
+      renderPrRepair();
+    }
+  }
+}
+function renderPrRepairDialog(attempt, session, loading, errorMessage = '') {
+  const dialog = $('pr-repair-dialog');
+  const headerCopy = el('div');
+  const heading = el('h2'); heading.id = 'pr-repair-dialog-heading'; heading.textContent = t('Untrusted PR repair session');
+  headerCopy.append(el('p', 'eyebrow', t('PR repair runs')), heading);
+  const close = el('button', 'icon-button'); close.type = 'button'; close.setAttribute('aria-label', t('Close')); close.append(icon('close')); close.addEventListener('click', () => dialog.close());
+  const header = el('div', 'dialog-header'); header.append(headerCopy, close);
+  const notice = el('p', 'field-help pr-repair-notice', t('Untrusted session transcripts. Private data; not acceptance evidence.'));
+  const meta = el('div', 'job-detail-meta');
+  meta.append(el('span', '', `${String(attempt?.repository || '')} #${String(attempt?.pull_request ?? '')}`), el('span', '', t('Attempt {number}', { number: attempt?.attempt ?? '—' })));
+  if (attempt?.status) meta.append(statusBadge(String(attempt.status).replaceAll('_', '-'), String(attempt.status).replaceAll('_', ' ')));
+  const link = prRepairUrl(attempt);
+  const children = [header, notice, meta];
+  if (link) {
+    const anchor = el('a', 'pr-repair-link', t('View pull request')); anchor.href = link; anchor.target = '_blank'; anchor.rel = 'noopener noreferrer';
+    children.push(el('p', 'field-help')); children[children.length - 1].append(anchor);
+  }
+  if (loading) children.push(el('p', 'field-help', t('Loading PR repair session…')));
+  if (errorMessage) { const error = el('p', 'form-error', errorMessage); error.setAttribute('role', 'alert'); children.push(error); }
+  if (session && typeof session === 'object') {
+    const runs = Array.isArray(session.runs) ? session.runs : [];
+    children.push(el('p', 'field-help', t('{retained} of {limit} bytes retained', { retained: Number(session.retained_bytes || 0).toLocaleString(getLocale()), limit: Number(session.raw_byte_limit || 0).toLocaleString(getLocale()) })));
+    if (!runs.length) children.push(el('p', 'field-help', t('No session transcript is retained for this attempt.')));
+    for (const run of runs) {
+      const item = el('section', 'plan-step');
+      const runHead = el('div', 'pr-repair-run-head');
+      runHead.append(el('h3', '', t('Run {role}, round {round}, {bytes} bytes', { role: String(run?.role || ''), round: run?.round ?? '', bytes: Number(run?.original_bytes || 0).toLocaleString(getLocale()) })));
+      const runStatus = String(run?.status || 'unknown'); runHead.append(statusBadge(runStatus, runStatus.replaceAll('_', ' ')));
+      item.append(runHead, el('p', 'field-help', String(run?.run_id || '')));
+      if (runStatus === 'retained') {
+        let transcript = decodePrRepairBase64(run?.head_base64);
+        if (run?.truncated === true) transcript += `\n\n${t('Truncated: {bytes} bytes omitted.', { bytes: Number(run?.omitted_bytes || 0).toLocaleString(getLocale()) })}\n\n`;
+        transcript += decodePrRepairBase64(run?.tail_base64);
+        item.append(el('pre', 'job-detail-output', transcript));
+      } else if (runStatus === 'scan_limit') {
+        item.append(el('p', 'field-help', t('Truncated: {bytes} bytes omitted.', { bytes: Number(run?.original_bytes || 0).toLocaleString(getLocale()) })));
+      }
+      children.push(item);
+    }
+  }
+  const actions = el('div', 'dialog-actions'); const closeBottom = el('button', 'button secondary', t('Close')); closeBottom.type = 'button'; closeBottom.addEventListener('click', () => dialog.close()); actions.append(closeBottom); children.push(actions);
+  dialog.replaceChildren(...children);
+}
+async function openPrRepairSession(attempt) {
+  const taskId = String(attempt?.task_id || '');
+  if (!/^[0-9a-f]{32}$/.test(taskId)) return;
+  const generation = ++prRepairDetailGeneration, auth = authGeneration;
+  prRepairDetailTask = taskId; prRepairDetail = attempt;
+  renderPrRepairDialog(attempt, null, true);
+  const dialog = $('pr-repair-dialog'); if (!dialog.open) dialog.showModal();
+  scheduleStateRefresh();
+  try {
+    const payload = await api(`/api/pr-repair/attempts/${encodeURIComponent(taskId)}/session`);
+    if (generation !== prRepairDetailGeneration || auth !== authGeneration || !dialog.open) return;
+    prRepairDetail = payload.attempt || attempt;
+    renderPrRepairDialog(prRepairDetail, payload.session, false);
+  } catch (error) {
+    if (generation !== prRepairDetailGeneration || auth !== authGeneration || !dialog.open) return;
+    renderPrRepairDialog(attempt, null, false, t('PR repair session is unavailable.'));
+  }
+}
 function renderPlans() {
   const plans = projectPlans().slice().sort((a, b) => (timestamp(b.created_at)?.getTime() || 0) - (timestamp(a.created_at)?.getTime() || 0));
   $('plan-count').textContent = plans.length;
@@ -409,7 +579,7 @@ function renderPlans() {
 }
 function resetPlanView() { planGeneration++; selectedPlan = null; planDetailBusy = false; planActionBusy = false; delete signatures['plan-detail']; }
 function currentPlanView(id, generation, auth) { return authenticated && auth === authGeneration && generation === planGeneration && selectedPlan === id && $('plan-detail-dialog').open; }
-function openPlan(plan) { resetPlanView(); selectedPlan = plan.id || plan.plan_id; formError('plan-detail-error', ''); renderPlanDetail(plan); $('plan-detail-dialog').showModal(); refreshPlanDetail(); scheduleStateRefresh(); }
+function openPlan(plan) { resetPlanView(); selectedPlan = plan.id || plan.plan_id; formError('plan-detail-error', ''); renderPlanDetail(plan); $('plan-detail-dialog').showModal(); void refreshPlanDetail(); scheduleStateRefresh(); }
 async function refreshPlanDetail() {
   if (planDetailBusy || !selectedPlan) return; const id = selectedPlan, generation = planGeneration, auth = authGeneration; planDetailBusy = true;
   try { const payload = await api(`/api/plans/${encodeURIComponent(id)}`); if (currentPlanView(id, generation, auth)) renderPlanDetail(payload.plan || payload); }
@@ -491,7 +661,7 @@ function renderCaptains() {
 }
 function resetCaptainView() { captainGeneration++; selectedCaptain = null; captainDetailBusy = false; captainActionBusy = false; renderedCaptain = null; delete signatures['captain-detail']; }
 function currentCaptainView(id, generation, auth) { return authenticated && auth === authGeneration && generation === captainGeneration && selectedCaptain === id && $('captain-detail-dialog').open; }
-function openCaptain(captain) { resetCaptainView(); selectedCaptain = captain.captain_id; formError('captain-detail-error', ''); renderCaptainDetail(captain); $('captain-detail-dialog').showModal(); refreshCaptainDetail(); scheduleStateRefresh(); }
+function openCaptain(captain) { resetCaptainView(); selectedCaptain = captain.captain_id; formError('captain-detail-error', ''); renderCaptainDetail(captain); $('captain-detail-dialog').showModal(); void refreshCaptainDetail(); scheduleStateRefresh(); }
 async function refreshCaptainDetail() {
   if (captainDetailBusy || !selectedCaptain) return;
   const id = selectedCaptain, generation = captainGeneration, auth = authGeneration;
@@ -644,7 +814,7 @@ function connectTerminal() {
     if (!pageActive || generation !== terminalGeneration || !activeTerminal) return;
     if (stoppedTerminalStates.has(activeTerminal.state)) { setTerminalStatus('Session ended', 'muted'); $('terminal-overlay').hidden = true; return; }
     setTerminalStatus('Disconnected · retrying', 'amber'); setTerminalOverlay('Connection interrupted. Your session may still be running on the host.'); $('terminal-overlay').hidden = false;
-    if ([1008, 4401, 4403].includes(event.code)) refreshState(); retryCount += 1; reconnectTimer = setTimeout(connectTerminal, Math.min(30000, 1000 * 2 ** Math.min(retryCount - 1, 5)));
+    if ([1008, 4401, 4403].includes(event.code)) void refreshState(); retryCount += 1; reconnectTimer = setTimeout(connectTerminal, Math.min(30000, 1000 * 2 ** Math.min(retryCount - 1, 5)));
   });
   connection.addEventListener('error', () => { if (generation === terminalGeneration) setTerminalStatus('Connection unavailable', 'amber'); });
 }
@@ -831,7 +1001,7 @@ async function refreshAccess(message = '') {
 }
 function openAccess() {
   if (!authenticated) return;
-  setSidebar(false); accessData = null; $('access-dialog').showModal(); refreshAccess();
+  setSidebar(false); accessData = null; $('access-dialog').showModal(); void refreshAccess();
 }
 function confirmAccessAction(action) {
   if (accessActionBusy || (accessLoading && action.kind !== 'current')) return;
@@ -1007,6 +1177,11 @@ for (const button of $('terminal-keyboard').querySelectorAll('button')) button.a
 $('plan-detail-dialog').addEventListener('close', () => { if (!$('plan-detail-dialog').open) resetPlanView(); scheduleStateRefresh(); });
 $('captain-detail-dialog').addEventListener('close', () => { if (!$('captain-detail-dialog').open) resetCaptainView(); scheduleStateRefresh(); });
 $('job-detail-dialog').addEventListener('close', scheduleStateRefresh);
+$('pr-repair-dialog').addEventListener('close', () => {
+  prRepairDetailGeneration++; prRepairDetail = null; prRepairDetailTask = null;
+  if (!$('pr-repair-dialog').open) $('pr-repair-dialog').replaceChildren();
+  scheduleStateRefresh();
+});
 for (const action of ['run', 'cancel', 'accept']) $(`plan-${action}`).addEventListener('click', async () => {
   if (!selectedPlan || planActionBusy) return; const id = selectedPlan, generation = planGeneration, auth = authGeneration; planActionBusy = true;
   for (const name of ['run', 'cancel', 'accept']) $(`plan-${name}`).disabled = true; formError('plan-detail-error', '');
@@ -1050,7 +1225,7 @@ function suspendPage() {
   for (const controller of pendingStateReads) controller.abort();
 }
 function resumePage() {
-  departingNavigation = null; pageActive = true; refreshState();
+  departingNavigation = null; pageActive = true; void refreshState();
   if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal();
 }
 window.navigation?.addEventListener('navigate', (event) => {
@@ -1062,10 +1237,10 @@ window.navigation?.addEventListener('navigate', (event) => {
   }), { once: true });
 });
 window.addEventListener('pagehide', () => { departingNavigation = null; suspendPage(); });
-window.addEventListener('online', () => { refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); });
+window.addEventListener('online', () => { void refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); });
 window.addEventListener('offline', () => { hostObservationGeneration++; connectionHealth(false); jobPanel?.markUnavailable(); setTerminalStatus('Offline · waiting to reconnect', 'amber'); });
 window.addEventListener('pageshow', (event) => { if (event.persisted) resumePage(); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && authenticated) { refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); fitTerminal(); } else clearTimeout(stateRefreshTimer); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && authenticated) { void refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); fitTerminal(); } else clearTimeout(stateRefreshTimer); });
 window.visualViewport?.addEventListener('resize', fitTerminal); window.addEventListener('resize', fitTerminal);
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape') setSidebar(false); });
 async function connectOnOpen() {
@@ -1081,10 +1256,10 @@ async function connectOnOpen() {
   await refreshState();
 }
 window.addEventListener('hashchange', connectOnOpen);
-connectOnOpen();
+void connectOnOpen();
 onLocaleChange(() => {
   signatures = {};
-  if (authenticated) { render(); connectionHealth(snapshotConnected); if (accessData) renderAccess(accessData); }
+  if (authenticated) { render(); connectionHealth(snapshotConnected); if (accessData) renderAccess(); }
   updateTaskCount(); updatePlanCount(); updateCaptainCount();
   if (terminalStatusPresentation) {
     const { message, kind, authored } = terminalStatusPresentation;

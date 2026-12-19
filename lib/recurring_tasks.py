@@ -70,7 +70,9 @@ def _private_dir(path):
 
 
 def _read(path, maximum=MAX_JSON, *, private=False):
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+    # --spec and --state-dir name the operator's own schedule files; the reader is O_NOFOLLOW with the
+    # regular-file, size and private-mode checks below.
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:  # NOSONAR
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size > maximum:
             raise ValueError("Expected bounded regular input file")
