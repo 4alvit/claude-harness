@@ -174,10 +174,10 @@ def _run(command, directory, env, log, timeout):
     with log.open("ab") as output:
         log.chmod(0o600)
         output.write((f"\n[{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}] "
-                      f"{shlex.join(command)}\n").encode())
+                      f"{shlex.join(command)}\n").encode())  # NOSONAR
         output.flush()
         try:
-            child = subprocess.Popen(command, cwd=directory, env=env, stdin=subprocess.DEVNULL,  # NOSONAR
+            child = subprocess.Popen(command, cwd=directory, env=env, stdin=subprocess.DEVNULL,
                                      stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
         except OSError as error:
             raise PilotError(f"Cannot start pilot command ({error.strerror}); inspect {log}") from None
@@ -362,8 +362,8 @@ def _owned(state):
     try:
         # _owned() has already refused anything that is not a positive int, so this operand cannot begin with
         # "-" and cannot be parsed as a ps option; pythonsecurity:S6350 cannot model the integer bound.
-        command = subprocess.check_output(["ps", "-p", str(state["pid"]), "-o", "command="],
-                                          text=True, stderr=subprocess.DEVNULL).strip()  # NOSONAR
+        command = subprocess.check_output(["ps", "-p", str(state["pid"]), "-o", "command="],  # NOSONAR
+                                          text=True, stderr=subprocess.DEVNULL).strip()
         return (os.getpgid(state["pid"]) == state["pid"] and state["server"] in command
                 and ("--harness-pilot=" + state["nonce"]) in command)
     except (KeyError, OSError, subprocess.CalledProcessError):
