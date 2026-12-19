@@ -243,7 +243,8 @@ def safe_result(value, secrets=(), depth=0):
 
 class PinnedHTTPSConnection(http.client.HTTPSConnection):
     def __init__(self, host, address, timeout):
-        super().__init__(host, timeout=timeout, context=ssl.create_default_context())
+        context = ssl.create_default_context()
+        super().__init__(host, timeout=timeout, context=context)
         self.address = address
 
     def connect(self):
