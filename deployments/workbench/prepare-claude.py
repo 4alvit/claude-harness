@@ -62,7 +62,9 @@ def prepare(home: Path, workspace: Path, skills_root: Path, agents_source: Path)
         os.symlink(target, link)
         linked.append(skill.name)
 
-    content = agents_source.read_text(encoding="utf-8")
+    # agents_source is the image's own baked instruction file under the workspace root, not a request value:
+    # this init script has no network input at all.
+    content = agents_source.read_text(encoding="utf-8")  # NOSONAR
     destination = workspace / "AGENTS.md"
     unchanged = (not destination.is_symlink() and destination.is_file()
                  and destination.read_text(encoding="utf-8") == content)

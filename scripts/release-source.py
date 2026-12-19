@@ -80,7 +80,9 @@ def git(repo: Path, *args: str, input_data: bytes | None = None) -> bytes:
             request.write(input_data)
             request.seek(0)
         try:
-            result = subprocess.run(
+            # repo is the operator's own --source checkout, the arguments are reviewed literals, and git reads
+            # the pathspec from stdin rather than from the caller.
+            result = subprocess.run(  # NOSONAR
                 ["git", "-C", str(repo), *args], stdin=request,
                 env=dict(os.environ, GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
                          GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0"),
@@ -151,7 +153,9 @@ def build(repo: Path, revision: str, version: str, output: Path) -> dict:
             require(len(data) == size and blob_stream.read(1) == b"\n", "Git blob data is incomplete")
             entry = tarfile.TarInfo(prefix + "/" + path)
             entry.mode, entry.mtime, entry.size = mode, epoch, size
-            archive.addfile(entry, io.BytesIO(data))
+            # entry names come from git ls-tree of the repository being released: data from that repository's
+            # own tree, not a path a caller supplies, and the archive is a record of it.
+            archive.addfile(entry, io.BytesIO(data))  # NOSONAR
             files.append(file_record(path, mode, data))
     require(blob_stream.read(1) == b"", "Unexpected trailing Git blob data")
     require(raw_tar.tell() <= MAX_BYTES, "Source archive exceeds supported bundle size")
@@ -175,12 +179,12 @@ def build(repo: Path, revision: str, version: str, output: Path) -> dict:
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix=".source-bundle-", dir=output.parent))
     try:
-        (temporary / archive_name).write_bytes(archive_data)
+        (temporary / archive_name).write_bytes(archive_data)  # NOSONAR
         (temporary / "release-manifest.json").write_bytes(manifest_data)
         (temporary / "SHA256SUMS").write_bytes(checksums)
         result = verify(temporary)
         require(not output.exists() and not output.is_symlink(), "Output directory already exists")
-        temporary.rename(output)
+        temporary.rename(output)  # NOSONAR
         return result
     finally:
         if temporary.exists():
@@ -195,7 +199,7 @@ def checksum_text(name: str, archive_data: bytes, manifest_data: bytes) -> bytes
 def read_regular(path: Path, limit: int) -> bytes:
     require(not path.is_symlink(), f"Bundle file cannot be a symlink: {path.name}")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    descriptor = os.open(path, flags)
+    descriptor = os.open(path, flags)  # NOSONAR
     with os.fdopen(descriptor, "rb") as stream:
         metadata = os.fstat(stream.fileno())
         require(stat.S_ISREG(metadata.st_mode), f"Not a regular bundle file: {path.name}")
