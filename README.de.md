@@ -99,7 +99,7 @@ Repository-Aufgaben benötigen weder Node noch Browser oder grafischen Desktop.
 Es gibt keinen automatischen kostenlosen oder lokalen Ersatz bei Netzausfall.
 
 **`fcc`** verwendet einen eigenen Proxy. Geprüft sind Apple Silicon macOS,
-Python **3.14.10**, FCC **6.19.72**, Claude Code **2.1.267** und optional Peekaboo
+Python **3.14.10**, FCC **6.19.81**, Claude Code **2.1.267** und optional Peekaboo
 **4.5.0**. Quellcode-Fingerabdrücke werden zusätzlich zu Versionen geprüft.
 Cloud-Routen müssen die aktuellen Preis- und Fähigkeitsprüfungen bestehen.
 [Modellregeln](docs/MODELS.md).

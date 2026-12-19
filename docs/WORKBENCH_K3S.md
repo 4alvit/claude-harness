@@ -12,7 +12,7 @@ service.
 1. **Image** — [`containers/workbench/Dockerfile`](../containers/workbench/Dockerfile)
    builds the Workbench UI in a Node stage, installs Python `aiohttp`, Git, tmux,
    the pinned Claude Code 2.1.346 CLI, the pinned `kubectl` 1.37.2 client and the pinned Free Claude Code (FCC)
-   6.19.72 package, and runs as UID/GID 1000. FCC requires Python 3.14.10, so
+   6.19.81 package, and runs as UID/GID 1000. FCC requires Python 3.14.10, so
    the image base is a digest-pinned Python 3.14.10 Slim image. Build arguments
    require digest/checksum pins; there are no defaults. The image carries no
    provider token, API key, SSH key, login token or workspace data.

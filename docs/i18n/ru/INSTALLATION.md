@@ -17,7 +17,7 @@ Claude Code и Python: 3.13+ на macOS, 3.11+ на Linux. Python должен �
 проверяемые `waitid`/`WNOWAIT` и связанные функции безопасного завершения процессов.
 
 **Маршруты FCC:** полный проверенный вариант рассчитан на Apple Silicon macOS,
-Python ровно 3.14.10, FCC 6.19.72, Claude Code 2.1.267; для рабочего стола —
+Python ровно 3.14.10, FCC 6.19.81, Claude Code 2.1.267; для рабочего стола —
 Peekaboo 4.5.0. Совпадение версий не заменяет проверку отпечатков исходников.
 [Подробные зависимости](../../INSTALLATION.md#supported-and-reviewed-fcc-environment).
 

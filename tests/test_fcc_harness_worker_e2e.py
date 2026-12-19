@@ -93,7 +93,7 @@ import temporary_model_runtime as temporary_runtime
 import model_policy
 from fcc_vision import install
 from fcc_vision_server import ModelRoutingMiddleware, build_inference_app, harness_settings
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.loader import settings_from_env
 
 install()
 lease = temporary_policy.find("temporary:" + os.environ["FCC_E2E_LEASE_ID"])
@@ -122,7 +122,7 @@ snapshot = {
 model_policy._cached_catalog = lambda *_args, **_kwargs: snapshot
 model_policy.load_catalog = lambda *_args, **_kwargs: snapshot
 
-settings = Settings.model_validate({
+settings = settings_from_env({
     "PROXY_AUTH_ENABLED": True,
     "ANTHROPIC_AUTH_TOKEN": "synthetic-fcc-token",
     "ZENMUX_API_KEY": ["synthetic-zenmux-key"],
