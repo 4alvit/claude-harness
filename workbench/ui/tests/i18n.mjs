@@ -9,9 +9,9 @@ import fr from '../src/locales/fr.js';
 const catalogs = { ru, de, es, fr };
 
 
-const placeholders = (text) => [...text.matchAll(/\{([A-Za-z][A-Za-z0-9_]*)\}/g)].map((match) => match[1]).sort();
+const placeholders = (text) => [...text.matchAll(/\{([A-Za-z][A-Za-z0-9_]*)\}/g)].map((match) => match[1]).sort((a, b) => a.localeCompare(b));
 for (const [locale, catalog] of Object.entries(catalogs)) test(`${locale}: all translations retain the full source catalog and placeholder counts`, () => {
-  assert.deepEqual(Object.keys(catalog).sort(), Object.keys(ru).sort());
+  assert.deepEqual(Object.keys(catalog).sort((a, b) => a.localeCompare(b)), Object.keys(ru).sort((a, b) => a.localeCompare(b)));
   for (const [source, value] of Object.entries(catalog)) {
     assert.equal(source, source.trim()); assert.ok(value.trim(), source);
     assert.deepEqual(placeholders(value), placeholders(source), source);
@@ -33,13 +33,13 @@ test('shared source words are deliberate; catalogs do not silently copy untransl
     fr: ['LOCAL', 'Local · HTTP', 'Plan', 'Plans', 'Terminal'],
   };
   for (const [locale, catalog] of Object.entries(catalogs)) {
-    assert.deepEqual(Object.keys(catalog).filter((key) => catalog[key] === key).sort(), shared[locale].sort(), locale);
+    assert.deepEqual(Object.keys(catalog).filter((key) => catalog[key] === key).sort((a, b) => a.localeCompare(b)), shared[locale].sort((a, b) => a.localeCompare(b)), locale);
   }
 });
 test('documentation manifest and both accessible selectors match supported locales', async () => {
   const manifest = JSON.parse(await readFile(new URL('../../../docs/i18n/languages.json', import.meta.url), 'utf8'));
   assert.equal(manifest.default, 'en');
-  assert.deepEqual(manifest.languages.map((entry) => entry.code).sort(), [...supportedLocales].sort());
+  assert.deepEqual(manifest.languages.map((entry) => entry.code).sort((a, b) => a.localeCompare(b)), [...supportedLocales].sort((a, b) => a.localeCompare(b)));
   const html = await readFile(new URL('../src/index.html', import.meta.url), 'utf8');
   const selectors = [...html.matchAll(/<select data-locale-select[^>]*>([\s\S]*?)<\/select>/g)];
   assert.equal(selectors.length, 2);

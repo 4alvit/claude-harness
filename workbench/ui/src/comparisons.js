@@ -109,7 +109,7 @@ export function createComparisonPanel({ el, api, getAuthGeneration, openJob }) {
     value.create.addEventListener('submit', (event) => {
       event.preventDefault();
       const request = { job_ids: inputs.map((input) => input.value), criterion: criterion.value.trim() };
-      const signature = JSON.stringify([value.project.id, [...request.job_ids].sort(), request.criterion]);
+      const signature = JSON.stringify([value.project.id, [...request.job_ids].sort((a, b) => a.localeCompare(b)), request.criterion]);
       if (!pendingCreates.has(signature)) pendingCreates.set(signature, crypto.randomUUID());
       const key = pendingCreates.get(signature);
       perform(value, async () => {
