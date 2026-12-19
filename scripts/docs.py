@@ -49,7 +49,7 @@ def anchors(text):
     found, counts = set(), {}
     # Preserve inline-code words in headings, unlike link scanning.
     for line in unfenced(text).splitlines():
-        match = re.match(r"#{1,6}\s+(.+?)\s*#*\s*$", line)
+        match = re.match(r"#{1,6}\s+(.+?)(?:\s+#+)?$", line.rstrip())
         if not match:
             continue
         label = re.sub(r"<[^>]*>", "", match.group(1))

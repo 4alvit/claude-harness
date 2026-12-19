@@ -453,10 +453,9 @@ class GitHubRepair:
             # includes a diff-style suggestion block.
             paths = set()
             for line in lines:
-                m = re.fullmatch(r"(.+?)\s*$", line.strip())
-                if m and re.search(r"\.(py|js|ts|yml|yaml|json|toml|cfg|conf|md)$",
-                                   m.group(1), re.IGNORECASE):
-                    paths.add(m.group(1))
+                candidate = line.strip()
+                if re.search(r"\.(py|js|ts|yml|yaml|json|toml|cfg|conf|md)$", candidate, re.IGNORECASE):
+                    paths.add(candidate)
             if not paths:
                 continue
             thread_id = thread.get("id")
