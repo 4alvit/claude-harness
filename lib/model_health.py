@@ -46,6 +46,9 @@ _CONTEXT_COUNTS = {
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\Z")
 _OBSERVATION_ID = re.compile(r"[0-9a-f]{16}\Z")
 _EXACT_FREE_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}/[A-Za-z0-9][A-Za-z0-9._-]{0,119}:free\Z")
+_OPENROUTER_ATTEMPT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}/[A-Za-z0-9][A-Za-z0-9._-]{0,119}:free(?:@key[0-9]{1,2})?\Z")
+_NVIDIA_NIM_MODEL_ID = re.compile(r"nvidia_nim/[A-Za-z0-9][A-Za-z0-9._-]{0,79}/[A-Za-z0-9][A-Za-z0-9._/-]{0,160}\Z")
+MAX_FREE_FAILOVER_ATTEMPTS = 8
 _KINDS = {"proxy_request", "context_admission", "protocol_probe", "gateway_attempt"}
 _STATUSES = {"dispatching", "http_response", "http_error", "rate_limited", "interrupted",
              "passed", "failed", "timeout", "rejected"}
@@ -240,6 +243,7 @@ def _safe_record(value: object, *, now: float, selectors: dict, models: dict) ->
         "free_failover_eligible_count": None, "free_failover_candidate_count": None,
         "free_failover_attempt_count": None, "free_failover_cooldown_skipped_count": None,
         "free_failover_attempted_models": [], "free_failover_selected_model": None,
+        "free_failover_selected_provider": None,
         "free_failover_last_http_status": None, "free_failover_outcome": None,
         "free_failover_catalog_sha256": None,
     }
@@ -252,33 +256,40 @@ def _safe_record(value: object, *, now: float, selectors: dict, models: dict) ->
         count_fields = {
             "free_failover_eligible_count": (value.get("free_failover_eligible_count"), 100000),
             "free_failover_candidate_count": (value.get("free_failover_candidate_count"), 3),
-            "free_failover_attempt_count": (value.get("free_failover_attempt_count"), 4),
+            "free_failover_attempt_count": (value.get("free_failover_attempt_count"), MAX_FREE_FAILOVER_ATTEMPTS),
             "free_failover_cooldown_skipped_count": (value.get("free_failover_cooldown_skipped_count"), 4),
         }
         for key, (raw_count, maximum) in count_fields.items():
             if type(raw_count) is int and 0 <= raw_count <= maximum:
                 result[key] = raw_count
         raw_attempted = value.get("free_failover_attempted_models")
-        attempted = raw_attempted.split(",") if isinstance(raw_attempted, str) and len(raw_attempted) <= 1024 else []
-        if (len(attempted) <= 4 and all(_EXACT_FREE_MODEL_ID.fullmatch(item) for item in attempted)
+        attempted = raw_attempted.split(",") if isinstance(raw_attempted, str) and len(raw_attempted) <= 2048 else []
+        if (len(attempted) <= MAX_FREE_FAILOVER_ATTEMPTS
+                and all(_OPENROUTER_ATTEMPT_ID.fullmatch(item) or _NVIDIA_NIM_MODEL_ID.fullmatch(item) for item in attempted)
                 and len(set(attempted)) == len(attempted)):
             result["free_failover_attempted_models"] = attempted
         if (result["free_failover_attempt_count"] is not None
                 and result["free_failover_attempt_count"] != len(result["free_failover_attempted_models"])):
             result["free_failover_attempt_count"] = None
         selected = value.get("free_failover_selected_model")
-        if (isinstance(selected, str) and _EXACT_FREE_MODEL_ID.fullmatch(selected)
+        if (isinstance(selected, str)
+                and (_OPENROUTER_ATTEMPT_ID.fullmatch(selected) or _NVIDIA_NIM_MODEL_ID.fullmatch(selected))
                 and selected in result["free_failover_attempted_models"]):
             result["free_failover_selected_model"] = selected
         status = value.get("free_failover_last_http_status")
         if type(status) is int and 100 <= status <= 599:
             result["free_failover_last_http_status"] = status
+        selected_provider = value.get("free_failover_selected_provider")
+        if isinstance(selected_provider, str) and selected_provider in {"open_router", "nvidia_nim"}:
+            result["free_failover_selected_provider"] = selected_provider
         outcomes = {"pending", "no_eligible_alternates", "route_not_exact_free_or_catalog_unverified",
                     "fresh_catalog_unavailable", "catalog_snapshot_changed_or_stale",
                     "candidate_plan_validation_failed", "all_routes_in_cooldown", "run_cooldown",
                     "stream_close_uncertain", "final_stream_close_uncertain", "primary_unavailable",
                     "alternates_exhausted", "connect_failure_exhausted", "stopped_after_dispatch_error",
-                    "retrying_after_connect_error", "primary_success", "alternate_success",
+                    "retrying_after_connect_error", "primary_success", "alternate_key_success",
+                    "alternate_success", "provider_limit_detected", "provider_failover_success",
+                    "provider_limit_exhausted", "provider_failover_exhausted",
                     "non_retryable_http_error", "cancelled_during_dispatch"}
         outcome = value.get("free_failover_outcome")
         if isinstance(outcome, str) and outcome in outcomes:
