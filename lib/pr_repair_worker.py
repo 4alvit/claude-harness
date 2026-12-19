@@ -1247,11 +1247,29 @@ def _run(job, *, harness_root, executor, result, state):
         return result
 
 
+def emit_summary(result, started):
+    """State the verdict on stdout: the pod log is the only report a run leaves behind.
+
+    The result payload goes to the broker and the receipts stay in the worker's
+    own temporary tree, so without this line a pod log cannot distinguish a
+    completed repair from a blocked one, or say which phase failed.
+    """
+    failure = result.get('failure_diagnostic')
+    failure = failure if isinstance(failure, dict) else {}
+    verdict = {name: result.get(name) for name in ('task_id', 'repository', 'status', 'diagnostic')}
+    verdict.update({'component': 'pr_repair_worker',
+                    'phase': failure.get('phase'), 'role': failure.get('role'),
+                    'round': failure.get('round'), 'exception_type': failure.get('exception_type'),
+                    'elapsed_seconds': round(time.monotonic() - started, 1)})
+    print(json.dumps(verdict, sort_keys=True), flush=True)
+
+
 def main():
     global _capture
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', required=True, type=Path); parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args()
+    started = time.monotonic()
     job = None
     _capture = None
     try:
@@ -1276,6 +1294,7 @@ def main():
                                           'round': None, 'exception_type': 'size_limit'})
         serialized = json.dumps(result, sort_keys=True) + '\n'
     args.output.write_text(serialized)
+    emit_summary(result, started)
     try:
         capture = _capture if isinstance(_capture, dict) else build_session_capture(job, result)
         if isinstance(capture, dict) and isinstance(capture.get('outcome'), dict):
