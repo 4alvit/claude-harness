@@ -91,6 +91,16 @@ def _log_error(path):
     return None
 
 
+def _open_log(path):
+    """Open the captain's log off the event loop; the caller closes it through the context manager."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+    except BaseException:
+        os.close(fd)
+        raise
+    return os.fdopen(fd, "wb")
+
 class CaptainManager:
     def __init__(self, state_dir, *, pool=None, harness_root, cli=None, python=None):
         self.state_dir = Path(state_dir).expanduser().absolute()
@@ -414,9 +424,7 @@ class CaptainManager:
         try:
             log_dir = private_dir(self.state_dir / "logs")
             log_path = log_dir / (captain_id + ".log")
-            fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-            os.fchmod(fd, 0o600)
-            with os.fdopen(fd, "wb") as log:
+            with await asyncio.to_thread(_open_log, log_path) as log:
                 env = {key: value for key, value in os.environ.items()
                        if key not in {"HARNESS_RUN_DIR", "CLAUDE_HARNESS_CURRENT_RUN_ID"}}
                 argv = [self.python, str(self.cli), "--state-dir", str(self.pool), "run",
