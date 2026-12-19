@@ -71,8 +71,8 @@ def harness_settings(settings, model=FREE_MODEL):
 
 def local_harness_settings(selection, *, port=18083):
     """Construct local-only FCC settings without reading any saved cloud keys."""
-    from free_claude_code.config.settings import Settings
-    settings = Settings.model_validate({
+    from free_claude_code.config.loader import settings_from_env
+    settings = settings_from_env({
         "MODEL": selection["fcc_model"],
         "OLLAMA_BASE_URL": selection["local_runtime"]["base_url"],
         "HOST": "127.0.0.1", "PORT": port, "FCC_OPEN_BROWSER": False,

@@ -353,7 +353,7 @@ class DeploymentTests(unittest.TestCase):
                       dockerfile)
         installs = [line for line in dockerfile if "/opt/runtime/bin/pip install" in line]
         self.assertEqual(installs, ["RUN python3 -m venv /opt/runtime && "
-            "SETUPTOOLS_SCM_PRETEND_VERSION=6.19.72 /opt/runtime/bin/pip install "
+            "SETUPTOOLS_SCM_PRETEND_VERSION=6.19.81 /opt/runtime/bin/pip install "
             "--no-cache-dir -r requirements-runtime.txt"])
         self.assertFalse(any(name in line for line in dockerfile
                              for name in ("requirements-test.txt", "requirements-tokenizers.txt", "--no-deps", "--no-compile")))

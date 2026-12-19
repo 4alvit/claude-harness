@@ -98,7 +98,7 @@ ni navigateur, ni bureau graphique. Aucune route gratuite ou locale ne remplace
 automatiquement le service en cas de panne réseau.
 
 **`fcc`** passe par un proxy dédié. L'environnement complet vérifié est Apple
-Silicon macOS, Python **3.14.10**, FCC **6.19.72**, Claude Code **2.1.267** et,
+Silicon macOS, Python **3.14.10**, FCC **6.19.81**, Claude Code **2.1.267** et,
 pour le bureau, Peekaboo **4.5.0**. Les empreintes du code sont contrôlées en plus
 des versions. Les routes doivent satisfaire les contrôles actuels de gratuité
 et de capacités. [Politique des modèles](docs/MODELS.md).

@@ -26,10 +26,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certifi
 WORKDIR /opt/harness
 COPY workbench/requirements.txt /opt/harness/workbench/requirements.txt
 RUN python3 -m venv /opt/runtime && /opt/runtime/bin/pip install --no-cache-dir -r /opt/harness/workbench/requirements.txt
-# Reviewed FCC 6.19.72 source archive (AGPL-3.0-only), pinned by commit and SHA-256.
+# Reviewed FCC 6.19.81 source archive (AGPL-3.0-only), pinned by commit and SHA-256.
 # It provides fcc-server and fcc-claude in /opt/runtime/bin; no credentials are baked in.
-RUN SETUPTOOLS_SCM_PRETEND_VERSION=6.19.72 /opt/runtime/bin/pip install --no-cache-dir \
-    "free-claude-code @ https://github.com/Alishahryar1/free-claude-code/archive/c75de5aef096828c8f7bf93b3155c9942cb279a0.zip#sha256=facdffdc077df57084e2f5dc755b6a4f8ae4e29bacc146b5125da0c115af6210" \
+RUN SETUPTOOLS_SCM_PRETEND_VERSION=6.19.81 /opt/runtime/bin/pip install --no-cache-dir \
+    "free-claude-code @ https://github.com/Alishahryar1/free-claude-code/archive/fd1879d08f12abce3dfb5d7e0a1372feca2497af.zip#sha256=d1cf4b559c0749c700466e7e3e4dfa917c94b63b67f5b7d0ccb6453166bfe678" \
     && test -x /opt/runtime/bin/fcc-server && test -x /opt/runtime/bin/fcc-claude
 RUN python3 -c 'import os,re; assert os.environ["CLAUDE_ARCH"] in ("x64","arm64"); assert re.fullmatch(r"[0-9a-f]{128}", os.environ["CLAUDE_PACKAGE_SHA512"])'
 # Official platform package: verify its registry integrity, then install only

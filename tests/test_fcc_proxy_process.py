@@ -110,7 +110,7 @@ class ProxyProcessTests(unittest.TestCase):
             self.assertIsNotNone(status, "Proxy never became ready")
             self.assertEqual(status["pid"], child.pid)
             self.assertEqual(status["runtime_scope"], "inference_only")
-            self.assertEqual(status["fcc_version"], "6.19.72")
+            self.assertEqual(status["fcc_version"], "6.19.81")
             self.assertEqual(health, (200, {"status": "healthy"}))
             for path in ("/admin", "/admin/api/config", "/openapi.json", "/v1/models"):
                 self.assertEqual(forbidden.get(path), 403, path)

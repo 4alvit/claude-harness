@@ -88,11 +88,11 @@ class LocalMiddlewareTests(unittest.IsolatedAsyncioTestCase):
 
 class LocalSettingsTests(unittest.TestCase):
     def test_stock_fcc_accepts_full_model_reference_without_changing_default(self):
-        from free_claude_code.config.settings import Settings
+        from free_claude_code.config.loader import settings_from_env
         from free_claude_code.cli.launchers.claude import _configure
         from free_claude_code.cli.launchers.runner import LaunchContext
         selected = selection()
-        settings = Settings.model_validate({"MODEL": "open_router/openrouter/free"})
+        settings = settings_from_env({"MODEL": "open_router/openrouter/free"})
         route = ModelRouter(settings).resolve(selected["fcc_model"])
         self.assertEqual(route.primary.provider_model_ref, selected["fcc_model"])
         self.assertEqual(settings.model, "open_router/openrouter/free")

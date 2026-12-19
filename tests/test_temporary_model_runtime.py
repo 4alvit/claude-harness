@@ -16,7 +16,7 @@ import temporary_model_policy as policy
 import temporary_model_runtime as runtime
 from fcc_vision_server import ModelRoutingMiddleware, build_inference_app, harness_settings
 import test_temporary_model_policy as policy_tests
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.loader import settings_from_env
 
 
 class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
@@ -86,7 +86,7 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.observed_fallback_keys.append(options.get('fallback_api_key'))
             return original(current, transport_factory=lambda: httpx2.MockTransport(upstream),
                             fallback_api_key=options.get('fallback_api_key'))
-        settings = harness_settings(Settings.model_validate({'OLLAMA_API_KEY': ['synthetic-cloud-key'], 'OPENROUTER_API_KEY': ['synthetic-router-key'],
+        settings = harness_settings(settings_from_env({'OLLAMA_API_KEY': ['synthetic-cloud-key'], 'OPENROUTER_API_KEY': ['synthetic-router-key'],
              'ZENMUX_API_KEY': ['synthetic-zenmux-key'],
              'PROXY_AUTH_ENABLED': True, 'ANTHROPIC_AUTH_TOKEN': 'freecc', 'MESSAGING_PLATFORM': 'none'}))
         settings = runtime.augment_settings(settings, [lease])
@@ -667,7 +667,7 @@ class TemporaryRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_unknown_reserved_custom_identity_never_delegates(self):
         from free_claude_code.providers.admission import ProviderAdmissionLimits
         from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
-        settings = harness_settings(Settings.model_validate({}))
+        settings = harness_settings(settings_from_env({}))
         registry = ProviderAdmissionRegistry(ProviderAdmissionLimits.from_settings(settings))
         instance = runtime.runtime_factory(settings, registry, leases=[])
         with self.assertRaises(policy.TemporaryModelError):

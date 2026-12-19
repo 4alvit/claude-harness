@@ -59,7 +59,7 @@ class FallbackErrorResponseProbe(unittest.IsolatedAsyncioTestCase):
                                          fallback_api_key=options.get('fallback_api_key'))
             instances.append(instance)
             return instance
-        settings = base.harness_settings(base.Settings.model_validate({
+        settings = base.harness_settings(base.settings_from_env({
             'ZENMUX_API_KEY': ['synthetic-zenmux-key'], 'OPENROUTER_API_KEY': ['synthetic-router-key'],
             'PROXY_AUTH_ENABLED': True, 'ANTHROPIC_AUTH_TOKEN': 'freecc', 'MESSAGING_PLATFORM': 'none'}))
         settings = runtime.augment_settings(settings, [lease])
