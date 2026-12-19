@@ -875,7 +875,9 @@ class GitHubRepair:
             else:
                 _need(f["filename"] in expected and f["status"] in {"added", "modified"}, "Unexpected published path/status")
                 data = base64.b64decode(expected[f["filename"]]["contents"])
-                _need(f["sha"] == hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest(), "Published bytes differ")
+                # Git object identity is SHA-1 by definition; this recomputes the blob id GitHub reports so the
+                # published bytes can be compared with it. It is data comparison, not an integrity or signature check.
+                _need(f["sha"] == hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest(), "Published bytes differ")  # NOSONAR
         return oid
 
     def publish(self, repository, number, expected_head, file_changes, message, *, expected_target, expected_optional_metadata_fingerprint=None, expected_cancelled_failed_run_fingerprint=None):
