@@ -23,7 +23,7 @@ def main():
     assert kubectl_version["clientVersion"]["gitVersion"] == "v1.37.2"
     assert output(["tmux", "-V"]).startswith("tmux ")
     assert output(["git", "--version"]).startswith("git version ")
-    assert output(["/opt/runtime/bin/fcc-server", "--version"]) == "free-claude-code 6.19.72"
+    assert output(["/opt/runtime/bin/fcc-server", "--version"]) == "free-claude-code 6.19.81"
     fcc_claude = Path("/opt/runtime/bin/fcc-claude")
     assert fcc_claude.is_file() and os.access(fcc_claude, os.X_OK)
     profiles = json.loads(subprocess.check_output(

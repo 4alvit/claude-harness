@@ -40,7 +40,7 @@ with patch.object(socket.socket, 'connect', denied_connect), \
     import temporary_model_policy as policy
     import temporary_model_runtime as runtime
     from fcc_vision_server import ModelRoutingMiddleware, build_inference_app, harness_settings
-    from free_claude_code.config.settings import Settings
+    from free_claude_code.config.loader import settings_from_env
     from free_claude_code.core.anthropic.models import MessagesRequest
     import test_temporary_model_policy as policy_tests
 
@@ -100,7 +100,7 @@ class FallbackConversationTests(unittest.IsolatedAsyncioTestCase):
                                 fallback_api_key=options.get('fallback_api_key'))
             instances.append(instance)
             return instance
-        settings = harness_settings(Settings.model_validate({
+        settings = harness_settings(settings_from_env({
             'ZENMUX_API_KEY': ['synthetic-zenmux-key'], 'OPENROUTER_API_KEY': ['synthetic-router-key'],
             'PROXY_AUTH_ENABLED': True, 'ANTHROPIC_AUTH_TOKEN': 'freecc', 'MESSAGING_PLATFORM': 'none'}))
         settings = runtime.augment_settings(settings, [lease])

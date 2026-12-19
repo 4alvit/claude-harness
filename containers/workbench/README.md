@@ -10,7 +10,7 @@ from Kubernetes Secrets. See
 [Workbench in a Kubernetes pod](../../docs/WORKBENCH_K3S.md) for the state
 volume, configuration and HTTPS reverse-proxy procedure.
 
-The image installs the reviewed Free Claude Code (FCC) 6.19.72 package with
+The image installs the reviewed Free Claude Code (FCC) 6.19.81 package with
 `fcc-server` and `fcc-claude`, Claude Code 2.1.346 and pinned `kubectl`
 3.14.10 exactly; there are no default pins. The image carries no provider token,
 OAuth token, SSH key, login token or workspace data. The Pod supplies the FCC

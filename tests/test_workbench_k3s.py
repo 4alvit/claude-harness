@@ -12,7 +12,7 @@ from workbench.config import read_config, validate_public_origin
 ROOT = Path(__file__).resolve().parents[1]
 CONTAINERS = ROOT / "containers" / "workbench"
 DEPLOYMENTS = ROOT / "deployments" / "workbench"
-IMAGE = "192.168.167.25:5050/harness-workbench@sha256:2159a04198f18a8cc2de3f0f5232769823f11b986179e967f5896c2fe163a452"
+IMAGE = "192.168.167.25:5050/harness-workbench@sha256:4d5c43a03dad468187986a561ef4ed66d8d6061640e2d5ab876e0514bbcb799b"
 WORKBENCH_PYTHON = "/opt/runtime/bin/python"
 START_SCRIPT = "/opt/harness/containers/workbench/start.py"
 FCC_CLAUDE = "/opt/runtime/bin/fcc-claude"
@@ -29,7 +29,7 @@ class WorkbenchImageTests(unittest.TestCase):
                      "ARG CLAUDE_ARCH", "ARG CLAUDE_PACKAGE_SHA512", "claude-code-linux",
                      "ARG KUBECTL_VERSION", "ARG KUBECTL_SHA256", "dl.k8s.io/release", "kubectl",
                      "2.1.346", "sha256sum -c -", "sha512sum -c -", "npm run build",
-                     "free-claude-code", "6.19.72", "start.py",
+                     "free-claude-code", "6.19.81", "start.py",
                      "workbench/requirements.txt", "prepare-state.py", "runtime-check.py",
                      "USER 1000:1000", "EXPOSE 18787", "/var/lib/harness-workbench/state",
                      "/etc/harness-workbench/config.json", "COPY reporting/ /opt/harness/reporting/"):

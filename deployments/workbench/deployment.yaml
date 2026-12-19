@@ -39,7 +39,7 @@
         "initContainers": [
           {
             "name": "prepare-state",
-            "image": "192.168.167.25:5050/harness-workbench@sha256:2159a04198f18a8cc2de3f0f5232769823f11b986179e967f5896c2fe163a452",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:4d5c43a03dad468187986a561ef4ed66d8d6061640e2d5ab876e0514bbcb799b",
             "imagePullPolicy": "IfNotPresent",
             "command": [
               "/opt/runtime/bin/python",
@@ -75,7 +75,7 @@
           },
           {
             "name": "prepare-coordinator",
-            "image": "192.168.167.25:5050/harness-workbench@sha256:2159a04198f18a8cc2de3f0f5232769823f11b986179e967f5896c2fe163a452",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:4d5c43a03dad468187986a561ef4ed66d8d6061640e2d5ab876e0514bbcb799b",
             "imagePullPolicy": "IfNotPresent",
             "command": [
               "/bin/sh",
@@ -132,7 +132,7 @@
           },
           {
             "name": "prepare-claude",
-            "image": "192.168.167.25:5050/harness-workbench@sha256:2159a04198f18a8cc2de3f0f5232769823f11b986179e967f5896c2fe163a452",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:4d5c43a03dad468187986a561ef4ed66d8d6061640e2d5ab876e0514bbcb799b",
             "imagePullPolicy": "IfNotPresent",
             "command": [
               "/opt/runtime/bin/python",
@@ -183,7 +183,7 @@
         "containers": [
           {
             "name": "workbench",
-            "image": "192.168.167.25:5050/harness-workbench@sha256:2159a04198f18a8cc2de3f0f5232769823f11b986179e967f5896c2fe163a452",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:4d5c43a03dad468187986a561ef4ed66d8d6061640e2d5ab876e0514bbcb799b",
             "imagePullPolicy": "IfNotPresent",
             "workingDir": "/opt/harness",
             "command": [
@@ -340,7 +340,7 @@
           },
           {
             "name": "fcc-server",
-            "image": "192.168.167.25:5050/harness-workbench@sha256:2159a04198f18a8cc2de3f0f5232769823f11b986179e967f5896c2fe163a452",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:4d5c43a03dad468187986a561ef4ed66d8d6061640e2d5ab876e0514bbcb799b",
             "imagePullPolicy": "IfNotPresent",
             "workingDir": "/opt/harness",
             "command": [
@@ -446,7 +446,7 @@
           },
           {
             "name": "model-proxy",
-            "image": "192.168.167.25:5050/harness-workbench@sha256:2159a04198f18a8cc2de3f0f5232769823f11b986179e967f5896c2fe163a452",
+            "image": "192.168.167.25:5050/harness-workbench@sha256:4d5c43a03dad468187986a561ef4ed66d8d6061640e2d5ab876e0514bbcb799b",
             "imagePullPolicy": "IfNotPresent",
             "workingDir": "/opt/harness",
             "command": [

@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from fcc_vision_server import FREE_MODEL, MAX_REQUEST_BYTES, ModelRoutingMiddleware, harness_settings
 import fcc_liveness_transport as owned
 from free_claude_code.application.routing import ModelRouter
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.loader import settings_from_env
 from model_policy import ModelPolicyError, select_model
 if __package__:
     from .test_model_policy import snapshot
@@ -21,7 +21,7 @@ else:
 
 class RoutingTests(unittest.TestCase):
     def setUp(self):
-        self.saved = Settings.model_validate({
+        self.saved = settings_from_env({
             "MODEL": "open_router/openai/gpt-4o",
             "MODEL_FABLE": "open_router/anthropic/claude-opus-4",
             "MODEL_OPUS": "open_router/anthropic/claude-opus-4",
@@ -78,7 +78,7 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.directory.cleanup)
         self.health = Path(self.directory.name) / "health.jsonl"
         self.seen = []
-        self.router = ModelRouter(harness_settings(Settings.model_validate({"VOICE_NOTE_ENABLED": False})))
+        self.router = ModelRouter(harness_settings(settings_from_env({"VOICE_NOTE_ENABLED": False})))
 
     async def app(self, scope, receive, send):
         body = json.loads((await receive())["body"])

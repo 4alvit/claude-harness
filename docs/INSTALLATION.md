@@ -56,7 +56,7 @@ Linux CI runs synthetic fixtures; it does not establish Linux desktop support.
 The coordinator uses POSIX process/file-lock behavior and is not a supported
 Windows service or remote, multi-host scheduler.
 
-The reviewed components are Claude Code **2.1.267**, FCC **6.19.72**, and Peekaboo
+The reviewed components are Claude Code **2.1.267**, FCC **6.19.81**, and Peekaboo
 **4.5.0**. This FCC revision requires **Python exactly 3.14.10**, not any 3.14
 release. The [FCC upgrade guide](FCC_UPGRADE_2026_10.md) describes the pinned
 source, adapter changes, installation boundary and rollback. Git and an
@@ -139,7 +139,7 @@ environment of live workers:
 ```bash
 uv python install 3.14.10
 uv venv --python 3.14.10 .venv
-SETUPTOOLS_SCM_PRETEND_VERSION=6.19.72 \
+SETUPTOOLS_SCM_PRETEND_VERSION=6.19.81 \
   uv pip install --python .venv/bin/python -r requirements-test.txt
 export FCC_PYTHON="$PWD/.venv/bin/python"
 export HARNESS_ARTIFACT_PYTHON="$FCC_PYTHON"
@@ -177,7 +177,7 @@ local FCC adapter; the parent's account is not copied into workers.
 Configure OpenRouter access in FCC's own trusted local configuration workflow.
 For a new pip environment, `.venv/bin/fcc-server` starts FCC's normal server and
 Admin UI; reuse the existing FCC application if one is already running. Follow
-the reviewed upstream [provider setup](https://github.com/Alishahryar1/free-claude-code/blob/c75de5aef096828c8f7bf93b3155c9942cb279a0/README.md#choose-a-provider):
+the reviewed upstream [provider setup](https://github.com/Alishahryar1/free-claude-code/blob/fd1879d08f12abce3dfb5d7e0a1372feca2497af/README.md#choose-a-provider):
 configure `OPENROUTER_API_KEY`. On a **new** FCC installation, also select an
 eligible reviewed OpenRouter model (for example,
 `open_router/cohere/north-mini-code:free`) before Validate/Apply; the fresh FCC
@@ -686,7 +686,7 @@ upgrade moved from the merged coordinator feature branch to `main` this way.
 
 ### Step 4: prepare dependencies and restart services
 
-Review changed requirements. FCC 6.19.72 requires a separate Python 3.14.10
+Review changed requirements. FCC 6.19.81 requires a separate Python 3.14.10
 environment and the build-only version metadata shown in Step 2 above. Read the
 [FCC upgrade guide](FCC_UPGRADE_2026_10.md) before switching from FCC 5.15.2.
 Preserve the coordinator's interpreter identity.
