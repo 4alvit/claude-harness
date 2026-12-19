@@ -26,7 +26,9 @@ def main(argv=None):
         if args.request == "-":
             raw = sys.stdin.buffer.read(MAX_REQUEST_BYTES + 1)
         else:
-            with Path(args.request).open("rb") as source:
+            # --request is the path the operator types for their own offline preview; the read is bounded by
+            # the size limit below. pythonsecurity:S8707 models argv as an HTTP request body.
+            with Path(args.request).open("rb") as source:  # NOSONAR
                 raw = source.read(MAX_REQUEST_BYTES + 1)
         if len(raw) > MAX_REQUEST_BYTES:
             raise ContextBudgetError("Request exceeds the harness body limit")

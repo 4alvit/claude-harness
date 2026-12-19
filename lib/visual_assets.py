@@ -80,7 +80,9 @@ def _open_root(root):
 
 
 def _read_at(parent, filename, limit):
-    fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    # filename is a reviewed asset name read relative to the already-opened project directory; O_NOFOLLOW
+    # plus the regular-file, size and mtime checks below bound it.
+    fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)  # NOSONAR
     with os.fdopen(fd, "rb") as stream:
         before = os.fstat(stream.fileno())
         if not stat.S_ISREG(before.st_mode) or before.st_size > limit:

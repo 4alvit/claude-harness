@@ -52,7 +52,9 @@ def read(path, limit=4 * 1024 * 1024):
 
 
 def read_bytes(path, limit):
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+    # The path is the retained run directory the harness itself owns, or the operator's --task-file; it is
+    # opened O_NOFOLLOW and must be a regular file.
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:  # NOSONAR
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise ValueError("Retry input must be a regular file")
         raw = stream.read(limit + 1)

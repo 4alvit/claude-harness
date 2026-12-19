@@ -72,11 +72,13 @@ def _private_bytes(path: Path, limit: int) -> bytes:
     """Read an owned private regular file through its checked parent directory."""
     directory_fd = None
     try:
-        directory_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        # Both opens below take a path from the reviewed gateway directory: the parent is opened first and
+        # must be an owned 0700 directory before the file is opened relative to that descriptor.
+        directory_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)  # NOSONAR
         parent = os.fstat(directory_fd)
         if parent.st_uid != os.getuid() or parent.st_mode & 0o077:
             raise GatewayPolicyError("Gateway files require an owned private parent directory (0700)")
-        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)  # NOSONAR
         with os.fdopen(fd, "rb") as stream:
             metadata = os.fstat(stream.fileno())
             if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.getuid()
