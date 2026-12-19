@@ -272,6 +272,19 @@ def _validate_node(env):
     return version
 
 
+def _recorded_node(value):
+    """The interpreter recorded at install time, as an existing absolute executable."""
+    if not isinstance(value, str) or not os.path.isabs(value):
+        raise PilotError("Recorded Node executable is not an absolute path; reinstall the reviewed pilot")
+    try:
+        node = Path(value).resolve(strict=True)
+    except (OSError, RuntimeError):
+        raise PilotError("Recorded Node executable is missing; reinstall the reviewed pilot") from None
+    if not node.is_file() or not os.access(node, os.X_OK):
+        raise PilotError("Recorded Node executable is missing or not executable; reinstall the reviewed pilot")
+    return str(node)
+
+
 def install(root=ROOT, source=None):
     """Explicitly build the reviewed source in a private, separate installation."""
     directory = _private_dir(state_dir(root))
@@ -298,7 +311,7 @@ def install(root=ROOT, source=None):
             raise PilotError("Refusing to change an unrecognized pilot checkout")
         if not checkout.exists():
             if source:
-                _run(["git", "clone", "--no-checkout", "--no-hardlinks", str(source), str(checkout)], directory, env, log, 600)
+                _run(["git", "clone", "--no-checkout", "--no-hardlinks", "--", str(source), str(checkout)], directory, env, log, 600)
             else:
                 _run(["git", "init", str(checkout)], directory, env, log, 30)
                 _run(["git", "remote", "add", "origin", REPOSITORY], checkout, env, log, 30)
@@ -341,7 +354,7 @@ def install(root=ROOT, source=None):
 
 
 def _owned(state):
-    if not isinstance(state, dict) or type(state.get("pid")) is not int:
+    if not isinstance(state, dict) or type(state.get("pid")) is not int or state["pid"] <= 0:
         return False
     try:
         command = subprocess.check_output(["ps", "-p", str(state["pid"]), "-o", "command="],
@@ -424,10 +437,11 @@ def start(root=ROOT, *, port=PORT, fixture=False):
         "OMNIROUTE_DISABLE_CREDENTIAL_HEALTH_CHECK": "true", "OMNIROUTE_DISABLE_CONNECTION_RECOVERY": "true"})
     if fixture:
         env["OMNIROUTE_ALLOW_PRIVATE_PROVIDER_URLS"] = "true"
+    node = _recorded_node(manifest.get("node"))
     nonce = secrets.token_hex(16)
     with (directory / "server.log").open("ab") as log:
         (directory / "server.log").chmod(0o600)
-        child = subprocess.Popen([manifest["node"], str(server), "--harness-pilot=" + nonce],
+        child = subprocess.Popen([node, str(server), "--harness-pilot=" + nonce],
             cwd=server.parent, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
             start_new_session=True, close_fds=True)
     state = {"pid": child.pid, "server": str(server), "nonce": nonce, "port": port}
@@ -617,6 +631,7 @@ def synthetic_check(root=ROOT):
     _write(directory / "installation.json", {**installed, "server": str(directory / "source" / SERVER_PATH)})
     observed = []
     scenario = {"name": "tool"}
+    synthetic_models = frozenset(MODELS.values())
 
     class Fixture(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -633,6 +648,13 @@ def synthetic_check(root=ROOT):
             body = json.loads(raw)
             observed.append({"scenario": scenario["name"], "path": self.path, "body": body,
                              "sha256": hashlib.sha256(raw).hexdigest()})
+            model = body.get("model")
+            if model not in synthetic_models:
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"error":{"message":"unsupported synthetic model"}}')
+                return
             if scenario["name"] in {"rate_limit", "transport_error"}:
                 self.send_response(429 if scenario["name"] == "rate_limit" else 503)
                 self.send_header("Retry-After", "3")
@@ -646,7 +668,7 @@ def synthetic_check(root=ROOT):
             if body.get("stream"):
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
-                chunk = {"id": "fixture-stream", "object": "chat.completion.chunk", "model": body["model"],
+                chunk = {"id": "fixture-stream", "object": "chat.completion.chunk", "model": model,
                          "choices": [{"index": 0, "delta": {"content": "fixture-stream-ok"}, "finish_reason": None}]}
                 self.wfile.write(("data: " + json.dumps(chunk) + "\n\n").encode())
                 if scenario["name"] != "truncated":
@@ -660,7 +682,7 @@ def synthetic_check(root=ROOT):
             message = {"role": "assistant", "content": "fixture-tool-result-ok"} if has_result else {
                 "role": "assistant", "content": None, "tool_calls": [{"id": "fixture-call",
                 "type": "function", "function": {"name": "read_fixture", "arguments": '{"value":"evidence"}'}}]}
-            result = {"id": "fixture-completion", "object": "chat.completion", "model": body["model"],
+            result = {"id": "fixture-completion", "object": "chat.completion", "model": model,
                       "provider": "synthetic-openrouter", "choices": [{"index": 0, "message": message,
                       "finish_reason": "stop" if has_result else "tool_calls"}],
                       "usage": {"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20}}
