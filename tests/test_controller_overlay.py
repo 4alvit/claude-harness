@@ -89,7 +89,8 @@ class OverlayTests(unittest.TestCase):
         return p.assemble(manifest, config, source, mtime, plan)
 
     def test_actual_synthetic_source_and_deterministic_recomposition(self):
-        self.assertEqual(self.assembled(), self.assembled())
+        first, second = self.assembled(), self.assembled()
+        self.assertEqual(first, second)
 
     def test_single_member_metadata_and_exact_source(self):
         blobs, facts = self.assembled(); raw = gzip.decompress(blobs['layer.tar.gz'])
