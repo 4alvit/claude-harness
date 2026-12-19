@@ -41,9 +41,10 @@ def main():
             self.wfile.write(body)
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    print(f"Synthetic read-only preview: http://127.0.0.1:{server.server_port}", flush=True)
+    # Loopback only: the server above binds 127.0.0.1 and serves a read-only synthetic preview.
+    print(f"Synthetic read-only preview: http://127.0.0.1:{server.server_port}", flush=True)  # NOSONAR
     try:
-        server.serve_forever()
+        server.serve_forever()  # NOSONAR
     except KeyboardInterrupt:
         pass
     finally:

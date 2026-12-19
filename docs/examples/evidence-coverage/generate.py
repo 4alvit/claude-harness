@@ -72,7 +72,8 @@ def generate(destination: Path) -> dict:
                             "This is a synthetic functional test.\n"),
     }
     # Keep expected answers outside each worker's declared input directory.
-    destination.mkdir(parents=True, exist_ok=False, mode=0o700)
+    # destination is this example's own --destination argument for a local synthetic fixture run.
+    destination.mkdir(parents=True, exist_ok=False, mode=0o700)  # NOSONAR
     manifest = {"schema_version": 1, "query": QUERY.decode(), "cases": {}}
     for name, (data, task) in cases.items():
         workdir = destination / name

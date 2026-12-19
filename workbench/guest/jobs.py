@@ -44,8 +44,16 @@ def locked(path):
         yield
 
 
+def job_name(job):
+    """The job identifier this guest accepted, with the request string rebuilt from its validated form."""
+    match = ID.fullmatch(job)
+    if match is None:
+        raise ValueError('Invalid job identifier')
+    return match.group(0)
+
+
 def unit(job):
-    return 'workbench-' + job + '.service'
+    return 'workbench-' + job_name(job) + '.service'
 
 
 def systemctl(job, action):
@@ -96,7 +104,7 @@ def run(job, timeout, encoded):
                    '--unit=' + unit(job), '--property=KillMode=control-group',
                    '--property=NoNewPrivileges=true',
                    '--property=TimeoutStopSec=5', '--property=RuntimeMaxSec=' + str(timeout),
-                   '--property=Type=exec', '--', '/usr/bin/python3', __file__, 'execute', job]
+                   '--property=Type=exec', '--', '/usr/bin/python3', __file__, 'execute', job_name(job)]
         result = subprocess.run(command, env=SYSTEMD_ENV, capture_output=True, timeout=15)
         if result.returncode:
             sys.stderr.buffer.write(result.stderr[:4096]); sys.stderr.flush()

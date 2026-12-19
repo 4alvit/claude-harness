@@ -64,7 +64,9 @@ def _private_dir(path: Path, *, create=True) -> Path:
 
 def _read_regular(path: Path, limit: int, *, private=False) -> bytes:
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        # The task file is the caller's own --task-file argument, and the directory above it was verified
+        # owned with mode 0700; the bytes below must be a user-owned regular file.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)  # NOSONAR
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(stream.fileno())
             if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()

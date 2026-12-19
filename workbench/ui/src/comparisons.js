@@ -77,7 +77,7 @@ export function createComparisonPanel({ el, api, getAuthGeneration, openJob }) {
       const submit = el('button', 'button primary', t('Save vote and reveal sources')); submit.type = 'submit'; form.append(submit);
       form.addEventListener('submit', (event) => {
         event.preventDefault(); const choice = choices.value, reason = note.value.trim();
-        perform(value, async () => {
+        void perform(value, async () => {
           const result = await api(`/api/comparisons/${encodeURIComponent(comparison.id)}/vote`, { method: 'POST', body: { choice, note: reason } });
           if (alive(value)) { render(value, result); await loadHistory(value); }
         });
@@ -109,10 +109,10 @@ export function createComparisonPanel({ el, api, getAuthGeneration, openJob }) {
     value.create.addEventListener('submit', (event) => {
       event.preventDefault();
       const request = { job_ids: inputs.map((input) => input.value), criterion: criterion.value.trim() };
-      const signature = JSON.stringify([value.project.id, [...request.job_ids].sort(), request.criterion]);
+      const signature = JSON.stringify([value.project.id, [...request.job_ids].sort((a, b) => a.localeCompare(b)), request.criterion]);
       if (!pendingCreates.has(signature)) pendingCreates.set(signature, crypto.randomUUID());
       const key = pendingCreates.get(signature);
-      perform(value, async () => {
+      void perform(value, async () => {
         const result = await api('/api/comparisons', { method: 'POST', body: { ...request, idempotency_key: key } });
         if (alive(value)) { pendingCreates.delete(signature); render(value, result); await loadHistory(value); }
       });

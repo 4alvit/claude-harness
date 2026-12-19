@@ -78,7 +78,7 @@ export function completedScenarios(events) {
   ]) {
     const identities = actual.map(identity);
     assert.equal(new Set(identities).size, identities.length, `Duplicate ${label} UI scenario`);
-    assert.deepEqual([...identities].sort(), [...expected].sort(), `Every registered UI scenario must be ${label}`);
+    assert.deepEqual([...identities].sort((a, b) => a.localeCompare(b)), [...expected].sort((a, b) => a.localeCompare(b)), `Every registered UI scenario must be ${label}`);
   }
   const plans = events.filter(event => event.type === 'test:plan');
   assert.equal(plans.length, 1, 'One completed top-level UI test plan is required');

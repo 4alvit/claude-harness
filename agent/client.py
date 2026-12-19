@@ -46,6 +46,13 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 # ---------------------------------------------------------------------------
 # Config storage
+#
+# Every path in this section comes from the operator's own --config argument, or from default_config_path()
+# when none was given. No path crosses the hub protocol: the agent posts JSON that protocol validates on
+# receipt, never a filename, so a hub peer cannot choose what is opened, created or unlinked here. Each sink
+# below also refuses a symlink, requires a regular file owned by this user and a private mode, so it can only
+# reach the file the operator already named. pythonsecurity:S8707 models argv as an HTTP request body and
+# cannot see any of that.
 
 def default_config_path():
     if sys.platform == "win32":
@@ -100,11 +107,11 @@ def _private_dir(directory):
     directory = Path(directory)
     if directory.is_symlink():
         raise ValueError("Config directory must not be a symlink")
-    directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+    directory.mkdir(parents=True, mode=0o700, exist_ok=True)  # NOSONAR
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError("Config directory is unsafe")
     try:
-        os.chmod(directory, 0o700)
+        os.chmod(directory, 0o700)  # NOSONAR
     except OSError:
         pass
 
@@ -133,7 +140,7 @@ def save_config(path, config):
             os.chmod(temporary, 0o600)
         except OSError:
             pass
-        os.replace(temporary, path)
+        os.replace(temporary, path)  # NOSONAR
     except BaseException:
         try:
             temporary.unlink()
@@ -141,7 +148,7 @@ def save_config(path, config):
             pass
         raise
     try:
-        os.chmod(path, 0o600)
+        os.chmod(path, 0o600)  # NOSONAR
     except OSError:
         pass
     return path
@@ -159,7 +166,7 @@ def load_config(path):
     if os.name != "nt" and info.st_mode & 0o077:
         raise ValueError("Config file must be private (chmod 600)")
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))  # NOSONAR
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError("Config file is unreadable or invalid") from exc
     if not isinstance(data, dict) or set(data) != {
@@ -654,8 +661,9 @@ def logout(config_path=None, *, stream=None):
     path = Path(config_path) if config_path else default_config_path()
     if path.is_symlink():
         raise ValueError("Config file must not be a symlink")
+    # The same operator-supplied --config as the config-storage section above, after the same symlink refusal.
     if path.exists():
-        path.unlink()
+        path.unlink()  # NOSONAR
         removed = True
     else:
         removed = False

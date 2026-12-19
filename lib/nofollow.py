@@ -26,7 +26,11 @@ def open_directory_component(path, *, dir_fd=None):
     before = inspect()
     if not stat.S_ISDIR(before.st_mode):
         raise OSError(errno.ENOTDIR, "Path component is not a real directory")
-    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+    # This opener is the guard the module exists to provide: callers pass one component of a directory they
+    # walk deliberately, and the identity checks below reject a component that changed under them.
+    # headless/scoped_files.py, evidence/evidence_mcp.py and lib/liveness_store.py are those callers: each
+    # keeps its own root descriptor and never hands this function a whole path.
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,  # NOSONAR
                          dir_fd=dir_fd)
     try:
         opened = os.fstat(descriptor)

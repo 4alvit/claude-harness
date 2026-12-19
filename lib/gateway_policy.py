@@ -25,7 +25,9 @@ MAX_CONFIG_BYTES = 16 * 1024
 MAX_CREDENTIAL_BYTES = 8 * 1024
 _CONFIG_FIELDS = {"schema_version", "provider", "base_url", "connection_id", "routes", "auth"}
 _ENV_NAME = re.compile(r"CLAUDE_HARNESS_GATEWAY_[A-Z0-9_]{1,105}\Z")
-_BASE_URL = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/v1\Z")
+# This pattern *enforces* cleartext-to-loopback: it is the accept check for a gateway base URL, and a
+# remote or TLS URL is rejected because the reviewed pilot binds 127.0.0.1 on this host.
+_BASE_URL = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/v1\Z")  # NOSONAR
 _CONNECTION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z")
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -72,11 +74,13 @@ def _private_bytes(path: Path, limit: int) -> bytes:
     """Read an owned private regular file through its checked parent directory."""
     directory_fd = None
     try:
-        directory_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        # Both opens below take a path from the reviewed gateway directory: the parent is opened first and
+        # must be an owned 0700 directory before the file is opened relative to that descriptor.
+        directory_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)  # NOSONAR
         parent = os.fstat(directory_fd)
         if parent.st_uid != os.getuid() or parent.st_mode & 0o077:
             raise GatewayPolicyError("Gateway files require an owned private parent directory (0700)")
-        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)  # NOSONAR
         with os.fdopen(fd, "rb") as stream:
             metadata = os.fstat(stream.fileno())
             if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.getuid()

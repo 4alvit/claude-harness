@@ -1,5 +1,7 @@
 import base64
+import contextlib
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -927,6 +929,26 @@ class WorkerTests(unittest.TestCase):
             code=worker.main()
         self.assertEqual(code, 2)
         return json.loads(out.read_text())
+
+    def test_main_states_the_verdict_on_stdout_without_untrusted_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();job=self.job(root)
+            # A pod log carries nothing else a reader could classify a run by.
+            buffer=io.StringIO()
+            with patch.object(worker,'run',side_effect=ValueError('SENSITIVE-FAILURE')),contextlib.redirect_stdout(buffer):
+                result=self.invoke_main(root,job)
+            lines=buffer.getvalue().splitlines()
+            self.assertEqual(len(lines),1)
+            verdict=json.loads(lines[0])
+            self.assertEqual(verdict['component'],'pr_repair_worker')
+            self.assertEqual(verdict['task_id'],job['task_id'])
+            self.assertEqual(verdict['repository'],job['repository'])
+            self.assertEqual(verdict['status'],result['status'])
+            self.assertEqual(verdict['diagnostic'],result['diagnostic'])
+            self.assertEqual(verdict['phase'],result['failure_diagnostic']['phase'])
+            self.assertEqual(verdict['role'],'host')
+            self.assertIsInstance(verdict['elapsed_seconds'],float)
+            self.assertNotIn('SENSITIVE-FAILURE',lines[0])
 
     def test_real_implementation_timeout_then_expired_snapshot_preserves_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
