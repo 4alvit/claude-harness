@@ -303,15 +303,15 @@ function Resolve-Window($arguments) {
     if ($null -ne $arguments.app) {
         $name = [string]$arguments.app
         $windows = @(Get-WindowList)
-        $matches = @($windows | Where-Object { $_.app -ieq $name -or $_.title -ieq $name })
-        if ($matches.Count -eq 0) { throw "No visible window matches app '$name'" }
-        if ($matches.Count -gt 1) {
+        $matched = @($windows | Where-Object { $_.app -ieq $name -or $_.title -ieq $name })
+        if ($matched.Count -eq 0) { throw "No visible window matches app '$name'" }
+        if ($matched.Count -gt 1) {
             $fgPid = [uint32]0
             [void][Native]::GetWindowThreadProcessId([Native]::GetForegroundWindow(), [ref]$fgPid)
-            $preferred = @($matches | Where-Object { $_.pid -eq [int]$fgPid }) | Select-Object -First 1
+            $preferred = @($matched | Where-Object { $_.pid -eq [int]$fgPid }) | Select-Object -First 1
             if ($null -ne $preferred) { return $preferred }
         }
-        return $matches[0]
+        return $matched[0]
     }
     return $null
 }

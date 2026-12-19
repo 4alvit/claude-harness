@@ -19,7 +19,10 @@ import time
 
 from .config import private_dir, write_private
 
-PRIVATE = tuple(ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+# This table *is* RFC1918: validate_address() accepts a LAN listener only when the address and its
+# subnet sit inside one of these three networks. They are the standard's definition, not an address
+# anyone dials, so there is nothing here to make configurable.
+PRIVATE = tuple(ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))  # NOSONAR
 TLS_LIMIT = 64 * 1024
 
 
