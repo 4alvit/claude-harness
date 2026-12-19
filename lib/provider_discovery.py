@@ -366,9 +366,11 @@ def _download(revision, timeout):
     # The parent deadline covers DNS, TLS and headers, not just socket-idle time.
     # The child has no inherited environment, provider imports or inference path.
     command = [sys.executable, "-E", "-s", "-S", str(Path(__file__).resolve()),
-               "--_fetch-child", revision, str(timeout)]
+               "--_fetch-child", _revision(revision), str(timeout)]
     try:
-        result = subprocess.run(command, env={}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        # The child is this file under -E -s -S with an empty environment, and the revision is already the
+        # validated 40-hex commit id from _revision(), so it cannot be read as an option.
+        result = subprocess.run(command, env={}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,  # NOSONAR
                                 stderr=subprocess.DEVNULL, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
         raise DiscoveryError("Catalog fetch exceeded its total deadline; child stopped") from None
