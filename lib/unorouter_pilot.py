@@ -334,7 +334,8 @@ def request_json(path, *, method="GET", payload=None, api_key=None, group=None, 
         if len(body) > 8192:
             raise PilotError("invalid_request", "Synthetic request exceeds its size limit")
     deadline = time.monotonic() + duration
-    connection = http.client.HTTPSConnection(HOST, 443, timeout=duration, context=ssl.create_default_context())
+    context = ssl.create_default_context()
+    connection = http.client.HTTPSConnection(HOST, 443, timeout=duration, context=context)
     try:
         connection.request(method, path, body=body, headers=headers)
         active_socket = connection.sock
