@@ -68,7 +68,8 @@ def build_helper(destination=None, *, source=None, home=None, force=False):
         if completed.returncode != 0:
             detail = (completed.stderr or completed.stdout or "swiftc failed").strip()
             raise ValueError("Swift helper build failed: " + detail[-500:])
-        os.chmod(temporary_name, 0o755)
+        # The compiled helper must be executable for the user session; 0755 grants no group or other write.
+        os.chmod(temporary_name, 0o755)  # NOSONAR
         os.replace(temporary_name, destination)
     finally:
         try:
@@ -97,7 +98,8 @@ def create_app_bundle(*, home=None, root=ROOT):
         f'exec "{agent_bin}" ui "$@"\n',
         encoding="utf-8",
     )
-    os.chmod(launcher, 0o755)
+    # The app-bundle launcher is exec'd by LaunchServices, so it must be executable; 0755 grants no write.
+    os.chmod(launcher, 0o755)  # NOSONAR
     info = {
         "CFBundleName": "Harness Device Agent",
         "CFBundleDisplayName": "Harness Device Agent",

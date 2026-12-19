@@ -25,7 +25,9 @@ MAX_CONFIG_BYTES = 16 * 1024
 MAX_CREDENTIAL_BYTES = 8 * 1024
 _CONFIG_FIELDS = {"schema_version", "provider", "base_url", "connection_id", "routes", "auth"}
 _ENV_NAME = re.compile(r"CLAUDE_HARNESS_GATEWAY_[A-Z0-9_]{1,105}\Z")
-_BASE_URL = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/v1\Z")
+# This pattern *enforces* cleartext-to-loopback: it is the accept check for a gateway base URL, and a
+# remote or TLS URL is rejected because the reviewed pilot binds 127.0.0.1 on this host.
+_BASE_URL = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/v1\Z")  # NOSONAR
 _CONNECTION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z")
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 
