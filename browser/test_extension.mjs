@@ -43,7 +43,7 @@ assert.throws(() => sessionId("__proto__"));
 const f = fixture();
 const status = await f.act("browser_status");
 assert.equal(status.extensionVersion, "1.2.0");
-assert.deepEqual(status.availableTools, [...TOOLS].sort());
+assert.deepEqual(status.availableTools, [...TOOLS].sort((a, b) => a.localeCompare(b)));
 assert.equal(status.capabilities.formSubmit, true);
 assert.equal(status.capabilities.trustedKeyboard, false);
 assert.equal(status.capabilities.interactiveSnapshot, true);
