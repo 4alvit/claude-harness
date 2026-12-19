@@ -1293,7 +1293,9 @@ def main():
                       failure_diagnostic={'phase': 'result_serialization', 'role': 'host',
                                           'round': None, 'exception_type': 'size_limit'})
         serialized = json.dumps(result, sort_keys=True) + '\n'
-    args.output.write_text(serialized)
+    # --output is the pod's own worker argument, written once at the end of the run inside the task's
+    # private emptyDir; no path from a peer reaches it.
+    args.output.write_text(serialized)  # NOSONAR
     emit_summary(result, started)
     try:
         capture = _capture if isinstance(_capture, dict) else build_session_capture(job, result)
