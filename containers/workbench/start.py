@@ -154,7 +154,9 @@ def main():
     install_fcc_env()
     install_kubeconfig()
     wait_for_url()
-    os.execvp(args[0], args)
+    # execvp replaces this PID 1 with the workload's own command: argv comes from the Pod's command/args in
+    # the deployment manifest, not from any request this container serves, and no shell is involved.
+    os.execvp(args[0], args)  # NOSONAR
 
 
 if __name__ == "__main__":
