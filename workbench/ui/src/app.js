@@ -1259,7 +1259,7 @@ window.addEventListener('hashchange', connectOnOpen);
 void connectOnOpen();
 onLocaleChange(() => {
   signatures = {};
-  if (authenticated) { render(); connectionHealth(snapshotConnected); if (accessData) renderAccess(accessData); }
+  if (authenticated) { render(); connectionHealth(snapshotConnected); if (accessData) renderAccess(); }
   updateTaskCount(); updatePlanCount(); updateCaptainCount();
   if (terminalStatusPresentation) {
     const { message, kind, authored } = terminalStatusPresentation;
