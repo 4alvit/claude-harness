@@ -149,7 +149,7 @@ function renderAttention(items) {
     button.addEventListener('click', () => {
       const target = projectById(row.item.project_id);
       if (target) { projectId = target.id; setSidebar(false); if (row.kind === 'job') setMobileView('jobs'); render(); }
-      if (row.kind === 'job') openJob(row.item); else openPlan(row.item);
+      if (row.kind === 'job') void openJob(row.item); else openPlan(row.item);
     }); return button;
   });
   if (!cards.length) cards.push(el('p', 'attention-empty', currentOnly ? t('This workspace has no jobs or plans awaiting action.') : t('No jobs or plans awaiting action across your workspaces.')));
@@ -248,8 +248,8 @@ async function refreshState() {
     $('app').hidden = false; $('boot-screen').hidden = true; $('login-screen').hidden = true; connectionHealth(true);
     jobPanel?.refresh();
     void refreshPrRepair();
-    if ($('plan-detail-dialog').open && selectedPlan) refreshPlanDetail();
-    if ($('captain-detail-dialog').open && selectedCaptain) refreshCaptainDetail();
+    if ($('plan-detail-dialog').open && selectedPlan) void refreshPlanDetail();
+    if ($('captain-detail-dialog').open && selectedCaptain) void refreshCaptainDetail();
   } catch (error) {
     if (generation !== authGeneration || observationGeneration !== hostObservationGeneration) return;
     stateRefreshFailures++;
@@ -579,7 +579,7 @@ function renderPlans() {
 }
 function resetPlanView() { planGeneration++; selectedPlan = null; planDetailBusy = false; planActionBusy = false; delete signatures['plan-detail']; }
 function currentPlanView(id, generation, auth) { return authenticated && auth === authGeneration && generation === planGeneration && selectedPlan === id && $('plan-detail-dialog').open; }
-function openPlan(plan) { resetPlanView(); selectedPlan = plan.id || plan.plan_id; formError('plan-detail-error', ''); renderPlanDetail(plan); $('plan-detail-dialog').showModal(); refreshPlanDetail(); scheduleStateRefresh(); }
+function openPlan(plan) { resetPlanView(); selectedPlan = plan.id || plan.plan_id; formError('plan-detail-error', ''); renderPlanDetail(plan); $('plan-detail-dialog').showModal(); void refreshPlanDetail(); scheduleStateRefresh(); }
 async function refreshPlanDetail() {
   if (planDetailBusy || !selectedPlan) return; const id = selectedPlan, generation = planGeneration, auth = authGeneration; planDetailBusy = true;
   try { const payload = await api(`/api/plans/${encodeURIComponent(id)}`); if (currentPlanView(id, generation, auth)) renderPlanDetail(payload.plan || payload); }
@@ -661,7 +661,7 @@ function renderCaptains() {
 }
 function resetCaptainView() { captainGeneration++; selectedCaptain = null; captainDetailBusy = false; captainActionBusy = false; renderedCaptain = null; delete signatures['captain-detail']; }
 function currentCaptainView(id, generation, auth) { return authenticated && auth === authGeneration && generation === captainGeneration && selectedCaptain === id && $('captain-detail-dialog').open; }
-function openCaptain(captain) { resetCaptainView(); selectedCaptain = captain.captain_id; formError('captain-detail-error', ''); renderCaptainDetail(captain); $('captain-detail-dialog').showModal(); refreshCaptainDetail(); scheduleStateRefresh(); }
+function openCaptain(captain) { resetCaptainView(); selectedCaptain = captain.captain_id; formError('captain-detail-error', ''); renderCaptainDetail(captain); $('captain-detail-dialog').showModal(); void refreshCaptainDetail(); scheduleStateRefresh(); }
 async function refreshCaptainDetail() {
   if (captainDetailBusy || !selectedCaptain) return;
   const id = selectedCaptain, generation = captainGeneration, auth = authGeneration;
@@ -814,7 +814,7 @@ function connectTerminal() {
     if (!pageActive || generation !== terminalGeneration || !activeTerminal) return;
     if (stoppedTerminalStates.has(activeTerminal.state)) { setTerminalStatus('Session ended', 'muted'); $('terminal-overlay').hidden = true; return; }
     setTerminalStatus('Disconnected · retrying', 'amber'); setTerminalOverlay('Connection interrupted. Your session may still be running on the host.'); $('terminal-overlay').hidden = false;
-    if ([1008, 4401, 4403].includes(event.code)) refreshState(); retryCount += 1; reconnectTimer = setTimeout(connectTerminal, Math.min(30000, 1000 * 2 ** Math.min(retryCount - 1, 5)));
+    if ([1008, 4401, 4403].includes(event.code)) void refreshState(); retryCount += 1; reconnectTimer = setTimeout(connectTerminal, Math.min(30000, 1000 * 2 ** Math.min(retryCount - 1, 5)));
   });
   connection.addEventListener('error', () => { if (generation === terminalGeneration) setTerminalStatus('Connection unavailable', 'amber'); });
 }
@@ -1001,7 +1001,7 @@ async function refreshAccess(message = '') {
 }
 function openAccess() {
   if (!authenticated) return;
-  setSidebar(false); accessData = null; $('access-dialog').showModal(); refreshAccess();
+  setSidebar(false); accessData = null; $('access-dialog').showModal(); void refreshAccess();
 }
 function confirmAccessAction(action) {
   if (accessActionBusy || (accessLoading && action.kind !== 'current')) return;
@@ -1225,7 +1225,7 @@ function suspendPage() {
   for (const controller of pendingStateReads) controller.abort();
 }
 function resumePage() {
-  departingNavigation = null; pageActive = true; refreshState();
+  departingNavigation = null; pageActive = true; void refreshState();
   if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal();
 }
 window.navigation?.addEventListener('navigate', (event) => {
@@ -1237,10 +1237,10 @@ window.navigation?.addEventListener('navigate', (event) => {
   }), { once: true });
 });
 window.addEventListener('pagehide', () => { departingNavigation = null; suspendPage(); });
-window.addEventListener('online', () => { refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); });
+window.addEventListener('online', () => { void refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); });
 window.addEventListener('offline', () => { hostObservationGeneration++; connectionHealth(false); jobPanel?.markUnavailable(); setTerminalStatus('Offline · waiting to reconnect', 'amber'); });
 window.addEventListener('pageshow', (event) => { if (event.persisted) resumePage(); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && authenticated) { refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); fitTerminal(); } else clearTimeout(stateRefreshTimer); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && authenticated) { void refreshState(); if (terminal && socket?.readyState !== WebSocket.OPEN) connectTerminal(); fitTerminal(); } else clearTimeout(stateRefreshTimer); });
 window.visualViewport?.addEventListener('resize', fitTerminal); window.addEventListener('resize', fitTerminal);
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape') setSidebar(false); });
 async function connectOnOpen() {
@@ -1256,7 +1256,7 @@ async function connectOnOpen() {
   await refreshState();
 }
 window.addEventListener('hashchange', connectOnOpen);
-connectOnOpen();
+void connectOnOpen();
 onLocaleChange(() => {
   signatures = {};
   if (authenticated) { render(); connectionHealth(snapshotConnected); if (accessData) renderAccess(accessData); }

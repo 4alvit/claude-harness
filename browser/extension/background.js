@@ -24,7 +24,7 @@ function connect() {
     const assertLive = () => {
       if (request.cancelled || port !== current || !Number.isFinite(request.expiresAt) || Date.now() >= request.expiresAt) throw Error("Browser request expired or was cancelled; observe before retry");
     };
-    queue(async () => {
+    void queue(async () => {
       let reply;
       try {
         reply = {id: message.id, result: await controller.act(message.method, message.arguments || {}, message.session, message.profile, assertLive, request.expiresAt)};

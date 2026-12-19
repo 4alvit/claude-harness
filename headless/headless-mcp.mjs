@@ -407,7 +407,7 @@ export async function serve() {
     buffer+=chunk;
     while (buffer.includes('\n')) {
       const index=buffer.indexOf('\n'), line=buffer.slice(0,index); buffer=buffer.slice(index+1);
-      if (Buffer.byteLength(line)>MAX_LINE) {close().finally(()=>process.exit(2));return;}
+      if (Buffer.byteLength(line)>MAX_LINE) {void close().finally(()=>process.exit(2));return;}
       let request; try {request=JSON.parse(line);} catch {send({jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}});continue;}
       if (request?.method==='notifications/cancelled') {
         const id=request.params?.requestId;
@@ -433,10 +433,10 @@ export async function serve() {
         return handle(request);
       }).catch(()=>{}).finally(()=>queued--);
     }
-    if (Buffer.byteLength(buffer)>MAX_LINE) close().finally(()=>process.exit(2));
+    if (Buffer.byteLength(buffer)>MAX_LINE) void close().finally(()=>process.exit(2));
   });
-  process.stdin.on('end',()=>{pending.finally(()=>close());});
-  for (const signal of ['SIGTERM','SIGINT','SIGHUP']) process.on(signal,()=>{setTimeout(()=>process.exit(2),3000).unref();close().finally(()=>process.exit(0));});
+  process.stdin.on('end',()=>{void pending.finally(()=>close());});
+  for (const signal of ['SIGTERM','SIGINT','SIGHUP']) process.on(signal,()=>{setTimeout(()=>process.exit(2),3000).unref();void close().finally(()=>process.exit(0));});
 }
 if (process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   if (process.argv[2]==='--check') {const result=await check();console.log(JSON.stringify(result));process.exitCode=result.compatible ? 0 : 2;}
