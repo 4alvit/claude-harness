@@ -7,6 +7,16 @@ strict MCP configuration: a Graphify entry in a normal Claude configuration alon
 does not make it available inside a Harness task. Select this profile explicitly;
 it is not automatically added to every worker or to `full`.
 
+`workspace-graphify` combines the normal workspace tools (`Read`, `Edit`, `Write`,
+`Glob`, `Grep`, `Bash`) with the same read-only Graphify tools, so source
+verification and repair can use the graph without a second read-only task. Both
+profiles load the reviewed `mcp.graphify.json` configuration. The Workbench and PR
+repair images generate that configuration without credentials. PR repair policy
+accepts `"graphify": true` to run implementation with `workspace-graphify`; the
+read-only review stage stays on `workspace`. A worker still needs its own Graphify
+OAuth session, and a credential-free k3s worker cannot authenticate until that
+access is provisioned for its service environment.
+
 ## Connection and authentication
 
 Graphify uses OAuth with browser sign-in and scope `graphify:query`; no API key

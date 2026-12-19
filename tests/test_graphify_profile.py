@@ -38,6 +38,30 @@ class GraphifyProfileTests(unittest.TestCase):
             self.assertEqual(value, {'graphify': worker_config.GRAPHIFY_SERVER})
         self.assertNotIn('graphify', setup['DEFAULT_PROFILES'])
 
+    def test_workspace_graphify_profile_combines_source_tools_with_read_only_graph(self):
+        harness = runpy.run_path(str(ROOT / 'bin/harness'))
+        setup = runpy.run_path(str(ROOT / 'bin/setup'))
+        self.assertIn('workspace-graphify', execution_backend.NATIVE_PROFILES)
+        self.assertIn('workspace-graphify', setup['PROFILE_CONFIGS'])
+        self.assertNotIn('workspace-graphify', setup['DEFAULT_PROFILES'])
+        tools = harness['permitted_tools']('workspace-graphify')
+        self.assertIn('mcp__graphify__graphify_find', tools)
+        self.assertNotIn('mcp__graphify__set_workspace', tools)
+        for name in ('Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash'):
+            self.assertIn(name, tools)
+        self.assertEqual(worker_instructions.required_sections('workspace-graphify', tools),
+                         ('workspace', 'graphify'))
+        self.assertEqual(tool_capabilities.allowed_modes('workspace-graphify', tools), ['edit'])
+        self.assertIn('read', tool_capabilities.allowed_modes(
+            'workspace-graphify', ['Read', 'Glob', 'Grep', 'mcp__graphify__graphify_find']))
+        args = SimpleNamespace(profile='workspace-graphify', only_tools=None, executable=sys.executable,
+                               backend='fcc', command='interactive')
+        command = harness['build_command'](args, 'fixture')
+        self.assertIn('mcp.graphify.json', command[command.index('--mcp-config') + 1])
+        self.assertIn('mcp__graphify__graphify_find', command[command.index('--allowedTools') + 1])
+        self.assertIn('Read', command[command.index('--tools') + 1])
+        self.assertIn('--tools', command)
+
     def test_coordinator_read_route_and_oauth_capability_requirements(self):
         coordinator_jobs._catalog.cache_clear()
         tools = coordinator_jobs._catalog()['graphify']

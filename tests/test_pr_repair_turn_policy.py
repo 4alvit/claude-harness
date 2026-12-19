@@ -62,6 +62,22 @@ class TurnPolicyTests(unittest.TestCase):
         self.assertEqual(len(digests), 5)
         self.assertEqual(len(identities), 5)
 
+    def test_graphify_option_is_an_explicit_policy_and_Task_input(self):
+        legacy = self.policy()
+        self.assertNotIn("graphify", legacy)
+        for value in (True, False):
+            with self.subTest(value=value):
+                policy = self.policy(graphify=value)
+                task = self.task(policy)
+                self.assertEqual(policy, dict(legacy, graphify=value))
+                if value:
+                    self.assertIs(task.get("graphify"), True)
+                else:
+                    self.assertNotIn("graphify", task)
+        for value in (1, 0, "true", None, [], {}):
+            with self.subTest(value=value), self.assertRaisesRegex(repair.RepairError, "graphify"):
+                self.policy(graphify=value)
+
     def test_invalid_optional_values_refused_without_mutating_input(self):
         for value in (False, True, 0, -1, 81, 100, 40.0, "64", None, [], {}):
             with self.subTest(value=value):
