@@ -7,7 +7,7 @@ set -eu
 
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 agent="$repo_root/bin/harness-agent"
-if [ ! -f "$agent" ]; then
+if [[ ! -f "$agent" ]]; then
   echo "bin/harness-agent was not found under $repo_root" >&2
   exit 1
 fi
@@ -20,12 +20,12 @@ fi
 version="$("$python" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
 major="${version%%.*}"
 minor="${version#*.}"
-if [ "$major" -lt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -lt 9 ]; }; then
+if [[ "$major" -lt 3 ]] || { [[ "$major" -eq 3 ]] && [[ "$minor" -lt 9 ]]; }; then
   echo "Python 3.9+ is required; found $version" >&2
   exit 1
 fi
 
-if [ "${XDG_SESSION_TYPE:-}" = "wayland" ] && [ -z "${DISPLAY:-}" ]; then
+if [[ "${XDG_SESSION_TYPE:-}" = "wayland" ]] && [[ -z "${DISPLAY:-}" ]]; then
   echo "Warning: a Wayland session without DISPLAY is not supported; enable XWayland or log into an X11 session." >&2
 fi
 
@@ -67,7 +67,7 @@ echo "systemd user unit: $unit_file"
 echo "desktop entry:     $desktop_file"
 echo "Pair this device:  $python $agent register --hub https://your-hub.example"
 echo "Start after pairing: $python $agent run"
-if [ "${1:-}" = "--enable" ]; then
+if [[ "${1:-}" = "--enable" ]]; then
   systemctl --user daemon-reload
   systemctl --user enable --now harness-device-agent.service
   echo "Service enabled and started: systemctl --user status harness-device-agent"
