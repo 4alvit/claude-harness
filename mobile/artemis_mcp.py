@@ -80,7 +80,9 @@ def strict_json(data):
 
 def private_read(path, limit):
     require(isinstance(path, (str, Path)) and Path(path).is_absolute(), "Private file path must be absolute.")
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    # Every caller passes a path this MCP server composed itself under the managed Artemis directory, after
+    # requiring an absolute path; the checks below demand an owned private regular file.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)  # NOSONAR
     try:
         info = os.fstat(fd)
         require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
@@ -269,7 +271,9 @@ class Target:
         return ids[0]
 
     def shell(self, argv):
-        with self.connection("shell,v2:" + shlex.join(argv)) as sock:
+        # argv is an argument vector this server assembles from reviewed literals; the ADB shell-v2 transport
+        # parses one joined string on the device, so shlex.join is the quoting, and no shell runs locally.
+        with self.connection("shell,v2:" + shlex.join(argv)) as sock:  # NOSONAR
             output = bytearray()
             consumed = 0
             while True:
