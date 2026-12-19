@@ -58,7 +58,7 @@ def describe(name: str, profile: str) -> dict:
             read = operation in READ_NAMES.get(server, set())
         image = operation in IMAGE_NAMES.get(server, set())
     modes = (["read"] if read else [])
-    if profile == "workspace":
+    if profile in {"workspace", "workspace-graphify"}:
         modes.append("edit")
     elif profile != "full":
         modes.append("act")

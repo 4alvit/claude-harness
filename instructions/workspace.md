@@ -24,10 +24,10 @@ measurements and configured limits; compute headroom only from matching measures
 A passing test, training result or preflight is not publication permission:
 trace the actual authorization condition. State what was not inspected or tested.
 
-For exploratory code structure, callers, dependencies or impact analysis, request
-a scoped `graphify` task from the coordinator before broad file listings/search.
-This workspace profile does not contain Graphify tools: do not claim you called
-them here. Use returned graph paths for targeted source verification. If Graphify
-is unavailable, stale or lacks the requested repository, disclose that limit and
-continue with bounded local source search. Exact known paths/errors may be read
-or searched directly.
+For exploratory code structure, callers, dependencies or impact analysis, use the
+approved Graphify tools when this task includes them; otherwise request a scoped
+`graphify` task from the coordinator before broad file listings/search. Do not
+claim you called Graphify tools that are not part of this task. Use returned graph
+paths for targeted source verification. If Graphify is unavailable, stale or lacks
+the requested repository, disclose that limit and continue with bounded local
+source search. Exact known paths/errors may be read or searched directly.

@@ -1,0 +1,157 @@
+name: Container images
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'bin/**'
+      - 'lib/**'
+      - 'integrations/**'
+      - 'instructions/**'
+      - 'reporting/**'
+      - 'skills/**'
+      - 'workbench/**'
+      - 'containers/**'
+      - 'deployments/pr-repair/prepare-state.py'
+      - 'deployments/workbench/prepare-state.py'
+      - 'requirements-test.txt'
+      - 'CLAUDE.md'
+      - '.github/workflows/images.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  # Digest/checksum pins for linux/amd64, matching the reviewed images built for
+  # the k3s nuc node. No credentials are build inputs; runtime credentials come
+  # only from Kubernetes Secrets mounted into the Pod.
+  PYTHON_BASE: python:3.14.10-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
+  NODE_VERSION: 24.22.2
+  NODE_ARCH: x64
+  NODE_SHA256: 48cc0e21e048790e54c0cf5749c2725005313d652651c40b7a21feb9697aaf75
+  CLAUDE_ARCH: x64
+  KUBECTL_VERSION: 1.37.2
+  KUBECTL_SHA256: c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4
+  GH_VERSION: 2.103.3
+  GH_ARCH: amd64
+  GH_SHA256: 4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d
+  PR_REPAIR_CLAUDE_PACKAGE_SHA512: fed6e1ee65702a5b0657834748ca7e071ba5bb62f2f834a70fb25cb1241ec7c50ed86ee9abcb185c85d734b475976534e0e89afeacc7f14914a274579305897a
+  WORKBENCH_CLAUDE_PACKAGE_SHA512: 43aac5c418512f8b27175884b005640d719841b4840e38246c39a6b4206114762dd4ddefd24ec007447a31915baa4501bd17255f9443f650cd7d832aacfaccf3
+
+jobs:
+  pr-repair:
+    name: Publish harness-pr-repair
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and push harness-pr-repair
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: containers/pr-repair/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/4alvit/harness-pr-repair:main
+            ghcr.io/4alvit/harness-pr-repair:sha-${{ github.sha }}
+          build-args: |
+            PYTHON_BASE=${{ env.PYTHON_BASE }}
+            CLAUDE_ARCH=${{ env.CLAUDE_ARCH }}
+            CLAUDE_PACKAGE_SHA512=${{ env.PR_REPAIR_CLAUDE_PACKAGE_SHA512 }}
+            NODE_VERSION=${{ env.NODE_VERSION }}
+            NODE_ARCH=${{ env.NODE_ARCH }}
+            NODE_SHA256=${{ env.NODE_SHA256 }}
+            GH_VERSION=${{ env.GH_VERSION }}
+            GH_ARCH=${{ env.GH_ARCH }}
+            GH_SHA256=${{ env.GH_SHA256 }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Record published digest
+        run: |
+          {
+            echo "### harness-pr-repair"
+            echo ""
+            echo "- Image: \`ghcr.io/4alvit/harness-pr-repair@${{ steps.build.outputs.digest }}\`"
+            echo "- Commit: \`${{ github.sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  workbench:
+    name: Publish harness-workbench
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and push harness-workbench
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: containers/workbench/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/4alvit/harness-workbench:main
+            ghcr.io/4alvit/harness-workbench:sha-${{ github.sha }}
+          build-args: |
+            PYTHON_BASE=${{ env.PYTHON_BASE }}
+            NODE_VERSION=${{ env.NODE_VERSION }}
+            NODE_ARCH=${{ env.NODE_ARCH }}
+            NODE_SHA256=${{ env.NODE_SHA256 }}
+            CLAUDE_ARCH=${{ env.CLAUDE_ARCH }}
+            CLAUDE_PACKAGE_SHA512=${{ env.WORKBENCH_CLAUDE_PACKAGE_SHA512 }}
+            KUBECTL_VERSION=${{ env.KUBECTL_VERSION }}
+            KUBECTL_SHA256=${{ env.KUBECTL_SHA256 }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Record published digest
+        run: |
+          {
+            echo "### harness-workbench"
+            echo ""
+            echo "- Image: \`ghcr.io/4alvit/harness-workbench@${{ steps.build.outputs.digest }}\`"
+            echo "- Commit: \`${{ github.sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -421,10 +421,12 @@ quality. Independent acceptance remains an explicit host responsibility.
 ### Graph discovery before broad source exploration
 
 For structural questions, route an initial read task to the explicit `graphify`
-profile, narrowing `only_tools` to its advertised read catalog. Verify workspace,
-repository identity and index freshness. Route returned paths to `workspace` for
-targeted source verification; uncommitted changes are not covered by the Cloud
-default-branch index. Missing authentication, unavailable tools or an absent or
-stale repository must produce an explicit limitation and a bounded local or
-Serena fallback, not repeated graph retries or unrelated repository exploration.
-See [Graphify setup and evidence](GRAPHIFY.md).
+profile, narrowing `only_tools` to its advertised read catalog, or use
+`workspace-graphify` when source edits and graph queries belong to the same task.
+`workspace-graphify` defaults to the read-only Graphify catalog plus `Read`,
+`Glob` and `Grep` in read mode, and to all workspace and Graphify tools in edit
+mode. Verify workspace, repository identity and index freshness. Uncommitted
+changes are not covered by the Cloud default-branch index. Missing authentication,
+unavailable tools or an absent or stale repository must produce an explicit
+limitation and a bounded local or Serena fallback, not repeated graph retries or
+unrelated repository exploration. See [Graphify setup and evidence](GRAPHIFY.md).
