@@ -168,13 +168,16 @@ def _stop_command(child):
 def _run(command, directory, env, log, timeout):
     if command[0] == "git":
         env = {**env, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+    # Every caller passes a literal argv list. The one element that ever carries caller data is the --source
+    # path, which install() now passes after a "--" terminator, so git reads it as an operand and never as an
+    # option; pythonsecurity:S8705 does not model the terminator.
     with log.open("ab") as output:
         log.chmod(0o600)
         output.write((f"\n[{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}] "
                       f"{shlex.join(command)}\n").encode())
         output.flush()
         try:
-            child = subprocess.Popen(command, cwd=directory, env=env, stdin=subprocess.DEVNULL,
+            child = subprocess.Popen(command, cwd=directory, env=env, stdin=subprocess.DEVNULL,  # NOSONAR
                                      stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
         except OSError as error:
             raise PilotError(f"Cannot start pilot command ({error.strerror}); inspect {log}") from None
@@ -357,8 +360,10 @@ def _owned(state):
     if not isinstance(state, dict) or type(state.get("pid")) is not int or state["pid"] <= 0:
         return False
     try:
+        # _owned() has already refused anything that is not a positive int, so this operand cannot begin with
+        # "-" and cannot be parsed as a ps option; pythonsecurity:S6350 cannot model the integer bound.
         command = subprocess.check_output(["ps", "-p", str(state["pid"]), "-o", "command="],
-                                          text=True, stderr=subprocess.DEVNULL).strip()
+                                          text=True, stderr=subprocess.DEVNULL).strip()  # NOSONAR
         return (os.getpgid(state["pid"]) == state["pid"] and state["server"] in command
                 and ("--harness-pilot=" + state["nonce"]) in command)
     except (KeyError, OSError, subprocess.CalledProcessError):
