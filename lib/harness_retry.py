@@ -468,7 +468,9 @@ def main(argv=None, *, root=ROOT):
                 attempt_started = time.monotonic()
                 record["started_at"] = time.time()
                 persist()
-                current = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
+                # command is built from this launcher's own flags (a Path, ints and reviewed literals) and run
+                # as an argv list with no shell.
+                current = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,  # NOSONAR
                                            start_new_session=True, env=child_environment)
                 record.update(state="started", launcher_pid=current.pid)
                 persist()
@@ -581,7 +583,7 @@ def main(argv=None, *, root=ROOT):
                                "--liveness-binding-file", str(binding_file)]
                     write(completion_dir / "command.json", {"argv": command})
                     with (completion_dir / "launcher.log").open("xb") as log:
-                        current = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
+                        current = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,  # NOSONAR
                                                    start_new_session=True, env=child_environment)
                         completion_record.update(state="started", started_at=time.time(), launcher_pid=current.pid)
                         state["completion"]["state"] = "running"
