@@ -448,18 +448,19 @@ class Store:
         if model is not None and (not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9_./:-]{1,200}", model)):
             raise ValueError("model must be a supported model alias or route")
         if only_tools is None:
-            if profile != "workspace":
+            if profile not in {"workspace", "workspace-graphify"}:
                 raise ValueError("Non-workspace profiles require an explicit exact only_tools list")
-            only_tools = ["Read", "Glob", "Grep"] if mode == "read" else list(_catalog()[profile])
+            only_tools = (sorted(_read_tools(profile)) if mode == "read" and profile == "workspace-graphify"
+                          else ["Read", "Glob", "Grep"] if mode == "read" else list(_catalog()[profile]))
         if (not isinstance(only_tools, (list, tuple)) or not only_tools
                 or any(not isinstance(tool, str) or tool not in _catalog()[profile] for tool in only_tools)
                 or len(only_tools) != len(set(only_tools))):
             raise ValueError("only_tools must be unique exact tool names from the selected profile")
         if mode == "read" and not set(only_tools).issubset(_read_tools(profile)):
             raise ValueError("read mode cannot select mutation-capable tools; choose edit or act")
-        if mode == "edit" and profile != "workspace":
-            raise ValueError("edit mode supports the workspace profile with an isolated Git worktree")
-        if mode == "act" and profile in {"workspace", "full"}:
+        if mode == "edit" and profile not in {"workspace", "workspace-graphify"}:
+            raise ValueError("edit mode supports the workspace or workspace-graphify profile with an isolated Git worktree")
+        if mode == "act" and profile in {"workspace", "workspace-graphify", "full"}:
             raise ValueError("Workspace mutations require edit mode; act is for scoped non-workspace tools")
         if not isinstance(workdir, (str, Path)):
             raise ValueError("workdir must identify an allowed existing directory")
@@ -492,7 +493,7 @@ class Store:
         if candidate_id is not None:
             if not isinstance(candidate_id, str) or not re.fullmatch(code_candidates.CANDIDATE_PATTERN, candidate_id):
                 raise ValueError("candidate_id must identify an immutable code candidate")
-            if profile != "workspace" or mode not in {"read", "edit"} or base_commit is not None:
+            if profile not in {"workspace", "workspace-graphify"} or mode not in {"read", "edit"} or base_commit is not None:
                 raise ValueError("Code candidates require workspace read/edit mode without base_commit")
             request["candidate_id"] = candidate_id
         for name, value in (("continue_browser_from", continue_browser_from), ("handoff_from", handoff_from)):
@@ -797,7 +798,7 @@ class Store:
         self.assert_runtime_current()
         source = self._completed_source(job_id)
         request = json.loads(source["request"])
-        if request["mode"] != "edit" or request["profile"] != "workspace":
+        if request["mode"] != "edit" or request["profile"] not in {"workspace", "workspace-graphify"}:
             raise ValueError("Code candidates require a successful workspace edit source")
         lock = _lease(self._directory(job_id) / "candidate.lock")
         if lock is None:

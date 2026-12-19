@@ -40,6 +40,31 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_URL = "https://openrouter.ai/api/v1/models"
+NVIDIA_NIM_CHAT_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
+# Free NVIDIA NIM models reviewed for tool-calling repair runs. These are used
+# only as a same-run failover target when every configured OpenRouter key is
+# cooling down or exhausted; capacity values are conservative.
+NVIDIA_NIM_MODEL_ORDER = (
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "z-ai/glm-5.3-flash",
+    "moonshotai/kimi-k3.1-pro",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+)
+NVIDIA_NIM_CONTEXT_LIMITS = {
+    "nvidia/nemotron-3.5-super-vl-120b-a12b": {"context_length": 131072, "max_completion_tokens": 32768},
+    "nvidia/nemotron-3.5-lightning-30b-a3b": {"context_length": 131072, "max_completion_tokens": 32768},
+    "z-ai/glm-5.3-flash": {"context_length": 131072, "max_completion_tokens": 32768},
+    "moonshotai/kimi-k3.1-pro": {"context_length": 131072, "max_completion_tokens": 32768},
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning": {"context_length": 131072, "max_completion_tokens": 32768},
+}
+# OpenRouter free model ID -> the same vendor model served directly by NVIDIA NIM.
+NVIDIA_NIM_FREE_ROUTE_MAP = {
+    "nvidia/nemotron-3.5-super-vl:free": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "nvidia/nemotron-3.5-lightning:free": "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    "z-ai/glm-5.3:free": "z-ai/glm-5.3-flash",
+}
 DEFAULT_CACHE = ROOT / ".state" / "models" / "catalog.json"
 DEFAULT_HEALTH = ROOT / ".state" / "models" / "health.jsonl"
 DEFAULT_AUTO_FREE_ROTATION = ROOT / ".state" / "models" / "automatic-free-rotation.json"
@@ -65,7 +90,7 @@ REGISTRY = {
     "free": {"id": "openrouter/free", "image": True, "role": "Explicit nondeterministic free router"},
 }
 IMAGE_PROFILES = {"observe", "desktop", "artifacts", "full", "mobile", "mobile-observe", "device", "device-observe"}
-PROFILES = IMAGE_PROFILES | {"kronos", "kronos-forecast", "workspace", "browser", "browsentic", "research", "research-public", "services", "services-write", "graphify", "semantic", "headless", "evidence", "reverse", "reverse-extended", "acestream-study"}
+PROFILES = IMAGE_PROFILES | {"kronos", "kronos-forecast", "workspace", "workspace-graphify", "browser", "browsentic", "research", "research-public", "services", "services-write", "graphify", "semantic", "headless", "evidence", "reverse", "reverse-extended", "acestream-study"}
 
 
 class ModelPolicyError(ValueError):
@@ -826,7 +851,7 @@ def record_health(event: dict, *, path: Path | None = None) -> None:
                     "free_failover_cooldown_skipped_count",
                     "free_failover_attempted_models", "free_failover_selected_model",
                     "free_failover_last_http_status", "free_failover_outcome",
-                    "free_failover_catalog_sha256"})
+                    "free_failover_catalog_sha256", "free_failover_selected_provider"})
     safe = {key: value for key, value in event.items() if key in allowed and (value is None or isinstance(value, (str, int, float, bool)))}
     safe = {key: value[:512 if key == "temporary_fallback_attempted_models" else 256]
             if isinstance(value, str) else value for key, value in safe.items()}
