@@ -201,7 +201,9 @@ def _private_directory(directory):
     directory = Path(directory)
     if directory.is_symlink():
         raise MaintenanceError("State directory must not be a symbolic link")
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # --state-dir is the operator's own flag for this maintenance CLI: the directory is created 0700 and
+    # then re-checked for ownership and mode, and every record it holds is opened O_NOFOLLOW with the same checks.
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)  # NOSONAR
     if not directory.is_dir() or directory.stat().st_uid != os.getuid() or stat.S_IMODE(directory.stat().st_mode) & 0o077:
         raise MaintenanceError("State directory must be private and owned by this user")
     return directory
@@ -209,7 +211,7 @@ def _private_directory(directory):
 
 def _load(path, default):
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)  # NOSONAR
     except FileNotFoundError:
         return default
     with os.fdopen(fd, "rb") as stream:

@@ -393,7 +393,9 @@ def _read_tail(path: Path) -> tuple[list[bytes], dict]:
               "record_limit_reached": False, "leading_partial_discarded": False,
               "trailing_partial_discarded": False}
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        # --health-path is the operator's own flag for this diagnostic reader; O_NOFOLLOW plus the
+        # regular-file check below are the guard.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)  # NOSONAR
         with os.fdopen(fd, "rb") as stream:
             metadata = os.fstat(stream.fileno())
             if not stat.S_ISREG(metadata.st_mode):
