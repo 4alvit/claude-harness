@@ -20,6 +20,10 @@ import time
 
 from aiohttp import web, WSMsgType
 
+# A close scheduled from a reader callback has no caller to await it; hold the reference so the loop
+# cannot collect the task mid-flight.
+_CLOSING = set()
+
 from .auth import OwnerAuth, fingerprint
 from .network import read_lan, setup_lan
 from .config import harness_script, identifier, initialize, private_dir, read_config, validate_installation, validate_public_origin, write_private
@@ -383,7 +387,9 @@ class Workbench:
                 outbound.put_nowait(data)
             except asyncio.QueueFull:
                 loop.remove_reader(fd)
-                asyncio.create_task(socket.close(code=1013, message=b"Terminal output exceeded client speed; reconnect"))
+                task = asyncio.create_task(socket.close(code=1013, message=b"Terminal output exceeded client speed; reconnect"))
+                _CLOSING.add(task)
+                task.add_done_callback(_CLOSING.discard)
 
         async def output():
             while True:
