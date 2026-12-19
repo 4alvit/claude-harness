@@ -26,7 +26,7 @@ export function createJobPanel({ $, el, api, formError, statusBadge, jobStatus, 
     $('job-raw-details').open = false; renderJob(job);
     if (!dialog.open) dialog.showModal();
     if (initiallyUnavailable) markUnavailable();
-    refresh();
+    void refresh();
   }
   function renderJob(job) {
     session.job = job;
