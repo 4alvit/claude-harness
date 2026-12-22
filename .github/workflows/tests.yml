@@ -22,7 +22,7 @@ concurrency:
 jobs:
   scope:
     name: Change scope
-    uses: ./.github/workflows/toolkit-change-scope-d6d5841373dd68d73c99c93dd5d8155fa95b2618.yml
+    uses: ./.github/workflows/toolkit-change-scope-15f3990ea04f5ef0b6201f5d91aa3eca71a7032e.yml
     with:
       required-paths: '["docs/PROJECT_ONBOARDING.md"]'
   docs-check:
@@ -210,7 +210,7 @@ jobs:
     needs: [scope, docs-check]
     if: ${{ needs.scope.outputs.run != 'false' || needs.scope.outputs.reason != 'documentation-only' }}
     name: Extension browser acceptance
-    uses: ./.github/workflows/toolkit-typescript-ci-d6d5841373dd68d73c99c93dd5d8155fa95b2618.yml
+    uses: ./.github/workflows/toolkit-typescript-ci-15f3990ea04f5ef0b6201f5d91aa3eca71a7032e.yml
     permissions:
       contents: read
     with:
@@ -230,7 +230,7 @@ jobs:
     needs: [scope, docs-check]
     if: ${{ needs.scope.outputs.run != 'false' || needs.scope.outputs.reason != 'documentation-only' }}
     name: Workbench browser acceptance
-    uses: ./.github/workflows/toolkit-typescript-ci-d6d5841373dd68d73c99c93dd5d8155fa95b2618.yml
+    uses: ./.github/workflows/toolkit-typescript-ci-15f3990ea04f5ef0b6201f5d91aa3eca71a7032e.yml
     permissions:
       contents: read
     with:
