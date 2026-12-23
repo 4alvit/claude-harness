@@ -387,7 +387,7 @@ class HarnessWorkerE2ETests(unittest.TestCase):
         shutil.copytree(ROOT / "instructions", self.root / "instructions",
                         ignore=shutil.ignore_patterns("__pycache__"))
         (self.root / "mcp.workspace.json").write_text('{"mcpServers": {}}', encoding="utf-8")
-        (self.root / "CLAUDE.md").write_text("Synthetic offline integration fixture.\n", encoding="utf-8")
+        (self.root / "WORKER_CONTRACT.md").write_text("Synthetic offline integration fixture.\n", encoding="utf-8")
         (self.root / "home").mkdir(mode=0o700)
         self.guard_dir = self.root / "python-guard"
         self.guard_dir.mkdir(mode=0o700)

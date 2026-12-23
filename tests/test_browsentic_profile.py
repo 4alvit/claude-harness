@@ -102,7 +102,7 @@ class BrowsenticProfileTests(unittest.TestCase):
     def test_instructions_are_loaded_only_for_browsentic(self):
         text, metadata = worker_instructions.load(ROOT, 'browsentic', QUALIFIED)
         self.assertEqual(metadata['sections'], ['browsentic'])
-        self.assertEqual([Path(item['path']).name for item in metadata['sources']], ['CLAUDE.md', 'browsentic.md'])
+        self.assertEqual([Path(item['path']).name for item in metadata['sources']], ['WORKER_CONTRACT.md', 'browsentic.md'])
         self.assertIn('Browsentic', text)
         self.assertNotIn('browsentic', worker_instructions.SECTION_ORDER)
         self.assertNotIn('browsentic', worker_instructions.required_sections('full', ('Bash',)))

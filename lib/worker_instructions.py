@@ -5,6 +5,7 @@ import hashlib
 import os
 from pathlib import Path
 import stat
+import sys
 
 try:
     from .nofollow import open_directory_component
@@ -20,6 +21,36 @@ SERVER_SECTIONS = {"kronos": "kronos", "peekaboo": "desktop", "chrome": "browser
 SECTION_ORDER = ("desktop", "browser", "workspace", "research", "artifacts", "services", "semantic", "headless", "evidence")
 MAX_CONTEXT_BYTES = 64 * 1024
 REPORT_TOOL = "mcp__reporting__report_result"
+CONTRACT_NAME = "WORKER_CONTRACT.md"
+# The contract used to be called CLAUDE.md. That name is agent configuration, so the
+# published file was renamed and this fallback keeps an installation that still carries
+# the old name working. Remove the fallback, the LEGACY_CONTRACT_NAME branch below and
+# the legacy cases in tests/test_worker_instructions.py once no released image or
+# documented installation ships CLAUDE.md at the harness root: that is, when the oldest
+# release this harness still supports predates the rename.
+LEGACY_CONTRACT_NAME = "CLAUDE.md"
+_WARNED_CONTRACT_ROOTS: set[str] = set()
+
+
+def _warn_once(root: Path, message: str) -> None:
+    key = str(root)
+    if key in _WARNED_CONTRACT_ROOTS:
+        return
+    _WARNED_CONTRACT_ROOTS.add(key)
+    print(f"warning: {message}", file=sys.stderr)
+
+
+def contract_name(root: Path) -> str:
+    """The contract this root carries, preferring the renamed file over the legacy name."""
+    if (root / CONTRACT_NAME).is_file():
+        if (root / LEGACY_CONTRACT_NAME).is_file():
+            _warn_once(root, f"both {CONTRACT_NAME} and {LEGACY_CONTRACT_NAME} exist in {root}; "
+                             f"loading {CONTRACT_NAME} and ignoring {LEGACY_CONTRACT_NAME}")
+        return CONTRACT_NAME
+    if (root / LEGACY_CONTRACT_NAME).is_file():
+        return LEGACY_CONTRACT_NAME
+    # Report the canonical name: _read_source then states precisely what is missing.
+    return CONTRACT_NAME
 
 
 def required_sections(profile: str, selected: tuple[str, ...], *, continued_browser: bool = False) -> tuple[str, ...]:
@@ -84,7 +115,7 @@ def load(root: Path, profile: str, selected: tuple[str, ...], *, continued_brows
     """Return static context and provenance; perform no model, service or tool calls."""
     root = root.resolve(strict=True)
     sections = required_sections(profile, selected, continued_browser=continued_browser)
-    sources = ["CLAUDE.md", *(f"instructions/{name}.md" for name in sections)]
+    sources = [contract_name(root), *(f"instructions/{name}.md" for name in sections)]
     contents, metadata = [], []
     root_fd = open_directory_component(root)
     try:

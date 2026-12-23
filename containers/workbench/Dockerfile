@@ -50,7 +50,7 @@ COPY --from=ui /build/workbench/ui/dist/ /opt/harness/workbench/ui/dist/
 COPY deployments/workbench/prepare-state.py /opt/harness/deployments/workbench/prepare-state.py
 COPY containers/workbench/runtime-check.py /opt/harness/containers/workbench/runtime-check.py
 COPY containers/workbench/start.py /opt/harness/containers/workbench/start.py
-COPY CLAUDE.md /opt/harness/
+COPY WORKER_CONTRACT.md /opt/harness/
 RUN groupadd --gid 1000 alvit && useradd --uid 1000 --gid 1000 --create-home alvit \
     && install -d -o 1000 -g 1000 -m 700 /opt/harness/.state /var/lib/harness-workbench \
     && printf '{"schema_version":1,"backend":"fcc","auth":"subscription"}\n' > /opt/harness/.state/installation.json \

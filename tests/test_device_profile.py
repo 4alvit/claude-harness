@@ -170,7 +170,7 @@ class DeviceProfileTests(unittest.TestCase):
     def test_instructions_load_only_when_selected(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
-            shutil.copy2(ROOT / "CLAUDE.md", root / "CLAUDE.md")
+            shutil.copy2(ROOT / "WORKER_CONTRACT.md", root / "WORKER_CONTRACT.md")
             shutil.copytree(ROOT / "instructions", root / "instructions")
             runner = runpy.run_path(str(ROOT / "bin/harness"))
             for profile in ("device", "device-observe"):

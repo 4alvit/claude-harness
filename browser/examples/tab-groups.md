@@ -11,7 +11,7 @@ Create and verify a temporary group of Google Chrome tabs.
    its color to `green`. Call `browser_tabs` again and verify both properties.
 5. Close exactly the two tab IDs created by this task. Call `browser_tabs` and
    verify that they are absent. Do not close any tab you did not create.
-6. Return a JSON report following `CLAUDE.md`, listing the verified IDs and
+6. Return a JSON report following `WORKER_CONTRACT.md`, listing the verified IDs and
    outcomes.
 
 This task does not require DOM access, access to all sites, purchases, downloads,
