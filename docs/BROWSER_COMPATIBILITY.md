@@ -187,12 +187,29 @@ a runner has not been evaluated, and the required Workbench WebKit target was
 one of them.
 
 The `.github/browser-compatibility.json` extension targets stay on arm64
-`macos-15`. Those three rows were moved with the Workbench ones and the same
-image failed: on the Intel image `Run application browser acceptance` failed
-while the Workbench WebKit leg on the same image passed, so the extension
-acceptance is what does not hold there and not the image's browser path. The
-extension rows return to the arm64 image until that failure has a reading; the
-right change is the one the failure asks for, not a move it refuses.
+`macos-15`, and the reading is now recorded rather than pending. Those three
+rows were moved with the Workbench ones and the Intel image failed them while
+the Workbench WebKit leg on the same image passed, so the question was the
+extension acceptance and not the image's browser path.
+
+The failure is in one scenario and it is deterministic, not a flake. Two
+attempts of the same job at `5b5c826a` (run 51221301333, job 158212307388,
+attempts 1 and 2) pass the same thirteen scenarios in the same order —
+including the MV3 worker dispatch, the Chrome tab group and stale-mutation
+rejection — and both stop at `combobox readback waits for a visible associated
+option without replaying input` with `worker.evaluate: Error: Native request did
+not complete`. That scenario is the one that waits on the extension's own
+autocomplete readback, and `browser/acceptance.cjs::rpc` gives the native reply
+a ten-second in-page deadline (and a nine-second `expiresAt`). Ten seconds is
+what the arm64 image answers in: the same leg passed ten times on `macos-15`
+over the measured week. The Intel runner is slower on that readback and misses
+the deadline.
+
+The deadline is not widened to make a slower image fit — a timing bound measured
+on a hosted runner describes that runner, and moving the replay back to the lane
+its bound encodes is the honest fix. So the extension acceptance runs where its
+bound was measured, and the Workbench acceptance — whose targets have no such
+wait — takes the image that supplies.
 
 ## Workbench
 
