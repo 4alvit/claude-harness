@@ -7,7 +7,9 @@
     "namespace.yaml",
     "network-controller.yaml",
     "network-default.yaml",
+    "network-release-rerun.yaml",
     "network-worker.yaml",
+    "release-rerun.yaml",
     "role-binding.yaml",
     "role.yaml",
     "service-account.yaml",
@@ -18,7 +20,8 @@
     {
       "name": "harness-pr-repair-config",
       "files": [
-        "config.json=config.example.json"
+        "config.json=config.example.json",
+        "release-rerun.json=release-rerun.example.json"
       ]
     }
   ],

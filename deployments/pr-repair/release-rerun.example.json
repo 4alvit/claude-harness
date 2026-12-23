@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "apply": false,
+  "repository": "open-ott-play/ottplay-foss",
+  "workflow_path": ".github/workflows/release-pipeline.yml",
+  "allowed_events": [
+    "workflow_dispatch"
+  ],
+  "run_title_prefixes": [
+    "Release rc \u00b7 ",
+    "Release stable \u00b7 "
+  ],
+  "max_run_age_hours": 24,
+  "max_reruns_per_run": 5,
+  "min_seconds_between_reruns": 60,
+  "max_requests_per_tick": 100,
+  "request_deadline_seconds": 120,
+  "aggregate_gate_jobs": [
+    "checks / CI gate",
+    "Release gate"
+  ],
+  "runner_unavailable": {
+    "conclusion": "cancelled",
+    "label_prefixes": [
+      "macos-"
+    ]
+  },
+  "known_flakes": [
+    {
+      "job": "checks / check-0 / Unix multiview fixtures / ubuntu-26.04",
+      "conclusion": "failure",
+      "log_markers": [
+        "pre-replacement HLS playlist snapshot:",
+        "seed_evaluation=snapshot_unavailable"
+      ]
+    }
+  ]
+}

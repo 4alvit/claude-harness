@@ -25,12 +25,13 @@ def private_child(parent, name):
 def prepare(root):
     parent = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        controller = private_child(parent, "controller")
-        try:
-            home = private_child(controller, "home")
-            os.close(home)
-        finally:
-            os.close(controller)
+        for owner in ("controller", "release-rerun"):
+            child = private_child(parent, owner)
+            try:
+                home = private_child(child, "home")
+                os.close(home)
+            finally:
+                os.close(child)
     finally:
         os.close(parent)
 
