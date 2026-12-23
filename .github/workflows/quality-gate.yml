@@ -50,7 +50,6 @@ jobs:
           args=()
           if [[ "$FORCE_FULL" == true ]]; then args+=(--force); fi
           python3 scripts/change_scope.py "${args[@]}" --documentation-paths-json "$DOCUMENTATION_PATHS" --required-paths-json "$REQUIRED_PATHS" --platform-paths-json "$PLATFORM_PATHS"
-    if: ${{ (success()) && (github.event_name != 'schedule' || vars.NIGHTLY_CHECKS_ENABLED == 'true') }}
   check-0:
     uses: ./.github/workflows/toolkit-drift.yml
     permissions:
@@ -58,13 +57,13 @@ jobs:
       actions: write
     needs:
       - scope
-    if: ${{ (needs.scope.outputs.run == 'true') && (github.event_name != 'schedule' || vars.NIGHTLY_CHECKS_ENABLED == 'true') }}
+    if: ${{ needs.scope.outputs.run == 'true' }}
   gate:
     name: CI gate
     needs:
       - scope
       - check-0
-    if: ${{ (always()) && (github.event_name != 'schedule' || vars.NIGHTLY_CHECKS_ENABLED == 'true') }}
+    if: ${{ always() }}
     runs-on: ${{ fromJSON((github.event.repository.private != true || (vars.CI_HOSTED_RUNNERS_ENABLED != 'false' && vars.CI_RUNNER_HOSTED_BUDGET != 'exhausted' && vars.CI_HOSTED_BUDGET != 'exhausted')) && '["ubuntu-24.04"]' || (((contains(fromJSON('["pull_request","pull_request_target","pull_request_review"]'), github.event_name) && github.event.pull_request.head.repo.full_name == github.repository) || (contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) && github.event.repository.private == true && vars.CI_RUNNER_CONTROL_LABELS != '' && vars.CI_RUNNER_CONTROL_LABELS) || vars.CI_METADATA_LABELS != '' && vars.CI_METADATA_LABELS || (((contains(fromJSON('["pull_request","pull_request_target","pull_request_review"]'), github.event_name) && github.event.pull_request.head.repo.full_name == github.repository) || (contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) && (github.event.repository.private == true && (vars.CI_RUNNER_PIN_METADATA != '' && vars.CI_RUNNER_PIN_METADATA))) || (((contains(fromJSON('["pull_request","pull_request_target","pull_request_review"]'), github.event_name) && github.event.pull_request.head.repo.full_name == github.repository) || (contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) && (vars.CI_RUNNER_METADATA_LABELS != '' && vars.CI_RUNNER_METADATA_LABELS)) || ((github.event.repository.private != true || (vars.CI_HOSTED_RUNNERS_ENABLED != 'false' && vars.CI_RUNNER_HOSTED_BUDGET != 'exhausted' && vars.CI_HOSTED_BUDGET != 'exhausted')) && (vars.CI_RUNNER_HOSTED_LABELS != '' && vars.CI_RUNNER_HOSTED_LABELS)) || (github.event.repository.private == true && !(((contains(fromJSON('["pull_request","pull_request_target","pull_request_review"]'), github.event_name) && github.event.pull_request.head.repo.full_name == github.repository) || (contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))) && '["untrusted-event-refused"]') || ((github.event.repository.private != true || (vars.CI_HOSTED_RUNNERS_ENABLED != 'false' && vars.CI_RUNNER_HOSTED_BUDGET != 'exhausted' && vars.CI_HOSTED_BUDGET != 'exhausted')) && '["ubuntu-24.04"]') || '["hosted-budget-exhausted"]') }}
     timeout-minutes: 5
     steps:

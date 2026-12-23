@@ -13,5 +13,5 @@
     "Validation-only policy: this repository vendors the toolkit's workflows and declares its vendor drift check. No synthetic beta/RC artifacts or tag-triggered stable releases.",
     "The drift check reads the toolkit revision from the vendored lock and compares the render with it on the pull request that moves the pin."
   ],
-  "visibility": "private"
+  "visibility": "public"
 }
