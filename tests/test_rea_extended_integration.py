@@ -89,7 +89,7 @@ class ExtendedCapabilityTests(unittest.TestCase):
     def test_extended_instructions_are_required_only_for_selected_tools(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            shutil.copy2(ROOT / "CLAUDE.md", root / "CLAUDE.md")
+            shutil.copy2(ROOT / "WORKER_CONTRACT.md", root / "WORKER_CONTRACT.md")
             shutil.copytree(ROOT / "instructions", root / "instructions")
             runner = runpy.run_path(str(ROOT / "bin/harness"))
             baseline = {}

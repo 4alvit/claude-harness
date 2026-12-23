@@ -130,7 +130,7 @@ class NativeRunnerTests(unittest.TestCase):
         shutil.copy2(ROOT / 'bin/harness', self.root / 'bin/harness')
         for directory in ('lib', 'reporting', 'instructions', 'integrations'):
             shutil.copytree(ROOT / directory, self.root / directory, ignore=shutil.ignore_patterns('__pycache__'))
-        (self.root / 'CLAUDE.md').write_text('Follow the selected capabilities.')
+        (self.root / 'WORKER_CONTRACT.md').write_text('Follow the selected capabilities.')
         (self.root / 'mcp.workspace.json').write_text('{"mcpServers":{}}')
         (self.root / 'mcp.reverse.json').write_text('{"mcpServers":{"rea":{"command":"/unused/rea"}}}')
         self.fixture = self.root / 'claude'

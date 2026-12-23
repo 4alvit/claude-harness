@@ -24,6 +24,7 @@ import run_liveness
 import report_completion
 import report_recovery
 import worker_config
+import worker_instructions
 from nofollow import open_directory_component
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -128,7 +129,7 @@ def runtime_snapshot(root, profile):
     fcc_command = os.environ.get("FCC_PYTHON", str(Path.home() / ".local/share/uv/tools/free-claude-code/bin/python"))
     fcc_python = Path(fcc_command).resolve()
     config = worker_config.load(root / f"mcp.{profile}.json", ["evidence"] if profile == "evidence" else [])
-    paths = [root / "CLAUDE.md", root / f"mcp.{profile}.json", root / "bin/harness", root / "bin/fcc-harness-client",
+    paths = [root / worker_instructions.contract_name(root), root / f"mcp.{profile}.json", root / "bin/harness", root / "bin/fcc-harness-client",
              root / "reporting/reporting-mcp"]
     if profile == "evidence":
         server = config["mcpServers"]["evidence"]

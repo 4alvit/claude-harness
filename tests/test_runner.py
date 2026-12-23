@@ -188,7 +188,7 @@ class RunnerTests(unittest.TestCase):
         self.proxy = subprocess.Popen([sys.executable, "-c", PROXY_FIXTURE, str(self.proxy_status_file)],
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.proxy_port = int(self.proxy.stdout.readline())
-        (self.root / "CLAUDE.md").write_text("Never invent successful UI actions.\n")
+        (self.root / "WORKER_CONTRACT.md").write_text("Never invent successful UI actions.\n")
         shutil.copytree(SOURCE.parents[1] / "instructions", self.root / "instructions")
         for filename in ("mcp.json", "mcp.observe.json"):
             (self.root / filename).write_text(json.dumps({"mcpServers": {"peekaboo": {"command": "/fixture/peekaboo"}}}))
@@ -520,10 +520,10 @@ class RunnerTests(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX named pipes")
     def test_fifo_core_instructions_fail_without_blocking_or_launching(self):
-        self._assert_nonregular_instructions_rejected("CLAUDE.md", "fifo")
+        self._assert_nonregular_instructions_rejected("WORKER_CONTRACT.md", "fifo")
 
     def test_directory_core_instructions_fail_without_blocking_or_launching(self):
-        self._assert_nonregular_instructions_rejected("CLAUDE.md", "directory")
+        self._assert_nonregular_instructions_rejected("WORKER_CONTRACT.md", "directory")
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX named pipes")
     def test_fifo_profile_instructions_fail_without_blocking_or_launching(self):
@@ -992,7 +992,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--mcp-config") + 1], str(Path(result["artifacts"]) / "mcp.run.json"))
 
     def test_invalid_workdir_fails_before_creating_run_or_launching(self):
-        for path in (self.root / "missing", self.root / "CLAUDE.md"):
+        for path in (self.root / "missing", self.root / "WORKER_CONTRACT.md"):
             with self.subTest(path=path):
                 process, result = self.run_task("success", "--workdir", str(path))
                 self.assertEqual(process.returncode, 2)

@@ -15,6 +15,6 @@ read secrets, push, deploy or control graphical applications unless the task
 explicitly calls for it. UI work requires a separate full/desktop run using the
 shared lock.
 
-Record the structured report specified by `CLAUDE.md`: changed paths, the actual
+Record the structured report specified by `WORKER_CONTRACT.md`: changed paths, the actual
 validation result, unverified parts and concrete blockers. A process exiting
 without an error does not by itself prove that the requested feature works.

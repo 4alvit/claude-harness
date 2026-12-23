@@ -20,7 +20,7 @@
 !containers/workbench/
 !containers/workbench/runtime-check.py
 !containers/workbench/start.py
-!CLAUDE.md
+!WORKER_CONTRACT.md
 **/__pycache__
 **/*.pyc
 **/.env

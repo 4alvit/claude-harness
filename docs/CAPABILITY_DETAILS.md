@@ -27,7 +27,7 @@ limits and a verifiable result.
 
 The harness profile determines which tools Claude can use. A tool being available
 in Peekaboo does not mean it is exposed to a particular worker. See the
-[README](../README.md) for current launch commands and [CLAUDE.md](../CLAUDE.md)
+[README](../README.md) for current launch commands and [WORKER_CONTRACT.md](../WORKER_CONTRACT.md)
 for the worker contract.
 
 ## Gaps closed in the second expansion
