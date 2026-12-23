@@ -16,12 +16,15 @@ For a reviewed change to one controller Python module, the [controller overlay g
 The controller runs as UID/GID 1000 and holds the GitHub token at
 `/var/run/credentials/github-token`, selected by `GH_TOKEN_FILE`. Its private
 `/var/lib/harness-pr-repair` PVC contains SQLite state and publication intent.
-Only the controller mounts this PVC and the GitHub Secret. Do not put tokens in
-ConfigMaps, images, repository remotes, prompts, patches, logs, or task inputs.
-The nonroot init container creates private UID-owned `controller/` and `home/`
-children inside the fsGroup-writable volume. The controller mounts only that
-child through `subPath`; it does not try to chmod a root-owned volume mount.
-Existing links, files and differently owned state directories fail preparation.
+The controller and the optional release rerun watcher are the only Pods that
+mount this PVC and the GitHub Secret, each through its own `subPath`. Workers
+receive neither. Do not put tokens in ConfigMaps, images, repository remotes,
+prompts, patches, logs, or task inputs.
+The nonroot init container creates private UID-owned `controller/` and
+`release-rerun/` children with `home/` inside each, inside the fsGroup-writable
+volume. Each process mounts only its child through `subPath`; it does not try to
+chmod a root-owned volume mount. Existing links, files and differently owned
+state directories fail preparation.
 
 Each worker receives an ephemeral token for its exact task. The broker provides
 that task's immutable source/input and accepts its bounded result. Workers have
@@ -660,9 +663,10 @@ operation bounded externally by the Job, not a claim of preemptible resolution.
 `deployments/pr-repair/` is a namespaced Kustomize bundle. Its `.yaml` files use
 JSON-compatible YAML so the offline security tests need only the standard
 library. It creates the namespace, controller ServiceAccount/Role/RoleBinding,
-private RWO PVC, internal Service, disabled Deployment and network policies.
-It does not create GitHub/provider Secrets or a worker Job. The controller's
-reviewed renderer creates worker Jobs only after admission.
+private RWO PVC, internal Service, disabled controller and release-rerun
+Deployments and network policies. It does not create GitHub/provider Secrets or
+a worker Job. The controller's reviewed renderer creates worker Jobs only after
+admission.
 
 The configuration has separate `policy` and `runtime` objects. The first
 contains scope, trusted checks/workflows, publisher identity and attempt policy;
@@ -803,6 +807,81 @@ admission policy; do not adopt or rewrite an existing worker to make it match.
 Prepared task authorization also binds its original queue allowance. Changing
 that setting cannot resume the same prepared task; legacy authorization without
 the field is compatible only with `Q = 0`.
+
+## Release rerun watcher
+
+`deployments/pr-repair/release-rerun.yaml` adds a separate, lightweight
+Deployment `harness-release-rerun` in the same namespace. It is not part of the
+PR-repair controller and has no Kubernetes API permissions: it does not mount a
+service-account token. It reuses the existing `harness-pr-repair-github` Secret
+as a read-only file through `GH_TOKEN_FILE`, writes state only under the PVC's
+`release-rerun` subPath, and has a dedicated `network-release-rerun.yaml` policy
+with no ingress and only cluster DNS plus public IPv4 HTTPS egress.
+
+The checked-in watcher is disarmed: `replicas: 0`, its example configuration has
+`"apply": false`, and its Pod arguments omit `--apply`. `bin/github-release-rerun`
+can observe a run and report `would_rerun` without changing GitHub. A POST is
+possible only when both the configuration has `apply: true` and the process was
+started with `--apply`.
+
+The watcher polls the latest run of one configured workflow
+(`open-ott-play/ottplay-foss`, `.github/workflows/release-pipeline.yml`). Only
+workflow-dispatch runs whose title starts with the configured `Release rc · ` or
+`Release stable · ` prefixes, are at most `max_run_age_hours` old, and are the
+newest run for that workflow are considered. A newer run makes an older failed
+run stale, so the watcher never retries a superseded release.
+
+For that completed failed run, a failed-only retry is admitted only when every
+non-success job is one of:
+
+- a GitHub runner-unavailable cancellation: `conclusion: cancelled`,
+  `runner_name` empty, zero steps, and a `macos-*` label (the runner was never
+  assigned, not a failed step);
+- an aggregate terminal gate (`checks / CI gate`, `Release gate`) in `failure`
+  or `cancelled`; a gate failure alone is never sufficient reason to retry;
+- an exact configured known flake whose job name and conclusion match and whose
+  bounded job log contains every configured marker. The example admits only the
+  multiview test failure containing `pre-replacement HLS playlist snapshot:`
+  and `seed_evaluation=snapshot_unavailable`.
+
+Any other failed, cancelled, pending or unexpectedly shaped job blocks the
+attempt and leaves it visible. Missing or unavailable logs defer the decision
+rather than admitting a retry. The watcher calls
+`POST repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs` with debug
+logging disabled, so successful sibling jobs and their artifacts are not
+re-executed.
+
+State is durable in `release-rerun.json` on the existing PVC. Before each POST
+the watcher atomically records the exact run, head SHA, prior attempt and
+eligible jobs. Decisions are deduplicated per `run_id:run_attempt`; the run-
+scoped cap is `max_reruns_per_run` (5 in the example) with a cooldown between
+requests. A crash or uncertain response never replays the POST blindly: the next
+tick reads the run, records the retry if the attempt advanced, or marks the
+attempt uncertain and stops if it did not. Definitive HTTP 4xx responses are
+recorded as rejected. Attempt decisions, including blocked attempts, persist so
+the watcher does not repeatedly fetch logs or retry the same attempt.
+
+To enable after review, replace the placeholder image digest with the published
+immutable `harness-pr-repair` image, provide a reviewed production ConfigMap
+with `apply: true`, add `--apply` to the Deployment arguments (for example
+`--config ... --state-dir ... --apply serve --interval 60`), and scale one
+replica. Start with observation only and inspect `latest.json`, `latest-error.json`
+and the JSON log events before arming. The watcher shares the RWO state PVC and
+must stay on the same `harness-pr-repair-enabled=true` placement as the
+controller; do not run multiple replicas. Check that the GitHub token can read
+Actions runs/jobs/logs and rerun failed jobs for the configured repository.
+
+This automation does not create macOS runners faster or change GitHub capacity.
+It only removes repeated manual reruns for runner-unavailable macOS jobs and the
+explicitly reviewed flake class; it never promotes a release channel. Stable
+promotion remains a separate manual step after accepted RC publication. The
+default example also excludes push/schedule beta and nightly runs and has a
+24-hour run-age ceiling. Included checks:
+
+```sh
+python3 bin/github-release-rerun --config deployments/pr-repair/release-rerun.example.json --state-dir /var/lib/harness-pr-repair check-config
+python3 -m unittest tests.test_release_rerun -v
+```
 
 ## Review and activation
 

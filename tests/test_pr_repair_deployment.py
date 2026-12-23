@@ -223,7 +223,7 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(read("network-worker.yaml")["spec"]["ingress"], [])
 
     def test_public_https_excludes_internal_networks(self):
-        for name in ("network-controller.yaml", "network-worker.yaml"):
+        for name in ("network-controller.yaml", "network-release-rerun.yaml", "network-worker.yaml"):
             policy = read(name)["spec"]
             public = [r for r in policy["egress"] if any(x.get("ipBlock", {}).get("cidr") == "0.0.0.0/0" for x in r["to"])]
             self.assertEqual(len(public), 1)
@@ -280,7 +280,8 @@ class DeploymentTests(unittest.TestCase):
             root = Path(temporary)
             prepare_state.prepare(root)
             prepare_state.prepare(root)
-            for path in (root / "controller", root / "controller/home"):
+            for path in (root / "controller", root / "controller/home",
+                         root / "release-rerun", root / "release-rerun/home"):
                 self.assertEqual(path.stat().st_uid, os.getuid())
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o700)
         init = self.pod["initContainers"][0]
@@ -291,7 +292,7 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(state["subPath"], "controller")
 
     def test_state_preparation_rejects_links_and_non_directory_without_following(self):
-        for target in ("controller", "controller/home"):
+        for target in ("controller", "controller/home", "release-rerun", "release-rerun/home"):
             with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 outside = root / "outside"
@@ -322,6 +323,67 @@ class DeploymentTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "different owner"):
                     prepare_state.prepare(root)
             self.assertEqual(stat.S_IMODE(child.stat().st_mode), 0o755)
+
+    def test_release_rerun_watcher_is_disarmed_private_and_file_token_only(self):
+        deployment = read("release-rerun.yaml")
+        pod = deployment["spec"]["template"]["spec"]
+        container = pod["containers"][0]
+        self.assertEqual(deployment["spec"]["replicas"], 0)
+        self.assertEqual(deployment["spec"]["strategy"], {"type": "Recreate"})
+        self.assertEqual(len(pod["containers"]), 1)
+        self.assertEqual(container["command"], ["python3", "/opt/harness/bin/github-release-rerun"])
+        self.assertEqual(container["args"], [
+            "--config", "/etc/harness-pr-repair/release-rerun.json",
+            "--state-dir", "/var/lib/harness-pr-repair", "serve", "--interval", "60"])
+        self.assertNotIn("--apply", container["args"])
+        config = json.loads((BUNDLE / "release-rerun.example.json").read_text())
+        self.assertIs(config["apply"], False)
+        self.assertIs(pod["automountServiceAccountToken"], False)
+        s = pod["securityContext"]
+        self.assertEqual((s["runAsUser"], s["runAsGroup"], s["fsGroup"]), (1000, 1000, 1000))
+        self.assertIs(s["runAsNonRoot"], True)
+        self.assertEqual(s["seccompProfile"], {"type": "RuntimeDefault"})
+        c = container["securityContext"]
+        self.assertIs(c["allowPrivilegeEscalation"], False)
+        self.assertIs(c["readOnlyRootFilesystem"], True)
+        self.assertEqual(c["capabilities"], {"drop": ["ALL"]})
+        for field in ("hostNetwork", "hostPID", "hostIPC", "shareProcessNamespace"):
+            self.assertFalse(pod.get(field, False))
+        self.assertFalse(any("hostPath" in v for v in pod["volumes"]))
+        self.assertEqual(pod["nodeSelector"], {"harness-pr-repair-enabled": "true"})
+        for kind in ("requests", "limits"):
+            self.assertEqual(set(container["resources"][kind]), {"cpu", "memory", "ephemeral-storage"})
+        env = {x["name"]: x for x in container["env"]}
+        self.assertEqual(env["GH_TOKEN_FILE"], {"name": "GH_TOKEN_FILE",
+                                                "value": "/var/run/credentials/github-token"})
+        self.assertFalse({"GH_TOKEN", "GITHUB_TOKEN", "OPENROUTER_API_KEY"} & set(env))
+        self.assertNotIn("envFrom", container)
+        secrets = [v["secret"] for v in pod["volumes"] if "secret" in v]
+        self.assertEqual(secrets, [{"secretName": "harness-pr-repair-github", "defaultMode": 288,
+                                   "items": [{"key": "token", "path": "github-token"}]}])
+        state = next(m for m in container["volumeMounts"] if m["name"] == "state")
+        self.assertEqual(state["subPath"], "release-rerun")
+        self.assertEqual(pod["initContainers"][0]["command"],
+                         self.pod["initContainers"][0]["command"])
+        self.assertIn("release-rerun.json=release-rerun.example.json",
+                      read("kustomization.yaml")["configMapGenerator"][0]["files"])
+
+    def test_release_rerun_network_has_no_ingress_and_only_dns_public_https(self):
+        policy = read("network-release-rerun.yaml")["spec"]
+        self.assertEqual(policy["podSelector"], {"matchLabels": {
+            "app.kubernetes.io/name": "harness-release-rerun"}})
+        self.assertEqual(policy["policyTypes"], ["Ingress", "Egress"])
+        self.assertEqual(policy["ingress"], [])
+        self.assertEqual(len(policy["egress"]), 2)
+        dns, public = policy["egress"]
+        self.assertEqual(dns["to"], [{"namespaceSelector": {"matchLabels": {
+            "kubernetes.io/metadata.name": "kube-system"}},
+            "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}])
+        self.assertEqual(dns["ports"], [{"protocol": "UDP", "port": 53},
+                                        {"protocol": "TCP", "port": 53}])
+        self.assertEqual(public["ports"], [{"protocol": "TCP", "port": 443}])
+        self.assertNotIn("6443", json.dumps(policy))
+        self.assertNotIn("192.0.2.1", json.dumps(policy))
 
     def test_image_packages_the_initializer_invoked_by_deployment(self):
         target = self.pod["initContainers"][0]["command"][1]

@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Retry only bounded, explicitly known transient failures of release runs."""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import signal
+import sys
+import threading
+import time
+import traceback
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+from github_maintenance import GitHubError
+from pr_repair_kubernetes import atomic_json
+from release_rerun import (ReleaseRerunClient, ReleaseRerunError, ReleaseRerunWatcher,
+                           load_config, load_state)
+
+
+def log_time():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--state-dir", type=Path, required=True)
+    parser.add_argument("--apply", action="store_true",
+                        help="Allow rerun POSTs when configuration apply is also true")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("check-config")
+    once = commands.add_parser("once")
+    once.add_argument("--apply", action="store_true", default=argparse.SUPPRESS)
+    serve = commands.add_parser("serve")
+    serve.add_argument("--apply", action="store_true", default=argparse.SUPPRESS)
+    serve.add_argument("--interval", type=int, default=60)
+    args = parser.parse_args(argv)
+    os.umask(0o077)
+    config = load_config(args.config)
+    if args.command == "check-config":
+        print(json.dumps({"valid": True, "apply": config["apply"],
+                          "repository": config["repository"],
+                          "workflow_path": config["workflow_path"]}))
+        return 0
+    if args.state_dir.is_symlink():
+        raise ValueError("State directory must not be a symlink")
+    args.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if args.command == "serve" and not 15 <= args.interval <= 3600:
+        raise ValueError("Invalid serve interval")
+    token_file = os.environ.pop("GH_TOKEN_FILE", None)
+    if token_file:
+        path = Path(token_file)
+        if not path.is_file() or path.stat().st_size > 4096:
+            raise ValueError("Invalid GitHub credential file")
+        os.environ["GH_TOKEN"] = path.read_text().strip()
+    os.environ.pop("GH_DEBUG", None)
+    lock = os.open(args.state_dir / "release-rerun.lock",
+                   os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    state_path = args.state_dir / "release-rerun.json"
+    state = load_state(state_path)
+    stopped = threading.Event()
+    if args.command == "serve":
+        signal.signal(signal.SIGTERM, lambda *_: stopped.set())
+        signal.signal(signal.SIGINT, lambda *_: stopped.set())
+    try:
+        while not stopped.is_set():
+            try:
+                now = time.time()
+                client = ReleaseRerunClient(
+                    deadline=now + config["request_deadline_seconds"],
+                    max_requests=config["max_requests_per_tick"])
+                watcher = ReleaseRerunWatcher(client, config, state, state_path,
+                                              apply=args.apply)
+                result = watcher.tick(now)
+                atomic_json(args.state_dir / "latest.json", result)
+                print(json.dumps({
+                    "event": "release_rerun",
+                    "at": log_time(),
+                    "apply": result.get("apply"),
+                    "action": result.get("action"),
+                    "reason": result.get("reason"),
+                    "run_id": result.get("run_id"),
+                    "run_attempt": result.get("run_attempt"),
+                    "reruns_requested": result.get("reruns_requested"),
+                    "eligible": [item.get("job") for item in result.get("eligible", [])],
+                    "ineligible": [item.get("job") for item in result.get("ineligible", [])],
+                    "reconciled": result.get("reconciled", []),
+                }, ensure_ascii=False), flush=True)
+            except Exception as error:
+                traceback.print_exc()
+                atomic_json(args.state_dir / "latest-error.json", {
+                    "at": log_time(), "type": type(error).__name__,
+                    "message": str(error) if isinstance(error, (GitHubError, ReleaseRerunError))
+                    else type(error).__name__,
+                    "traceback": traceback.format_exc()})
+                print(json.dumps({"event": "release_rerun_failed",
+                                  "type": type(error).__name__}), flush=True)
+                if args.command == "once":
+                    raise
+            if args.command == "once":
+                return 0
+            stopped.wait(args.interval)
+    finally:
+        os.close(lock)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
