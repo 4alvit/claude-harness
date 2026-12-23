@@ -167,8 +167,32 @@ acceptance follows the explicit hosted-budget policy above.
 After integrating main commit `961bba6`, local Apple Silicon testing passed all
 10 extension scenarios in Chromium `156.0.8078.4` and all 20 Workbench scenarios
 in WebKit `27.2`, both from Playwright `1.64.0`. The machine used macOS `26.7.1`
-and Node `26.8.2`; this does not replace the hosted `macos-15`/Node 24 job or
-Windows qualification. Browser transport and API fixtures remained synthetic.
+and Node `26.8.2`; this does not replace the hosted `macos-15-intel`/Node 24 job
+or Windows qualification. Browser transport and API fixtures remained synthetic.
+
+### Hosted macOS image
+
+The Workbench macOS targets name the hosted `macos-15-intel` image rather than
+the arm64 `macos-15` image. The engine is what these rows prove, WebKit on
+macOS, and the toolkit already resolves `macos-15-intel` to the same `macos-15`
+platform identity when it validates a release inventory, so the inventory keeps
+its five required targets and its 35-target breadth either way.
+
+The arm64 image is the one that does not supply. Across the six estate
+repositories that name a macOS image, measured from 2026-12-16 to 2026-12-23,
+arm64 `macos-15` legs waited a median 15.2 minutes for a runner (p90 55.3) and
+90 of 248 were cancelled with no runner at all, while `macos-15-intel` legs
+waited a median 2.6 minutes and none of 24 was cancelled. A leg that never gets
+a runner has not been evaluated, and the required Workbench WebKit target was
+one of them.
+
+The `.github/browser-compatibility.json` extension targets stay on arm64
+`macos-15`. Those three rows were moved with the Workbench ones and the same
+image failed: on the Intel image `Run application browser acceptance` failed
+while the Workbench WebKit leg on the same image passed, so the extension
+acceptance is what does not hold there and not the image's browser path. The
+extension rows return to the arm64 image until that failure has a reading; the
+right change is the one the failure asks for, not a move it refuses.
 
 ## Workbench
 
