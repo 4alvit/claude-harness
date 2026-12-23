@@ -55,7 +55,7 @@ meaningful regression coverage. Avoid tests that only restate implementation.
   so that they cannot be mistaken for current support or a fresh benchmark.
 - Update the [documentation index](INDEX.md), relevant examples and module
   guides. Keep detailed reference material out of worker startup instructions:
-  `CLAUDE.md` and selected capability files are context, not an operator manual.
+  `WORKER_CONTRACT.md` and selected capability files are context, not an operator manual.
 
 For a documentation-only change, validate relative paths/anchors, code-fence
 balance, English prose, CLI flags against source/help, and factual consistency.

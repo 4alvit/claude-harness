@@ -42,7 +42,7 @@ class WorkbenchImageTests(unittest.TestCase):
         ignore = (CONTAINERS / "Dockerfile.dockerignore").read_text().splitlines()
         for text in ("**", "!bin/**", "!lib/**", "!reporting/", "!reporting/**", "!workbench/**", "!deployments/workbench/prepare-state.py",
                      "!containers/workbench/start.py", "!containers/workbench/runtime-check.py",
-                     "!CLAUDE.md", "**/.env", "**/.state",
+                     "!WORKER_CONTRACT.md", "**/.env", "**/.state",
                      "**/.runs", "**/node_modules", "**/dist"):
             self.assertIn(text, ignore)
         self.assertNotIn("!deployments/**", ignore)

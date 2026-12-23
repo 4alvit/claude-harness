@@ -31,7 +31,7 @@ COPY integrations/ /opt/harness/integrations/
 COPY containers/pr-repair/runtime-check.py /opt/harness/containers/pr-repair/runtime-check.py
 COPY deployments/pr-repair/prepare-state.py /opt/harness/deployments/pr-repair/prepare-state.py
 COPY instructions/ /opt/harness/instructions/
-COPY CLAUDE.md /opt/harness/
+COPY WORKER_CONTRACT.md /opt/harness/
 RUN groupadd --gid 1000 alvit && useradd --uid 1000 --gid 1000 --create-home alvit && printf '{"mcpServers":{}}\n' > /opt/harness/mcp.workspace.json && printf '{"mcpServers":{"graphify":{"type":"http","url":"https://api.graphify.com/mcp"}}}\n' > /opt/harness/mcp.graphify.json && mkdir -p /opt/harness/.runs /opt/harness/.state /opt/harness/runs && chown -R 1000:1000 /opt/harness
 ENV PR_REPAIR_NODE_VERSION=${NODE_VERSION} PR_REPAIR_GH_VERSION=${GH_VERSION}
 ENV FCC_PYTHON=/opt/runtime/bin/python HOME=/home/alvit PYTHONNOUSERSITE=1

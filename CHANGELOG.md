@@ -6,6 +6,20 @@ the changes. See [installation and upgrades](docs/INSTALLATION.md),
 [verification records](docs/VALIDATION.md) and
 [publishing](docs/DEVELOPMENT.md) for the corresponding workflows.
 
+## Unreleased — worker contract renamed to `WORKER_CONTRACT.md`
+
+- The shared worker contract at the harness root is now
+  [`WORKER_CONTRACT.md`](WORKER_CONTRACT.md). Its bytes are unchanged; only the
+  name moves, because `CLAUDE.md` is agent configuration and no repository should
+  publish that name. Container images and the confirm/PR-repair launchers ship the
+  new name.
+- An installation that still carries `CLAUDE.md` at its root keeps working: the
+  loader reads both names, prefers `WORKER_CONTRACT.md`, and warns once on stderr
+  when both are present instead of choosing silently. The fallback stays until the
+  oldest release this harness supports predates the rename; the condition and the
+  removal steps sit next to the constant that implements it in
+  `lib/worker_instructions.py`.
+
 ## Unreleased — PR repair sessions in Workbench
 
 - PR-repair workers now retain a bounded, explicitly private/untrusted session

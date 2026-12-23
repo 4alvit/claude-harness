@@ -222,7 +222,7 @@ class GatewayProxyPreflightTests(GatewayFixture):
         self.assertEqual(self.paths, ["/_harness/status"])
 
     def test_completed_runner_retains_gateway_metrics_without_accepting_model_report(self):
-        shutil.copy2(ROOT / "CLAUDE.md", self.root / "CLAUDE.md")
+        shutil.copy2(ROOT / "WORKER_CONTRACT.md", self.root / "WORKER_CONTRACT.md")
         shutil.copytree(ROOT / "instructions", self.root / "instructions")
         shutil.copytree(ROOT / "reporting", self.root / "reporting", ignore=shutil.ignore_patterns("__pycache__"))
         (self.root / "mcp.workspace.json").write_text('{"mcpServers":{}}')

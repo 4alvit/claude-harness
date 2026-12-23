@@ -3,7 +3,7 @@
 English is the canonical technical reference. Maintained Russian, German,
 Spanish and French entry points cover installation and operation. Start with the
 page for your task; these manuals are not injected into every worker. The compact
-[worker contract](../CLAUDE.md) and selected [capability instructions](../instructions/)
+[worker contract](../WORKER_CONTRACT.md) and selected [capability instructions](../instructions/)
 remain the worker's default guidance.
 
 ## Start here, diagrams and languages

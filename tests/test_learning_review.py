@@ -108,7 +108,7 @@ class LearningReviewTests(unittest.TestCase):
         shutil.copy2(ROOT / "bin/harness", self.harness / "bin/harness")
         for name in ("lib", "reporting", "instructions", "integrations"):
             shutil.copytree(ROOT / name, self.harness / name, ignore=shutil.ignore_patterns("__pycache__"))
-        (self.harness / "CLAUDE.md").write_text("Follow the selected capabilities.\n")
+        (self.harness / "WORKER_CONTRACT.md").write_text("Follow the selected capabilities.\n")
         (self.harness / "mcp.workspace.json").write_text('{"mcpServers":{}}')
         executable = self.harness / "claude"
         executable.write_text(FIXTURE)

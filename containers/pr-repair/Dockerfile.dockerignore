@@ -5,7 +5,7 @@
 !lib/**
 !instructions/
 !instructions/**
-!CLAUDE.md
+!WORKER_CONTRACT.md
 **/__pycache__
 **/*.pyc
 **/.env

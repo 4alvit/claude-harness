@@ -1,7 +1,7 @@
 # Harness operation and maintenance
 
 Read this guide only when launching/managing harness runs or changing the harness itself.
-Delegated workers receive the compact `CLAUDE.md` contract plus trusted
+Delegated workers receive the compact `WORKER_CONTRACT.md` contract plus trusted
 capability files selected by `lib/worker_instructions.py`; they do not need this
 guide for ordinary app, browser, research, artifact or workspace tasks. Keep all
 canonical technical documentation, comments and docstrings in English. Maintain
@@ -139,7 +139,7 @@ the same retained job; do not replay it. See
 - Runner/profile changes belong in `bin/harness`; generated MCP configuration
   changes also belong in `bin/setup`. Native tool filtering is implemented in
   `bin/desktop_policy.py` and transported by `bin/desktop-mcp`.
-- Shared worker rules belong in `CLAUDE.md`; capability rules belong in
+- Shared worker rules belong in `WORKER_CONTRACT.md`; capability rules belong in
   `instructions/*.md`, with explicit mappings in `lib/worker_instructions.py`.
   Keep shared scope, secrets and completion semantics available without skills.
   Preserve all capability guards for `full` with Bash. Unknown capabilities and

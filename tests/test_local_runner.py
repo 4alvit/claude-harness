@@ -111,7 +111,7 @@ class InstalledLocalContextTests(unittest.TestCase):
         chosen = selection()
         with tempfile.TemporaryDirectory(prefix='local-context-runner-') as temporary:
             root = Path(temporary).resolve()
-            shutil.copy2(ROOT / 'CLAUDE.md', root / 'CLAUDE.md')
+            shutil.copy2(ROOT / 'WORKER_CONTRACT.md', root / 'WORKER_CONTRACT.md')
             shutil.copytree(ROOT / 'instructions', root / 'instructions')
             (root / 'mcp.workspace.json').write_text('{"mcpServers":{}}')
             arguments = RUNNER['parser']().parse_args(['run', '--backend', 'fcc', '--model', 'local',

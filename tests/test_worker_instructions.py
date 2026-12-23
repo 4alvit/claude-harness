@@ -1,5 +1,6 @@
 """Offline checks for conditional context and mandatory instruction provenance."""
 import hashlib
+import io
 import os
 from pathlib import Path
 import runpy
@@ -19,7 +20,7 @@ class WorkerInstructionTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
-        shutil.copy2(ROOT / "CLAUDE.md", self.root / "CLAUDE.md")
+        shutil.copy2(ROOT / "WORKER_CONTRACT.md", self.root / "WORKER_CONTRACT.md")
         shutil.copytree(ROOT / "instructions", self.root / "instructions")
 
     def test_all_published_profiles_have_reviewed_instruction_sections(self):
@@ -128,10 +129,34 @@ class WorkerInstructionTests(unittest.TestCase):
             source = Path(item["path"]).read_bytes()
             self.assertEqual(item["utf8_bytes"], len(source))
             self.assertEqual(item["sha256"], hashlib.sha256(source).hexdigest())
-        (self.root / "CLAUDE.md").write_text("x" * 40000)
+        (self.root / "WORKER_CONTRACT.md").write_text("x" * 40000)
         (self.root / "instructions/research.md").write_text("y" * 40000)
         with self.assertRaises(ValueError):
             instructions.load(self.root, "research", ("mcp__web__web_fetch",))
+
+    def test_renamed_contract_is_the_source_of_the_worker_contract(self):
+        text, metadata = instructions.load(self.root, "workspace", ("Read",))
+        self.assertEqual(Path(metadata["sources"][0]["path"]).name, "WORKER_CONTRACT.md")
+        self.assertIn("## Scope and evidence", text)
+
+    def test_legacy_contract_name_still_loads_a_renamed_installation(self):
+        (self.root / "WORKER_CONTRACT.md").rename(self.root / "CLAUDE.md")
+        text, metadata = instructions.load(self.root, "workspace", ("Read",))
+        self.assertEqual(Path(metadata["sources"][0]["path"]).name, "CLAUDE.md")
+        self.assertIn("## Scope and evidence", text)
+
+    def test_both_contract_names_prefer_the_renamed_file_and_warn_once(self):
+        (self.root / "CLAUDE.md").write_text("LEGACY_CONTRACT_CANARY\n", encoding="utf-8")
+        instructions._WARNED_CONTRACT_ROOTS.clear()
+        self.addCleanup(instructions._WARNED_CONTRACT_ROOTS.clear)
+        stderr = io.StringIO()
+        with mock.patch.object(instructions.sys, "stderr", stderr):
+            first, _ = instructions.load(self.root, "workspace", ("Read",))
+            instructions.load(self.root, "workspace", ("Read",))
+        self.assertNotIn("LEGACY_CONTRACT_CANARY", first)
+        warnings = [line for line in stderr.getvalue().splitlines() if "CLAUDE.md" in line]
+        self.assertEqual(len(warnings), 1, stderr.getvalue())
+        self.assertIn("WORKER_CONTRACT.md", warnings[0])
 
     def test_directory_swap_after_open_cannot_redirect_instruction_read(self):
         outside = self.root / "outside"
