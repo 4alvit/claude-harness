@@ -459,6 +459,21 @@ class ReleaseRerunWatcher:
             f"repos/{repository}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
         _need(isinstance(jobs, dict) and isinstance(jobs.get("jobs"), list),
               "Malformed workflow job list")
+        total = jobs.get("total_count")
+        if total is not None:
+            _need(type(total) is int and total >= 0, "Malformed workflow job count")
+            if total > len(jobs["jobs"]):
+                # An admission decision is only as good as the inventory it read.
+                # A run with more jobs than one page would have its tail silently
+                # uninspected, so an ineligible failure could be missed and the
+                # remaining jobs called eligible.
+                decision = {"decision": "blocked", "at": now, "reason": "job_inventory_truncated",
+                            "total_count": total, "reported": len(jobs["jobs"])}
+                if self.armed:
+                    attempts[attempt_key] = decision
+                    self._save()
+                return dict(base, action="blocked", reason="job_inventory_truncated",
+                            total_count=total, reported=len(jobs["jobs"]))
         evaluated = evaluate_jobs(jobs["jobs"], self.config, self._log_check)
         summary = {
             "eligible": evaluated["eligible"],

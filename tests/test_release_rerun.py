@@ -29,10 +29,21 @@ RUN_ENDPOINT = f"repos/{REPO}/actions/runs/{RUN_ID}"
 POST_ENDPOINT = f"repos/{REPO}/actions/runs/{RUN_ID}/rerun-failed-jobs"
 FLAKE_JOB = "checks / check-0 / Unix multiview fixtures / ubuntu-26.04"
 SWIFT_JOB = "checks / check-1 / Analyze (swift)"
+FLAKE = {
+    "job": FLAKE_JOB,
+    "conclusion": "failure",
+    "log_markers": [
+        "pre-replacement HLS playlist snapshot:",
+        "seed_evaluation=snapshot_unavailable",
+    ],
+}
 
 
 def example_config(**overrides):
+    # The checked-in example ships no log-marker flake; these tests own their own
+    # fixture so the flake policy stays covered without arming one in production.
     value = json.loads((ROOT / "deployments/pr-repair/release-rerun.example.json").read_text())
+    value["known_flakes"] = [copy.deepcopy(FLAKE)]
     value.update(overrides)
     return validate_config(value)
 
@@ -130,8 +141,16 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config["workflow_path"], WORKFLOW)
         self.assertEqual(config["runner_unavailable"]["label_prefixes"], ["macos-"])
 
+    def test_checked_in_example_admits_no_log_marker_flake(self):
+        # A whitelist that admits nothing reads like one that protects you; the
+        # example therefore ships none, and a verified signature must arrive with
+        # an edited expectation here rather than by quietly reappearing.
+        config = load_config(ROOT / "deployments/pr-repair/release-rerun.example.json")
+        self.assertEqual(config["known_flakes"], [])
+
     def test_rejects_unknown_wildcard_bounds_and_ambiguous_policy(self):
         good = json.loads((ROOT / "deployments/pr-repair/release-rerun.example.json").read_text())
+        good["known_flakes"] = [copy.deepcopy(FLAKE)]
         mutations = [
             lambda value: value.update(extra=True),
             lambda value: value.update(apply="false"),
@@ -384,6 +403,23 @@ class WatcherTests(unittest.TestCase):
         self.assertIn("pending_intent", saved)
         result = watcher.tick(NOW + 10)
         self.assertEqual(result["reconciled"][0]["decision"], "rerun_uncertain")
+        self.assertEqual(len(client.posts()), 1)
+
+    def test_truncated_job_inventory_blocks_without_post(self):
+        client = base_client(jobs=[cancelled_mac(), gate(202, "checks / CI gate")])
+        client.responses[JOBS_ENDPOINT]["total_count"] = 120
+        result = self.watcher(client).tick(NOW)
+        self.assertEqual(result["action"], "blocked")
+        self.assertEqual(result["reason"], "job_inventory_truncated")
+        self.assertEqual((result["total_count"], result["reported"]), (120, 2))
+        self.assertEqual(client.posts(), [])
+        self.assertEqual(self.watcher(client).tick(NOW + 10)["action"], "noop")
+
+    def test_complete_job_inventory_still_admits_rerun(self):
+        client = base_client(jobs=[cancelled_mac(), gate(202, "checks / CI gate")])
+        client.responses[JOBS_ENDPOINT]["total_count"] = 2
+        result = self.watcher(client).tick(NOW)
+        self.assertEqual(result["action"], "rerun_requested")
         self.assertEqual(len(client.posts()), 1)
 
     def test_latest_run_filters_and_identity_checks_prevent_stale_reruns(self):
