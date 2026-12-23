@@ -25,14 +25,5 @@
       "macos-"
     ]
   },
-  "known_flakes": [
-    {
-      "job": "checks / check-0 / Unix multiview fixtures / ubuntu-26.04",
-      "conclusion": "failure",
-      "log_markers": [
-        "pre-replacement HLS playlist snapshot:",
-        "seed_evaluation=snapshot_unavailable"
-      ]
-    }
-  ]
+  "known_flakes": []
 }

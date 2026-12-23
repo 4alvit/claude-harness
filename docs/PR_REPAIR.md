@@ -840,13 +840,22 @@ non-success job is one of:
 - an aggregate terminal gate (`checks / CI gate`, `Release gate`) in `failure`
   or `cancelled`; a gate failure alone is never sufficient reason to retry;
 - an exact configured known flake whose job name and conclusion match and whose
-  bounded job log contains every configured marker. The example admits only the
-  multiview test failure containing `pre-replacement HLS playlist snapshot:`
-  and `seed_evaluation=snapshot_unavailable`.
+  bounded job log contains every configured marker. **The checked-in example
+  admits none (`"known_flakes": []`).** It carried the multiview entry
+  (`pre-replacement HLS playlist snapshot:`, `seed_evaluation=snapshot_unavailable`)
+  until 2026-12-23, when that job was observed failing with
+  `RuntimeError: Unix fixture qualification failed; inspect terminal.json` and a
+  bounded log containing neither marker. An armed entry that matches nothing reads
+  exactly like one that protects, so it was emptied rather than re-pointed at a
+  signature whose failure had not been diagnosed. Add one back only with markers
+  read from the real failing log and a test that exercises them.
 
 Any other failed, cancelled, pending or unexpectedly shaped job blocks the
-attempt and leaves it visible. Missing or unavailable logs defer the decision
-rather than admitting a retry. The watcher calls
+attempt and leaves it visible. A job inventory larger than one page — a
+`total_count` above the number of returned jobs — also blocks, as
+`job_inventory_truncated`, instead of deciding on a list whose tail was never
+read. Missing or unavailable logs defer the decision rather than admitting a
+retry. The watcher calls
 `POST repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs` with debug
 logging disabled, so successful sibling jobs and their artifacts are not
 re-executed.
@@ -872,11 +881,17 @@ controller; do not run multiple replicas. Check that the GitHub token can read
 Actions runs/jobs/logs and rerun failed jobs for the configured repository.
 
 This automation does not create macOS runners faster or change GitHub capacity.
-It only removes repeated manual reruns for runner-unavailable macOS jobs and the
-explicitly reviewed flake class; it never promotes a release channel. Stable
-promotion remains a separate manual step after accepted RC publication. The
-default example also excludes push/schedule beta and nightly runs and has a
-24-hour run-age ceiling. Included checks:
+It only removes repeated manual reruns for runner-unavailable macOS jobs and an
+explicitly reviewed flake class. It never merges, approves or publishes on its own
+authority, and it cannot carry a stable promotion past a person: `Release stable · `
+is one of the admitted title prefixes, so a rerun can take a failed stable dispatch
+through to publication, but the promotion job runs in the `environment: release`
+environment that requires recorded reviewer approval, and `release_control.py
+promote` refuses a `vX.Y.Z` tag that already exists. Both guards sit downstream of
+the watcher, and a rerun re-enters them rather than bypassing them — that is why
+the stable prefix is admitted at all. The default example also excludes
+push/schedule beta and nightly runs and has a 24-hour run-age ceiling. Included
+checks:
 
 ```sh
 python3 bin/github-release-rerun --config deployments/pr-repair/release-rerun.example.json --state-dir /var/lib/harness-pr-repair check-config
