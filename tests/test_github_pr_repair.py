@@ -140,6 +140,68 @@ class PolicyTests(unittest.TestCase):
             with self.subTest(selector=selector), self.assertRaises(repair.RepairError):
                 config(model=selector)
 
+    def test_issue_repair_policy_keys_validate_and_preserve_absent_digest(self):
+        base = config()
+        self.assertNotIn('issue_repair_repositories', base)
+        self.assertNotIn('issue_repair_labels', base)
+        configured = config(issue_repair_repositories=[REPO],
+                            issue_repair_labels={REPO: ['bug', 'security']})
+        self.assertEqual(configured['issue_repair_repositories'], [REPO])
+        self.assertEqual(configured['issue_repair_labels'], {REPO: ['bug', 'security']})
+        self.assertNotEqual(repair._policy_digest(base), repair._policy_digest(configured))
+        captain_normalized = config(
+            issue_repair_repositories=[REPO],
+            issue_repair_labels={REPO: ['bug', 'security']},
+            comment_trigger_required=False, priority_repositories=[],
+            coderabbit_claims=[])
+        self.assertEqual(repair._policy_digest(configured),
+                         repair._policy_digest(captain_normalized))
+        invalid = [
+            {'issue_repair_repositories': 'owner/repo'},
+            {'issue_repair_repositories': ['other/repo']},
+            {'issue_repair_repositories': ['owner/repo', 'owner/repo']},
+            {'issue_repair_labels': {'owner/repo': 'bug'}},
+            {'issue_repair_labels': {'owner/repo': ['bug', 'bug']}},
+            {'issue_repair_labels': {'other/repo': ['bug']}},
+            {'issue_repair_labels': {'owner/repo': [1]}},
+        ]
+        for extra in invalid:
+            with self.subTest(extra=extra), self.assertRaises(repair.RepairError):
+                config(**extra)
+        with self.assertRaises(repair.RepairError):
+            repair.validate_config(dict(owners=['owner'], repositories=['owner/a'],
+                                        issue_repair_repositories=['owner/b']))
+
+    def test_observe_issue_eligibility_uses_per_repository_label_list(self):
+        policy = config(issue_repair_repositories=[REPO],
+                        issue_repair_labels={REPO: ['bug', 'security']})
+        client = Client()
+        client.responses[f'repos/{REPO}/issues/7'] = {
+            'number': 7, 'state': 'open', 'title': 'Broken inverter', 'body': 'Details',
+            'labels': [{'name': 'question'}, {'name': 'bug'}]}
+        observed = repair.GitHubRepair(client, policy).observe_issue(REPO, 7)
+        self.assertEqual(observed['type'], 'issue')
+        self.assertTrue(observed['eligible'])
+        self.assertEqual(observed['ci_state'], 'failed')
+        self.assertEqual(observed['head_sha'], 7)
+        self.assertEqual(observed['labels'], ['question', 'bug'])
+        notice = repair.issue_repair_detected_notice(observed)
+        self.assertIn(f'https://github.com/{REPO}/issues/7', notice)
+        self.assertIn('bug', notice)
+        client.responses[f'repos/{REPO}/issues/7']['labels'] = [{'name': 'question'}]
+        observed = repair.GitHubRepair(client, policy).observe_issue(REPO, 7)
+        self.assertFalse(observed['eligible'])
+        self.assertEqual(observed['reasons'], ['no_fixable_label'])
+        held = config(issue_repair_repositories=[REPO],
+                      issue_repair_labels={REPO: ['bug']}, holds={f'{REPO}#7': 'manual'})
+        client.responses[f'repos/{REPO}/issues/7']['labels'] = [{'name': 'bug'}]
+        observed = repair.GitHubRepair(client, held).observe_issue(REPO, 7)
+        self.assertFalse(observed['eligible'])
+        self.assertEqual(observed['reasons'], ['operator_hold'])
+        client.responses[f'repos/{REPO}/issues/7']['state'] = 'closed'
+        with self.assertRaises(repair.RepairError):
+            repair.GitHubRepair(client, policy).observe_issue(REPO, 7)
+
     def test_disabled_default_and_exact_publisher(self):
         c = repair.validate_config({'owners': ['owner']})
         self.assertFalse(c['apply']); self.assertEqual(c['publisher_login'], '4alvit')
@@ -1050,6 +1112,60 @@ class ReconcileTests(unittest.TestCase):
         seen=set()
         for i in range(6):seen.update(o['pull_request'] for o in self.tick(4000+i*120)['observations'])
         self.assertEqual(seen,set(range(1,13)))
+
+    def test_issue_scan_observes_eligible_issue_once_and_records_type(self):
+        self.api = StubRepair(policy=config(issue_repair_repositories=[REPO],
+                                            issue_repair_labels={REPO: ['bug']}))
+        self.api.client.page_responses[f'repos/{REPO}/pulls?state=open'] = []
+        self.api.client.page_responses[f'repos/{REPO}/issues?state=open'] = [
+            {'number': 5, 'labels': [{'name': 'bug'}]},
+            {'number': 6, 'pull_request': {'url': 'https://example.invalid'}}]
+        self.api.client.responses[f'repos/{REPO}/issues/5'] = {
+            'number': 5, 'state': 'open', 'title': 'Fix issue', 'body': 'Details',
+            'labels': [{'name': 'bug'}]}
+        outcome = self.tick(1000)
+        actions = [a for a in outcome['actions'] if a['kind'] == 'issue_repair_detected']
+        self.assertEqual(len(actions), 1)
+        self.assertEqual((actions[0]['repository'], actions[0]['pull_request'], actions[0]['head_sha']),
+                         (REPO, 5, 5))
+        self.assertEqual(actions[0]['labels'], ['bug'])
+        self.assertEqual([o['type'] for o in outcome['observations']], ['issue'])
+        episode = self.store.get(REPO, 5)
+        self.assertEqual(episode['type'], 'issue')
+        self.assertEqual(episode['issue_notified_head'], 5)
+        self.assertEqual(self.dispatch.tasks, [])
+        self.assertEqual([a for a in self.tick(1120)['actions']
+                          if a['kind'] == 'issue_repair_detected'], [])
+        self.assertEqual([a for a in self.tick(1240)['actions']
+                          if a['kind'] == 'issue_repair_detected'], [])
+
+    def test_ineligible_issue_is_observed_without_action_or_episode(self):
+        self.api = StubRepair(policy=config(issue_repair_repositories=[REPO],
+                                            issue_repair_labels={REPO: ['bug']}))
+        self.api.client.page_responses[f'repos/{REPO}/pulls?state=open'] = []
+        self.api.client.page_responses[f'repos/{REPO}/issues?state=open'] = [{'number': 8}]
+        self.api.client.responses[f'repos/{REPO}/issues/8'] = {
+            'number': 8, 'state': 'open', 'title': 'Question', 'body': '',
+            'labels': [{'name': 'question'}]}
+        outcome = self.tick(1000)
+        self.assertEqual([a for a in outcome['actions'] if 'issue' in a['kind']], [])
+        self.assertEqual(outcome['observations'][0]['type'], 'issue')
+        self.assertFalse(outcome['observations'][0]['eligible'])
+        self.assertIsNone(self.store.get(REPO, 8))
+
+    def test_pending_issue_marker_is_adopted_and_removed(self):
+        self.api = StubRepair(policy=config(issue_repair_repositories=[REPO],
+                                            issue_repair_labels={REPO: ['bug']}))
+        self.api.client.page_responses[f'repos/{REPO}/pulls?state=open'] = []
+        self.api.client.page_responses[f'repos/{REPO}/issues?state=open'] = []
+        pending = self.path / 'tasks' / 'pending-issues'
+        pending.mkdir(parents=True)
+        marker = pending / (REPO.replace('/', '_') + '#9.json')
+        marker.write_text(json.dumps({'repository': REPO, 'number': 9}))
+        self.tick(1000)
+        episode = self.store.get(REPO, 9)
+        self.assertEqual((episode['type'], episode['status']), ('issue', 'observed'))
+        self.assertFalse(marker.exists())
 
     def test_empty_repositories_do_not_starve_later_failure(self):
         repos=[f'owner/r{n:03d}' for n in range(25)]
