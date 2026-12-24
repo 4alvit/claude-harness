@@ -258,6 +258,10 @@ class StructuredReviewTests(unittest.TestCase):
         self.assertIn('For approve, findings must be exactly []', prompt)
         self.assertIn('For request_changes, findings must contain at least one nonempty string', prompt)
         self.assertIn('do not include praise, verification summaries or other positive observations', prompt)
+        self.assertIn('Verify each claim in the task and failure evidence against the exact changed files', prompt)
+        self.assertIn('A passing unrelated check does not establish the repair', prompt)
+        self.assertIn('Request changes for unsubstantiated, speculative or unrelated edits', prompt)
+        self.assertIn('Account for every changed_paths entry', prompt)
         self.assertFalse(result['independently_accepted'])
 
     def test_production_approval_with_positive_findings_never_becomes_accepted(self):

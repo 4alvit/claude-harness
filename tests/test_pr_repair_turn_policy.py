@@ -31,8 +31,10 @@ class TurnPolicyTests(unittest.TestCase):
         return repair._task(observation, policy, episode, [{"log": "fixture"}])
 
     def test_absent_option_preserves_frozen_legacy_policy_and_Task_bytes(self):
-        # Recorded from actual main54189 before this change, not a reconstructed
-        # expected implementation. Omission must not insert an execution default.
+        # Policy digest is recorded from actual main54189 before this change, not a
+        # reconstructed expected implementation. Omission must not insert an execution
+        # default. The Task digest changes only because the prompt description gained
+        # untrusted change context and evidence-discipline instructions.
         policy = self.policy()
         task = self.task(policy)
         self.assertNotIn("implementation_max_turns", policy)
@@ -42,7 +44,7 @@ class TurnPolicyTests(unittest.TestCase):
         self.assertEqual(repair._policy_digest(policy),
                          "83abf814d6727f3433ff86afc67dabfb5c5ebe750ac173ed9eabd256243f8581")
         self.assertEqual(repair._digest(task),
-                         "0e250b03856937bf9248d9a9fd11c8f4509eac0a0f0890239bcbac694cc0cebf")
+                         "d836ab0de8ea1f39252956f3d1e645f9e87e2713ab39777ffd74d570f3b11910")
         self.assertEqual(task["task_id"], "bcf95bdc49139986e200bc65182b4a84")
 
     def test_explicit_bounds_and64_80_are_policy_and_Task_inputs(self):
