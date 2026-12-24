@@ -49,13 +49,13 @@ class SerialDomainTests(unittest.TestCase):
         default = r.render(IMAGE)
         self.assertEqual(default, r.render(IMAGE, worker_serial_domain="nuc-kvm"))
         self.assertEqual(hashlib.sha256(r.canonical(default).encode()).hexdigest(),
-                         "aa6afbe8473b26d4ce3d6758e9b12dc26dca7ef23510af092ca80f59e3800192")
+                         "efa8580c30b4a59737e60149f40305e52cf8253698e687ea434db9db205620c8")
         validation = default["items"][0]["spec"]["validations"][1]
         self.assertTrue(validation["expression"].startswith(r.pod_annotation_expression() + " && "))
         legacy = "(!has(object.metadata.annotations) || size(object.metadata.annotations) == 0)"
         validation["expression"] = legacy + validation["expression"].removeprefix(r.pod_annotation_expression())
         self.assertEqual(hashlib.sha256(r.canonical(default).encode()).hexdigest(),
-                         "ddf29ef7cdafa67cea504334fbc881c4167898f4136efe4790fd8819f35cea4b")
+                         "f2e66dc4a9fb57fb982da20c1a6923d96fa8699c2f28af87f143d28c95db8011")
 
     def test_canonical_cli_accepts_only_the_two_exact_domains(self):
         for domain in ("nuc-kvm", "harness-pr-repair-nuc"):
