@@ -186,7 +186,7 @@ class CoordinatorLifetimeTests(unittest.TestCase):
         config.write_bytes(original)
         original_catalog = self.fixture.catalog.read_bytes()
         catalog = json.loads(original_catalog)
-        next(row for row in catalog["data"] if row["id"] == "cohere/north-mini-code:free")["pricing"]["prompt"] = "0.01"
+        next(row for row in catalog["data"] if row["id"] == "openrouter/free")["pricing"]["prompt"] = "0.01"
         self.fixture.catalog.write_text(json.dumps(catalog))
         second = self.submit(key="model")
         result = self.outcome(second["job_id"])

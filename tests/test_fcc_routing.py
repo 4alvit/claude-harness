@@ -143,7 +143,7 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
     async def test_incompatible_image_extra_body_and_paid_server_tool_block(self):
         image = {"type": "image", "source": {"type": "base64", "data": "SECRET"}}
         base = {"model": "haiku", "messages": [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": [image]}]}]}
-        self.assertEqual((await self.request("north", payload=base))[0]["status"], 400)
+        self.assertEqual((await self.request("nemotron", payload=base))[0]["status"], 400)
         for payload in [{"extra_body": {"models": ["paid"]}}, {"plugins": []}, {"tools": [{"type": "web_search_20250305", "name": "web_search"}]}, {"messages": [{"content": [{"type": "document"}]}]}]:
             self.assertEqual((await self.request(payload=payload))[0]["status"], 400)
         self.assertEqual(self.seen, [])
@@ -158,7 +158,7 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
         for path, payload in [("/v1/messages/count_tokens", {"model": "sonnet", "messages": []})]:
             responses = await self.request("north", payload=payload, path=path)
             self.assertEqual(responses[0]["status"], 200)
-            self.assertEqual(json.loads(responses[1]["body"])["route"], "open_router/cohere/north-mini-code:free")
+            self.assertEqual(json.loads(responses[1]["body"])["route"], "open_router/openrouter/free")
         events = [json.loads(line) for line in self.health.read_text().splitlines()]
         self.assertEqual([row["request_kind"] for row in events], ["token_count", "token_count"])
         self.assertTrue(all(row["provider_dispatch_observed"] is None for row in events))
@@ -324,16 +324,16 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
                    "messages": [{"role": "user", "content": "synthetic"}]}
         responses = await self.request("north", payload=payload)
         self.assertEqual(responses[0]["status"], 200)
-        self.assertEqual(self.seen[0]["model"], "open_router/cohere/north-mini-code:free")
+        self.assertEqual(self.seen[0]["model"], "open_router/openrouter/free")
         event = json.loads(self.health.read_text().splitlines()[0])
-        self.assertEqual(event["catalog_id"], "cohere/north-mini-code:free")
+        self.assertEqual(event["catalog_id"], "openrouter/free")
         self.assertEqual(event["output_token_reserve"], 16384)
         self.assertNotIn("synthetic", self.health.read_text())
 
     async def test_middleware_automatically_builds_and_records_a_bounded_free_fallback(self):
         source = snapshot()
         source["sha256"] = "d" * 64
-        selected = select_model("north", "workspace", snapshot=source)
+        selected = select_model("nemotron", "workspace", snapshot=source)
         captured = []
         statuses = iter([503, 200])
         class Capture:

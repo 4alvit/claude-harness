@@ -645,7 +645,7 @@ class RealFCCOpenRouterTests(unittest.IsolatedAsyncioTestCase):
             run_dir.mkdir(parents=True, mode=0o700)
             catalog = snapshot()
             catalog["sha256"] = "e" * 64
-            selected = model_policy.select_model("north", "workspace", snapshot=catalog)
+            selected = model_policy.select_model("nemotron", "workspace", snapshot=catalog)
             liveness_store.prepare_run(run_dir, run_id, nonce, model=selected["fcc_model"], root=root)
             seen, streams, pools = [], [], []
             chunk = {"id": "synthetic", "object": "chat.completion.chunk", "created": 1,

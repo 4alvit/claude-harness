@@ -39,7 +39,7 @@ def catalog():
                       "architecture": {"input_modalities": ["text"] + (["image"] if row["image"] else []),
                                        "output_modalities": ["text"]},
                       "pricing": {"prompt": "0", "completion": "0"},
-                      "supported_parameters": ["tools", "tool_choice"]} for row in policy.REGISTRY.values()]}
+                      "supported_parameters": ["tools", "tool_choice"]} for row in {row["id"]: row for row in policy.REGISTRY.values()}.values()]}
 
 
 class GatewayFixture(unittest.TestCase):
@@ -63,20 +63,20 @@ class GatewayFixture(unittest.TestCase):
         self.path.chmod(0o600)
 
     def selection(self):
-        return policy.select_model("gateway:north", "workspace", snapshot=catalog())
+        return policy.select_model("gateway:nemotron", "workspace", snapshot=catalog())
 
 
 class GatewayCatalogIntegrationTests(GatewayFixture):
     def test_source_catalog_capabilities_limits_and_zero_prices_remain_authoritative(self):
         selected = self.selection()
-        self.assertEqual(selected["fcc_model"], gateway.gateway_ref("north"))
+        self.assertEqual(selected["fcc_model"], gateway.gateway_ref("nemotron"))
         self.assertEqual(selected["context_limits"]["context_length"], 65536)
         self.assertTrue(selected["catalog"]["fresh"])
         self.assertTrue(selected["inference_allowed"])
         self.assertIsNone(selected["resolved_upstream_model"])
         for change in ("paid", "no_tools", "small_context", "stale", "absent"):
             source = catalog()
-            row = next(row for row in source["data"] if row["id"] == gateway.REVIEWED_MODELS["north"])
+            row = next(row for row in source["data"] if row["id"] == gateway.REVIEWED_MODELS["nemotron"])
             if change == "paid":
                 row["pricing"]["request"] = "0.001"
             elif change == "no_tools":
@@ -88,7 +88,7 @@ class GatewayCatalogIntegrationTests(GatewayFixture):
             else:
                 source["data"].remove(row)
             with self.subTest(change=change), self.assertRaises(policy.ModelPolicyError):
-                policy.select_model("gateway:north", "workspace", snapshot=source)
+                policy.select_model("gateway:nemotron", "workspace", snapshot=source)
 
     def test_offline_gateway_plan_neither_loads_catalog_nor_resolves_secret(self):
         with patch.object(policy, "load_catalog", side_effect=AssertionError("No catalog network")), \
@@ -102,7 +102,7 @@ class GatewayCatalogIntegrationTests(GatewayFixture):
         with patch.object(gateway, "load_config", side_effect=AssertionError("Native must be independent")):
             result = execution_backend.select_native_model("sonnet", profile="workspace", offline=True)
             self.assertEqual(result["model"], "sonnet")
-            for model in ("gateway:north", gateway.gateway_ref("north")):
+            for model in ("gateway:nemotron", gateway.gateway_ref("nemotron")):
                 with self.assertRaises(ValueError):
                     execution_backend.select_native_model(model, profile="workspace", offline=True)
 
@@ -130,7 +130,7 @@ class GatewayCatalogIntegrationTests(GatewayFixture):
 @unittest.skipIf(client is None, "FCC Python is required for the actual launcher contract")
 class GatewayLauncherIntegrationTests(GatewayFixture):
     def test_gateway_launcher_never_reads_saved_provider_credentials(self):
-        with patch.dict(os.environ, {"CLAUDE_HARNESS_MODEL": gateway.gateway_ref("north"),
+        with patch.dict(os.environ, {"CLAUDE_HARNESS_MODEL": gateway.gateway_ref("nemotron"),
                          "PORT": "18123", "ANTHROPIC_AUTH_TOKEN": "secret", "OPENROUTER_API_KEY": "secret",
                          "MODEL_FALLBACKS": "openrouter/paid"}), \
                 patch.object(client, "managed_env_path", side_effect=AssertionError("Saved keys must not be read")):
@@ -140,7 +140,7 @@ class GatewayLauncherIntegrationTests(GatewayFixture):
         self.assertIsNone(settings.model_fallbacks)
 
     def test_gateway_worker_does_not_inherit_gateway_key_or_ambient_proxy(self):
-        base = {"CLAUDE_HARNESS_MODEL": gateway.gateway_ref("north"), "CLAUDE_HARNESS_CURRENT_RUN_ID": "gateway-test",
+        base = {"CLAUDE_HARNESS_MODEL": gateway.gateway_ref("nemotron"), "CLAUDE_HARNESS_CURRENT_RUN_ID": "gateway-test",
                 gateway.CONFIG_ENV: str(self.path), "CLAUDE_HARNESS_GATEWAY_FIXTURE_SECRET": "synthetic-gateway-secret",
                 "HTTP_PROXY": "http://proxy.invalid", "https_proxy": "http://proxy.invalid",
                 "ALL_PROXY": "socks5://proxy.invalid", "NO_PROXY": "", "CLAUDE_CODE_USE_GATEWAY": "1"}
@@ -151,12 +151,12 @@ class GatewayLauncherIntegrationTests(GatewayFixture):
         self.assertNotIn("CLAUDE_CODE_USE_GATEWAY", actual)
         self.assertEqual(actual["ANTHROPIC_BASE_URL"], "http://127.0.0.1:18084")
         self.assertIn("127.0.0.1", actual["NO_PROXY"])
-        self.assertIn(gateway.gateway_ref("north"), actual["ANTHROPIC_CUSTOM_HEADERS"])
+        self.assertIn(gateway.gateway_ref("nemotron"), actual["ANTHROPIC_CUSTOM_HEADERS"])
 
     def test_ordinary_fcc_worker_removes_gateway_key_even_when_optional_config_is_broken(self):
         self.config.pop("connection_id")
         self.write_config()
-        source = {"CLAUDE_HARNESS_MODEL": "open_router/" + gateway.REVIEWED_MODELS["north"],
+        source = {"CLAUDE_HARNESS_MODEL": "open_router/" + gateway.REVIEWED_MODELS["nemotron"],
                   "CLAUDE_HARNESS_CURRENT_RUN_ID": "ordinary-no-gateway", gateway.CONFIG_ENV: str(self.path),
                   "CLAUDE_HARNESS_GATEWAY_FIXTURE_SECRET": "synthetic-gateway-secret"}
         actual = client.build_harness_env(proxy_root_url="http://127.0.0.1:18082", auth_token="freecc", base_env=source)
@@ -213,7 +213,7 @@ class GatewayProxyPreflightTests(GatewayFixture):
             with self.subTest(change=change), patch.dict(self.marker, change), self.assertRaises(ValueError):
                 RUNNER["proxy_preflight"](self.server.server_port, self.selected)
         with self.assertRaises(ValueError):
-            RUNNER["proxy_preflight"](self.server.server_port, {"fcc_model": "open_router/" + gateway.REVIEWED_MODELS["north"]})
+            RUNNER["proxy_preflight"](self.server.server_port, {"fcc_model": "open_router/" + gateway.REVIEWED_MODELS["nemotron"]})
 
     def test_preflight_never_follows_redirects(self):
         self.redirect = True
@@ -235,7 +235,7 @@ class GatewayProxyPreflightTests(GatewayFixture):
             "import model_policy, run_reports\n" +
             "sys.stdin.read()\n" +
             "event = {\"kind\":\"proxy_request\",\"request_kind\":\"inference\",\"run_id\":os.environ['CLAUDE_HARNESS_CURRENT_RUN_ID'],"
-            "\"request_observation_id\":\"1234567890abcdef\",\"alias\":\"gateway:north\","
+            "\"request_observation_id\":\"1234567890abcdef\",\"alias\":\"gateway:nemotron\","
             "\"fcc_model\":os.environ['CLAUDE_HARNESS_MODEL'],\"status\":\"http_response\",\"http_status\":200,"
             "\"response_state\":\"complete\",\"response_body_complete\":True,\"response_terminal_observed\":True,"
             "\"gateway_attempt_count\":1,\"gateway_dispatch_observed\":True}\n" +
@@ -244,7 +244,7 @@ class GatewayProxyPreflightTests(GatewayFixture):
             "{'outcome':'succeeded','summary':'Fixture completed','evidence':['synthetic transport'], 'changes':[], 'blockers':[]})\n" +
             "print(json.dumps({'type':'result','subtype':'success','is_error':False,'result':'Fixture done'}))\n")
         fixture.chmod(0o700)
-        args = RUNNER["parser"]().parse_args(["run", "--backend", "fcc", "--model", "gateway:north", "--profile", "workspace",
+        args = RUNNER["parser"]().parse_args(["run", "--backend", "fcc", "--model", "gateway:nemotron", "--profile", "workspace",
             "--workdir", str(self.root), "--executable", str(fixture), "--prompt", "Synthetic test only",
             "--catalog-file", str(catalog_path), "--proxy-port", str(self.server.server_port)])
         execute = RUNNER["run_task"]

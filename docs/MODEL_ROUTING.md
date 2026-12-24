@@ -36,7 +36,7 @@ Changing this gateway's base URL is not a supported way to select UnoRouter.
 ```bash
 bin/models health
 bin/models health --model north --limit 20
-bin/models health --model gateway:north --limit 20
+bin/models health --model gateway:nemotron --limit 20
 bin/models health --run-id "$RUN_ID"
 bin/models health --health-path /absolute/path/to/health.jsonl --limit 100
 ```
@@ -48,7 +48,7 @@ model, retry a request, or select a replacement route.
 
 `--model` accepts a reviewed alias, its exact reference, or an exact `:free`
 catalog ID. Gateway routes remain separate: `north` filters the ordinary FCC
-route, while `gateway:north` filters the explicitly selected gateway.
+route, while `gateway:nemotron` filters the explicitly selected gateway.
 `--limit` is between 1 and 100 and defaults to 20 retained observations.
 
 The summary reports:
@@ -142,7 +142,7 @@ The runner can retain a compact receipt through:
 from lib.model_health import run_health_receipt, summarize_health
 
 summary = summarize_health(health_path, run_id=run_id, limit=20)
-receipt = run_health_receipt(health_path, run_id, model="gateway:north")
+receipt = run_health_receipt(health_path, run_id, model="gateway:nemotron")
 ```
 
 `run_health_receipt` always uses at most 20 observations. Its
@@ -166,7 +166,6 @@ operator-controlled evidence; these checks do not make them tamper-proof.
 
 The initial gateway policy supports these selectors:
 
-- `gateway:north` uses the reviewed `cohere/north-mini-code:free` model.
 - `gateway:nemotron` uses the reviewed `nvidia/nemotron-3-super-120b-a12b:free` model.
 - `gateway:omni` uses the reviewed
   `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` model.
@@ -193,7 +192,7 @@ The installation supplies an explicit absolute private configuration path in
   "base_url": "http://127.0.0.1:20138/v1",
   "connection_id": "11111111-1111-4111-8111-111111111111",
   "routes": {
-    "north": "openrouter/cohere/north-mini-code:free"
+    "nemotron": "openrouter/nvidia/nemotron-3-super-120b-a12b:free"
   },
   "auth": {
     "file": "/absolute/private/directory/gateway.key"
@@ -339,13 +338,13 @@ After configuration, select the generated binding explicitly:
 ```bash
 export CLAUDE_HARNESS_GATEWAY_CONFIG="$PWD/.state/gateway-pilot/connection.json"
 bin/proxy start --gateway-only
-bin/models select --profile workspace --model gateway:north
-bin/doctor --profile workspace --model gateway:north
-bin/models probe --model gateway:north
-bin/harness run --profile workspace --model gateway:north \
+bin/models select --profile workspace --model gateway:nemotron
+bin/doctor --profile workspace --model gateway:nemotron
+bin/models probe --model gateway:nemotron
+bin/harness run --profile workspace --model gateway:nemotron \
   --workdir /absolute/disposable/fixture-directory \
   --only-tools Read,Grep --task-file /absolute/path/to/read-only-fixture.md
-bin/models health --model gateway:north
+bin/models health --model gateway:nemotron
 ```
 
 `probe` consumes live inference and sends only a synthetic tool/nonce exercise.
@@ -389,7 +388,7 @@ experimental checkout does not update running MCP clients.
 
 ## Compare useful results, then decide
 
-Use identical small fixtures and tool allowlists for `north` and `gateway:north`.
+Use identical small fixtures and tool allowlists for `nemotron` and `gateway:nemotron`.
 First verify read-only extraction, then a disposable one-function edit with
 host-run tests. Retain exact task/fixture hashes, selected model, result status,
 wall-clock latency, the transport receipt and the independent host verdict.

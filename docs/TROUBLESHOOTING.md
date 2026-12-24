@@ -464,7 +464,7 @@ replays the task/tool action. Inspect the request's failover fields with
 `bin/models health --run-id RUN_ID`; after the bounded pool is exhausted, reduce
 concurrency and allow providers to recover.
 `bin/models health --model north` reads recent local transport observations
-without inference. Use `--run-id RUN_ID` for a task or `--model gateway:north`
+without inference. Use `--run-id RUN_ID` for a task or `--model gateway:nemotron`
 for the separate gateway route. It distinguishes HTTP start, complete response,
 truncation and observed retry guidance; expired guidance is not proof of quota
 recovery. See [routing diagnostics and gateway recovery](MODEL_ROUTING.md).

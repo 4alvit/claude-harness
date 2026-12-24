@@ -36,13 +36,13 @@ class GatewayFixture:
         self.path = self.directory / "gateway.json"
         self.config_value = {"schema_version": 1, "provider": "omniroute", "base_url": f"http://127.0.0.1:{port}/v1",
             "connection_id": CONNECTION_ID,
-            "routes": {name: policy.gateway_model(name) for name in ("north", "nemotron")},
+            "routes": {name: policy.gateway_model(name) for name in ("omni", "nemotron")},
             "auth": {"env": "CLAUDE_HARNESS_GATEWAY_RUNTIME_TEST_KEY"}}
         self.save_config()
         self.enterContext(patch.dict(os.environ, {"CLAUDE_HARNESS_GATEWAY_RUNTIME_TEST_KEY": SECRET,
                                                   policy.CONFIG_ENV: str(self.path)}))
         self.config = policy.load_config(self.path)
-        self.selected = self.select("north")
+        self.selected = self.select("nemotron")
 
     def save_config(self):
         self.path.write_text(json.dumps(self.config_value))
@@ -156,7 +156,7 @@ class GatewayTransportTests(GatewayFixture, unittest.IsolatedAsyncioTestCase):
                 response = await transport.handle_async_request(self.request(selection))
             self.assertEqual(response.status_code, 200)
             return metrics
-        results = await asyncio.gather(run("north"), run("nemotron"))
+        results = await asyncio.gather(run("omni"), run("nemotron"))
         self.assertEqual(len(seen), 2)
         self.assertEqual([row["gateway_attempt_count"] for row in results], [1, 1])
         self.assertNotEqual(results[0]["gateway_reported_model"], results[1]["gateway_reported_model"])
@@ -294,7 +294,7 @@ class GatewayRuntimeTests(GatewayFixture, unittest.TestCase):
                 self.assertEqual(set(app.state.services.requests._current.initialized), {policy.CUSTOM_PROVIDER_ID})
         self.assertEqual(len(server.requests), 1)
         self.assertEqual(server.requests[0][0], "/v1/chat/completions")
-        self.assertEqual(server.requests[0][1]["model"], policy.gateway_model("north"))
+        self.assertEqual(server.requests[0][1]["model"], policy.gateway_model("nemotron"))
         self.assertEqual(server.requests[0][2], "Bearer " + SECRET)
         self.assertEqual(server.requests[0][3], CONNECTION_ID)
         rows = [json.loads(row) for row in health.read_text().splitlines()]

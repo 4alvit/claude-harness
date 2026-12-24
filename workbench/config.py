@@ -280,7 +280,7 @@ def initialize(state_dir, harness_root):
         "OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_CONFIG_CONTENT": opencode_policy,
     })
     providers = {
-        "fcc": {"role": "worker", "name": "Free Claude · North", "argv": [harness, "run", "--profile", "workspace", "--model", "north", "--max-turns", "12"], "prompt_style": "fcc", "cost_class": "free", "model": "cohere/north-mini-code:free", "cooldown_seconds": 900},
+        "fcc": {"role": "worker", "name": "Free Claude · North", "argv": [harness, "run", "--profile", "workspace", "--model", "north", "--max-turns", "12"], "prompt_style": "fcc", "cost_class": "free", "model": "openrouter/free", "cooldown_seconds": 900},
         "fcc-planner": planner_provider(harness_root),
         "opencode": {"name": "OpenCode · MiMo free", "argv": [executable("opencode"), "run", "--pure", "--format", "json", "--title", "Workbench task", "--model", "opencode/mimo-v2.6-flash-free"], "prompt_style": "opencode", "cost_class": "free", "model": "opencode/mimo-v2.6-flash-free", "cooldown_seconds": 900,
                      "env": opencode_env},

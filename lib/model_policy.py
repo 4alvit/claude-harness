@@ -82,7 +82,7 @@ AUTOMATIC_FREE_MAX_ATTEMPTS = 4  # Original route plus at most three exact free 
 AUTOMATIC_FREE_MAX_ALTERNATES = AUTOMATIC_FREE_MAX_ATTEMPTS - 1
 REGISTRY = {
     "qwen": {"id": "qwen/qwen3.8-27b:free", "image": True, "role": "Visual tasks and desktop observations"},
-    "north": {"id": "cohere/north-mini-code:free", "image": False, "role": "Code, text, and browser DOM tasks"},
+    "north": {"id": "openrouter/free", "image": True, "role": "Code, text, and browser DOM tasks via the nondeterministic free router"},
     "nemotron": {"id": "nvidia/nemotron-3-super-120b-a12b:free", "image": False, "role": "Reasoning, research, and service diagnostics"},
     "dots": {"id": "dots-studio/dots-3-note-preview:free", "image": True, "role": "Alternative image and document reader"},
     "omni": {"id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "image": True, "role": "Alternative visual model; audio/video transport unverified"},
@@ -120,7 +120,12 @@ def resolve_alias(value: str) -> tuple[str, dict]:
         return "local", {"id": model, "image": False, "role": "Explicit offline Ollama text and tool tasks"}
     catalog_id = value.removeprefix("open_router/")
     for alias, entry in REGISTRY.items():
-        if value == alias or catalog_id == entry["id"]:
+        if value == alias:
+            return alias, entry
+    if catalog_id == "openrouter/free":
+        return "free", REGISTRY["free"]
+    for alias, entry in REGISTRY.items():
+        if catalog_id == entry["id"]:
             return alias, entry
     if is_exact_free_model_id(catalog_id):
         return "catalog", {"id": catalog_id, "image": False,
@@ -775,7 +780,7 @@ def select_model(model_name: str | None = None, profile: str = "observe", *, ref
         default = "qwen" if require_image else "nemotron" if profile in {"research", "services", "services-write"} else "north"
     if automatic_assignment is None:
         alias, entry = resolve_alias(model_name or default)
-    selected = {"alias": alias, "catalog_id": entry["id"], "fcc_model": "open_router/" + entry["id"], "requested_model": model_name or default, "profile": profile, "required_capabilities": ["text", "tools"] + (["image"] if needs_image else []), "nondeterministic": alias == "free", "experimental": alias in {"apodex", "auto-free"}, "resolved_upstream_model": None, "resolved_upstream_provider": None, "resolution_provenance": "unknown; requested route is not upstream evidence", "configured_fallbacks": []}
+    selected = {"alias": alias, "catalog_id": entry["id"], "fcc_model": "open_router/" + entry["id"], "requested_model": model_name or default, "profile": profile, "required_capabilities": ["text", "tools"] + (["image"] if needs_image else []), "nondeterministic": entry["id"] == "openrouter/free", "experimental": alias in {"apodex", "auto-free"}, "resolved_upstream_model": None, "resolved_upstream_provider": None, "resolution_provenance": "unknown; requested route is not upstream evidence", "configured_fallbacks": []}
     if automatic_assignment is not None:
         selected["automatic_selection"] = {**automatic_assignment,
                                             "eligible_count": len(candidates),
@@ -807,7 +812,7 @@ def select_model(model_name: str | None = None, profile: str = "observe", *, ref
     parameters = row.get("supported_parameters", [])
     if not isinstance(inputs, list) or not isinstance(outputs, list) or not isinstance(parameters, list) or "text" not in inputs or "text" not in outputs or "tools" not in parameters or "tool_choice" not in parameters:
         raise ModelPolicyError("Selected model lacks verified text, tools, or tool_choice support")
-    if needs_image and "image" not in inputs:
+    if needs_image and (not entry["image"] or "image" not in inputs):
         raise ModelPolicyError("Selected model lacks verified image input support")
     try:
         limits = catalog_limits(row)

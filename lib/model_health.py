@@ -169,10 +169,10 @@ def _safe_record(value: object, *, now: float, selectors: dict, models: dict) ->
     run_id = value.get("run_id")
     if not isinstance(run_id, str) or not _RUN_ID.fullmatch(run_id):
         return None
-    identifiers = [value.get(key) for key in ("fcc_model", "alias", "catalog_id")]
-    route = next((selectors[item] for item in identifiers if isinstance(item, str) and item in selectors), "unrecognized")
     catalog_id = value.get("catalog_id")
     alias = value.get("alias")
+    identifiers = [value.get(key) for key in ("alias", "fcc_model", "catalog_id")]
+    route = next((selectors[item] for item in identifiers if isinstance(item, str) and item in selectors), "unrecognized")
     if (_EXACT_FREE_MODEL_ID.fullmatch(catalog_id) if isinstance(catalog_id, str) else False):
         if (alias in {"catalog", "auto-free"}
                 and value.get("fcc_model") == "open_router/" + catalog_id):
@@ -180,7 +180,11 @@ def _safe_record(value: object, *, now: float, selectors: dict, models: dict) ->
     for key in ("alias", "fcc_model"):
         identifier = value.get(key)
         if isinstance(identifier, str) and identifier in selectors and selectors[identifier] != route:
-            return None
+            shared_route = (key == "fcc_model" and isinstance(catalog_id, str)
+                            and identifier == "open_router/" + catalog_id
+                            and models.get(route) == catalog_id)
+            if not shared_route:
+                return None
     if isinstance(catalog_id, str) and catalog_id in selectors and models.get(route) != catalog_id:
         return None
     requested_model = catalog_id if route.startswith("catalog:") else models.get(route)

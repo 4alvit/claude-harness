@@ -34,7 +34,7 @@ REPOSITORY = "https://github.com/diegosouzapw/OmniRoute.git"
 REGISTRY = "https://registry.npmjs.org"
 PORT = 20138
 SERVER_PATH = Path(".build/next/standalone/server-ws.mjs")
-MODELS = {"north": "cohere/north-mini-code:free", "nemotron": "nvidia/nemotron-3-super-120b-a12b:free",
+MODELS = {"nemotron": "nvidia/nemotron-3-super-120b-a12b:free",
           "omni": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"}
 SAFE_SETTINGS = {"requestRetry": 0, "cloudEnabled": False, "proxyEnabled": False,
     "promptCacheAffinityEnabled": False, "autoRefreshProviderQuota": False,
@@ -541,7 +541,7 @@ def configure(root=ROOT, *, key_file=None, fixture_url=None):
     api("/api/settings/cache-config", CACHE_SETTINGS, "PUT")
     api("/api/settings/memory", MEMORY_SETTINGS, "PUT")
     api("/api/resilience", RESILIENCE_SETTINGS, "PATCH")
-    provider_data = {"baseUrl": upstream_url, "validationModelId": MODELS["north"], "autoFetchModels": False}
+    provider_data = {"baseUrl": upstream_url, "validationModelId": MODELS["nemotron"], "autoFetchModels": False}
     if fixture_url is not None:
         # The built-in registry has an absolute live credential-test URL. A
         # fixture MUST override that as well as the inference base URL.
@@ -718,7 +718,7 @@ def synthetic_check(root=ROOT):
         configure(test_root, fixture_url=f"http://127.0.0.1:{fixture.server_port}/v1")
         connection_id = _read(directory / "binding.json")["connection_id"]
         token = (directory / "inference-key").read_text().strip()
-        model = "openrouter/" + MODELS["north"]
+        model = "openrouter/" + MODELS["nemotron"]
         messages = [{"role": "user", "content": "Use read_fixture with value evidence. This is possibly a partial result; retain possibly."}]
         tool = {"type": "function", "function": {"name": "read_fixture", "description": "Read a synthetic value",
                 "parameters": {"type": "object", "properties": {"value": {"type": "string"}}, "required": ["value"]}}}
@@ -753,7 +753,7 @@ def synthetic_check(root=ROOT):
                 receipt["checks"][name] = "[DONE]" not in payload or response.status >= 400
             else:
                 receipt["checks"][name] = response.status >= 400
-        receipt["checks"]["fixed_upstream_model"] = bool(observed) and all(row["body"].get("model") == MODELS["north"] for row in observed)
+        receipt["checks"]["fixed_upstream_model"] = bool(observed) and all(row["body"].get("model") == MODELS["nemotron"] for row in observed)
         receipt["checks"]["no_compression"] = observed[0]["body"].get("messages") == messages
         receipt["checks"]["one_attempt_per_scenario"] = all(sum(row["scenario"] == name for row in observed) == 1 for name in ("stream", "truncated", "transport_error", "rate_limit"))
         checks_completed = True

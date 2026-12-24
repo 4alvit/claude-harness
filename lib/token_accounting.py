@@ -29,13 +29,6 @@ DEFAULT_CACHE = Path(__file__).resolve().parents[1] / ".state" / "tokenizers"
 # Official model-author assets checked on 2026-10-05. A route mapping describes
 # the requested model, not proof of a hosted endpoint's checkpoint or template.
 REGISTRY = {
-    "north": {
-        "route": "cohere/north-mini-code:free",
-        "repo": "CohereLabs/North-Mini-Code-1.0",
-        "revision": "d11e61a842617a22dc328552fa5bb86231ee4f37",
-        "sha256": "14bd1c49d7d11874921d324986713df4be21cd06060530c497dacef99919b7a5",
-        "bytes": 28217141,
-    },
     "nemotron": {
         "route": "nvidia/nemotron-3-super-120b-a12b:free",
         "repo": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8",

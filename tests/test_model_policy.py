@@ -20,7 +20,8 @@ import model_policy as policy
 
 
 def snapshot():
-    return {"schema_version": 1, "source": policy.CATALOG_URL, "fetched_at": policy.utc_now(), "data": [{"id": entry["id"], "context_length": 256000, "top_provider": {"context_length": 256000, "max_completion_tokens": 64000}, "architecture": {"input_modalities": ["text"] + (["image"] if entry["image"] else []), "output_modalities": ["text"]}, "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": ["tools", "tool_choice"]} for entry in policy.REGISTRY.values()]}
+    unique = {entry["id"]: entry for entry in policy.REGISTRY.values()}
+    return {"schema_version": 1, "source": policy.CATALOG_URL, "fetched_at": policy.utc_now(), "data": [{"id": entry["id"], "context_length": 256000, "top_provider": {"context_length": 256000, "max_completion_tokens": 64000}, "architecture": {"input_modalities": ["text"] + (["image"] if entry["image"] else []), "output_modalities": ["text"]}, "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": ["tools", "tool_choice"]} for entry in unique.values()]}
 
 
 def http_response(body, *, extra_bytes=0, missing_chunk_terminator=False):
@@ -59,6 +60,10 @@ class ModelPolicyTests(unittest.TestCase):
             self.assertEqual(chosen["configured_fallbacks"], [])
         self.assertEqual(policy.default_model("research"), "nemotron")
         self.assertEqual(policy.default_model("browser"), "north")
+        north = policy.select_model("north", "workspace", snapshot=snapshot())
+        self.assertEqual(north["catalog_id"], "openrouter/free")
+        self.assertTrue(north["nondeterministic"])
+        self.assertEqual(north["fcc_model"], "open_router/openrouter/free")
 
     def test_automatic_free_fallback_plan_filters_prices_tools_modalities_and_capacity(self):
         source = snapshot()
@@ -77,7 +82,7 @@ class ModelPolicyTests(unittest.TestCase):
             row("openrouter/free"),
             row("other-f/duplicate:free"), row("other-f/duplicate:free"),
         ])
-        selected = policy.select_model("north", "workspace", snapshot=source)
+        selected = policy.select_model("nemotron", "workspace", snapshot=source)
         with patch.object(policy, "load_catalog", return_value=source):
             plan = policy.automatic_free_fallback_plan(
                 selected, require_image=False, input_token_estimate=12000,
@@ -85,7 +90,7 @@ class ModelPolicyTests(unittest.TestCase):
             visual = policy.automatic_free_fallback_plan(
                 selected, require_image=True, input_token_estimate=12000,
                 output_tokens=32000, continued=False, rotation_key="run-one")
-        self.assertEqual(plan["eligible_count"], 7)  # Five registry rows plus two additional providers.
+        self.assertEqual(plan["eligible_count"], 6)  # Four other registry rows plus two additional providers (primary excluded).
         self.assertEqual(len(plan["fallback_models"]), 3)
         self.assertNotIn("openrouter/free", plan["fallback_models"])
         self.assertNotIn("cohere/north-mini-code:free", plan["fallback_models"])
@@ -140,7 +145,9 @@ class ModelPolicyTests(unittest.TestCase):
                                "pricing": {"prompt": "0", "completion": "0"},
                                "supported_parameters": ["tools", "tool_choice"]})
         inventory = policy.free_catalog_inventory(snapshot=source)
-        self.assertEqual(inventory["catalog_eligible_count"], len(policy.REGISTRY) - 1)
+        self.assertEqual(inventory["catalog_eligible_count"],
+                         len({entry["id"] for entry in policy.REGISTRY.values()
+                              if policy.is_exact_free_model_id(entry["id"])}))
         self.assertFalse(inventory["live_probed"])
         self.assertEqual(inventory["nondeterministic_router_excluded"], "openrouter/free")
         self.assertEqual(inventory["models"][0]["model_namespace"],
@@ -268,7 +275,7 @@ class ModelPolicyTests(unittest.TestCase):
              "pricing": {"prompt": "0", "completion": "0"},
              "supported_parameters": ["tools", "tool_choice"]},
         ])
-        selected = policy.select_model("north", "workspace", snapshot=source)
+        selected = policy.select_model("nemotron", "workspace", snapshot=source)
         with patch.object(policy, "load_catalog", return_value=source):
             first = policy.automatic_free_fallback_plan(
                 selected, require_image=False, input_token_estimate=12000,
@@ -477,7 +484,7 @@ class ModelPolicyTests(unittest.TestCase):
         self.assertFalse(chosen["verified"])
         self.assertFalse(chosen["catalog"]["fresh"])
         with self.assertRaises(policy.ModelPolicyError):
-            policy.select_model("north", "desktop", offline=True)
+            policy.select_model("nemotron", "desktop", offline=True)
 
     def test_headers_reject_injection_and_unknown_models(self):
         selected = policy.select_model("qwen", offline=True)
