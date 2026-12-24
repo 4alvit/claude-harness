@@ -83,6 +83,22 @@ class TimedUnittestTests(unittest.TestCase):
             self.assertEqual(payload["tests"][0]["test"],
                              "test_fixture.FixtureTests.test_fail")
 
+    def test_current_directory_modules_remain_importable(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            package = root / "fixture_package"
+            package.mkdir()
+            (package / "__init__.py").write_text("VALUE = 42\n", encoding="utf-8")
+            tests = self.make_suite(root, (
+                "    def test_package_import(self):\n"
+                "        import fixture_package\n"
+                "        self.assertEqual(fixture_package.VALUE, 42)\n"
+            ))
+            self.assertEqual(tests, root / "tests")
+            result = self.run_wrapper(root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Ran 1 test", result.stderr)
+
     def test_missing_discovery_directory_remains_unittest_error(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -92,6 +92,9 @@ class TimedTextTestRunner(unittest.TextTestRunner):
 
 def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
+    # Match ``python -m unittest``: put the current directory on sys.path so
+    # top-level repository packages remain importable from the wrapper script.
+    sys.path.insert(0, os.getcwd())
     unittest.main(module=None, argv=[sys.argv[0], *arguments], testRunner=TimedTextTestRunner)
 
 
