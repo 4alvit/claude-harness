@@ -219,7 +219,7 @@ def verify(run_id, manifest_path, *, root=ROOT):
         model_policy._zero_prices(selection.get('pricing'))
         checks['catalog_capabilities_and_zero_pricing'] = (all(item in selection.get('supported_parameters', []) for item in ('tools', 'tool_choice'))
                                                           and 'text' in selection.get('input_modalities', []))
-        alias, entry = model_policy.resolve_alias(model)
+        alias, entry = model_policy.resolve_alias(selection.get('requested_model') or model)
         checks['catalog_model_matches_route'] = selection.get('catalog_id') == entry['id'] and selection.get('alias') == alias
     except ValueError:
         checks['catalog_capabilities_and_zero_pricing'] = False
