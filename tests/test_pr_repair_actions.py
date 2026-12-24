@@ -704,6 +704,9 @@ class CancelledFailedRunTests(unittest.TestCase):
                    check_run_url=f'https://api.github.com/{PREFIX}/check-runs/11',
                    html_url=f'https://github.com/{REPO}/actions/runs/101/job/202')
         self.client.responses[PREFIX + '/actions/jobs/202'] = job
+        prior_log = self.client.job_log
+        self.client.job_log = lambda repository, job_id: (
+            'FAILED tests/new_head.py::test_new\n' if job_id == 202 else prior_log(repository, job_id))
         run = copy.deepcopy(self.client.responses[PREFIX + '/actions/runs/100'])
         run.update(id=101, head_sha=NEW)
         run['pull_requests'][0]['head']['sha'] = NEW

@@ -71,6 +71,10 @@ class ObservationChanged(GitHubError):
     """A read completed but its current source/policy evidence changed."""
 
 
+class FailureEvidenceUnavailable(RepairError, GitHubError):
+    """Failure logs or their trusted binding are unavailable, not a defect."""
+
+
 class UncertainWrite(RepairError):
     """A write was attempted; only read-only reconciliation is permitted."""
 
@@ -1524,6 +1528,103 @@ def actionable_log_excerpt(text, limit, *, provenance=False):
     return result
 
 
+def _signature_part(value, limit=120):
+    text = re.sub(r"[^A-Za-z0-9_.-]+", "-", str(value or "").strip().lower()).strip("-.")
+    return text[:limit] or "-"
+
+
+def _signature_path(value, limit=180):
+    text = str(value or "").strip().replace("\\", "/")
+    while text.startswith("./"):
+        text = text[2:]
+    text = text.lstrip("/")
+    text = re.sub(r"/{2,}", "/", text)
+    text = re.sub(r"[^A-Za-z0-9_./-]+", "-", text).strip("-./")
+    if len(text) > limit:
+        text = "/".join(text.split("/")[-4:])[-limit:]
+    return text or "-"
+
+
+_DIAGNOSTIC_SOURCE = re.compile(
+    r"([^\s:()\[\]]+\.(?:py|pyi|js|jsx|ts|tsx|go|rs|c|cc|cpp|h|hpp|java|kt|kts|rb|sh|bash|zsh|yml|yaml|json|toml|md))"
+    r":(\d+)(?::(\d+))?:\s*(.*)")
+
+
+def _diagnostic_tokens(job, log):
+    """Extract bounded job:code:path facts, never run ids or line numbers."""
+    tokens = set()
+    for raw in str(log or "").splitlines():
+        line = raw.strip()
+        line = re.sub(r"^\d{4}-\d{2}-\d{2}T[^\s]+\s+", "", line)
+        line = re.sub(r"^##\[error\][ \t]*", "", line)
+        if not line:
+            continue
+        match = re.match(r"(?:FAILED|ERROR)[ \t]+([^\s]+)", line)
+        if match:
+            target = match.group(1).split("::", 1)[0]
+            code = "pytest-failed" if line.startswith("FAILED") else "pytest-error"
+            tokens.add(f"{job}:{code}:{_signature_path(target)}")
+            continue
+        match = _DIAGNOSTIC_SOURCE.search(line)
+        if match:
+            path, _line, _column, rest = match.groups()
+            code = "error"
+            ts = re.search(r"\bTS(\d{3,6})\b", rest)
+            eslint = re.search(r"\b([A-Za-z0-9_-]+/[A-Za-z0-9_-]+)\b", rest) if "eslint" in rest.lower() else None
+            rust = re.search(r"\berror\[E(\d{4})\]", rest)
+            if ts:
+                code = "ts" + ts.group(1)
+            elif rust:
+                code = "E" + rust.group(1)
+            elif eslint:
+                code = eslint.group(1)
+            elif re.search(r"\bfatal error\b", rest, re.IGNORECASE):
+                code = "fatal-error"
+            elif re.search(r"\b(?:error|failed)\b", rest, re.IGNORECASE):
+                code = "error"
+            else:
+                continue
+            tokens.add(f"{job}:{code}:{_signature_path(path)}")
+            continue
+        match = re.match(r"(?:E|error:|Error:)[ \t]+([A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception|Warning))\b", line)
+        if match:
+            tokens.add(f"{job}:{_signature_part(match.group(1))}:-")
+            continue
+        match = re.search(r"\b([A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception|Warning)):", line)
+        if match:
+            tokens.add(f"{job}:{_signature_part(match.group(1))}:-")
+    if not tokens:
+        tokens.add(f"{job}:failure:-")
+    return tokens
+
+
+def _failure_signature(observation, context):
+    """Host-computed sorted job:diagnostic-code:path list, bounded and stable."""
+    tokens = set()
+    for row in context:
+        job = _signature_part(row.get("name") or "unknown")
+        tokens.update(_diagnostic_tokens(job, row.get("log", "")))
+    if not tokens:
+        names = [c.get("name") for c in observation.get("checks", [])
+                 if c.get("status") == "completed" and c.get("conclusion") in FAILED and c.get("name")]
+        names += [f.get("name") for f in observation.get("failures", []) if f.get("name")]
+        for name in sorted(set(names))[:24]:
+            tokens.add(f"{_signature_part(name)}:failure:-")
+    if not tokens:
+        tokens.add("unknown:failure:-")
+    return "|".join(sorted(tokens)[:64])[:2048]
+
+
+def _failure_observation_fingerprint(observation):
+    rows = []
+    for failure in observation.get("failures", []):
+        rows.append(("job", str(failure.get("job_id")), str(failure.get("run_attempt")), str(failure.get("name"))))
+    for check in observation.get("checks", []):
+        if check.get("status") == "completed" and check.get("conclusion") in FAILED:
+            rows.append(("check", str(check.get("id")), str(check.get("name")), str(check.get("conclusion"))))
+    return _digest(sorted(rows))
+
+
 def _failure_context(api, observation):
     failures = observation.get("failures", [])
     if not failures:
@@ -1544,16 +1645,23 @@ def _failure_context(api, observation):
             and not job_url.fullmatch(c.get("url", ""))
         ]
     blocking = {"failed_check_log_unavailable", "unbound_downstream_jobs", "pr_changed_during_observation"}
-    _need(1 <= len(failures) <= 24 and not blocking.intersection(observation["reasons"]), "Failed job logs/trust unavailable")
+    if not (1 <= len(failures) <= 24) or blocking.intersection(observation["reasons"]):
+        raise FailureEvidenceUnavailable("Failed job logs/trust unavailable")
     _need(all(isinstance(f.get("url"), str) and isinstance(f.get("name"), str) for f in failures), "Invalid failure metadata")
     originals, rows = [], []
     job_failures = [f for f in failures if f.get("job_id") is not None]
-    if job_failures:
-        _need(callable(getattr(api.client, "job_log", None)), "log_unavailable")
+    if job_failures and not callable(getattr(api.client, "job_log", None)):
+        raise FailureEvidenceUnavailable("log_unavailable")
     for failure in failures:
         if failure.get("job_id") is not None:
-            text = api.client.job_log(observation["repository"], failure["job_id"])
-            _need(isinstance(text, str) and text.strip(), "log_unavailable")
+            try:
+                text = api.client.job_log(observation["repository"], failure["job_id"])
+            except GitHubBudgetError:
+                raise
+            except GitHubError as error:
+                raise FailureEvidenceUnavailable("log_unavailable") from error
+            if not isinstance(text, str) or not text.strip():
+                raise FailureEvidenceUnavailable("log_unavailable")
             originals.append(text.replace("\0", "[NUL]"))
         else:
             originals.append(f"Check: {failure['name']} | {failure['url']}")
@@ -1785,6 +1893,22 @@ def _repair_stopped(report, episode, observation, config=None):
                               "max_rounds": max_rounds})
 
 
+def _branch_update_already_current(error):
+    return bool(re.search(
+        r"already\s+(?:up[\s-]*to[\s-]*date|current)|no\s+(?:new\s+)?commits|"
+        r"nothing\s+to\s+(?:merge|update)|not\s+behind",
+        str(error), re.IGNORECASE))
+
+
+def _branch_update_conflict(error):
+    if _branch_update_already_current(error):
+        return False
+    if re.search(r"conflict|could\s+not\s+be\s+merged|not\s+mergeable|mergeability|cannot\s+be\s+updated",
+                 str(error), re.IGNORECASE):
+        return True
+    return getattr(error, "status", None) in {409, 422}
+
+
 def _try_update_branch(api, store, config, observation, episode, now, report):
     """Merge the current base into a behind branch; never dispatches repair."""
     if not config["apply"] or not observation.get("eligible") or not observation.get("behind"):
@@ -1792,6 +1916,11 @@ def _try_update_branch(api, store, config, observation, episode, now, report):
     if episode and (episode.get("worker_open") or episode["status"] in ACTIVE):
         return False
     repository, number = observation["repository"], observation["pull_request"]
+    head_sha = observation.get("head_sha")
+    if (episode and episode.get("status") == "held"
+            and episode.get("reason") == "branch_update_conflict"
+            and episode.get("branch_update_conflict_head") == head_sha):
+        return False
     key = f"update:{repository}#{number}"
     if not _read_due(store, key, now):
         return False
@@ -1801,15 +1930,54 @@ def _try_update_branch(api, store, config, observation, episode, now, report):
         store.set_cursor({"next_at": now + config["backoff_seconds"]}, key)
         raise
     except Exception as error:  # noqa: BLE001 - a failed update must not break the scan
+        if _branch_update_already_current(error):
+            store.set_cursor({"next_at": now + config["backoff_seconds"], "reason": "already_current"}, key)
+            return True
+        if _branch_update_conflict(error):
+            current = episode or store.get(repository, number)
+            if current is None:
+                current = {"repository": repository, "pull_request": number,
+                           "origin_head": head_sha, "current_head": head_sha,
+                           "round": 0, "status": "held",
+                           "policy_sha256": _policy_digest(config),
+                           "next_at": now + config["backoff_seconds"], "worker_open": False}
+            already_reported = (current.get("status") == "held"
+                                and current.get("reason") == "branch_update_conflict"
+                                and current.get("branch_update_conflict_head") == head_sha)
+            current.update(status="held", reason="branch_update_conflict",
+                           next_at=now + config["backoff_seconds"],
+                           branch_update_conflict_head=head_sha)
+            store.set_cursor({"next_at": now + config["backoff_seconds"], "reason": "branch_update_conflict"}, key)
+            if already_reported:
+                return True
+            store.save(current, now, "branch_update_conflict")
+            report["actions"].append({"kind": "branch_update_conflict", "repository": repository,
+                                      "pull_request": number, "head_sha": head_sha,
+                                      "reason": "branch_update_conflict"})
+            return True
         store.set_cursor({"next_at": now + config["backoff_seconds"], "reason": str(error)[:300]}, key)
         report["errors"].append({"repository": repository, "pull_request": number, "reason": str(error)[:300]})
         return False
-    store.set_cursor({"next_at": now + config["backoff_seconds"]}, key)
-    report["actions"].append({"kind": "branch_updated", "repository": repository, "pull_request": number, "head_sha": observation["head_sha"]})
+    try:
+        fresh = api._pull(repository, number)
+        new_head_sha = (fresh.get("head") or {}).get("sha")
+        _need(SHA.fullmatch(str(new_head_sha)), "Branch update read-back has no head")
+        if new_head_sha == head_sha:
+            raise RepairError("Branch update read-back head unchanged")
+    except GitHubBudgetError:
+        raise
+    except Exception as error:  # noqa: BLE001 - success is not claimed without read-back
+        reason = str(error)[:300]
+        store.set_cursor({"next_at": now + config["backoff_seconds"], "reason": "read_back: " + reason}, key)
+        report["errors"].append({"repository": repository, "pull_request": number,
+                                 "reason": "branch_update_read_back: " + reason})
+        return True
+    store.set_cursor({"next_at": now + config["backoff_seconds"], "new_head_sha": new_head_sha}, key)
+    report["actions"].append({"kind": "branch_updated", "repository": repository, "pull_request": number,
+                              "head_sha": head_sha, "new_head_sha": new_head_sha})
     if report["status"] == "idle":
         report["status"] = "advanced"
     return True
-
 
 def _retire(dispatch, store, episode, now):
     """Called only after trusted terminal status; failure retains recovery data."""
@@ -1864,7 +2032,7 @@ def publication_notice(observation, publication):
                         f"Commit: {commit_url}\nFixed {files} file(s); failing checks: {_failing_check_names(observation)}")
 
 
-def branch_update_notice(observation):
+def branch_update_notice(observation, new_head_sha=None):
     """Build host-constructed notification text for a behind-branch update."""
     repo = observation["repository"]
     number = observation["pull_request"]
@@ -1877,9 +2045,17 @@ def branch_update_notice(observation):
         f"{title}\n"
         f"{pr_url}"
     )
+    if isinstance(new_head_sha, str) and SHA.fullmatch(new_head_sha):
+        text += f"\nNew head: {new_head_sha}"
     while len(text.encode("utf-16-le")) // 2 > 4000:
         text = text[:-2] + "…"
     return text
+
+
+def branch_update_conflict_notice(observation):
+    """Build host-constructed notification text for an update conflict hold."""
+    return _notice_text(observation, "PR Branch Update Blocked",
+                        "Branch update conflict; operator intervention required.")
 
 
 def repair_dispatch_notice(observation, round_):
@@ -2193,7 +2369,61 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         report["errors"].append({"repository": repository, "pull_request": number,
                                  "reason": "State budget unavailable; active evidence retained"})
         return False
-    context = _failure_context(api, observation)
+    fresh = api.observe(repository, number)
+    if fresh.get("head_sha") != observation["head_sha"] or fresh.get("target_sha") != observation["target_sha"]:
+        episode["next_at"] = now + config["backoff_seconds"]
+        store.save(episode, now, "revision_changed_before_dispatch")
+        return False
+    if not fresh.get("eligible"):
+        episode["next_at"] = now + config["backoff_seconds"]
+        store.save(episode, now, "observation_changed_before_dispatch")
+        return False
+    if fresh.get("ci_state") == "green":
+        for key in ("conditional_required_policy_fingerprint", "live_actions_fingerprint", "optional_cancelled_metadata_fingerprint", "cancelled_failed_run_fingerprint"):
+            if key in fresh:
+                episode[key] = fresh[key]
+        episode["status"] = "green"
+        episode["next_at"] = now + config["backoff_seconds"]
+        episode.pop("rerun_expired_intent_sha256", None)
+        store.save(episode, now, "observed_green_before_dispatch")
+        return False
+    if (fresh.get("ci_state") != "failed"
+            or _failure_observation_fingerprint(fresh) != _failure_observation_fingerprint(observation)):
+        episode["next_at"] = now + config["backoff_seconds"]
+        store.save(episode, now, "observation_changed_before_dispatch")
+        return False
+    observation = fresh
+    try:
+        context = _failure_context(api, observation)
+    except FailureEvidenceUnavailable as error:
+        reason = str(error)[:300]
+        episode.update(status="observed", reason=None, next_at=now + config["backoff_seconds"])
+        episode.pop("reason", None)
+        store.save(episode, now, "failure_evidence_unavailable")
+        report["actions"].append({"kind": "failure_evidence_unavailable", "repository": repository,
+                                  "pull_request": number, "head_sha": observation["head_sha"],
+                                  "reason": reason})
+        if report["status"] == "idle":
+            report["status"] = "read_backoff"
+        return False
+    signature = _failure_signature(observation, context)
+    history = [item for item in episode.get("failure_signature_history", []) if isinstance(item, str)][-7:]
+    signature_reason = None
+    if history:
+        if signature == history[-1]:
+            signature_reason = "failure_signature_repeated"
+        elif signature in history[:-1]:
+            signature_reason = "failure_signature_oscillation"
+    if signature_reason:
+        episode.update(status="held", reason=signature_reason,
+                       failure_signature=signature,
+                       failure_signature_history=(history + [signature])[-8:],
+                       next_at=now + config["backoff_seconds"])
+        store.save(episode, now, signature_reason)
+        _repair_stopped(report, episode, observation, config)
+        return False
+    episode["failure_signature"] = signature
+    episode["failure_signature_history"] = (history + [signature])[-8:]
     api.require_renovate_claim(observation)
     episode["round"] += 1
     # This is a NEW dispatch, not an active worker's freshness check. Retain

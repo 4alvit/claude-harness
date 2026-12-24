@@ -29,6 +29,8 @@ remain the worker's default guidance.
   [Operación y diagnóstico](i18n/es/OPERATIONS.md).
 - Français: [Installation](i18n/fr/INSTALLATION.md) and
   [Exploitation et dépannage](i18n/fr/OPERATIONS.md).
+- [Security policy](SECURITY.md): private vulnerability reporting, supported
+  versions, scope and secret handling.
 - [Architecture](ARCHITECTURE.md): component diagrams, execution and evidence
   boundaries, optional integrations and source ownership.
 - [From a goal to a verified delivery](DELIVERY_WALKTHROUGH.md): a concrete

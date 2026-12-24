@@ -36,6 +36,15 @@ def changes(contents=b'fixed\n'):
     return {'additions': [{'path': 'app.py', 'contents': base64.b64encode(contents).decode()}], 'deletions': []}
 
 
+def update_response(client):
+    def apply(endpoint, method, body):
+        current = copy.deepcopy(client.responses[f'repos/{REPO}/pulls/1'])
+        current['head']['sha'] = NEW
+        client.responses[f'repos/{REPO}/pulls/1'] = current
+        return {}
+    return apply
+
+
 def observation(number=1, **extra):
     return dict({'repository': REPO, 'pull_request': number, 'title': 'Fix failing tests', 'head_sha': HEAD, 'head_ref': 'fix/test', 'target_sha': TARGET, 'eligible': True, 'ci_state': 'failed', 'checks': [], 'runs': [], 'reasons': [], 'failures': [{'run_id': 100, 'run_attempt': 1, 'job_id': 200, 'url': f'https://github.com/{REPO}/actions/runs/100/job/200', 'name': 'unit'}]}, **extra)
 
@@ -899,7 +908,7 @@ class ReconcileTests(unittest.TestCase):
 
     def behind_tick(self, now=1000):
         self.api.states[(REPO, 1)].update(behind=True, ci_state='pending')
-        self.api.client.responses[f'repos/{REPO}/pulls/1/update-branch'] = {}
+        self.api.client.responses[f'repos/{REPO}/pulls/1/update-branch'] = update_response(self.api.client)
         return self.tick(now)
 
     def update_calls(self):
@@ -948,7 +957,7 @@ class ReconcileTests(unittest.TestCase):
 
     def test_behind_branch_updated_without_dispatch_or_episode(self):
         outcome = self.behind_tick()
-        self.assertEqual(outcome['actions'], [{'kind': 'branch_updated', 'repository': REPO, 'pull_request': 1, 'head_sha': HEAD}])
+        self.assertEqual(outcome['actions'], [{'kind': 'branch_updated', 'repository': REPO, 'pull_request': 1, 'head_sha': HEAD, 'new_head_sha': NEW}])
         self.assertEqual(self.update_calls(), [(f'repos/{REPO}/pulls/1/update-branch', 'PUT', None)])
         self.assertEqual(self.dispatch.tasks, [])
         self.assertIsNone(self.store.get(REPO, 1))
@@ -966,18 +975,62 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(self.update_calls(), [])
         self.assertEqual(self.dispatch.tasks, [])
 
-    def test_behind_branch_update_error_is_nonfatal(self):
+    def test_behind_branch_update_conflict_holds_once_without_dispatch(self):
         self.api.states[(REPO, 1)].update(behind=True, ci_state='pending')
-        self.api.client.responses[f'repos/{REPO}/pulls/1/update-branch'] = GitHubError('merge conflict')
+        self.api.client.responses[f'repos/{REPO}/pulls/1/update-branch'] = GitHubError('merge conflict', status=422)
+        outcome = self.tick()
+        self.assertEqual([a['kind'] for a in outcome['actions']], ['branch_update_conflict'])
+        self.assertEqual(outcome['actions'][0]['reason'], 'branch_update_conflict')
+        episode = self.store.get(REPO, 1)
+        self.assertEqual((episode['status'], episode['reason']), ('held', 'branch_update_conflict'))
+        self.assertEqual(self.dispatch.tasks, [])
+        calls = len(self.update_calls())
+        self.tick(1120); self.tick(1240)
+        self.assertEqual(len(self.update_calls()), calls)
+        self.assertEqual([a for a in self.tick(1360)['actions'] if a['kind'] == 'branch_update_conflict'], [])
+
+    def test_behind_branch_update_generic_error_is_nonfatal(self):
+        self.api.states[(REPO, 1)].update(behind=True, ci_state='pending')
+        self.api.client.responses[f'repos/{REPO}/pulls/1/update-branch'] = GitHubError('server unavailable', status=503)
         outcome = self.tick()
         self.assertEqual(outcome['actions'], [])
-        self.assertEqual(outcome['errors'][0]['reason'], 'merge conflict')
+        self.assertEqual(outcome['errors'][0]['reason'], 'server unavailable')
+        self.assertEqual(self.dispatch.tasks, [])
+
+    def test_behind_branch_update_already_current_is_not_an_error(self):
+        self.api.states[(REPO, 1)].update(behind=True, ci_state='pending')
+        self.api.client.responses[f'repos/{REPO}/pulls/1/update-branch'] = GitHubError('already up to date', status=422)
+        outcome = self.tick()
+        self.assertEqual(outcome['actions'], [])
+        self.assertEqual(outcome['errors'], [])
+        self.assertEqual(self.store.cursor(f'update:{REPO}#1')['reason'], 'already_current')
+        self.assertEqual(self.dispatch.tasks, [])
+
+    def test_behind_branch_read_back_error_never_claims_updated(self):
+        rest_pull = pull()
+        rest_pull['mergeable_state'] = 'behind'
+        reads = iter([
+            rest_pull,
+            GitHubError('read back unavailable', status=503),
+        ])
+        def request(endpoint, method='GET', body=None):
+            self.api.client.calls.append((endpoint, method, copy.deepcopy(body)))
+            if endpoint == f'repos/{REPO}/pulls/1':
+                value = next(reads)
+                if isinstance(value, Exception):
+                    raise value
+                return copy.deepcopy(value)
+            return {}
+        self.api.client.request = request
+        outcome = self.tick()
+        self.assertEqual(outcome['actions'], [])
+        self.assertEqual(outcome['errors'][0]['reason'], 'branch_update_read_back: read back unavailable')
         self.assertEqual(self.dispatch.tasks, [])
 
     def test_renovate_behind_branch_updated(self):
         self.api.states[(REPO, 1)].update(behind=True, ci_state='pending',
                                           head_ref='renovate/application-dependencies')
-        self.api.client.responses[f'repos/{REPO}/pulls/1/update-branch'] = {}
+        self.api.client.responses[f'repos/{REPO}/pulls/1/update-branch'] = update_response(self.api.client)
         self.tick()
         self.assertEqual(len(self.update_calls()), 1)
         self.assertEqual(self.dispatch.tasks, [])
@@ -989,7 +1042,7 @@ class ReconcileTests(unittest.TestCase):
         rest_pull = pull()
         rest_pull['mergeable_state'] = 'behind'
         self.api.client.responses[f'repos/{REPO}/pulls/1'] = rest_pull
-        self.api.client.responses[f'repos/{REPO}/pulls/1/update-branch'] = {}
+        self.api.client.responses[f'repos/{REPO}/pulls/1/update-branch'] = update_response(self.api.client)
         outcome = self.tick()
         self.assertEqual([a['kind'] for a in outcome['actions']], ['branch_updated'])
         self.assertEqual(len(self.update_calls()), 1)
@@ -1088,14 +1141,21 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(self.dispatch.tasks, [task])
 
 
-    def test_missing_log_or_check_policy_blocks_without_mutation(self):
+    def test_missing_log_is_infrastructure_but_missing_check_policy_blocks(self):
         for mode in ['logs','checks']:
             self.setUp()
             if mode=='logs':self.api.client.job_log=None
             else:self.api.config['checks']={}
-            self.tick()
+            outcome=self.tick()
             self.assertEqual(self.dispatch.tasks,[])
-            self.assertEqual(self.store.get(REPO,1)['status'],'held')
+            if mode=='logs':
+                episode=self.store.get(REPO,1)
+                self.assertEqual((episode['status'],episode['round']),( 'observed',0))
+                self.assertEqual(outcome['actions'][-1]['kind'],'failure_evidence_unavailable')
+                events=[x[0] for x in self.store.db.execute('SELECT event FROM journal')]
+                self.assertEqual(events[-1],'failure_evidence_unavailable')
+            else:
+                self.assertEqual(self.store.get(REPO,1)['status'],'held')
 
     def test_fair_cursor_covers_later_repositories_and_pages_of_prs(self):
         repos=[f'owner/r{n:03d}' for n in range(23)]
@@ -1270,16 +1330,26 @@ class ReconcileTests(unittest.TestCase):
         self.assertIsNone(self.store.cursor('read:inventory'))
         self.assertEqual(self.store.cursor('read:pulls:' + REPO)['next_at'], 1240)
 
-    def test_log_read_error_preserves_round_and_resets_only_after_full_read(self):
+    def test_log_read_error_is_infrastructure_and_preserves_round(self):
         with patch.object(self.api.client, 'job_log', side_effect=GitHubError('unavailable', status=503)) as log:
-            self.tick(); self.tick(1120); self.tick(1240); self.tick(1360)
+            outcome = self.tick()
+            self.assertEqual(log.call_count, 1)
+            episode = self.store.get(REPO, 1)
+            self.assertEqual((episode['status'], episode['round']), ('observed', 0))
+            self.assertEqual(episode['next_at'], 1120)
+            self.assertNotIn('intent', episode)
+            self.assertEqual(outcome['actions'][-1]['kind'], 'failure_evidence_unavailable')
+            events=[x[0] for x in self.store.db.execute('SELECT event FROM journal')]
+            self.assertEqual(events[-1], 'failure_evidence_unavailable')
+            self.tick(1119)
+            self.assertEqual(log.call_count, 1)
+            self.tick(1120)
             self.assertEqual(log.call_count, 2)
-            self.assertEqual(self.store.cursor('read:pr:' + REPO + '#1')['next_at'], 1480)
-        episode = self.store.get(REPO, 1)
-        self.assertEqual((episode['status'], episode['round']), ('observed', 0))
-        self.assertNotIn('intent', episode)
-        self.assertEqual(self.tick(1480)['actions'][0]['kind'], 'dispatched')
+            self.assertEqual(self.store.get(REPO, 1)['round'], 0)
+        self.tick(1240)
+        self.tick(1241)
         self.assertEqual(len(self.dispatch.tasks), 1)
+        self.assertEqual(self.store.get(REPO, 1)['round'], 1)
 
     def test_active_read_error_preserves_worker_and_unknown_write_intent(self):
         self.tick(); task = self.dispatch.tasks[0]
@@ -1326,14 +1396,14 @@ class ReconcileTests(unittest.TestCase):
         self.assertFalse(any(call[1] == 'POST' for call in client.calls))
         self.assertEqual(self.api.reconciliations, [])
 
-    def test_read_recovery_does_not_clear_manual_hold(self):
+    def test_log_read_recovery_does_not_hold_or_dispatch(self):
         self.api.client.job_log = None
         self.tick()
-        self.assertEqual(self.store.get(REPO, 1)['status'], 'held')
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'observed')
         with patch.object(self.api, 'observe', side_effect=GitHubError('forbidden', status=403)):
             self.tick(1120)
         self.tick(1240)
-        self.assertEqual(self.store.get(REPO, 1)['status'], 'held')
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'observed')
         self.assertEqual(self.dispatch.tasks, [])
 
     def test_journal_is_compact_but_uncertain_intent_remains_exact(self):
@@ -1399,6 +1469,104 @@ class ReconcileTests(unittest.TestCase):
         link=Path(self.temp.name)/'linked.sqlite3';link.symlink_to(self.store.path)
         with self.assertRaises(repair.RepairError):repair.RepairStore(link)
         self.assertEqual(self.store.path.stat().st_mode & 0o777,0o600)
+
+    def test_fresh_green_before_dispatch_skips_worker(self):
+        original = self.api.observe
+        calls = {'count': 0}
+        def observe(repository, number):
+            calls['count'] += 1
+            if calls['count'] == 2:
+                return observation(number, ci_state='green')
+            return original(repository, number)
+        self.api.observe = observe
+        outcome = self.tick()
+        self.assertEqual(self.dispatch.tasks, [])
+        episode = self.store.get(REPO, 1)
+        self.assertEqual((episode['status'], episode['round']), ('green', 0))
+        events = [row[0] for row in self.store.db.execute('SELECT event FROM journal')]
+        self.assertEqual(events[-1], 'observed_green_before_dispatch')
+
+    def test_fresh_revision_or_failure_change_defers_without_round(self):
+        for changed in ('revision', 'failure'):
+            self.setUp()
+            original = self.api.observe
+            calls = {'count': 0}
+            def observe(repository, number, changed=changed, original=original, calls=calls):
+                calls['count'] += 1
+                if calls['count'] == 2:
+                    if changed == 'revision':
+                        return observation(number, head_sha=NEW)
+                    return observation(number, failures=[
+                        {'run_id': 101, 'run_attempt': 1, 'job_id': 201,
+                         'url': f'https://github.com/{repository}/actions/runs/101/job/201',
+                         'name': 'lint'}])
+                return original(repository, number)
+            self.api.observe = observe
+            self.tick()
+            episode = self.store.get(REPO, 1)
+            self.assertEqual((episode['status'], episode['round']), ('observed', 0))
+            self.assertEqual(self.dispatch.tasks, [])
+            events = [row[0] for row in self.store.db.execute('SELECT event FROM journal')]
+            expected = 'revision_changed_before_dispatch' if changed == 'revision' else 'observation_changed_before_dispatch'
+            self.assertEqual(events[-1], expected)
+
+    def test_repeated_failure_signature_holds_without_second_dispatch(self):
+        self.tick(1000)
+        task = self.dispatch.tasks[0]
+        self.assertEqual(self.store.get(REPO, 1)['failure_signature_history'], ['unit:failure:-'])
+        self.dispatch.complete(task)
+        self.tick(1120)
+        self.api.states[(REPO, 1)].update(head_sha=NEW, ci_state='failed')
+        self.tick(1240)
+        outcome = self.tick(1241)
+        episode = self.store.get(REPO, 1)
+        self.assertEqual((episode['status'], episode['reason']), ('held', 'failure_signature_repeated'))
+        self.assertEqual(episode['round'], 1)
+        self.assertEqual(len(self.dispatch.tasks), 1)
+        stopped = [a for a in outcome['actions'] if a['kind'] == 'repair_stopped']
+        self.assertEqual(len(stopped), 1)
+        self.assertEqual(stopped[0]['reason'], 'failure_signature_repeated')
+
+    def test_oscillating_failure_signature_holds_without_third_dispatch(self):
+        logs = {'value': 'Traceback: unit assertion failed\n'}
+        self.api.client.job_log = lambda *a: logs['value']
+        self.tick(1000)
+        self.dispatch.complete(self.dispatch.tasks[0])
+        self.tick(1120)
+        self.api.states[(REPO, 1)].update(head_sha=NEW, ci_state='failed')
+        logs['value'] = 'FAILED tests/other.py::test_other\n'
+        self.tick(1240)
+        self.tick(1241)
+        self.assertEqual(len(self.dispatch.tasks), 2)
+        self.dispatch.complete(self.dispatch.tasks[1])
+        self.tick(1361)
+        self.assertEqual(self.store.get(REPO, 1)['round'], 2)
+        self.assertEqual(self.store.get(REPO, 1)['status'], 'waiting_ci')
+        logs['value'] = 'Traceback: unit assertion failed\n'
+        self.api.states[(REPO, 1)].update(head_sha=NEW, ci_state='failed')
+        for now in range(1481, 1486):
+            self.tick(now)
+            if self.store.get(REPO, 1)['status'] == 'held':
+                break
+        episode = self.store.get(REPO, 1)
+        self.assertEqual((episode['status'], episode['reason']), ('held', 'failure_signature_oscillation'))
+        self.assertEqual(episode['round'], 2)
+        self.assertEqual(len(self.dispatch.tasks), 2)
+
+    def test_legacy_episode_without_signature_history_continues(self):
+        self.tick(1000)
+        self.dispatch.complete(self.dispatch.tasks[0])
+        self.tick(1120)
+        episode = self.store.get(REPO, 1)
+        episode.pop('failure_signature_history', None)
+        episode.pop('failure_signature', None)
+        self.store.save(episode, 1121, 'legacy_fixture')
+        self.api.states[(REPO, 1)].update(head_sha=NEW, ci_state='failed')
+        self.tick(1240)
+        self.tick(1241)
+        self.assertEqual(len(self.dispatch.tasks), 2)
+        self.assertEqual(self.store.get(REPO, 1)['round'], 2)
+        self.assertEqual(self.store.get(REPO, 1)['failure_signature_history'], ['unit:failure:-'])
 
     def test_comment_trigger_not_required_dispatches_without_thread(self):
         # Default config: comment_trigger_required=False, no gate.
@@ -1581,6 +1749,35 @@ class ModuleIntegrationTests(unittest.TestCase):
             self.assertFalse(produced['independently_accepted'])
 
 
+
+
+class FailureSignatureTests(unittest.TestCase):
+    def test_signature_is_stable_job_code_path_without_line_ids_or_time(self):
+        seen = observation()
+        first = repair._failure_signature(seen, [{
+            'name': 'unit',
+            'log': '2026-12-24T01:02:03.123Z tests/test_app.py:42: error: boom run 100 job 200\n'}])
+        second = repair._failure_signature(seen, [{
+            'name': 'unit',
+            'log': '2026-12-25T09:00:00Z ./tests/test_app.py:99: error: other run 999 job 777\n'}])
+        self.assertEqual(first, second)
+        self.assertIn('unit:error:tests/test_app.py', first)
+        self.assertNotIn('42', first)
+        self.assertNotIn('2026-', first)
+        self.assertNotIn('999', first)
+
+    def test_signature_distinguishes_job_code_and_path(self):
+        seen = observation()
+        base = repair._failure_signature(seen, [{'name': 'unit', 'log': 'FAILED tests/a.py::test_a\n'}])
+        other_path = repair._failure_signature(seen, [{'name': 'unit', 'log': 'FAILED tests/b.py::test_b\n'}])
+        other_job = repair._failure_signature(seen, [{'name': 'lint', 'log': 'FAILED tests/a.py::test_a\n'}])
+        other_code = repair._failure_signature(seen, [{'name': 'unit', 'log': 'tests/a.ts:3:2: error TS2322: x\n'}])
+        self.assertEqual(len({base, other_path, other_job, other_code}), 4)
+        self.assertIn('unit:pytest-failed:tests/a.py', base)
+        self.assertIn('unit:ts2322:tests/a.ts', other_code)
+
+    def test_worker_available_image_route_is_not_needed_for_signature(self):
+        self.assertEqual(repair._failure_signature(observation(), [{'name': 'unit', 'log': 'Check: unit | https://github.com/owner/repo/actions/runs/100/job/200'}]), 'unit:failure:-')
 
 
 class ActionableLogEvidenceTests(unittest.TestCase):

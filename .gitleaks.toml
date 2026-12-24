@@ -1,0 +1,12 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Known non-credential fixtures and documentation examples"
+paths = [
+  '''(?:^|/)lib/recurring_review_alerts\.py$''',
+  '''(?:^|/)mobile/helper-patches/targeted-input/provenance\.json$''',
+  '''(?:^|/)docs/EVIDENCE_AND_DELIVERY\.md$''',
+  '''(?:^|/)browser/extension/manifest\.json$''',
+  '''(?:^|/)tests/''',
+]

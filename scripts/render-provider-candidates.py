@@ -5,9 +5,12 @@ Run from any directory. The inventory is derived from the bundled, hash-checked
 catalog. This script never fetches data or changes a provider configuration.
 """
 
+import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
+import sys
 from xml.sax.saxutils import escape
 
 
@@ -159,20 +162,58 @@ def render_inventory(data, source):
     return "\n".join(out) + "\n"
 
 
-def main():
+def render_outputs():
     raw = (CATALOG / "data.json").read_bytes()
     source = json.loads((CATALOG / "source.json").read_text(encoding="utf-8"))
     if hashlib.sha256(raw).hexdigest() != source["sha256"]:
         raise SystemExit("Catalog SHA-256 does not match source.json; no SVGs written")
     data = json.loads(raw)
-    outputs = {
+    return {
         "provider-candidate-flow.svg": render_flow(source["revision"]),
         "provider-candidate-inventory.svg": render_inventory(data, source),
     }
+
+
+def check_outputs(outputs):
+    issues = []
+    for filename, content in outputs.items():
+        path = ASSETS / filename
+        if not path.is_file():
+            issues.append(f"Missing generated asset: docs/assets/{filename}")
+        elif path.read_text(encoding="utf-8") != content:
+            issues.append(f"Stale generated asset: docs/assets/{filename}")
+    return issues
+
+
+def ci_environment():
+    return any(str(os.environ.get(name, "")).strip().lower() in {"1", "true", "yes"}
+               for name in ("CI", "GITHUB_ACTIONS"))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true",
+                        help="Verify committed diagrams without writing")
+    parser.add_argument("--allow-write", action="store_true",
+                        help="Permit writing generated diagrams in a CI environment")
+    args = parser.parse_args(argv)
+    outputs = render_outputs()
+    if args.check:
+        issues = check_outputs(outputs)
+        for issue in issues:
+            print(issue, file=sys.stderr)
+        print(f"Checked provider candidate SVGs; {len(issues)} issue(s).")
+        return 1 if issues else 0
+    if ci_environment() and not args.allow_write:
+        print("Refusing to write generated documentation assets in CI; "
+              "use --check or --allow-write", file=sys.stderr)
+        return 2
+    ASSETS.mkdir(parents=True, exist_ok=True)
     for filename, content in outputs.items():
         (ASSETS / filename).write_text(content, encoding="utf-8")
         print(f"Rendered docs/assets/{filename}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
