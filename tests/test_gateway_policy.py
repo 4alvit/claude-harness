@@ -37,7 +37,7 @@ class GatewayPolicyTests(unittest.TestCase):
         self.path.write_text(json.dumps(self.config if value is ... else value))
         self.path.chmod(0o600)
 
-    def core_selection(self, alias="north", *, offline=False):
+    def core_selection(self, alias="nemotron", *, offline=False):
         return {
             "alias": alias, "catalog_id": gateway.REVIEWED_MODELS[alias],
             "fcc_model": "open_router/" + gateway.REVIEWED_MODELS[alias],
@@ -50,13 +50,13 @@ class GatewayPolicyTests(unittest.TestCase):
         }
 
     def selection(self):
-        return gateway.bind_selection(self.core_selection(), "gateway:north", config_path=self.path)
+        return gateway.bind_selection(self.core_selection(), "gateway:nemotron", config_path=self.path)
 
     def test_package_import_does_not_require_launcher_path_or_config(self):
         root = Path(__file__).resolve().parents[1]
         code = ("import sys; sys.path.insert(0, " + repr(str(root)) + "); "
                 "from lib.gateway_policy import is_gateway_model; "
-                "assert is_gateway_model('gateway:north')")
+                "assert is_gateway_model('gateway:nemotron')")
         completed = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=10)
         self.assertEqual(completed.returncode, 0, completed.stderr)
 
@@ -66,8 +66,8 @@ class GatewayPolicyTests(unittest.TestCase):
             for selector in ("gateway:" + alias, gateway.gateway_ref(alias)):
                 self.assertTrue(gateway.is_gateway_model(selector))
                 self.assertEqual(gateway.gateway_alias(selector), alias)
-        for value in (None, 1, [], {}, "north", "gateway:auto", "gateway:free", "gateway:fusion",
-                      "gateway:openai/gpt-5", "gateway:north\n", gateway.CUSTOM_PROVIDER_ID + "/auto"):
+        for value in (None, 1, [], {}, "nemotron", "gateway:auto", "gateway:free", "gateway:fusion",
+                      "gateway:openai/gpt-5", "gateway:nemotron\n", gateway.CUSTOM_PROVIDER_ID + "/auto"):
             with self.subTest(value=value):
                 self.assertFalse(gateway.is_gateway_model(value))
                 with self.assertRaises(gateway.GatewayPolicyError):
@@ -76,11 +76,11 @@ class GatewayPolicyTests(unittest.TestCase):
     def test_binding_preserves_core_evidence_without_claiming_upstream_identity(self):
         core = self.core_selection()
         original = deepcopy(core)
-        selected = gateway.bind_selection(core, "gateway:north", config_path=self.path)
+        selected = gateway.bind_selection(core, "gateway:nemotron", config_path=self.path)
         self.assertEqual(core, original)
-        self.assertEqual(selected["alias"], "gateway:north")
-        self.assertEqual(selected["underlying_alias"], "north")
-        self.assertEqual(selected["fcc_model"], gateway.gateway_ref("north"))
+        self.assertEqual(selected["alias"], "gateway:nemotron")
+        self.assertEqual(selected["underlying_alias"], "nemotron")
+        self.assertEqual(selected["fcc_model"], gateway.gateway_ref("nemotron"))
         for key in ("catalog", "context_limits", "required_capabilities", "verified", "inference_allowed"):
             self.assertEqual(selected[key], core[key])
         self.assertIsNone(selected["resolved_upstream_model"])
@@ -93,7 +93,7 @@ class GatewayPolicyTests(unittest.TestCase):
 
     def test_offline_selection_stays_unverified_and_does_not_read_secret(self):
         self.secret_path.unlink()
-        selected = gateway.bind_selection(self.core_selection(offline=True), "gateway:north", config_path=self.path)
+        selected = gateway.bind_selection(self.core_selection(offline=True), "gateway:nemotron", config_path=self.path)
         self.assertFalse(selected["verified"])
         self.assertFalse(selected["inference_allowed"])
         self.assertFalse(selected["catalog"]["fresh"])
@@ -104,7 +104,7 @@ class GatewayPolicyTests(unittest.TestCase):
             core = self.core_selection()
             core[key] = value
             with self.subTest(key=key), self.assertRaises(gateway.GatewayPolicyError):
-                gateway.bind_selection(core, "gateway:north", config_path=self.path)
+                gateway.bind_selection(core, "gateway:nemotron", config_path=self.path)
 
     def test_configuration_must_be_explicit(self):
         with patch.dict(os.environ, {}, clear=True):
@@ -150,9 +150,9 @@ class GatewayPolicyTests(unittest.TestCase):
             gateway.load_config(self.path)
 
     def test_no_routes_can_escape_reviewed_mapping(self):
-        for routes in ({}, [], {"auto": "auto"}, {"north": "north"}, {"north": "openrouter/auto"},
-                       {"north": "openrouter/openai/gpt-5"}, {"north": gateway.gateway_model("omni")},
-                       {"north": {"model": gateway.gateway_model("north")}}):
+        for routes in ({}, [], {"auto": "auto"}, {"nemotron": "nemotron"}, {"nemotron": "openrouter/auto"},
+                       {"nemotron": "openrouter/openai/gpt-5"}, {"nemotron": gateway.gateway_model("omni")},
+                       {"nemotron": {"model": gateway.gateway_model("nemotron")}}):
             self.write_config({**self.config, "routes": routes})
             with self.subTest(routes=routes), self.assertRaises(gateway.GatewayPolicyError):
                 gateway.load_config(self.path)

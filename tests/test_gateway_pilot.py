@@ -389,7 +389,7 @@ class GatewayPilotTests(unittest.TestCase):
             provider = next(body for path, body, method in calls if path == "/api/providers" and method == "POST")
             self.assertEqual(provider["providerSpecificData"], {
                 "baseUrl": "http://127.0.0.1:12346/v1", "modelsUrl": "http://127.0.0.1:12346/v1/models",
-                "validationModelId": pilot.MODELS["north"], "autoFetchModels": False})
+                "validationModelId": pilot.MODELS["nemotron"], "autoFetchModels": False})
             key_patch = next(body for path, body, method in calls if path == "/api/keys/fixture-key")
             self.assertFalse(key_patch["allowAutoCombos"])
             self.assertFalse(key_patch["autoResolve"])

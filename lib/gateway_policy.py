@@ -17,7 +17,6 @@ import stat
 CONFIG_ENV = "CLAUDE_HARNESS_GATEWAY_CONFIG"
 CUSTOM_PROVIDER_ID = "custom_6f6d6e69726f7574656861726e657373"
 REVIEWED_MODELS = {
-    "north": "cohere/north-mini-code:free",
     "nemotron": "nvidia/nemotron-3-super-120b-a12b:free",
     "omni": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
 }
@@ -39,7 +38,7 @@ class GatewayPolicyError(ValueError):
 def gateway_model(alias: str) -> str:
     """Return the exact OmniRoute route; aliases and combos are not accepted."""
     if not isinstance(alias, str) or alias not in REVIEWED_MODELS:
-        raise GatewayPolicyError("Choose a reviewed gateway model: north, nemotron, or omni")
+        raise GatewayPolicyError("Choose a reviewed gateway model: nemotron or omni")
     return "openrouter/" + REVIEWED_MODELS[alias]
 
 

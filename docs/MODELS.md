@@ -127,9 +127,9 @@ Omitting `--model` chooses the profile default:
 
 - `qwen`: `qwen/qwen3.8-27b:free`. Default for `observe`, `desktop`, `artifacts`,
   and `full`, which can return images.
-- `north`: `cohere/north-mini-code:free`. Default for `workspace` and `browser`.
-  The browser bridge exposes text and DOM evidence. This model cannot receive
-  image blocks.
+- `north`: `openrouter/free`. Default for `workspace` and `browser`. This is the
+  same nondeterministic free router as `free`; its underlying model may change
+  between requests. The browser bridge exposes text and DOM evidence.
 - `nemotron`: `nvidia/nemotron-3-super-120b-a12b:free`. Default for `research`,
   `services`, and `services-write`; a candidate for reasoning over text and API
   results.

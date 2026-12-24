@@ -285,13 +285,14 @@ class AcceptanceTests(unittest.TestCase):
     def test_mismatched_run_model_catalog_and_cli_catalog_fail(self):
         self.make_run()
         original = copy.deepcopy((self.status, self.command, self.events))
+        other_model = 'open_router/' + model_policy.REGISTRY['nemotron']['id']
         mutations = [lambda: self.status.update(run_id='20261002T000000Z-ffffffff'),
-                     lambda: self.status.update(model='open_router/openrouter/free'),
+                     lambda: self.status.update(model=other_model),
                      lambda: self.status['model_selection']['catalog'].update(sha256='wrong'),
                      lambda: self.status['model_selection']['catalog'].update(fetched_at='2026-01-01T00:00:00+00:00'),
                      lambda: self.events[0].update(tools=['Bash', run_reports.TOOL_NAME]),
-                     lambda: self.command['environment_overrides'].update(CLAUDE_HARNESS_MODEL='open_router/openrouter/free'),
-                     lambda: self.events[0].update(model='open_router/openrouter/free')]
+                     lambda: self.command['environment_overrides'].update(CLAUDE_HARNESS_MODEL=other_model),
+                     lambda: self.events[0].update(model=other_model)]
         for change in mutations:
             with self.subTest(change=change):
                 self.status, self.command, self.events = copy.deepcopy(original)

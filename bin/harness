@@ -280,7 +280,8 @@ def worker_model_argument(args: argparse.Namespace) -> str:
     model = getattr(args, "model_ref", MODEL)
     if (getattr(args, "backend", "fcc") == "fcc" and isinstance(model, str)
             and model.startswith("open_router/")
-            and model_policy.is_exact_free_model_id(model.removeprefix("open_router/"))):
+            and (model_policy.is_exact_free_model_id(model.removeprefix("open_router/"))
+                 or model == "open_router/openrouter/free")):
         # Gateway model discovery is intentionally disabled. The FCC proxy
         # overwrites the request model from X-Harness-Model, so this is only a
         # CLI-known model label and does not change the selected route.

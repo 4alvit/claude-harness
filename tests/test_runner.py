@@ -695,7 +695,7 @@ class RunnerTests(unittest.TestCase):
             'env = build_harness_env(proxy_root_url="http://127.0.0.1:" + os.environ["PORT"], '
             'auth_token="fixture", base_env=dict(os.environ))\n'
             'os.environ.clear(); os.environ.update(env)\n' + FIXTURE)
-        for alias, exact in (("north", "cohere/north-mini-code:free"),
+        for alias, exact in (("qwen", "qwen/qwen3.8-27b:free"),
                              ("nemotron", "nvidia/nemotron-3-super-120b-a12b:free")):
             with self.subTest(alias=alias), mock.patch.dict(os.environ, {
                     "BASH_MAX_OUTPUT_LENGTH": "8192", "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "65536"}):
@@ -795,9 +795,9 @@ class RunnerTests(unittest.TestCase):
                                 ({"supported_parameters": ["tools"]}, "tool_choice")):
             with self.subTest(change=change):
                 catalog = json.loads(json.dumps(original))
-                next(row for row in catalog["data"] if row["id"] == "cohere/north-mini-code:free").update(change)
+                next(row for row in catalog["data"] if row["id"] == "nvidia/nemotron-3-super-120b-a12b:free").update(change)
                 self.catalog.write_text(json.dumps(catalog))
-                process, result = self.run_task("must not launch", "--profile", "workspace", "--model", "north",
+                process, result = self.run_task("must not launch", "--profile", "workspace", "--model", "nemotron",
                                                "--max-output-tokens", "8192")
                 self.assertEqual(process.returncode, 2, result)
                 self.assertIn(message, result["error"])
@@ -806,9 +806,9 @@ class RunnerTests(unittest.TestCase):
 
     def test_alias_resolving_to_nonfree_id_cannot_use_output_budget(self):
         policy = self.root / "lib/model_policy.py"
-        policy.write_text(policy.read_text().replace('"north": {"id": "cohere/north-mini-code:free"',
-                                                     '"north": {"id": "cohere/north-mini-code"'))
-        process, result = self.run_task("must not launch", "--profile", "workspace", "--model", "north",
+        policy.write_text(policy.read_text().replace('"nemotron": {"id": "nvidia/nemotron-3-super-120b-a12b:free"',
+                                                     '"nemotron": {"id": "nvidia/nemotron-3-super-120b-a12b"'))
+        process, result = self.run_task("must not launch", "--profile", "workspace", "--model", "nemotron",
                                        "--max-output-tokens", "8192")
         self.assertEqual(process.returncode, 2, result)
         self.assertIn("--max-output-tokens requires FCC", result["error"])
@@ -1698,13 +1698,13 @@ class RunnerTests(unittest.TestCase):
                 self.assertFalse((self.root / ".runs").exists())
 
     def test_model_policy_rejects_unreviewed_paid_or_incompatible_routes_before_launch(self):
-        for model, profile in (("unreviewed/vendor", "workspace"), ("north", "observe")):
+        for model, profile in (("unreviewed/vendor", "workspace"), ("nemotron", "observe")):
             with self.subTest(model=model):
                 process, result = self.run_task("must not launch", "--profile", profile, "--model", model)
                 self.assertEqual(process.returncode, 2, result)
                 self.assertFalse((self.root / ".runs").exists())
         snapshot = json.loads(self.catalog.read_text())
-        next(row for row in snapshot["data"] if row["id"] == "cohere/north-mini-code:free")["pricing"]["prompt"] = "0.01"
+        next(row for row in snapshot["data"] if row["id"] == "openrouter/free")["pricing"]["prompt"] = "0.01"
         self.catalog.write_text(json.dumps(snapshot))
         process, result = self.run_task("must not launch", "--profile", "workspace")
         self.assertEqual(process.returncode, 2, result)

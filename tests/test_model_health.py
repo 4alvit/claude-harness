@@ -29,8 +29,8 @@ def event(**changes):
     result = {
         "recorded_at": iso(NOW - 10), "run_id": "run-a", "kind": "proxy_request",
         "request_kind": "inference", "alias": "north",
-        "catalog_id": gateway_policy.REVIEWED_MODELS["north"],
-        "fcc_model": "open_router/" + gateway_policy.REVIEWED_MODELS["north"],
+        "catalog_id": model_policy.REGISTRY["north"]["id"],
+        "fcc_model": "open_router/" + model_policy.REGISTRY["north"]["id"],
         "status": "http_response", "http_status": 200,
         "response_state": "complete", "response_terminal_observed": True,
         "response_body_complete": True, "response_model_matches_requested": True,
@@ -41,7 +41,8 @@ def event(**changes):
 
 
 def gateway_event(**changes):
-    return event(alias="gateway:north", fcc_model=gateway_policy.gateway_ref("north"), **changes)
+    return event(alias="gateway:nemotron", fcc_model=gateway_policy.gateway_ref("nemotron"),
+                 catalog_id=gateway_policy.REVIEWED_MODELS["nemotron"], **changes)
 
 
 class ModelHealthTests(unittest.TestCase):
@@ -94,9 +95,10 @@ class ModelHealthTests(unittest.TestCase):
         self.assertIsNone(result["observations"][0]["resolved_upstream_model"])
 
     def test_exact_free_failover_attempts_are_exposed_as_bounded_diagnostics(self):
-        primary = "cohere/north-mini-code:free"
+        primary = "qwen/qwen3.8-27b:free"
         alternate = "dots-studio/dots-3-note-preview:free"
-        self.write(event(free_failover_policy="exact_free_pre_response_v1",
+        self.write(event(alias="qwen", catalog_id=primary, fcc_model="open_router/" + primary,
+                         free_failover_policy="exact_free_pre_response_v1",
                          free_failover_primary_model=primary,
                          free_failover_eligible_count=11,
                          free_failover_candidate_count=3,
@@ -527,9 +529,9 @@ class ModelHealthTests(unittest.TestCase):
     def test_run_and_model_filters_are_exact_and_gateway_routes_stay_separate(self):
         self.write(event(), gateway_event(), gateway_event(run_id="run-b"))
         self.assertEqual(len(self.summary(model="north")["observations"]), 1)
-        filtered = self.summary(run_id="run-a", model=gateway_policy.gateway_ref("north"))
+        filtered = self.summary(run_id="run-a", model=gateway_policy.gateway_ref("nemotron"))
         self.assertEqual(len(filtered["observations"]), 1)
-        self.assertEqual(filtered["observations"][0]["route"], "gateway:north")
+        self.assertEqual(filtered["observations"][0]["route"], "gateway:nemotron")
         self.assertEqual(self.summary(run_id="not-present")["observations"], [])
 
     def test_request_id_collapses_dispatch_and_final_without_counting_twice(self):
@@ -558,10 +560,10 @@ class ModelHealthTests(unittest.TestCase):
         self.assertIsNone(result["observations"][0]["gateway_reported_model"])
 
     def test_allowlisted_gateway_report_is_not_upstream_attestation(self):
-        self.write(gateway_event(gateway_metadata_status="accepted", gateway_reported_model=gateway_policy.REVIEWED_MODELS["north"],
+        self.write(gateway_event(gateway_metadata_status="accepted", gateway_reported_model=gateway_policy.REVIEWED_MODELS["nemotron"],
                                  gateway_reported_provider="openrouter", gateway_metadata_provenance="configured_gateway_response_header"))
         item = self.summary()["observations"][0]
-        self.assertEqual(item["gateway_reported_model"], gateway_policy.REVIEWED_MODELS["north"])
+        self.assertEqual(item["gateway_reported_model"], gateway_policy.REVIEWED_MODELS["nemotron"])
         self.assertIsNone(item["resolved_upstream_model"])
 
     def test_gateway_policy_and_retry_rejections_override_complete_shape(self):

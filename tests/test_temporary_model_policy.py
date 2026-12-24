@@ -171,10 +171,10 @@ class TemporaryPolicyTests(unittest.TestCase):
                 policy._timestamp(stamp)
 
     def test_gateway_model_is_not_a_temporary_lease(self):
-        ref = model_policy.gateway_policy.gateway_ref('north')
+        ref = model_policy.gateway_policy.gateway_ref('nemotron')
         self.assertFalse(policy.is_temporary(ref))
         self.assertTrue(model_policy.known_model_ref(ref))
-        self.assertEqual(model_policy.resolve_alias(ref)[0], 'gateway:north')
+        self.assertEqual(model_policy.resolve_alias(ref)[0], 'gateway:nemotron')
 
     def test_lease_id_binds_contract_even_after_restart(self):
         created = policy.enable_ollama(['workspace'])

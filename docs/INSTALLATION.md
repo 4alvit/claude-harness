@@ -180,7 +180,7 @@ Admin UI; reuse the existing FCC application if one is already running. Follow
 the reviewed upstream [provider setup](https://github.com/Alishahryar1/free-claude-code/blob/fd1879d08f12abce3dfb5d7e0a1372feca2497af/README.md#choose-a-provider):
 configure `OPENROUTER_API_KEY`. On a **new** FCC installation, also select an
 eligible reviewed OpenRouter model (for example,
-`open_router/cohere/north-mini-code:free`) before Validate/Apply; the fresh FCC
+`open_router/openrouter/free`) before Validate/Apply; the fresh FCC
 default is an unrelated NVIDIA NIM route. Leave fallbacks empty for this new
 configuration. Preserve unrelated general routing on an existing shared FCC
 installation. FCC keeps its managed settings in `~/.fcc/.env`.

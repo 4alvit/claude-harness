@@ -17,7 +17,7 @@ else:
     from test_model_policy import snapshot
 
 
-MODEL = "open_router/cohere/north-mini-code:free"
+MODEL = "open_router/openrouter/free"
 SECRET = "SECRET_PROMPT_TOOL_ARGUMENT_AND_CREDENTIAL"
 
 
