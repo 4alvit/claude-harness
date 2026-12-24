@@ -8,8 +8,9 @@ examples and the translated entry points.
 
 - [Documentation index](INDEX.md) — the complete grouped index of every guide in this directory; start there.
 
-## Pull-request repair
+## Security and pull-request repair
 
+- [Security policy](SECURITY.md) — private reporting, supported versions, scope and secret handling.
 - [Bounded pull-request repair](PR_REPAIR.md) — separating trusted GitHub observation from code changes.
 - [Explicit optional metadata cancellation policy](PR_REPAIR_OPTIONAL_METADATA.md) — why a cancelled check is never read as success.
 

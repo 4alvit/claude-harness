@@ -190,12 +190,15 @@ tick continues with the next queued PR. Updates are attempted twice per tick:
 a cheap sweep during inventory (one pull read per open PR in scanned
 repositories — enough to decide eligibility and behind state without a full
 observation) fires updates for behind PRs in repositories the scan reaches
-that tick, and the deep-observation path still checks queued PRs. An issued update is reported as a
-`branch_updated` action carrying the pre-update head SHA. When Telegram
-delivery is configured, an issued update also enqueues one idempotent
-notification (keyed by the pre-update head SHA) with the PR title, link and
-head branch; the observation head must still match the action before sending.
-Rules:
+that tick, and the deep-observation path still checks queued PRs. A successful
+update is confirmed by reading the pull request back; only a read-back with a
+changed valid head produces a `branch_updated` action carrying the pre-update
+`head_sha` and the verified `new_head_sha`. A read-back error, unavailable
+response or unchanged head is recorded as an error and never reported as an
+update. When Telegram delivery is configured, an issued update also enqueues
+one idempotent notification (keyed by the pre-update head SHA) with the PR
+title, link, head branch and new head; the observation head must still match
+the action before sending. Rules:
 
 - Only `eligible` observations qualify — open, non-draft, same-repository PRs
   that are not operator-held. Fork, draft, closed and held PRs are skipped.
@@ -206,9 +209,41 @@ Rules:
 - `apply: false` (observe-only) never issues the update.
 - Repeat updates for one PR are throttled by `backoff_seconds` via a durable
   store cursor, so an in-flight GitHub update is not reissued every tick.
-- An update failure (for example a merge conflict) is recorded in the tick
-  report errors and never breaks the scan. Budget exhaustion still aborts the
-  tick as `budget_exhausted`.
+- A merge conflict (`409`/`422` or an explicit conflict response) is a terminal
+  hold for that head: the episode is stored as `held` with reason
+  `branch_update_conflict`, a `branch_update_conflict` action is emitted once,
+  and the idempotent Telegram notice is keyed by the conflicting head SHA.
+  Other update failures are recorded in the tick report errors and never break
+  the scan. An "already up to date" response is classified as
+  `already_current`, not an error. Budget exhaustion still aborts the tick as
+  `budget_exhausted`.
+
+## Host failure signatures and dispatch freshness
+
+Before any repair round is admitted, the host reads failure evidence and
+computes a bounded, deterministic `failure_signature` from normalized
+`job:diagnostic-code:path` facts. Run ids, timestamps and line numbers are
+excluded. The controller keeps a bounded signature history in the episode.
+Legacy episodes without history continue on the ordinary round budget until a
+signature is observed. A signature identical to the previous one holds the
+episode as `failure_signature_repeated`; returning to an earlier signature
+after a different diagnosis holds it as `failure_signature_oscillation`.
+Neither case dispatches another worker or increments the round. These holds
+require operator review instead of burning the remaining round budget.
+
+Unreadable or unbound failure logs are infrastructure evidence, not a code
+defect. They raise `FailureEvidenceUnavailable`, leave the episode in
+`observed` at the same round, apply backoff and emit a
+`failure_evidence_unavailable` action/event. Missing trusted check policy
+still blocks normally.
+
+Immediately before dispatch, the controller performs a fresh observation. If
+the head or target changed, it records `revision_changed_before_dispatch`; if
+the PR is no longer eligible, pending/unknown or its failing job set changed,
+it records `observation_changed_before_dispatch`; if the same head is now green
+without a controller commit, it records `observed_green_before_dispatch` and
+skips the worker. None of these paths increments the round. A base-branch
+health preflight remains deferred pending a separate policy design.
 
 ## Comment-triggered repair
 

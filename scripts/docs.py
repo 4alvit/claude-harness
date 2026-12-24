@@ -21,6 +21,14 @@ DOCUMENT_EXCLUDES = {
     "node_modules", "__pycache__", "venv", "vendor", "runtime", "cache",
     "runs", "artifact-output", "output", "build", "dist", "coverage", "htmlcov",
 }
+REQUIRED_DOCUMENTS = {
+    "docs/SECURITY.md": (
+        "Reporting a vulnerability",
+        "Supported versions",
+        "Scope",
+        "Handling secrets",
+    ),
+}
 
 
 def unfenced(text):
@@ -60,6 +68,33 @@ def anchors(text):
         found.add(f"{slug}-{count}" if count else slug)
     found.update(re.findall(r'(?:id|name)=[\"\']([^\"\']+)[\"\']', unfenced(text)))
     return found
+
+
+def normalized_heading(value):
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", value.casefold()).split())
+
+
+def headings(text):
+    found = []
+    for line in unfenced(text).splitlines():
+        match = re.match(r"#{1,6}\s+(.+?)(?:\s+#+)?$", line.rstrip())
+        if match:
+            found.append(normalized_heading(re.sub(r"<[^>]*>", "", match.group(1))))
+    return found
+
+
+def check_required_documents(root, errors):
+    for relative, sections in REQUIRED_DOCUMENTS.items():
+        path = root / relative
+        if not path.is_file():
+            errors.append(f"Missing required document: {relative}")
+            continue
+        content = path.read_text(encoding="utf-8")
+        found = headings(content)
+        for section in sections:
+            wanted = normalized_heading(section)
+            if not any(wanted in heading for heading in found):
+                errors.append(f"{relative}: missing required section: {section}")
 
 
 def documents(root):
@@ -154,6 +189,7 @@ def check(root=ROOT):
                     errors.append(f"{path.relative_to(root)}: SVG event handler is not allowed")
         except ET.ParseError as error:
             errors.append(f"{path.relative_to(root)}: invalid SVG: {error}")
+    check_required_documents(root, errors)
     for error in errors:
         print(error, file=sys.stderr)
     print(f"Checked {len(files)} Markdown files; {len(errors)} issue(s).")
@@ -204,9 +240,8 @@ def diagram_header(title, subtitle):
     return text(40, 48, title, "heading") + text(40, 80, subtitle)
 
 
-def render(root=ROOT):
+def _render_diagrams(root=ROOT):
     directory = root / "docs/assets"
-    directory.mkdir(parents=True, exist_ok=True)
     diagrams = {}
     body = diagram_header("Claude Harness: control, execution and evidence", "Separate control surfaces. Explicit routes. Independently checked results.")
     body += arrow("M305 196V242") + arrow("M895 196V242")
@@ -364,9 +399,34 @@ def render(root=ROOT):
     body += text(40, 620, "NO MOBILE TOOLS IN DEFAULT PROFILES OR FULL", "kicker")
     body += text(40, 648, "The adapter coordinates cooperating workers; it is not an OS sandbox or an autonomous ARTEMIS planner.")
     diagrams["mobile-artemis.svg"] = svg("Optional ARTEMIS Android workflow", "A bounded native or FCC worker selects two observation tools or thirteen atomic tools. An exclusive session lock and identity checks select one ADB transport for helper HTTP and screenshots. Observe results after dispatch; unknown actions are not replayed automatically. Installation is explicit and screens may contain private content. Default profiles and full do not include these tools.", 1200, 680, body)
+    return diagrams
+
+
+def render(root=ROOT):
+    directory = root / "docs/assets"
+    diagrams = _render_diagrams(root)
+    directory.mkdir(parents=True, exist_ok=True)
     for name, content in diagrams.items():
         (directory / name).write_text(content, encoding="utf-8")
     print(f"Rendered {len(diagrams)} SVG diagrams.")
+
+
+def check_render(root=ROOT):
+    directory = root / "docs/assets"
+    diagrams = _render_diagrams(root)
+    issues = []
+    for name, content in diagrams.items():
+        path = directory / name
+        if not path.is_file():
+            issues.append(f"Missing generated asset: docs/assets/{name}")
+        elif path.read_text(encoding="utf-8") != content:
+            issues.append(f"Stale generated asset: docs/assets/{name}")
+    return issues
+
+
+def ci_environment():
+    return any(str(os.environ.get(name, "")).strip().lower() in {"1", "true", "yes"}
+               for name in ("CI", "GITHUB_ACTIONS"))
 
 
 def export_wiki(output, ref, root=ROOT):
@@ -417,7 +477,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check")
-    commands.add_parser("render")
+    render_command = commands.add_parser("render")
+    render_command.add_argument("--check", action="store_true",
+                                help="Verify committed generated diagrams without writing")
+    render_command.add_argument("--allow-write", action="store_true",
+                                help="Permit writing generated diagrams in a CI environment")
     export = commands.add_parser("export-wiki")
     export.add_argument("--output", required=True, type=Path)
     export.add_argument("--ref", default="main")
@@ -426,6 +490,15 @@ def main(argv=None):
         if args.command == "check":
             return check()
         if args.command == "render":
+            if args.check:
+                issues = check_render()
+                for issue in issues:
+                    print(issue, file=sys.stderr)
+                print(f"Checked generated documentation SVGs; {len(issues)} issue(s).")
+                return 1 if issues else 0
+            if ci_environment() and not args.allow_write:
+                raise ValueError("Refusing to write generated documentation assets in CI; "
+                                 "use --check or --allow-write")
             render()
         else:
             export_wiki(args.output, args.ref)

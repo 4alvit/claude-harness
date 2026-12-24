@@ -5,7 +5,7 @@ task_root="$(cd "$(dirname "$0")/.." && pwd)"
 task_python="${HARNESS_PYTHON:-python3}"
 export PYTHONPATH="$task_root/tests/offline_network:$task_root/tests:$task_root/lib${PYTHONPATH:+:$PYTHONPATH}"
 cd "$task_root"
-exec "$task_python" -m unittest "$@" \
+exec "$task_python" "$task_root/scripts/run-unittest-timed.py" "$@" \
   test_native_install test_native_runner test_native_coordinator test_native_coordinator_runtime \
   test_native_catalog test_native_recovery test_worker_config test_kronos_profile test_artifact_runtime \
   test_coordinator_maintenance test_coordinator_legacy_result test_runtime_identity test_mcp_client \
@@ -27,4 +27,4 @@ exec "$task_python" -m unittest "$@" \
   test_delivery_evaluation test_evidence_receipts test_evidence_usage test_evidence_output_benchmark \
   test_release_source \
   test_visual_assets test_higgsfield_jobs \
-  test_architecture_checks test_context_observation test_project_onboarding test_toolkit_pin
+  test_architecture_checks test_context_observation test_project_onboarding test_test_timing test_static_checks_workflow test_toolkit_pin

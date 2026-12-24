@@ -10,4 +10,4 @@ fi
 export FCC_PYTHON="$test_python"
 export PYTHONPATH="$test_root/tests/offline_network${PYTHONPATH:+:$PYTHONPATH}"
 cd "$test_root"
-exec "$test_python" -m unittest discover -s tests -p 'test_*.py' "$@"
+exec "$test_python" "$test_root/scripts/run-unittest-timed.py" discover -s tests -p 'test_*.py' "$@"
