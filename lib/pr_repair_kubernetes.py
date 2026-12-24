@@ -512,8 +512,38 @@ class KubernetesDispatch:
                 except (OSError, ValueError, KeyError):
                     self.respond(403)
 
+            def do_observe_issue(self):
+                self.connection.settimeout(30)
+                try:
+                    match = re.fullmatch(r"/observe-issue/([^/]+/[^/]+)/([0-9]+)", self.path)
+                    if not match or not REPOSITORY.fullmatch(match.group(1)):
+                        raise ValueError("Invalid observe-issue path")
+                    repository = match.group(1)
+                    number = int(match.group(2))
+                    if not 0 < number < 2**53:
+                        raise ValueError("Invalid observe-issue number")
+                    length = int(self.headers.get("Content-Length", "-1"))
+                    if not 0 < length <= 65536:
+                        raise ValueError("Invalid observe-issue body")
+                    raw = self.rfile.read(length)
+                    if len(raw) != length:
+                        raise ValueError("Incomplete observe-issue body")
+                    value = json.loads(raw)
+                    if not isinstance(value, dict):
+                        raise ValueError("Invalid observe-issue payload")
+                    marker_value = {**value, "repository": repository, "number": number}
+                    pending_dir = dispatch.root / "pending-issues"
+                    pending_dir.mkdir(exist_ok=True, mode=0o700)
+                    marker = pending_dir / (repository.replace("/", "_") + "#" + str(number) + ".json")
+                    atomic_json(marker, marker_value)
+                    return self.respond(200, b'{"accepted":true}')
+                except (OSError, ValueError, KeyError) as error:
+                    return self.respond(403, b'{"error":"' + str(error)[:200].encode() + b'"}')
+
             def do_POST(self):
                 self.connection.settimeout(30)
+                if self.path.startswith("/observe-issue/"):
+                    return self.do_observe_issue()
                 try:
                     path, task_id, resource = self.authorize()
                     length = int(self.headers.get("Content-Length", "-1"))
