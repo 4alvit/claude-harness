@@ -93,6 +93,15 @@ def _policy_digest(config):
     # An omitted/empty opt-in preserves existing static-policy episode identity.
     # Selecting any repository remains a real policy change, not a migration.
     values = dict(config)
+    # The live captain-loop controller always normalized these optional defaults
+    # into validated issue-repair policies. Preserve that digest for existing
+    # episodes when rolling those policies onto main.
+    if "issue_repair_repositories" in values or "issue_repair_labels" in values:
+        values.setdefault("issue_repair_repositories", [])
+        values.setdefault("issue_repair_labels", {})
+        values.setdefault("comment_trigger_required", False)
+        values.setdefault("priority_repositories", [])
+        values.setdefault("coderabbit_claims", [])
     if not values.get("live_required_policy"):
         values.pop("live_required_policy", None)
     if not values.get("conditional_required_policy"):
@@ -146,7 +155,7 @@ def _required_checks(value):
 
 def validate_config(config):
     _need(isinstance(config, dict), "Repair policy must be an object")
-    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "conditional_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "implementation_max_turns", "graphify", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login", "optional_cancelled_metadata", "failed_workflow_reruns", "renovate_claims", "comment_trigger_required", "priority_repositories", "coderabbit_claims"}
+    allowed = {"owners", "repositories", "checks", "trusted_workflows", "required_contexts", "required_checks", "required_policy_known", "live_required_policy", "conditional_required_policy", "allowed_control_paths", "holds", "held_head_refs", "model", "review_model", "implementation_max_turns", "graphify", "max_rounds", "timeout_seconds", "backoff_seconds", "max_requests", "max_prs_per_tick", "apply", "publisher_login", "optional_cancelled_metadata", "failed_workflow_reruns", "renovate_claims", "comment_trigger_required", "priority_repositories", "coderabbit_claims", "issue_repair_repositories", "issue_repair_labels"}
     _need(not set(config) - allowed, "Unknown repair policy option")
     owners = config.get("owners")
     _need(isinstance(owners, list) and 1 <= len(owners) <= 20 and all(isinstance(o, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", o) for o in owners) and len(set(owners)) == len(owners), "Supply exact owned accounts")
@@ -257,6 +266,21 @@ def validate_config(config):
             _need(False, "Coderabbit repository outside repositories allowlist")
     if "coderabbit_claims" in config:
         result["coderabbit_claims"] = list(coderabbit)
+    if "issue_repair_repositories" in config:
+        issue = config.get("issue_repair_repositories", [])
+        _strings(issue)
+        for repo in issue:
+            _need(_repo(repo).split("/")[0] in owners and (not repos or repo in repos),
+                  "Issue repair repository outside repositories allowlist")
+        result["issue_repair_repositories"] = list(issue)
+    if "issue_repair_labels" in config:
+        irlabels = config.get("issue_repair_labels", {})
+        _need(isinstance(irlabels, dict) and len(irlabels) <= 1000, "Invalid issue repair labels")
+        for repo, labels in irlabels.items():
+            _need(_repo(repo).split("/")[0] in owners and (not repos or repo in repos),
+                  "Issue repair label repository outside repositories allowlist")
+            _strings(labels)
+        result["issue_repair_labels"] = {r: list(l) for r, l in irlabels.items()}
     for key, default, low, high in [("max_rounds", 3, 1, 3), ("timeout_seconds", 1800, 30, 3600), ("backoff_seconds", 120, 1, 3600), ("max_requests", 1000, 1, 5000), ("max_prs_per_tick", 10, 1, 100)]:
         result[key] = _integer(config.get(key, default), low, high, key)
     # The worker retains its default of 40 when omitted. Do not add a default here:
@@ -772,6 +796,36 @@ class GitHubRepair:
         # to unreviewed repositories.
         if repository in self.config.get("coderabbit_claims", {}):
             state["coderabbit_comments"] = self._coderabbit_comments(repository, number)
+        return state
+
+    def observe_issue(self, repository, number):
+        """Observe an open issue for issue-repair eligibility.
+
+        Issues do not have CI checks, so eligibility is label-based: an issue is
+        a repair candidate when it carries a label configured for its repository
+        in issue_repair_labels and is not closed, a pull request, or held.
+        """
+        self._scope(repository)
+        _integer(number, 1, 2**53 - 1, "issue number")
+        issue = self.client.request(f"repos/{repository}/issues/{number}")
+        _need(isinstance(issue, dict) and issue.get("number") == number, "Issue response identity differs")
+        _need(issue.get("state") == "open" and not issue.get("pull_request"), "Issue not open or is a PR")
+        labels = [str(x.get("name", "")) for x in (issue.get("labels") or []) if isinstance(x, dict)]
+        hold = self.config["holds"].get(f"{repository}#{number}", self.config["holds"].get(repository))
+        hold = hold or any(fnmatch.fnmatchcase(issue.get("title", ""), pattern)
+                           for pattern in _policy(self.config, "held_head_refs", repository))
+        configured_labels = self.config.get("issue_repair_labels", {}).get(repository, [])
+        eligible = not hold and any(label in configured_labels for label in labels)
+        state = {"type": "issue", "repository": repository, "pull_request": number,
+                 "head_sha": issue.get("number"), "head_ref": None, "target_sha": None,
+                 "title": issue.get("title"), "body": str(issue.get("body") or "")[:2000],
+                 "behind": False, "eligible": eligible,
+                 "ci_state": "failed" if eligible else "unknown", "checks": [], "runs": [],
+                 "failures": [], "reasons": [], "issue": issue, "labels": labels}
+        if hold:
+            state["reasons"].append("operator_hold")
+        elif not eligible and labels:
+            state["reasons"].append("no_fixable_label")
         return state
 
     def renovate_claim_state(self, observation):
@@ -1793,7 +1847,8 @@ def _notice_text(observation, headline, detail):
     repo = observation["repository"]
     number = observation["pull_request"]
     title = " ".join(str(observation.get("title") or "").split())
-    pr_url = f"https://github.com/{repo}/pull/{number}"
+    kind = "issues" if observation.get("type") == "issue" else "pull"
+    pr_url = f"https://github.com/{repo}/{kind}/{number}"
     text = f"{headline}\n{title}\n{pr_url}\n{detail}"
     while len(text.encode("utf-16-le")) // 2 > 4000:
         text = text[:-2] + "…"
@@ -1851,6 +1906,48 @@ def repair_red_detected_notice(observation):
     """Build host-constructed notification text when an eligible PR is observed red."""
     return _notice_text(observation, "PR Repair: Required checks failing",
                         "Fix the failing required checks.\n" + _failing_check_names(observation))
+
+
+def issue_repair_detected_notice(observation):
+    """Build host-constructed notification text when an eligible issue is observed."""
+    issue = observation.get("issue") or {}
+    labels = observation.get("labels") or []
+    detail = "Issue labels: " + ", ".join(labels) if labels else "No fixable labels"
+    body = str(issue.get("body") or "")[:200]
+    if body:
+        detail += "\nBody: " + body
+    return _notice_text(observation, "Issue Repair: Fixable issue detected", detail)
+
+
+def issue_dispatch_notice(observation, round_):
+    """Build host-constructed notification text for an issued dispatch attempt."""
+    return _notice_text(observation, "Issue Repair Started",
+                        f"Attempt {round_} dispatched; labels: "
+                        + ", ".join(observation.get("labels") or []))
+
+
+def issue_stopped_notice(observation, stopped):
+    """Build host-constructed notification text for a terminated issue attempt."""
+    status = " ".join(str(stopped.get("status") or "stopped").split())
+    reason = " ".join(str(stopped.get("reason") or status).split())
+    round_num = stopped.get("round", 0)
+    max_rounds = stopped.get("max_rounds")
+    detail = f"Attempt {round_num}" + (f" of {max_rounds}" if max_rounds else "")
+    detail += f" stopped ({status}): {reason}"
+    labels = stopped.get("labels") or []
+    if labels:
+        detail += "; labels: " + ", ".join(labels)
+    return _notice_text(observation, "Issue Repair Stopped", detail)
+
+
+def issue_published_notice(observation, publication):
+    """Build host-constructed notification text for an issue fix publication."""
+    commit = publication["commit"]
+    files = publication.get("files", 0)
+    commit_url = f"https://github.com/{observation['repository']}/commit/{commit}"
+    return _notice_text(observation, "Issue Repair Completed",
+                        f"Commit: {commit_url}\nFixed {files} file(s); labels: "
+                        + ", ".join(observation.get("labels") or []))
 
 
 def _confirmed_publication(episode, oid):
@@ -2001,8 +2098,10 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
     if episode and episode["policy_sha256"] != policy_hash:
         report["errors"].append({"repository": repository, "pull_request": number, "reason": "policy_changed_requires_new_review"})
         return False
-    if not episode or observation["head_sha"] != episode["current_head"]:
+    if not episode or observation["head_sha"] != episode["current_head"] or (observation.get("type") == "issue" and episode.get("type") != "issue"):
         episode = {"repository": repository, "pull_request": number, "origin_head": observation["head_sha"], "current_head": observation["head_sha"], "round": 0, "status": "observed", "policy_sha256": policy_hash, "next_at": now, "worker_open": False}
+        if observation.get("type") == "issue":
+            episode["type"] = "issue"
         store.save(episode, now, "new_revision")
     episode["next_at"] = now + config["backoff_seconds"]
     if observation["ci_state"] == "green":
@@ -2017,6 +2116,18 @@ def _advance(api, store, dispatch, config, observation, episode, now, report):
         store.save(episode, now, "observed_pending_or_held")
         return False
     if not (episode and (episode.get("worker_open") or episode["status"] in ACTIVE)):
+        if observation.get("type") == "issue":
+            # Issue repair: detect a fixable issue once per issue revision. The
+            # operator (or a later issue workflow) handles the actual fix PR.
+            if episode.get("issue_notified_head") == observation["head_sha"]:
+                store.save(episode, now, "issue_repair_observed")
+                return False
+            report["actions"].append({"kind": "issue_repair_detected", "repository": repository,
+                                      "pull_request": number, "head_sha": observation["head_sha"],
+                                      "labels": observation.get("labels") or []})
+            episode["issue_notified_head"] = observation["head_sha"]
+            store.save(episode, now, "issue_repair_detected")
+            return False
         if config.get("comment_trigger_required"):
             triggered = api._comment_trigger_authorized(store, repository, number, observation, episode, now)
             if triggered:
@@ -2169,6 +2280,38 @@ def reconcile(github, store, dispatch, config, now=None):
                     _read_failed(store, "read:inventory", now, config, error, report)
                     return report
                 _read_succeeded(store, "read:inventory")
+                # Process best-effort pending issue notifications forwarded by
+                # the webhook broker. A missing marker falls back to the scan.
+                pending_dir = Path(store.path).parent / "tasks" / "pending-issues"
+                if pending_dir.is_dir():
+                    policy_hash = _policy_digest(config)
+                    for marker in sorted(pending_dir.glob("*.json")):
+                        try:
+                            value = json.loads(marker.read_text())
+                        except (ValueError, OSError):
+                            continue
+                        repository = value.get("repository")
+                        number = value.get("number")
+                        if not isinstance(repository, str) or type(number) is not int or number <= 0:
+                            continue
+                        if repository not in repositories:
+                            continue
+                        episode = store.get(repository, number)
+                        if not episode or episode.get("status") != "observed" or episode.get("type") != "issue":
+                            episode = {
+                                "repository": repository,
+                                "pull_request": number,
+                                "origin_head": str(number),
+                                "current_head": str(number),
+                                "round": 0,
+                                "status": "observed",
+                                "policy_sha256": policy_hash,
+                                "next_at": now,
+                                "worker_open": False,
+                                "type": "issue",
+                            }
+                            store.save(episode, now, "issue_webhook")
+                        marker.unlink()
                 priority = [r for r in config.get("priority_repositories", []) if r in repositories]
                 normal = [r for r in repositories if r not in set(priority)]
                 cursor = store.cursor() or ["", 0]
@@ -2228,25 +2371,56 @@ def reconcile(github, store, dispatch, config, now=None):
                                 if updated:
                                     report["observations"].append(minimal)
                                     continue
-                        queue.append((repository, number))
+                        queue.append((repository, number, "pr"))
                         if len(queue) >= config["max_prs_per_tick"]:
                             break
                     if len(queue) >= config["max_prs_per_tick"]:
                         break
-                    # A repository that contributed no PR to observe advances the
-                    # durable cursor, so large fleets with mostly empty
-                    # repositories rotate instead of starving later owners. A
-                    # repository that did contribute keeps the cursor at its
-                    # queued PRs until they are observed.
+                    # Issue scan for opted-in repositories: list open issues and
+                    # queue them for label-based observation. Uses its own read
+                    # backoff key so a failing issues endpoint never blocks PR
+                    # scanning or the cursor advance.
+                    if repository in set(config.get("issue_repair_repositories", [])):
+                        ikey = "read:issues:" + repository
+                        if _read_due(store, ikey, now):
+                            try:
+                                issues = api.client.pages(
+                                    f"repos/{repository}/issues?state=open", max_pages=10)
+                            except GitHubBudgetError as error:
+                                report.update(status="budget_exhausted")
+                                report["errors"].append({"scope": ikey, "reason": str(error)[:300]})
+                                return report
+                            except GitHubError as error:
+                                _read_failed(store, ikey, now, config, error, report)
+                            else:
+                                _read_succeeded(store, ikey)
+                                inum = sorted({i["number"] for i in issues
+                                               if isinstance(i, dict) and "pull_request" not in i
+                                               and type(i.get("number")) is int})
+                                if repository == cursor[0]:
+                                    inum = [n for n in inum if n > cursor[1]]
+                                for number in inum:
+                                    queue.append((repository, number, "issue"))
+                                    if len(queue) >= config["max_prs_per_tick"]:
+                                        break
+                    if len(queue) >= config["max_prs_per_tick"]:
+                        break
+                    # A repository that contributed no PR or issue to observe
+                    # advances the durable cursor, so large fleets with mostly
+                    # empty repositories rotate instead of starving later
+                    # owners. A repository that did contribute keeps the cursor
+                    # at its queued items until they are observed.
                     if not queue:
                         index = repositories.index(repository)
                         store.set_cursor([repositories[(index+1) % len(repositories)], 0])
-        for repository, number in queue:
+        for item in queue:
+            repository, number = item[0], item[1]
+            itype = item[2] if len(item) > 2 else "pr"
             episode = store.get(repository, number)
             previous_cursor = store.cursor()
             if not active:
                 store.set_cursor([repository, number])
-            key = f"read:pr:{repository}#{number}"
+            key = f"read:{itype}:{repository}#{number}"
             retry = episode.get("rerun") if episode else None
             retry_deadline = retry.get("deadline_at") if isinstance(retry, dict) else None
             retry_expired = bool(episode and episode["status"] in RERUN_ACTIVE and
@@ -2258,7 +2432,10 @@ def reconcile(github, store, dispatch, config, now=None):
                     _reconcile_retry(api, store, episode, config, now, report)
                     _read_succeeded(store, key)
                     return report
-                observation = api.observe(repository, number)
+                if itype == "issue":
+                    observation = api.observe_issue(repository, number)
+                else:
+                    observation = api.observe(repository, number)
                 report["observations"].append(observation)
                 if _try_update_branch(api, store, config, observation, episode, now, report):
                     _read_succeeded(store, key)
