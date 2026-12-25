@@ -32,7 +32,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: ./.github/workflows/toolkit-auto-merge-d2117b0e108afcd9f664c9d4461bed990f2c770f.yml
+    uses: ./.github/workflows/toolkit-auto-merge-d31a7e0297069e2ea8d7f8c0ebe445ab059fd471.yml
     with:
       # The lane reads the repository's own visibility at run time: a public
       # repository runs this metadata job on its free hosted minutes, and a
