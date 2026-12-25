@@ -1,45 +1,45 @@
 {
   "calls": {
     ".github/workflows/auto-approve.yml": {
-      "auto-approve": "victron-venus/venus-os-ci-toolkit/.github/workflows/auto-approve-reusable.yml@ff76c0537a8641b63b1c9e4c59c6d363db2263a4"
+      "auto-approve": "victron-venus/venus-os-ci-toolkit/.github/workflows/auto-approve-reusable.yml@d2117b0e108afcd9f664c9d4461bed990f2c770f"
     },
     ".github/workflows/auto-merge.yml": {
-      "auto-merge": "victron-venus/venus-os-ci-toolkit/.github/workflows/auto-merge.yml@ff76c0537a8641b63b1c9e4c59c6d363db2263a4"
+      "auto-merge": "victron-venus/venus-os-ci-toolkit/.github/workflows/auto-merge.yml@d2117b0e108afcd9f664c9d4461bed990f2c770f"
     },
     ".github/workflows/runner-smoke.yml": {
-      "smoke": "victron-venus/venus-os-ci-toolkit/.github/workflows/runner-smoke.yml@ff76c0537a8641b63b1c9e4c59c6d363db2263a4"
+      "smoke": "victron-venus/venus-os-ci-toolkit/.github/workflows/runner-smoke.yml@d2117b0e108afcd9f664c9d4461bed990f2c770f"
     },
     ".github/workflows/tests.yml": {
-      "browser-compatibility": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@ff76c0537a8641b63b1c9e4c59c6d363db2263a4",
-      "scope": "victron-venus/venus-os-ci-toolkit/.github/workflows/change-scope.yml@ff76c0537a8641b63b1c9e4c59c6d363db2263a4",
-      "workbench-browser": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@ff76c0537a8641b63b1c9e4c59c6d363db2263a4"
+      "browser-compatibility": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@d2117b0e108afcd9f664c9d4461bed990f2c770f",
+      "scope": "victron-venus/venus-os-ci-toolkit/.github/workflows/change-scope.yml@d2117b0e108afcd9f664c9d4461bed990f2c770f",
+      "workbench-browser": "victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@d2117b0e108afcd9f664c9d4461bed990f2c770f"
     }
   },
   "files": {
-    ".github/workflows/toolkit-auto-approve-reusable-ff76c0537a8641b63b1c9e4c59c6d363db2263a4.yml": {
-      "sha256": "84505379fec7bf4f0378193fc53e00cfeb787fc5d7581abf8bf4540650cef4e8",
+    ".github/workflows/toolkit-auto-approve-reusable-d2117b0e108afcd9f664c9d4461bed990f2c770f.yml": {
+      "sha256": "a55ff6d9a81654e39cfdf5c6e6694eb85bba17b57efc5f640f0d0a390f9db717",
       "source_path": ".github/workflows/auto-approve-reusable.yml",
-      "source_sha": "ff76c0537a8641b63b1c9e4c59c6d363db2263a4"
+      "source_sha": "d2117b0e108afcd9f664c9d4461bed990f2c770f"
     },
-    ".github/workflows/toolkit-auto-merge-ff76c0537a8641b63b1c9e4c59c6d363db2263a4.yml": {
-      "sha256": "4f7bb82d36f3cbbe48e1fbe7081de1f30600003da94e723839d89289fdb660f6",
+    ".github/workflows/toolkit-auto-merge-d2117b0e108afcd9f664c9d4461bed990f2c770f.yml": {
+      "sha256": "e028d124c6f1af8f8fa82f406bd16e235144d1ec131fe411545cb015c9830309",
       "source_path": ".github/workflows/auto-merge.yml",
-      "source_sha": "ff76c0537a8641b63b1c9e4c59c6d363db2263a4"
+      "source_sha": "d2117b0e108afcd9f664c9d4461bed990f2c770f"
     },
-    ".github/workflows/toolkit-change-scope-ff76c0537a8641b63b1c9e4c59c6d363db2263a4.yml": {
-      "sha256": "dc53754ee240f6afabda1c2072b67e20dd5c2fa439fd0640c05128a8efdaab0e",
+    ".github/workflows/toolkit-change-scope-d2117b0e108afcd9f664c9d4461bed990f2c770f.yml": {
+      "sha256": "621ee4d1d3324c508c60394841b297aa33f56c9219d1d2fdbf0d3f8965afd113",
       "source_path": ".github/workflows/change-scope.yml",
-      "source_sha": "ff76c0537a8641b63b1c9e4c59c6d363db2263a4"
+      "source_sha": "d2117b0e108afcd9f664c9d4461bed990f2c770f"
     },
-    ".github/workflows/toolkit-runner-smoke-ff76c0537a8641b63b1c9e4c59c6d363db2263a4.yml": {
-      "sha256": "c758b93e4d5ad810816fed86ce5ed7fe3e2fe44514ee24c9c67a9a1a4e550534",
+    ".github/workflows/toolkit-runner-smoke-d2117b0e108afcd9f664c9d4461bed990f2c770f.yml": {
+      "sha256": "2ada1c743e4e68a106200417dce7f06d4b7f3fb6189be00aee41479ba0bc717f",
       "source_path": ".github/workflows/runner-smoke.yml",
-      "source_sha": "ff76c0537a8641b63b1c9e4c59c6d363db2263a4"
+      "source_sha": "d2117b0e108afcd9f664c9d4461bed990f2c770f"
     },
-    ".github/workflows/toolkit-typescript-ci-ff76c0537a8641b63b1c9e4c59c6d363db2263a4.yml": {
-      "sha256": "4371ec91cef31cbafa63bd2ae14d6c6da871df44261f54f68aab4878f22337c5",
+    ".github/workflows/toolkit-typescript-ci-d2117b0e108afcd9f664c9d4461bed990f2c770f.yml": {
+      "sha256": "090020593df414618fe3d79fe8c2fded71bea849493f3a268b2ff2cb339478e6",
       "source_path": ".github/workflows/typescript-ci.yml",
-      "source_sha": "ff76c0537a8641b63b1c9e4c59c6d363db2263a4"
+      "source_sha": "d2117b0e108afcd9f664c9d4461bed990f2c770f"
     }
   },
   "local": {
