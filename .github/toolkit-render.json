@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source": "venus-os-ci-toolkit/scripts/install_release.py",
-  "revision": "4b3bddac920c8dba040c330ac1e5488b27b26110",
+  "revision": "6b70855d05f0fc2d731cdc3fd4ee04c05bc4ca3b",
   "channel": "stable",
   "files": {
     ".githooks/commit-msg": "be8170622f15f3fac8f63f93bfb11ba07e69e7499dd8e55dcff05aec9c0828c7",
